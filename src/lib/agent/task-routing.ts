@@ -164,6 +164,10 @@ export function routeAgentTask(input: {
   const envelopeAuditPrefix = (input.envelopeAudit || []).join("|");
 
   if (negatedWriteTarget && !input.envelopeTask) {
+    if (negatedWriteTarget === "resume" && isReferenceResumeSaveIntent(content)) {
+      return buildRouteDecision({ taskType: "reference_resume_save", imageDecision,
+        auditSummary: "intent:reference_resume_save:no_canonical_resume_write" });
+    }
     if (isSelfPositioningIntent(content)) {
       return buildRouteDecision({
         taskType: "career_positioning_guidance",

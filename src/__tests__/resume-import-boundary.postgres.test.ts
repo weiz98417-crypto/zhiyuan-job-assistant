@@ -11,6 +11,8 @@ import type { AgentTaskType } from "@/lib/agent/task-contract";
 import registry from "@/lib/agent/tools";
 import { createHash } from "node:crypto";
 import { importResume } from "@/lib/agent/tools/action/import-resume";
+import { bindResumeMaterialToolArgs } from "@/lib/server/resume-material-authorization";
+import { saveReferenceResumeForAgent } from "@/lib/server/reference-resume-service";
 
 const connectionString = process.env.FIX01_DATABASE_URL;
 const sections = {
@@ -254,6 +256,93 @@ describe.skipIf(!connectionString)("FIX-01 resume import service and PostgreSQL 
     const state = await canonicalState();
     expect(state.cv[0].data_json.activeVersion).toBe(result.persisted.versionId);
     expect(state.sources[0].raw_text).toBe(text);
+  });
+
+  it("allows a separately approved import of a source previously imported on the CV page or another run", async () => {
+    await importResumeTextForAgent({ userId }, { text }, { authorization: { entryPoint: "cv_page" } });
+    for (const expectedDocuments of [2, 3]) {
+      const context = await startRun("resume_edit", "重新导入这份本人简历：\n" + text);
+      const input = await approve({ ...context, toolName: "import_resume", args: { text, source: "paste" } });
+      const result = await executeGovernedRuntimeTool(input);
+      expect(result.attempt.result, result.attempt.result?.error).toMatchObject({ success: true, data: { persisted: { status: "active" } } });
+      const state = await canonicalState();
+      expect(state.documents).toHaveLength(expectedDocuments);
+      expect(state.sources.find(source => source.extraction_json.sourceBinding?.runId === context.runId)).toBeDefined();
+      expect((await executeGovernedRuntimeTool(input)).attempt.id).toBe(result.attempt.id);
+      expect(await canonicalState()).toEqual(state);
+      const runtime = getDurableAgentRuntime();
+      await runtime.transitionRun({ runId: input.runId, workerId: input.workerId, fencingToken: input.fencingToken, nextStatus: "verifying" });
+      await runtime.transitionRun({ runId: input.runId, workerId: input.workerId, fencingToken: input.fencingToken, nextStatus: "succeeded" });
+    }
+  });
+
+  it.each([
+    { visibility: "team" as const },
+    { roleCategory: "backend" },
+    { name: "未经批准的名字" },
+    { notes: "未经批准的备注" },
+    { tags: ["未经批准的标签"] },
+  ])("rejects a direct reference service write whose details differ from its approval: %j", async (patch) => {
+    const context = await startRun("reference_resume_save", "保存第三方参考简历：\n" + text);
+    const input = await approve({ ...context, toolName: "save_reference_resume", args: {
+      resume_text: text, role_category: "product_manager", name: "私有参考", visibility: "private", notes: "", tags: [],
+    } });
+    const args = await bindResumeMaterialToolArgs(input.principal, "save_reference_resume", input.args, input);
+    const before = await canonicalState();
+    await expect(saveReferenceResumeForAgent(input.principal, {
+      resumeText: text, roleCategory: "product_manager", name: "私有参考", visibility: "private", notes: "", tags: [], ...patch,
+    }, { authorization: { entryPoint: "agent_run", context: input, args } })).rejects.toThrow(/审批参数/);
+    expect(globalThis.fetch).not.toHaveBeenCalled();
+    expect(await canonicalState()).toEqual(before);
+    expect((await pool.query("SELECT id FROM reference_resumes WHERE user_id = $1", [userId])).rows).toHaveLength(0);
+  });
+
+  it("rejects a direct import service write whose source label differs from its approval", async () => {
+    const context = await startRun("resume_edit", "导入本人简历：\n" + text);
+    const input = await approve({ ...context, toolName: "import_resume", args: { text, source: "paste" } });
+    const args = await bindResumeMaterialToolArgs(input.principal, "import_resume", input.args, input);
+    const before = await canonicalState();
+    await expect(importResumeTextForAgent(input.principal, { text, source: "image_ocr" }, {
+      authorization: { entryPoint: "agent_run", context: input, args },
+    })).rejects.toThrow(/审批参数/);
+    expect(globalThis.fetch).not.toHaveBeenCalled();
+    expect(await canonicalState()).toEqual(before);
+  });
+
+  it("reconciles a lost receipt after a new run reuses an already saved reference", async () => {
+    const args = { resume_text: text, role_category: "product_manager", name: "复用参考", visibility: "private" };
+    const first = await startRun("reference_resume_save", "保存第三方参考简历：\n" + text);
+    const approvedFirst = await approve({ ...first, toolName: "save_reference_resume", args });
+    const firstResult = await executeGovernedRuntimeTool(approvedFirst);
+    expect(firstResult.attempt.result?.success).toBe(true);
+    const runtime = getDurableAgentRuntime();
+    await runtime.transitionRun({ runId: first.runId, workerId: first.workerId, fencingToken: approvedFirst.fencingToken, nextStatus: "verifying" });
+    await runtime.transitionRun({ runId: first.runId, workerId: first.workerId, fencingToken: approvedFirst.fencingToken, nextStatus: "succeeded" });
+    const second = await startRun("reference_resume_save", "保存同一份第三方参考简历：\n" + text);
+    const approvedSecond = await approve({ ...second, toolName: "save_reference_resume", args });
+    const secondResult = await executeGovernedRuntimeTool(approvedSecond);
+    expect(secondResult.attempt.result, secondResult.attempt.result?.error).toMatchObject({ success: true });
+    expect((await pool.query("SELECT id FROM reference_resumes WHERE user_id = $1", [userId])).rows).toHaveLength(1);
+    await pool.query("UPDATE agent_tool_attempts SET status = 'reconciling', effect_state = 'unknown', result_json = '{}'::jsonb WHERE id = $1", [secondResult.attempt.id]);
+    const recovered = await executeGovernedRuntimeTool(approvedSecond);
+    expect(recovered.attempt).toMatchObject({ id: secondResult.attempt.id, status: "succeeded", effectState: "verified" });
+    expect((await pool.query("SELECT id FROM reference_resumes WHERE user_id = $1", [userId])).rows).toHaveLength(1);
+  });
+
+  it("reconciles the exact approved reference when the same source is saved with different names", async () => {
+    const context = await startRun("reference_resume_save", "保存第三方参考简历：\n" + text);
+    const first = await approve({ ...context, toolName: "save_reference_resume", args: {
+      resume_text: text, role_category: "product_manager", name: "第一份参考", visibility: "private",
+    } });
+    const firstResult = await executeGovernedRuntimeTool(first);
+    expect(firstResult.attempt.result?.success).toBe(true);
+    const second = await approve({ ...first, args: { ...first.args, name: "第二份参考" } });
+    const secondResult = await executeGovernedRuntimeTool(second);
+    expect(secondResult.attempt.result?.data).toMatchObject({ name: "第二份参考" });
+    await pool.query("UPDATE agent_tool_attempts SET status = 'reconciling', effect_state = 'unknown', result_json = '{}'::jsonb WHERE id = $1", [secondResult.attempt.id]);
+    const recovered = await executeGovernedRuntimeTool(second);
+    expect(recovered.attempt).toMatchObject({ status: "succeeded", result: { data: { name: "第二份参考" } } });
+    expect((await pool.query("SELECT id FROM reference_resumes WHERE user_id = $1", [userId])).rows).toHaveLength(2);
   });
 
   it("keeps two same-named reference sources distinct even when a parser returns identical sections", async () => {

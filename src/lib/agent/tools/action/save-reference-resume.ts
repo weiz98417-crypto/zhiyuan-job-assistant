@@ -259,6 +259,8 @@ export const saveReferenceResume: ToolDefinition = {
     try {
       const data = await reconcileReferenceResumeSaveForAgent(context.principal, {
         resumeText: String(params.resume_text || ""), roleCategory: String(params.role_category || ""),
+        name: params.name as string | undefined, visibility: params.visibility as "private" | "team" | undefined,
+        tags: params.tags as string[] | undefined, notes: params.notes as string | undefined,
       }, { authorization: { entryPoint: "agent_run", context, args: params } });
       if (!data) return { state: "unknown", summary: "未找到来源一致的参考简历，保持待对账" };
       return { state: "verified", summary: "已读回原参考简历，没有重复保存", result: {

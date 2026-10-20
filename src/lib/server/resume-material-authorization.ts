@@ -6,10 +6,16 @@ import { evaluateToolGovernance } from "@/lib/agent/tool-governance";
 import type { AgentTaskContract } from "@/lib/agent/task-contract";
 import type { ToolExecutionContext } from "@/lib/agent/tools/types";
 import { stableResumeHash } from "@/lib/resume/document";
+import type { ResumeTextImportInput } from "@/lib/server/resume-import-service";
+import type { SaveReferenceResumeInput } from "@/lib/server/reference-resume-service";
 
 export type ResumeMaterialWriteAuthorization =
   | { entryPoint: "cv_page" }
   | { entryPoint: "agent_run"; context: ToolExecutionContext; args: Record<string, unknown> };
+
+type ResumeMaterialWriteRequest =
+  | { toolName: "import_resume"; input: ResumeTextImportInput }
+  | { toolName: "save_reference_resume"; input: SaveReferenceResumeInput };
 
 export interface ResumeMaterialSourceBinding {
   ownerUserId: string;
@@ -18,6 +24,7 @@ export interface ResumeMaterialSourceBinding {
   sourceArtifactId: string;
   sourceHash: string;
   textHash: string;
+  approvalScopeHash: string;
 }
 
 export class ResumeMaterialAuthorizationError extends Error {
@@ -29,14 +36,29 @@ export class ResumeMaterialAuthorizationError extends Error {
 
 export async function authorizeResumeMaterialWrite(
   principal: ExecutionPrincipal,
-  toolName: "import_resume" | "save_reference_resume",
-  text: string,
-  originalImages: string[],
+  request: ResumeMaterialWriteRequest,
   authorization?: ResumeMaterialWriteAuthorization,
 ): Promise<ResumeMaterialSourceBinding | null> {
-  if (authorization?.entryPoint === "cv_page" && toolName === "import_resume") return null;
+  if (authorization?.entryPoint === "cv_page" && request.toolName === "import_resume") return null;
   if (authorization?.entryPoint !== "agent_run") throw denied("缺少可信用途授权");
-  return readRunMaterialBinding(principal, toolName, text, originalImages, authorization, true);
+  const args = authorization.args;
+  const actual = request.toolName === "import_resume"
+    ? { source: request.input.source || "paste" }
+    : { name: request.input.name?.trim() || "", roleCategory: request.input.roleCategory.trim(),
+      visibility: request.input.visibility || "private", tags: request.input.tags || [], notes: request.input.notes || "" };
+  const approved = request.toolName === "import_resume"
+    ? { source: args.source || "paste" }
+    : { name: String(args.name || "").trim(), roleCategory: String(args.role_category || args.roleCategory || "").trim(),
+      visibility: args.visibility || "private", tags: args.tags || [], notes: args.notes || "" };
+  if (JSON.stringify(actual) !== JSON.stringify(approved)) throw denied("写入详情与审批参数不匹配");
+  const text = request.toolName === "import_resume" ? request.input.text : request.input.resumeText;
+  const images = request.toolName === "import_resume" ? request.input.originalImages || [] : [];
+  return readRunMaterialBinding(principal, request.toolName, text, images, authorization, true);
+}
+
+export function matchesResumeMaterialSourceBinding(value: unknown, expected: ResumeMaterialSourceBinding): boolean {
+  const candidate = record(value);
+  return Object.entries(expected).every(([key, entry]) => candidate[key] === entry);
 }
 
 export async function bindResumeMaterialToolArgs(
@@ -103,7 +125,8 @@ async function readRunMaterialBinding(
   }
   if (!sourceArtifactId || args.source_artifact_id !== undefined && args.source_artifact_id !== sourceArtifactId
     || args.source_hash !== undefined && args.source_hash !== sourceHash) throw denied("材料 ID 或 hash 不匹配");
-  return { ownerUserId: principal.userId, runId: run.id, subject, sourceArtifactId, sourceHash, textHash: stableResumeHash(text.trim()) };
+  return { ownerUserId: principal.userId, runId: run.id, subject, sourceArtifactId, sourceHash, textHash: stableResumeHash(text.trim()),
+    approvalScopeHash: createToolGateScope(toolName, { ...args, source_artifact_id: sourceArtifactId, source_hash: sourceHash, subject }, "high") };
 }
 
 function denied(reason: string): ResumeMaterialAuthorizationError {

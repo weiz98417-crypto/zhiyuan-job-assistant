@@ -13,7 +13,7 @@ import {
 } from "@/lib/reference-resume-vector";
 import { resumeSectionsToCvSections } from "@/lib/resume/document";
 import { parseResumeTextInChunks } from "@/lib/server/resume-import-service";
-import { authorizeResumeMaterialWrite, type ResumeMaterialWriteAuthorization } from "@/lib/server/resume-material-authorization";
+import { authorizeResumeMaterialWrite, matchesResumeMaterialSourceBinding, type ResumeMaterialWriteAuthorization } from "@/lib/server/resume-material-authorization";
 
 export interface SaveReferenceResumeInput {
   resumeText: string;
@@ -29,7 +29,7 @@ export async function reconcileReferenceResumeSaveForAgent(
   input: SaveReferenceResumeInput,
   options: { authorization?: ResumeMaterialWriteAuthorization },
 ): Promise<Record<string, unknown> | null> {
-  const binding = await authorizeResumeMaterialWrite(principal, "save_reference_resume", input.resumeText.trim(), [], options.authorization);
+  const binding = await authorizeResumeMaterialWrite(principal, { toolName: "save_reference_resume", input }, options.authorization);
   if (!binding) return null;
   const repositories = getDataRepositories();
   for (const candidate of await repositories.referenceResumes.list(principal.userId)) {
@@ -37,11 +37,19 @@ export async function reconcileReferenceResumeSaveForAgent(
     const reference = await repositories.referenceResumes.get(Number(candidate.id), principal.userId);
     if (!reference || reference.user_id !== principal.userId) continue;
     const metadata = JSON.parse(reference.metadata_json || "{}");
-    const source = metadata.sourceBinding;
-    if (!source || source.runId !== binding.runId || source.sourceArtifactId !== binding.sourceArtifactId) continue;
-    if (source.ownerUserId !== binding.ownerUserId || source.subject !== "third_party" || source.sourceHash !== binding.sourceHash
-      || source.textHash !== binding.textHash || stableHash(reference.raw_text || "") !== reference.source_hash
+    const sources: unknown[] = [metadata.sourceBinding, ...Array.isArray(metadata.sourceBindings) ? metadata.sourceBindings : []];
+    const source = sources.find(candidate => matchesResumeMaterialSourceBinding(candidate, binding));
+    if (!source) continue;
+    const requestedVisibility = normalizeReferenceVisibility(input.visibility || "private");
+    const expectedVisibility = requestedVisibility === "team" ? "team_pending" : requestedVisibility;
+    const requestedName = input.name?.trim() || `参考简历-${normalizeRoleCategory(input.roleCategory, input.resumeText)}`;
+    if (stableHash(reference.raw_text || "") !== reference.source_hash
       || metadata.sourceText !== input.resumeText.trim()
+      || metadata.requestedVisibility !== requestedVisibility || reference.visibility !== expectedVisibility
+      || metadata.requestedName !== requestedName
+      || ![requestedName, `${requestedName}-${stableHash(input.resumeText.trim()).slice(0, 8)}`].includes(reference.name)
+      || reference.notes !== (input.notes || "")
+      || JSON.stringify(metadata.requestedTags || []) !== JSON.stringify(input.tags || [])
       || reference.role_category !== normalizeRoleCategory(input.roleCategory, input.resumeText)) {
       throw new Error("参考简历读回来源不一致，保持待对账");
     }
@@ -57,7 +65,7 @@ export async function saveReferenceResumeForAgent(
   options: { signal?: AbortSignal; authorization?: ResumeMaterialWriteAuthorization } = {},
 ): Promise<Record<string, unknown> & { id: number; name: string; roleCategory: string; readBackVerified: true }> {
   const rawText = input.resumeText.trim();
-  const verifyAuthorization = () => authorizeResumeMaterialWrite(principal, "save_reference_resume", rawText, [], options.authorization);
+  const verifyAuthorization = () => authorizeResumeMaterialWrite(principal, { toolName: "save_reference_resume", input: { ...input, resumeText: rawText } }, options.authorization);
   const sourceBinding = await verifyAuthorization();
   if (!looksLikeResumeText(rawText)) throw new Error("上传内容不像一份完整简历");
   const roleCategory = normalizeRoleCategory(input.roleCategory, rawText);
@@ -67,10 +75,23 @@ export async function saveReferenceResumeForAgent(
   const rawTextForIndex = buildReferenceResumeRawText(sections, rawText);
   const sourceHash = stableHash(rawTextForIndex);
   const repositories = getDataRepositories();
+  const requestedVisibility = normalizeReferenceVisibility(input.visibility || "private");
+  const baseName = input.name?.trim() || `参考简历-${roleCategory}`;
   const duplicate = await repositories.referenceResumes.findBySourceHash(sourceHash, principal.userId);
-  if (duplicate && JSON.parse(duplicate.metadata_json || "{}").sourceText === rawText) {
+  const duplicateMetadata = JSON.parse(duplicate?.metadata_json || "{}");
+  if (duplicate && duplicateMetadata.sourceText === rawText && duplicateMetadata.requestedVisibility === requestedVisibility
+    && (duplicateMetadata.requestedName || duplicate.name) === baseName
+    && duplicate.notes === (input.notes || "")
+    && JSON.stringify(duplicateMetadata.requestedTags || []) === JSON.stringify(input.tags || [])) {
     if (duplicate.user_id !== principal.userId || duplicate.role_category !== roleCategory
       || duplicate.raw_text !== rawTextForIndex) throw new Error("重复参考简历来源读回不一致，保持待复核");
+    await verifyAuthorization();
+    const sources: unknown[] = [duplicateMetadata.sourceBinding, ...Array.isArray(duplicateMetadata.sourceBindings) ? duplicateMetadata.sourceBindings : []].filter(Boolean);
+    if (sourceBinding && !sources.some(source => matchesResumeMaterialSourceBinding(source, sourceBinding))) {
+      await repositories.referenceResumes.update(Number(duplicate.id), { metadata_json: JSON.stringify({ ...duplicateMetadata, sourceBindings: [...sources, sourceBinding] }) }, principal.userId);
+    }
+    const verified = await reconcileReferenceResumeSaveForAgent(principal, input, options);
+    if (!verified || verified.id !== Number(duplicate.id)) throw new Error("重复参考简历读回关联失败，保持待对账");
     return {
       id: Number(duplicate.id),
       name: duplicate.name,
@@ -83,12 +104,10 @@ export async function saveReferenceResumeForAgent(
     };
   }
   const qualityScore = scoreReferenceResumeQuality({ rawText: rawTextForIndex, sections });
-  const requestedVisibility = normalizeReferenceVisibility(input.visibility || "private");
   const visibility = requestedVisibility === "team" ? "team_pending" : requestedVisibility;
   const status = visibility === "team_pending" ? "pending" : visibility === "disabled" ? "disabled" : "active";
   const anonymized = visibility !== "private";
   const redactedText = redactReferenceResumeText(rawTextForIndex);
-  const baseName = input.name?.trim() || `参考简历-${roleCategory}`;
   const name = await repositories.referenceResumes.nameExists(baseName, undefined, principal.userId)
     ? `${baseName}-${stableHash(rawText).slice(0, 8)}`
     : baseName;
@@ -109,7 +128,7 @@ export async function saveReferenceResumeForAgent(
     anonymized,
     shared_text_redacted: anonymized ? redactedText : "",
     source_hash: sourceHash,
-    metadata_json: JSON.stringify({ saveAsExcellent: true, requestedVisibility, roleCategory, qualityScore, sourceBinding, sourceText: rawText }),
+    metadata_json: JSON.stringify({ saveAsExcellent: true, requestedVisibility, requestedName: baseName, requestedTags: input.tags || [], roleCategory, qualityScore, sourceBinding, sourceText: rawText }),
   }, principal.userId);
   const readBack = await repositories.referenceResumes.get(id, principal.userId);
   const readBackBinding = JSON.parse(readBack?.metadata_json || "{}").sourceBinding;
@@ -122,7 +141,7 @@ export async function saveReferenceResumeForAgent(
     || readBack.user_id !== principal.userId
     || readBack.raw_text !== rawTextForIndex
     || JSON.parse(readBack.metadata_json || "{}").sourceText !== rawText
-    || !sourceBinding || !readBackBinding || Object.entries(sourceBinding).some(([key, value]) => readBackBinding[key] !== value)
+    || !sourceBinding || !matchesResumeMaterialSourceBinding(readBackBinding, sourceBinding)
   ) {
     throw new Error("优秀简历保存后读回校验失败");
   }

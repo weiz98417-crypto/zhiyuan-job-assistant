@@ -38,6 +38,13 @@ describe("agent task routing", () => {
     expect(decision.auditSummary).toBe("general:durable_chat");
   });
 
+  it("preserves reference saving when the user forbids writing their own CV", () => {
+    const decision = routeAgentTask({ agentId: "general", content: "保存这份第三方参考简历，不要写入我的简历" });
+    expect(decision.taskType).toBe("reference_resume_save");
+    expect(decision.allowedTools).toContain("save_reference_resume");
+    expect(decision.allowedTools).not.toContain("import_resume");
+  });
+
   it("does not route self-positioning guidance into profile write contracts", () => {
     expect(inferAgentTaskType({
       agentId: "profile",

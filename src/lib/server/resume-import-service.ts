@@ -21,7 +21,7 @@ import {
 import { getDeepSeekApiKey, DEEPSEEK_API_URL, DEEPSEEK_VISION_MODEL } from "@/lib/deepseek-provider";
 import type { CVData } from "@/types";
 import { stableContentHash } from "@/lib/agent/verified-action";
-import { authorizeResumeMaterialWrite, type ResumeMaterialWriteAuthorization, type ResumeMaterialSourceBinding } from "@/lib/server/resume-material-authorization";
+import { authorizeResumeMaterialWrite, matchesResumeMaterialSourceBinding, type ResumeMaterialWriteAuthorization, type ResumeMaterialSourceBinding } from "@/lib/server/resume-material-authorization";
 
 const MAX_FILE_SIZE = 10 * 1024 * 1024;
 
@@ -77,7 +77,7 @@ export async function importResumeTextForAgent(
   const originalImages = Array.isArray(input.originalImages)
     ? input.originalImages.filter((image) => typeof image === "string" && image.startsWith("data:image/")).slice(0, 5)
     : [];
-  const verifyAuthorization = () => authorizeResumeMaterialWrite(principal, "import_resume", rawText, originalImages, options.authorization);
+  const verifyAuthorization = () => authorizeResumeMaterialWrite(principal, { toolName: "import_resume", input: { ...input, text: rawText, originalImages } }, options.authorization);
   const sourceBinding = await verifyAuthorization();
   const verificationMode = /image|ocr|screenshot|截图|图片/i.test(String(input.source || ""))
     ? "model_reconstructed" as const
@@ -159,7 +159,7 @@ export async function reconcileResumeTextImportForAgent(
   options: ResumeImportOptions,
 ): Promise<ResumeImportResult | null> {
   const rawText = normalizeSourceText(input.text);
-  const binding = await authorizeResumeMaterialWrite(principal, "import_resume", input.text.trim(), input.originalImages || [], options.authorization);
+  const binding = await authorizeResumeMaterialWrite(principal, { toolName: "import_resume", input }, options.authorization);
   return readImportedResume(principal, rawText, binding);
 }
 
@@ -179,19 +179,20 @@ async function readImportedResume(
     const cvData = parseCvData(cvRow?.data_json);
     const version = cvData.versions[document.version_id];
     const storedBinding = (parseModelJson(artifact.extraction_json) as { sourceBinding?: ResumeMaterialSourceBinding }).sourceBinding;
+    if (binding && (storedBinding?.runId !== binding.runId || storedBinding.approvalScopeHash !== binding.approvalScopeHash)) continue;
+    const expectedChunks = chunkResumeText(rawText);
     if (artifact.user_id !== principal.userId || document.user_id !== principal.userId
       || artifact.document_id !== document.id || document.source_artifact_id !== artifact.id
       || artifact.source_hash !== sourceHash || normalizeSourceText(artifact.raw_text) !== rawText
       || !version || stableResumeHash(canonicalResumeSectionsJson(version.sections)) !== document.content_hash
       || stableResumeHash(document.sections_json) !== document.content_hash
-      || chunks.length !== chunkResumeText(rawText).length
-      || chunks.some((chunk) => chunk.user_id !== principal.userId || chunk.content_hash !== stableResumeHash(chunk.content)
-        || chunk.content !== rawText.slice(chunk.start_offset, chunk.end_offset))
+      || chunks.length !== expectedChunks.length
+      || chunks.some((chunk, index) => chunk.user_id !== principal.userId || chunk.document_id !== document.id
+        || chunk.chunk_index !== expectedChunks[index].index || chunk.start_offset !== expectedChunks[index].start
+        || chunk.end_offset !== expectedChunks[index].end || chunk.content !== expectedChunks[index].text
+        || chunk.content_hash !== stableResumeHash(chunk.content))
       || document.status === "active" && cvData.activeVersion !== document.version_id
-      || binding && (!storedBinding || storedBinding.ownerUserId !== binding.ownerUserId
-        || storedBinding.runId !== binding.runId || storedBinding.subject !== "self"
-        || storedBinding.sourceArtifactId !== binding.sourceArtifactId || storedBinding.sourceHash !== binding.sourceHash
-        || storedBinding.textHash !== binding.textHash)) {
+      || binding && !matchesResumeMaterialSourceBinding(storedBinding, binding)) {
       throw new Error("简历摄取完成后读回校验失败，必须先对账，不能重复写入");
     }
     return { sections: sectionsFromDocument(document.sections_json), integrity: parseIntegrity(document.integrity_json),
