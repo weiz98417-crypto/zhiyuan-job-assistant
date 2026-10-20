@@ -149,9 +149,16 @@ export const ACTION_TOOL_RISK_AUDIT: ActionToolRiskRecord[] = [
   },
   {
     toolName: "import_resume",
+    risk: "high-risk-write",
+    targets: ["cv"],
+    summary: "Persists a canonical resume document and may activate a new CV version.",
+    requiresVerifiedWrite: true,
+  },
+  {
+    toolName: "parse_resume",
     risk: "read-only",
     targets: [],
-    summary: "Parses pasted or uploaded resume content into sections without saving it.",
+    summary: "Parses provided resume material without durable writes.",
     requiresVerifiedWrite: false,
   },
   {

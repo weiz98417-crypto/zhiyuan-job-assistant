@@ -4,7 +4,8 @@ import {
   buildVerifiedActionSuccess,
   type VerifiedActionCheck,
 } from "@/lib/agent/verified-action";
-import { saveReferenceResumeForAgent } from "@/lib/server/reference-resume-service";
+import { reconcileReferenceResumeSaveForAgent, saveReferenceResumeForAgent } from "@/lib/server/reference-resume-service";
+import { ResumeMaterialAuthorizationError } from "@/lib/server/resume-material-authorization";
 
 interface SaveReferenceResumeParams {
   resume_text?: string;
@@ -60,7 +61,7 @@ async function handler(
         visibility: input.visibility || "private",
         tags: input.tags || [],
         notes: input.notes || "",
-      }, { signal: context.signal });
+      }, { signal: context.signal, authorization: { entryPoint: "agent_run", context, args: params } });
       const verifiedAction = buildVerifiedActionSuccess({
         action: "save_reference_resume",
         targetType: "reference_resume",
@@ -86,12 +87,13 @@ async function handler(
     } catch (error) {
       const message = error instanceof Error ? error.message : "保存优秀简历失败";
       const needsInput = /不像|确认|需要|提供/.test(message);
+      const denied = error instanceof ResumeMaterialAuthorizationError;
       return {
         success: false,
         data: null,
         error: message,
-        errorCategory: needsInput ? "need_user_input" : "transient",
-        recoverable: !needsInput,
+        errorCategory: denied ? "policy_denied" : needsInput ? "need_user_input" : "transient",
+        recoverable: !denied && !needsInput,
       };
     }
   }
@@ -249,8 +251,23 @@ export const saveReferenceResume: ToolDefinition = {
     name: { type: "string", required: false, description: "参考简历名称。" },
     tags: { type: "array", required: false, description: "补充标签。" },
     notes: { type: "string", required: false, description: "保存备注。" },
+    source_artifact_id: { type: "string", required: false, description: "当前第三方原始消息或附件的材料ID，不能使用本人CV补源。" },
   },
   category: "action",
   handler,
+  async reconcile(params, context) {
+    try {
+      const data = await reconcileReferenceResumeSaveForAgent(context.principal, {
+        resumeText: String(params.resume_text || ""), roleCategory: String(params.role_category || ""),
+      }, { authorization: { entryPoint: "agent_run", context, args: params } });
+      if (!data) return { state: "unknown", summary: "未找到来源一致的参考简历，保持待对账" };
+      return { state: "verified", summary: "已读回原参考简历，没有重复保存", result: {
+        success: true, data, rawData: data, uiPayload: { ...data, readBackVerified: true },
+        llmSummary: `参考简历 ${String(data.name)} 已读回核验。`, errorCategory: "ok",
+      } };
+    } catch (error) {
+      return { state: "unknown", summary: error instanceof Error ? error.message : "参考简历对账失败" };
+    }
+  },
   formatResult,
 };

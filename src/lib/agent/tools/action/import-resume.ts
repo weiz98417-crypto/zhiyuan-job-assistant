@@ -1,12 +1,15 @@
 import type { ToolDefinition, ToolExecutionContext } from "@/lib/agent/tools/types";
 import {
   importResumeTextForAgent,
+  reconcileResumeTextImportForAgent,
   ResumeImportInputError,
+  type ResumeImportResult,
 } from "@/lib/server/resume-import-service";
+import { ResumeMaterialAuthorizationError } from "@/lib/server/resume-material-authorization";
 
 export const importResume: ToolDefinition = {
   name: "import_resume",
-  description: "导入简历文本并自动解析为结构化栏位（个人概述、工作经历、项目经验、教育背景、技能）",
+  description: "将用户本人的完整简历写入正式CV并可能激活新版本，必须先取得精确材料审批。第三方参考只能使用save_reference_resume。只解析不得调用此工具。",
   category: "action",
   parameters: {
     text: {
@@ -29,6 +32,7 @@ export const importResume: ToolDefinition = {
       required: false,
       description: "Agent Chat 图片简历确认链携带的原始 data URI；普通调用不要填写",
     },
+    source_artifact_id: { type: "string", required: false, description: "当前用户原始消息或附件材料ID，不能使用本人旧CV代替参考来源" },
   },
   async handler(params: Record<string, unknown>, context?: ToolExecutionContext) {
     const text = String(params.text || "");
@@ -45,65 +49,33 @@ export const importResume: ToolDefinition = {
           text,
           source,
           originalImages,
-        }, { signal: context.signal });
-        const persisted = data.persisted;
-        return {
-          success: true,
-          data,
-          llmSummary: persisted.status === "pending"
-            ? `简历已完整保存为待确认导入版本 ${persisted.versionId}，没有覆盖当前版本。请让用户查看完整简历卡片并到简历页确认。`
-            : `简历已保存并读回验证，当前版本为 ${persisted.versionId}。`,
-          uiPayload: {
-            type: "resume_document",
-            versionId: persisted.versionId,
-            status: persisted.status,
-            integrity: data.integrity,
-            readBackVerified: persisted.readBackVerified,
-          },
-          rawData: data,
-          errorCategory: "ok",
-        };
+        }, { signal: context.signal, authorization: { entryPoint: "agent_run", context, args: params } });
+        return importResult(data);
       } catch (error) {
         const needsInput = error instanceof ResumeImportInputError;
+        const denied = error instanceof ResumeMaterialAuthorizationError;
         return {
           success: false,
           data: null,
           error: error instanceof Error ? error.message : "导入请求失败",
-          errorCategory: needsInput ? "need_user_input" : "transient",
-          recoverable: !needsInput,
+          errorCategory: denied ? "policy_denied" : needsInput ? "need_user_input" : "transient",
+          recoverable: !denied && !needsInput,
         };
       }
     }
+    return { success: false, data: null, error: "正式简历导入需要服务端任务审批，请通过简历页面导入或重新发起本人简历导入任务。",
+      errorCategory: "policy_denied", recoverable: false };
+  },
+  async reconcile(params, context) {
     try {
-      const res = await fetch("/api/cv/import", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text, source, originalImages }),
-      });
-      const data = await res.json();
-      if (!res.ok || !data.success || !data.data?.persisted?.cvData) {
-        return { success: false, data: null, error: data.error || "解析失败" };
-      }
-      const persisted = data.data.persisted as Record<string, unknown>;
-      return {
-        success: true,
-        data: data.data,
-        llmSummary: persisted.status === "pending"
-          ? `简历已完整保存为待确认导入版本 ${persisted.versionId}，没有覆盖当前版本。请让用户查看完整简历卡片并到简历页确认。`
-          : `简历已保存并读回验证，当前版本为 ${persisted.versionId}。`,
-        uiPayload: {
-          type: "resume_document",
-          versionId: persisted.versionId,
-          status: persisted.status,
-          integrity: persisted.integrity,
-        },
-      };
-    } catch (err) {
-      return {
-        success: false,
-        data: null,
-        error: err instanceof Error ? err.message : "导入请求失败",
-      };
+      const data = await reconcileResumeTextImportForAgent(context.principal, {
+        text: String(params.text || ""), source: String(params.source || "paste"),
+        originalImages: Array.isArray(params.originalImages) ? params.originalImages as string[] : [],
+      }, { signal: context.signal, authorization: { entryPoint: "agent_run", context, args: params } });
+      return data ? { state: "verified", summary: "已独立读回原导入产物，没有重复写入", result: importResult(data) }
+        : { state: "unknown", summary: "尚未找到可证明此次导入的完整产物，保持待对账" };
+    } catch (error) {
+      return { state: "unknown", summary: error instanceof Error ? error.message : "导入对账失败" };
     }
   },
   formatResult(result) {
@@ -134,3 +106,13 @@ export const importResume: ToolDefinition = {
     );
   },
 };
+
+function importResult(data: ResumeImportResult) {
+  const persisted = data.persisted;
+  return { success: true, data, rawData: data, errorCategory: "ok" as const,
+    llmSummary: persisted.status === "pending"
+      ? `简历已完整保存为待确认导入版本 ${persisted.versionId}，没有覆盖当前版本。请到简历页确认。`
+      : `简历版本 ${persisted.versionId} 已保存并读回验证，状态为 ${persisted.status}。`,
+    uiPayload: { type: "resume_document", versionId: persisted.versionId, status: persisted.status, integrity: data.integrity,
+      readBackVerified: persisted.readBackVerified } };
+}

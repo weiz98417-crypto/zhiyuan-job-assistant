@@ -1,5 +1,6 @@
 import registry from "@/lib/agent/tools";
 import type { ToolResult } from "@/lib/agent/tools/types";
+import { bindResumeMaterialToolArgs } from "@/lib/server/resume-material-authorization";
 import {
   GovernedToolAttemptExecutor,
   type GovernedToolAttemptOutcome,
@@ -39,7 +40,18 @@ export interface GovernedRuntimeToolInput {
   taskContract?: { resumeEditMode?: "draft_only" | "propose" | "apply" };
 }
 
-export function executeGovernedRuntimeTool(input: GovernedRuntimeToolInput): Promise<GovernedToolAttemptOutcome> {
+export async function executeGovernedRuntimeTool(input: GovernedRuntimeToolInput): Promise<GovernedToolAttemptOutcome> {
+  if (!input.policyDenial && (input.toolName === "import_resume" || input.toolName === "save_reference_resume")) {
+    try {
+      input = { ...input, args: await bindResumeMaterialToolArgs(input.principal, input.toolName, input.args, {
+        principal: input.principal, runId: input.runId, workerId: input.workerId, fencingToken: input.fencingToken,
+        allowlist: input.allowlist, signal: input.signal,
+      }) };
+    } catch (error) {
+      input = { ...input, policyDenial: { success: false, data: null, error: error instanceof Error ? error.message : "材料授权失败",
+        errorCategory: "policy_denied", recoverable: false } };
+    }
+  }
   return getExecutor().execute({
     principal: input.principal,
     runId: input.runId,

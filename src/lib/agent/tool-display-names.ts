@@ -19,6 +19,7 @@ export const TOOL_DISPLAY: Record<string, ToolDisplay> = {
   get_recommendations:  { label: "岗位推荐" },
   get_pipeline_status:  { label: "Pipeline 状态" },
   import_resume:             { label: "导入简历" },
+  parse_resume:              { label: "仅解析简历" },
   decode_black_market_terms: { label: "黑话解码" },
   generate_interview_questions: { label: "生成面试题" },
   score_interview_answer:  { label: "评分面试回答" },

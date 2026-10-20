@@ -39,7 +39,7 @@ describe("server resume import tool", () => {
     expect(boundaries.importResumeTextForAgent).toHaveBeenCalledWith(
       context.principal,
       expect.objectContaining({ source: "paste" }),
-      { signal: context.signal },
+      { signal: context.signal, authorization: { entryPoint: "agent_run", context, args: expect.any(Object) } },
     );
     expect(globalThis.fetch).not.toHaveBeenCalled();
   });

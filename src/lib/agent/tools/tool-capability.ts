@@ -38,6 +38,7 @@ const SERVER_EXECUTION_TOOLS = new Set([
   "save_resume_section",
   "optimize_resume_section",
   "import_resume",
+  "parse_resume",
   "save_reference_resume",
   "generate_cv",
   "get_report_detail",

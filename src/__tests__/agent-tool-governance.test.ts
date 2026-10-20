@@ -20,6 +20,21 @@ import { enforceReadBackSuccessGate } from "@/lib/agent/tools/readback-verificat
 import { executeTool, getAllTools } from "@/lib/agent/tools";
 
 describe("agent tool governance", () => {
+  it("rejects canonical resume imports during a reference-only task", () => {
+    const contract = createAgentTaskContract({ taskType: "reference_resume_save", target: "reference:third-party" });
+    expect(evaluateToolGovernance({
+      toolName: "import_resume",
+      params: { text: "第三方参考简历" },
+      taskContract: contract,
+      agentId: "resume",
+    }).allowed).toBe(false);
+    expect(getToolGovernance("import_resume")).toMatchObject({
+      effect: "high_risk_write",
+      requiresUserConfirmation: true,
+      requiresReadBack: true,
+    });
+  });
+
   it("classifies every registered tool with governance metadata", () => {
     const tools = getAllTools();
     const issues = auditToolGovernance(tools);

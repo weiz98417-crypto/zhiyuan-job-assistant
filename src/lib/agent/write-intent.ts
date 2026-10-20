@@ -1,7 +1,7 @@
 export type NegatedWriteTarget = "resume" | "profile" | "reference_resume";
 
 const NEGATION = "(?:不要|不用|无需|不需要|不必|别|禁止|取消|不(?:要|再)?)";
-const WRITE_ACTION = "(?:自动|静默)?(?:优化|修改|改写|润色|重写|生成|创建|保存|写入|应用|撤销|回滚|导入|同步|替换|记录|沉淀|提取|刷新|完善|加入|建立|更新)";
+const WRITE_ACTION = "(?:自动|静默)?(?:优化|修改|改写|润色|重写|生成|创建|保存|写入|应用|撤销|回滚|导入|同步|替换|覆盖|记录|沉淀|提取|刷新|完善|加入|建立|更新)";
 
 const SUBJECTS: Record<NegatedWriteTarget, string> = {
   resume: "(?:我的|当前|现在|已有)?(?:简历|履历|resume|cv)",
@@ -10,8 +10,9 @@ const SUBJECTS: Record<NegatedWriteTarget, string> = {
 };
 
 export function detectNegatedWriteIntent(content: string): NegatedWriteTarget | null {
-  const text = content.replace(/\s+/g, "").trim();
+  const text = content.replace(/[^\S\n]+/g, "").trim();
   if (!text) return null;
+  const clauses = text.split(/[，,。；;！？!?\n]/).filter(Boolean);
   const targets = ["reference_resume", "profile", "resume"] as const;
   for (const target of targets) {
     const subject = SUBJECTS[target];
@@ -20,11 +21,16 @@ export function detectNegatedWriteIntent(content: string): NegatedWriteTarget | 
       new RegExp(`${NEGATION}.{0,10}${subject}.{0,16}${WRITE_ACTION}`, "i"),
       new RegExp(`${subject}.{0,12}${NEGATION}.{0,10}${WRITE_ACTION}`, "i"),
     ];
-    if (patterns.some((pattern) => pattern.test(text))) return target;
+    if (patterns.some((pattern) => clauses.some((clause) => pattern.test(clause)))) return target;
   }
-  if (new RegExp(`${NEGATION}.{0,10}${WRITE_ACTION}`, "i").test(text)) {
-    const mentionedTargets = targets.filter((target) => new RegExp(SUBJECTS[target], "i").test(text));
+  for (const clause of clauses) {
+    if (!new RegExp(`${NEGATION}.{0,10}${WRITE_ACTION}`, "i").test(clause)) continue;
+    const mentionedTargets = targets.filter((target) => new RegExp(SUBJECTS[target], "i").test(clause));
     if (mentionedTargets.length === 1) return mentionedTargets[0];
+    if (!mentionedTargets.length) {
+      const contextualTargets = targets.filter((target) => new RegExp(SUBJECTS[target], "i").test(text));
+      if (contextualTargets.length === 1) return contextualTargets[0];
+    }
   }
   return null;
 }

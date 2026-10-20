@@ -20,7 +20,7 @@ export async function POST(request: Request) {
         buffer: Buffer.from(await file.arrayBuffer()),
         filename: file.name,
         mimeType: file.type,
-      }, { signal: request.signal });
+      }, { signal: request.signal, authorization: { entryPoint: "cv_page" } });
       return NextResponse.json({ success: true, data });
     }
     if (contentType.includes("application/json")) {
@@ -32,7 +32,7 @@ export async function POST(request: Request) {
         text: typeof body.text === "string" ? body.text : "",
         source: typeof body.source === "string" ? body.source : "paste",
         originalImages,
-      }, { signal: request.signal });
+      }, { signal: request.signal, authorization: { entryPoint: "cv_page" } });
       return NextResponse.json({ success: true, data });
     }
     throw new ResumeImportInputError("请上传文件或粘贴简历文本");

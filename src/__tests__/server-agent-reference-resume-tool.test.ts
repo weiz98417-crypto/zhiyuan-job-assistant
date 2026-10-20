@@ -40,7 +40,7 @@ describe("server reference resume tool", () => {
     expect(boundaries.saveReferenceResumeForAgent).toHaveBeenCalledWith(
       context.principal,
       expect.objectContaining({ roleCategory: "AI产品经理" }),
-      { signal: context.signal },
+      { signal: context.signal, authorization: { entryPoint: "agent_run", context, args: expect.any(Object) } },
     );
     expect(globalThis.fetch).not.toHaveBeenCalled();
   });

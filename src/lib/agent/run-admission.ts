@@ -289,7 +289,7 @@ export function createServerOwnedContract(
     routing: {
       contractPolicy: route.contractPolicy,
       memoryTask: route.memoryTask,
-      allowedTools: route.allowedTools.slice(0, 20),
+      allowedTools: [...route.allowedTools],
       requiresClarification,
       clarificationQuestion: route.clarificationQuestion,
       blockedReason: route.blockedReason,

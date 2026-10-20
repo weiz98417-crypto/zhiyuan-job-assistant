@@ -8,6 +8,7 @@ import { getDataRepositories } from "@/lib/data-repositories";
 import { llmRetry } from "@/lib/llm-retry";
 import {
   buildResumeIntegrityEvidence,
+  canonicalResumeSectionsJson,
   chunkResumeText,
   createResumeIntake,
   mergeParsedResumeChunks,
@@ -19,8 +20,15 @@ import {
 } from "@/lib/resume/document";
 import { getDeepSeekApiKey, DEEPSEEK_API_URL, DEEPSEEK_VISION_MODEL } from "@/lib/deepseek-provider";
 import type { CVData } from "@/types";
+import { stableContentHash } from "@/lib/agent/verified-action";
+import { authorizeResumeMaterialWrite, type ResumeMaterialWriteAuthorization, type ResumeMaterialSourceBinding } from "@/lib/server/resume-material-authorization";
 
 const MAX_FILE_SIZE = 10 * 1024 * 1024;
+
+export interface ResumeImportOptions {
+  signal?: AbortSignal;
+  authorization?: ResumeMaterialWriteAuthorization;
+}
 
 export interface ResumeTextImportInput {
   text: string;
@@ -61,7 +69,7 @@ export class ResumeImportInputError extends Error {
 export async function importResumeTextForAgent(
   principal: ExecutionPrincipal,
   input: ResumeTextImportInput,
-  options: { signal?: AbortSignal } = {},
+  options: ResumeImportOptions = {},
 ): Promise<ResumeImportResult> {
   const rawText = String(input.text || "").trim();
   if (!rawText) throw new ResumeImportInputError("请提供简历文本内容");
@@ -69,6 +77,8 @@ export async function importResumeTextForAgent(
   const originalImages = Array.isArray(input.originalImages)
     ? input.originalImages.filter((image) => typeof image === "string" && image.startsWith("data:image/")).slice(0, 5)
     : [];
+  const verifyAuthorization = () => authorizeResumeMaterialWrite(principal, "import_resume", rawText, originalImages, options.authorization);
+  const sourceBinding = await verifyAuthorization();
   const verificationMode = /image|ocr|screenshot|截图|图片/i.test(String(input.source || ""))
     ? "model_reconstructed" as const
     : "source_text" as const;
@@ -79,14 +89,16 @@ export async function importResumeTextForAgent(
     mimeType: originalImages.length ? "application/x-resume-image-set+json" : "text/plain",
     originalBase64: originalImages.length ? JSON.stringify(originalImages) : "",
     verificationMode,
-  }, options.signal);
+    sourceBinding,
+  }, options.signal, verifyAuthorization);
 }
 
 export async function importResumeDocumentForAgent(
   principal: ExecutionPrincipal,
   input: ResumeDocumentImportInput,
-  options: { signal?: AbortSignal } = {},
+  options: ResumeImportOptions = {},
 ): Promise<ResumeImportResult> {
+  if (options.authorization?.entryPoint !== "cv_page") throw new ResumeImportInputError("文件导入缺少本人简历页面授权", 403);
   if (!input.buffer?.length) throw new ResumeImportInputError("未上传文件");
   if (input.buffer.length > MAX_FILE_SIZE) throw new ResumeImportInputError("文件大小不能超过 10MB");
   const extension = getExtension(input.filename);
@@ -141,6 +153,53 @@ export async function parseResumeTextInChunks(
   return { sections: mergeParsedResumeChunks(parsedChunks), chunks: parsedChunks };
 }
 
+export async function reconcileResumeTextImportForAgent(
+  principal: ExecutionPrincipal,
+  input: ResumeTextImportInput,
+  options: ResumeImportOptions,
+): Promise<ResumeImportResult | null> {
+  const rawText = normalizeSourceText(input.text);
+  const binding = await authorizeResumeMaterialWrite(principal, "import_resume", input.text.trim(), input.originalImages || [], options.authorization);
+  return readImportedResume(principal, rawText, binding);
+}
+
+async function readImportedResume(
+  principal: ExecutionPrincipal,
+  rawText: string,
+  binding?: ResumeMaterialSourceBinding | null,
+): Promise<ResumeImportResult | null> {
+  const repositories = getDataRepositories();
+  const sourceHash = stableResumeHash(rawText);
+  for (const document of await repositories.resumeDocuments.list(principal.userId)) {
+    const artifact = await repositories.resumeDocuments.getArtifact(document.id, principal.userId);
+    if (!artifact || artifact.source_hash !== sourceHash && normalizeSourceText(artifact.raw_text) !== rawText) continue;
+    const [cvRow, chunks] = await Promise.all([
+      repositories.cv.get(principal.userId), repositories.resumeDocuments.listChunks(document.id, principal.userId),
+    ]);
+    const cvData = parseCvData(cvRow?.data_json);
+    const version = cvData.versions[document.version_id];
+    const storedBinding = (parseModelJson(artifact.extraction_json) as { sourceBinding?: ResumeMaterialSourceBinding }).sourceBinding;
+    if (artifact.user_id !== principal.userId || document.user_id !== principal.userId
+      || artifact.document_id !== document.id || document.source_artifact_id !== artifact.id
+      || artifact.source_hash !== sourceHash || normalizeSourceText(artifact.raw_text) !== rawText
+      || !version || stableResumeHash(canonicalResumeSectionsJson(version.sections)) !== document.content_hash
+      || stableResumeHash(document.sections_json) !== document.content_hash
+      || chunks.length !== chunkResumeText(rawText).length
+      || chunks.some((chunk) => chunk.user_id !== principal.userId || chunk.content_hash !== stableResumeHash(chunk.content)
+        || chunk.content !== rawText.slice(chunk.start_offset, chunk.end_offset))
+      || document.status === "active" && cvData.activeVersion !== document.version_id
+      || binding && (!storedBinding || storedBinding.ownerUserId !== binding.ownerUserId
+        || storedBinding.runId !== binding.runId || storedBinding.subject !== "self"
+        || storedBinding.sourceArtifactId !== binding.sourceArtifactId || storedBinding.sourceHash !== binding.sourceHash
+        || storedBinding.textHash !== binding.textHash)) {
+      throw new Error("简历摄取完成后读回校验失败，必须先对账，不能重复写入");
+    }
+    return { sections: sectionsFromDocument(document.sections_json), integrity: parseIntegrity(document.integrity_json),
+      persisted: { documentId: document.id, versionId: document.version_id, status: document.status, cvData, readBackVerified: true, reconciled: true } };
+  }
+  return null;
+}
+
 async function importParsedResume(
   principal: ExecutionPrincipal,
   input: {
@@ -152,31 +211,16 @@ async function importParsedResume(
     verificationMode: "source_text" | "model_reconstructed";
     extraction?: DocumentExtractionDiagnostics;
     sections?: ResumeSections;
+    sourceBinding?: ResumeMaterialSourceBinding | null;
   },
   signal?: AbortSignal,
+  verifyAuthorization?: () => Promise<ResumeMaterialSourceBinding | null>,
 ): Promise<ResumeImportResult> {
   signal?.throwIfAborted();
   const repositories = getDataRepositories();
   const rawText = normalizeSourceText(input.rawText);
-  const sourceHash = stableResumeHash(rawText);
-  for (const document of await repositories.resumeDocuments.list(principal.userId)) {
-    const artifact = await repositories.resumeDocuments.getArtifact(document.id, principal.userId);
-    if (artifact?.source_hash !== sourceHash) continue;
-    const cvRow = await repositories.cv.get(principal.userId);
-    return {
-      sections: sectionsFromDocument(document.sections_json),
-      extraction: input.extraction,
-      integrity: parseIntegrity(document.integrity_json),
-      persisted: {
-        documentId: document.id,
-        versionId: document.version_id,
-        status: document.status,
-        cvData: parseCvData(cvRow?.data_json),
-        readBackVerified: true,
-        reconciled: true,
-      },
-    };
-  }
+  const existing = await readImportedResume(principal, rawText, input.sourceBinding);
+  if (existing) return { ...existing, extraction: input.extraction };
 
   const providedSections = input.sections ? normalizeResumeSections(input.sections) : null;
   const parsed = providedSections
@@ -189,19 +233,29 @@ async function importParsedResume(
     verificationMode: input.verificationMode,
   });
   const cvRow = await repositories.cv.get(principal.userId);
+  const originalCv = parseCvData(cvRow?.data_json);
   const intake = createResumeIntake({
     userId: principal.userId,
-    existingCvData: parseCvData(cvRow?.data_json),
+    existingCvData: originalCv,
     sections: parsed.sections,
     rawText,
     sourceType: input.sourceType,
     filename: input.filename,
     mimeType: input.mimeType,
     originalBase64: input.originalBase64,
-    extraction: input.extraction,
+    extraction: input.sourceBinding ? { ...input.extraction, sourceBinding: input.sourceBinding } : input.extraction,
     chunks: parsed.chunks,
     integrity,
   });
+  const shouldActivate = intake.activate;
+  if (shouldActivate) {
+    intake.activate = false;
+    intake.document.status = "pending";
+    intake.document.activated_at = null;
+    intake.cvData.activeVersion = originalCv.activeVersion;
+  }
+  signal?.throwIfAborted();
+  await verifyAuthorization?.();
   const document = await repositories.resumeDocuments.createIntake(intake, principal.userId);
   const [documentReadBack, artifactReadBack, chunkReadBack, cvReadBack] = await Promise.all([
     repositories.resumeDocuments.get(document.id, principal.userId),
@@ -219,6 +273,18 @@ async function importParsedResume(
   ) {
     throw new Error("简历摄取完成后读回校验失败");
   }
+  let verifiedData = await readImportedResume(principal, rawText, input.sourceBinding);
+  if (!verifiedData) throw new Error("简历摄取完成后缺少可核验产物");
+  if (shouldActivate) {
+    signal?.throwIfAborted();
+    await verifyAuthorization?.();
+    await repositories.cv.upsertIfCurrent(principal.userId, { ...cvData, activeVersion: document.version_id }, {
+      activeVersion: originalCv.activeVersion,
+      baseHash: stableContentHash(originalCv.versions[originalCv.activeVersion] || null),
+    });
+    verifiedData = await readImportedResume(principal, rawText, input.sourceBinding);
+    if (!verifiedData || verifiedData.persisted.status !== "active") throw new Error("简历激活后读回校验失败");
+  }
   return {
     sections: parsed.sections,
     extraction: input.extraction,
@@ -226,8 +292,8 @@ async function importParsedResume(
     persisted: {
       documentId: document.id,
       versionId: document.version_id,
-      status: document.status,
-      cvData,
+      status: verifiedData.persisted.status,
+      cvData: verifiedData.persisted.cvData,
       readBackVerified: true,
     },
   };

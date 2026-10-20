@@ -42,7 +42,7 @@ describe("resume import route", () => {
     expect(boundaries.importResumeTextForAgent).toHaveBeenCalledWith(
       { userId: "user-1" },
       { text: "完整简历", source: "paste", originalImages: [] },
-      { signal: request.signal },
+      { signal: request.signal, authorization: { entryPoint: "cv_page" } },
     );
     expect(globalThis.fetch).not.toHaveBeenCalled();
   });

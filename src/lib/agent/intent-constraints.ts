@@ -2,6 +2,7 @@ import {
   detectNegatedWriteIntent,
   hasProfileWriteIntent,
   hasResumeWriteIntent,
+  hasReferenceResumeSaveIntent,
 } from "@/lib/agent/write-intent";
 
 export type IntentWritePolicy = "forbidden" | "proposal_only" | "allowed";
@@ -25,7 +26,9 @@ export function deriveIntentConstraints(content: string): IntentConstraints {
   if (negated === "resume") constraints.noResumeWrite = true;
   if (negated === "reference_resume") constraints.noReferenceResumeWrite = true;
   if (constraints.noProfileWrite || constraints.noResumeWrite || constraints.noReferenceResumeWrite) {
-    constraints.writePolicy = hasResumeWriteIntent(content) || hasProfileWriteIntent(content)
+    constraints.writePolicy = constraints.noResumeWrite && hasReferenceResumeSaveIntent(content)
+      ? "allowed"
+      : hasResumeWriteIntent(content) || hasProfileWriteIntent(content)
       || constraints.noResumeWrite && /(?:生成|创建|提供|给).{0,12}(?:简历)?(?:修改)?提案/.test(content)
       ? "proposal_only"
       : "forbidden";

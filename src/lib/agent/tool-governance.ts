@@ -447,14 +447,25 @@ export const TOOL_GOVERNANCE_REGISTRY: Record<string, ToolGovernance> = {
   }),
   import_resume: meta({
     name: "import_resume",
+    effect: "high_risk_write",
+    allowedTaskTypes: ["resume_edit"],
+    agentAllowlist: ["resume", "general"],
+    documentTypes: ["resume"],
+    requiresUserConfirmation: true,
+    requiresReadBack: true,
+    successContract: "Import the user's own resume only after exact-source approval and verify canonical CV read-back.",
+    userVisibleNameZh: "导入本人正式简历",
+  }),
+  parse_resume: meta({
+    name: "parse_resume",
     effect: "guide",
-    allowedTaskTypes: ["resume_edit", "reference_resume_save", "general_chat"],
+    allowedTaskTypes: ["resume_query", "resume_diagnosis", "resume_edit", "reference_resume_save", "general_chat"],
     agentAllowlist: ["resume", "general"],
     documentTypes: ["resume"],
     requiresUserConfirmation: false,
     requiresReadBack: false,
-    successContract: "Parse resume content without saving canonical CV.",
-    userVisibleNameZh: "解析简历",
+    successContract: "Parse provided resume material without persisting CV or reference records.",
+    userVisibleNameZh: "仅解析简历",
   }),
   mine_profile: meta({
     name: "mine_profile",
@@ -821,7 +832,7 @@ export function evaluateToolGovernance(input: {
   const hasWriteEffect = effect === "write" || effect === "high_risk_write" || effect === "export" || effect === "admin";
   const forbiddenDomain = hasWriteEffect && governance?.documentTypes?.some((type) => (
     (type === "profile" && constraints?.noProfileWrite)
-    || (type === "resume" && constraints?.noResumeWrite && input.toolName !== "create_resume_edit_proposal")
+    || (type === "resume" && constraints?.noResumeWrite && input.toolName !== "create_resume_edit_proposal" && input.toolName !== "save_reference_resume")
     || (input.toolName === "save_reference_resume" && constraints?.noReferenceResumeWrite)
   ));
   if ((constraints?.writePolicy === "forbidden" && hasWriteEffect) || forbiddenDomain) {
@@ -906,6 +917,7 @@ export function evaluateToolGovernance(input: {
   if (
     input.toolName === "save_reference_resume" &&
     governance.requiresUserConfirmation &&
+    input.params !== undefined &&
     typeof input.params?.role_category !== "string" &&
     typeof input.params?.roleCategory !== "string"
   ) {

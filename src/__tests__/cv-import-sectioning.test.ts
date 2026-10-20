@@ -1,4 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { ResumeIntakeInput } from "@/lib/resume/document";
+import type { CVData } from "@/types";
 
 describe("CV import sectioning", () => {
   afterEach(() => {
@@ -30,13 +32,8 @@ describe("CV import sectioning", () => {
   it("moves embedded project blocks out of experience when the model returns mixed sections", async () => {
     vi.stubEnv("DEEPSEEK_API_KEY", "test-key");
     vi.stubEnv("DEEPSEEK_RESUME_PARSE_MODEL", "deepseek-chat");
-    let persistedCvData: unknown;
-    let storedIntake: {
-      document: { id: string; version_id: string; content_hash: string };
-      artifact: { source_hash: string };
-      chunks: unknown[];
-      cvData: unknown;
-    } | undefined;
+    let persistedCvData: CVData | undefined;
+    let storedIntake: ResumeIntakeInput | undefined;
     vi.doMock("@/lib/auth", () => ({
       getCurrentUser: async () => ({ userId: "import-user", username: "import-user", role: "member", tokenVersion: 0 }),
     }));
@@ -44,22 +41,21 @@ describe("CV import sectioning", () => {
       getDataRepositories: () => ({
         cv: {
           get: async () => persistedCvData ? { data_json: JSON.stringify(persistedCvData) } : undefined,
+          upsertIfCurrent: async (_userId: string, data: CVData) => {
+            persistedCvData = data;
+            if (storedIntake) storedIntake.document.status = "active";
+          },
         },
         resumeDocuments: {
-          list: async () => [],
-          createIntake: async (input: {
-            document: { id: string; version_id: string; content_hash: string };
-            artifact: { source_hash: string };
-            chunks: unknown[];
-            cvData: unknown;
-          }) => {
+          list: async () => storedIntake ? [{ ...storedIntake.document, user_id: "import-user" }] : [],
+          createIntake: async (input: ResumeIntakeInput) => {
             storedIntake = input;
             persistedCvData = input.cvData;
             return input.document;
           },
           get: async () => storedIntake?.document,
-          getArtifact: async () => storedIntake?.artifact,
-          listChunks: async () => storedIntake?.chunks || [],
+          getArtifact: async () => storedIntake ? { ...storedIntake.artifact, user_id: "import-user" } : undefined,
+          listChunks: async () => storedIntake?.chunks.map(chunk => ({ ...chunk, user_id: "import-user" })) || [],
         },
       }),
     }));
@@ -123,7 +119,7 @@ describe("CV import sectioning", () => {
 
   it("stores Agent Chat image imports as pending with the original image payload", async () => {
     vi.stubEnv("DEEPSEEK_API_KEY", "test-key");
-    let capturedIntake: Record<string, unknown> | undefined;
+    let capturedIntake: ResumeIntakeInput | undefined;
     let persistedCvData: unknown;
     vi.doMock("@/lib/auth", () => ({
       getCurrentUser: async () => ({ userId: "image-import-user", username: "image-user", role: "member", tokenVersion: 0 }),
@@ -132,15 +128,15 @@ describe("CV import sectioning", () => {
       getDataRepositories: () => ({
         cv: { get: async () => persistedCvData ? { data_json: JSON.stringify(persistedCvData) } : undefined },
         resumeDocuments: {
-          list: async () => [],
-          createIntake: async (input: Record<string, unknown>) => {
+          list: async () => capturedIntake ? [{ ...capturedIntake.document, user_id: "image-import-user" }] : [],
+          createIntake: async (input: ResumeIntakeInput) => {
             capturedIntake = input;
             persistedCvData = input.cvData;
             return input.document as { id: string; version_id: string };
           },
           get: async () => capturedIntake?.document,
-          getArtifact: async () => capturedIntake?.artifact,
-          listChunks: async () => capturedIntake?.chunks || [],
+          getArtifact: async () => capturedIntake ? { ...capturedIntake.artifact, user_id: "image-import-user" } : undefined,
+          listChunks: async () => capturedIntake?.chunks.map(chunk => ({ ...chunk, user_id: "image-import-user" })) || [],
         },
       }),
     }));
