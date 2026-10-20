@@ -23,7 +23,7 @@ describe("admitted profile signal input identity", () => {
     const context = await loadProfileSignalCaptureContext("owner", 42, "run42", "request42");
     expect(boundaries.getSession).toHaveBeenCalledWith(42, "owner");
     expect(boundaries.query).toHaveBeenCalledWith(expect.stringContaining("input.status IN ('pending', 'consumed')"), ["owner", 42]);
-    expect(context).toEqual({ content: "我精通 React", priorUserContent: ["我精通 React", "不要更新画像"] });
+    expect(context).toEqual({ content: "我精通 React", priorUserContent: ["不要更新画像"] });
   });
 
   it.each([["another-run", "request42"], ["run42", "another-request"]])("rejects mismatched run/request %s %s", async (runId, requestId) => {
@@ -35,6 +35,18 @@ describe("admitted profile signal input identity", () => {
     expect(await loadProfileSignalCaptureContext("other-owner", 42, "run42", "request42")).toBeNull();
     expect(await loadProfileSignalCaptureContext("owner", 42, "run42", "request42")).toBeNull();
     expect(boundaries.query).not.toHaveBeenCalled();
+  });
+
+  it("does not admit hidden button inputs or include hidden inputs in prior context", async () => {
+    boundaries.query.mockResolvedValue({ rows: [
+      { run_id: "hidden-run", request_id: "hidden-request", content_json: { content: "我精通 React", persistInConversation: false } },
+      { run_id: "run42", request_id: "request42", content_json: { content: "我做过 RAG" } },
+    ] });
+    expect(await loadProfileSignalCaptureContext("owner", 42, "hidden-run", "hidden-request")).toBeNull();
+    expect(await loadProfileSignalCaptureContext("owner", 42, "run42", "request42")).toEqual({
+      content: "我做过 RAG",
+      priorUserContent: ["不要更新画像"],
+    });
   });
 
   it("fails closed when the formal transcript cannot be parsed", async () => {

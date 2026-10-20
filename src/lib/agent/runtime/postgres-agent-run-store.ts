@@ -1,6 +1,6 @@
 import { randomUUID } from "crypto";
 import type { PoolClient } from "pg";
-import { withPostgresClient } from "@/lib/postgres";
+import { lockProfileCaptureScope, retireWithdrawnProfileCandidates, withProfileCaptureClient } from "@/lib/server/profile-capture-lifecycle";
 import { transitionAgentRun } from "@/lib/agent/runtime/state-machine";
 import { acceptsContinuationInput, nextAgentRunStatusForContinuationInput } from "@/lib/agent/runtime/run-continuation";
 import { isTerminalAgentRunStatus } from "@/lib/agent/runtime/types";
@@ -27,7 +27,7 @@ import type {
 type WithClient = <T>(fn: (client: PoolClient) => Promise<T>) => Promise<T>;
 
 export class PostgresAgentRunStore implements AgentRunStore {
-  constructor(private readonly withClient: WithClient = withPostgresClient) {}
+  constructor(private readonly withClient: WithClient = withProfileCaptureClient) {}
 
   async createRun(
     principal: ExecutionPrincipal,
@@ -43,6 +43,7 @@ export class PostgresAgentRunStore implements AgentRunStore {
           await client.query("COMMIT");
           return { run: existing, replayed: true };
         }
+        await lockProfileCaptureScope(client, principal.userId, command.conversationId);
 
         const id = randomUUID();
         const parent = command.parentRunId
@@ -97,6 +98,7 @@ export class PostgresAgentRunStore implements AgentRunStore {
           INSERT INTO agent_run_inputs (run_id, user_id, request_id, input_type, content_json)
           VALUES ($1, $2, $3, 'turn', $4::jsonb)
         `, [id, principal.userId, command.requestId, json(command.input)]);
+        await retireWithdrawnProfileCandidates(client, principal.userId, command.conversationId, command.input);
         await insertEventAndOutbox(client, {
           runId: id,
           userId: principal.userId,
@@ -722,6 +724,9 @@ export class PostgresAgentRunStore implements AgentRunStore {
     return this.withClient(async (client) => {
       await client.query("BEGIN");
       try {
+        const sourceRun = await client.query("SELECT session_id FROM agent_runs WHERE id=$1 AND user_id=$2", [runId, principal.userId]);
+        if (!sourceRun.rows[0]) throw new Error("Agent Run not found");
+        await lockProfileCaptureScope(client, principal.userId, sourceRun.rows[0].session_id === null ? null : Number(sourceRun.rows[0].session_id));
         await lockRunRequestId(client, principal.userId, requestId);
         const selected = await client.query(
           "SELECT * FROM agent_runs WHERE id = $1 AND user_id = $2 FOR UPDATE",
@@ -749,6 +754,7 @@ export class PostgresAgentRunStore implements AgentRunStore {
           VALUES ($1, $2, $3, 'turn', $4::jsonb)
           RETURNING *
         `, [runId, principal.userId, requestId, json(input)]);
+        await retireWithdrawnProfileCandidates(client, principal.userId, current.conversationId, input);
         const nextStatus = nextAgentRunStatusForContinuationInput(current.status);
         const updated = await client.query(`
           UPDATE agent_runs

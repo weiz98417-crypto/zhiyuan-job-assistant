@@ -3,11 +3,13 @@ import { getCurrentUser } from "@/lib/auth";
 import { getDataRepositories } from "@/lib/data-repositories";
 import { normalizeProfileSignalForStorage } from "@/lib/profile-skill-quality";
 import { profileSignalReadBackMatches } from "@/lib/profile-signal-persistence-verifier";
-import { permitsProfileSignalCapture } from "@/lib/agent/profile-signal-capture-policy";
+import { resolveProfileSignalCapturePolicy } from "@/lib/agent/profile-signal-capture-policy";
 import { deduplicateSignals, maybeRawContext, scanMessage, signalKey, type ExtractedSignal } from "@/lib/agent/signal-extractor";
 import { loadProfileSignalCaptureContext } from "@/lib/server/profile-signal-capture-context";
+import { acquireProfileCaptureScope } from "@/lib/server/profile-capture-lifecycle";
 
 export async function POST(request: Request) {
+  let releaseScope: (() => Promise<void>) | undefined;
   try {
     const user = await getCurrentUser();
     const body = await request.json() as {
@@ -27,8 +29,9 @@ export async function POST(request: Request) {
     }
 
     const rejected: { signal_type: string; reason: string }[] = [];
+    releaseScope = await acquireProfileCaptureScope(user.userId, Number(body.signals[0].session_id));
     let requestedSignals = body.signals;
-    if (body.origin === "agent_chat" || body.signals.some((signal) => signal.source !== "manual")) {
+    if (body.origin === "agent_chat" || body.signals.some((signal) => signal.source !== "manual" || signal.session_id !== undefined)) {
       const sessionId = body.signals[0].session_id;
       const conversationId = Number(sessionId);
       if (!Number.isSafeInteger(conversationId) || conversationId <= 0 || !body.runId || !body.requestId
@@ -37,7 +40,8 @@ export async function POST(request: Request) {
       }
       const context = await loadProfileSignalCaptureContext(user.userId, conversationId, body.runId, body.requestId);
       if (!context) return NextResponse.json({ success: false, error: "未找到所属会话的已接收输入", count: 0 }, { status: 422 });
-      if (!permitsProfileSignalCapture(context.content, context.priorUserContent)) {
+      const policy = resolveProfileSignalCapturePolicy(context.content, context.priorUserContent);
+      if (!policy.allowedWriteDomains.includes("profile_signal")) {
         return NextResponse.json({ success: false, error: "当前会话禁止自动保存画像信号", count: 0 }, { status: 422 });
       }
       const canonicalSignals = scanMessage(context.content, String(conversationId));
@@ -53,7 +57,9 @@ export async function POST(request: Request) {
           return [];
         }
         acceptedKeys.add(key);
-        return [canonical];
+        return [{ ...canonical, content_json: { ...canonical.content_json, captureScope: {
+          ...policy, ownerId: user.userId, conversationId, runId: body.runId, requestId: body.requestId,
+        } } }];
       });
     }
     const signals = requestedSignals.flatMap((s) => {
@@ -107,5 +113,7 @@ export async function POST(request: Request) {
       { success: false, error: `批量写入失败: ${err instanceof Error ? err.message : "unknown"}` },
       { status: 500 },
     );
+  } finally {
+    await releaseScope?.();
   }
 }

@@ -340,6 +340,8 @@ function defaultStatus(input: {
   sourceType: ProfileSignalSourceType;
   confidence: number;
 }): ProfileSignalStatus {
+  if (input.explicitStatus === "rejected") return "rejected";
+  if (input.sourceType !== "manual" && input.sourceType !== "resume") return "candidate";
   if (input.explicitStatus) return input.explicitStatus;
   if ((input.sourceType === "resume" || input.sourceType === "manual") && input.confidence >= 0.75) {
     return "confirmed";
@@ -614,8 +616,8 @@ export function normalizeProfileSignalForStorage(input: ProfileSignalStorageInpu
 
   if (signalType === "salary_expectation") {
     const min = Number(content.min || 0);
-    const max = Number(content.max || 0);
-    if (!Number.isFinite(min) || min < 1 || min > 300) {
+    const max = content.max === undefined || content.max === null ? null : Number(content.max);
+    if (!Number.isFinite(min) || min < 1 || min > 300 || max !== null && (!Number.isFinite(max) || max < min || max > 300)) {
       return { accepted: false, rejectedReason: "invalid_salary_expectation" };
     }
     const status = defaultStatus({ explicitStatus, sourceType, confidence: rawConfidence });
@@ -624,7 +626,7 @@ export function normalizeProfileSignalForStorage(input: ProfileSignalStorageInpu
       signal: {
         signal_type: signalType,
         content_json: baseSignalContent({
-          content: { ...content, min, max: Number.isFinite(max) && max > 0 ? max : min },
+          content: { ...content, min, max },
           category,
           sourceType,
           status,

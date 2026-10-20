@@ -307,7 +307,7 @@ export default function ProfilePage() {
   const showSkillGaps = hasGaps || reportCount >= 2;
   const hasNonZeroPref =
     (preferences?.companySize && (preferences.companySize.startup > 0 || preferences.companySize.sme > 0 || preferences.companySize.large > 0)) ||
-    (preferences?.salaryTarget && (preferences.salaryTarget.min > 0 || preferences.salaryTarget.max > 0)) ||
+    (preferences?.salaryTarget && (preferences.salaryTarget.min > 0 || (preferences.salaryTarget.max ?? 0) > 0)) ||
     (preferences?.industry && Object.keys(preferences.industry).length > 0);
   const showPrefBars = hasNonZeroPref;
 

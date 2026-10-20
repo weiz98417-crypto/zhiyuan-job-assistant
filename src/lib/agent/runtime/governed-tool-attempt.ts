@@ -84,6 +84,7 @@ export interface ExecuteGovernedToolAttemptInput {
   args: Record<string, unknown>;
   allowlist: readonly string[];
   idempotencyKey?: string;
+  captureRequestId?: string;
   policyDenial?: ToolResult;
   signal?: AbortSignal;
   taskContract?: { resumeEditMode?: "draft_only" | "propose" | "apply" };
@@ -326,6 +327,7 @@ export class GovernedToolAttemptExecutor {
       allowlist: input.allowlist,
       signal: input.signal,
       requestId: idempotencyKey,
+      captureRequestId: input.captureRequestId,
       workerId: input.workerId,
       fencingToken: input.fencingToken,
       taskContract: input.taskContract,
@@ -461,6 +463,7 @@ export class GovernedToolAttemptExecutor {
         args: input.args,
         allowlist: [...input.allowlist],
         requestId: input.idempotencyKey || attempt.idempotencyKey,
+        captureRequestId: input.captureRequestId,
       },
     });
 

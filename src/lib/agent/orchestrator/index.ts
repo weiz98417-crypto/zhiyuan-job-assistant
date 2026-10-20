@@ -250,6 +250,7 @@ export async function* orchestrateGen(
           runId: ctx.runId,
           conversationId: ctx.sessionId,
           requestId: ctx.requestId,
+          captureRequestId: ctx.requestId,
           allowlist: effectiveToolNames,
           signal: ctx.signal,
           workerId: ctx.workerId,

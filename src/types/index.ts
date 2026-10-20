@@ -714,7 +714,7 @@ export interface ProfilePreferences {
   companySize: CompanySizePrefs;
   industry: Record<string, number>;
   workStyle: Record<string, number>;
-  salaryTarget: { min: number; max: number };
+  salaryTarget: { min: number; max: number | null };
 }
 
 export interface SkillGapItem {

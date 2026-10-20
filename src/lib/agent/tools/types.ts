@@ -45,6 +45,7 @@ export interface ToolExecutionContext {
   allowlist: readonly string[];
   signal?: AbortSignal;
   requestId?: string;
+  captureRequestId?: string;
   workerId?: string;
   fencingToken?: number;
   taskContract?: { resumeEditMode?: "draft_only" | "propose" | "apply" };

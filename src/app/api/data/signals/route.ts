@@ -8,6 +8,7 @@ import {
 } from "@/lib/profile-skill-quality";
 import { profileContainsSkill, profileSignalReadBackMatches } from "@/lib/profile-signal-persistence-verifier";
 import type { ProfileSkill } from "@/types";
+import { acquireProfileCaptureScope } from "@/lib/server/profile-capture-lifecycle";
 
 function parseContent(value: unknown): Record<string, unknown> {
   if (!value) return {};
@@ -109,6 +110,9 @@ export async function POST(request: Request) {
     if (body.source !== "manual") {
       return NextResponse.json({ success: false, error: "自动画像信号必须通过绑定已接收会话输入的批量接口" }, { status: 422 });
     }
+    if (body.session_id) {
+      return NextResponse.json({ success: false, error: "带会话来源的画像信号必须通过绑定已接收输入的批量接口" }, { status: 422 });
+    }
 
     const decision = normalizeProfileSignalForStorage({
       source: body.source || "dingwei",
@@ -151,6 +155,7 @@ export async function POST(request: Request) {
 }
 
 export async function PATCH(request: Request) {
+  let releaseScope: (() => Promise<void>) | undefined;
   try {
     const user = await getCurrentUser();
     const repos = getDataRepositories();
@@ -161,10 +166,18 @@ export async function PATCH(request: Request) {
     };
     const id = Number(body.id || 0);
     if (!id) return NextResponse.json({ success: false, error: "缺少 id" }, { status: 400 });
-    const existing = await repos.signals.get(id, user.userId);
+    let existing = await repos.signals.get(id, user.userId);
     if (!existing) return NextResponse.json({ success: false, error: "信号不存在" }, { status: 404 });
+    if (existing.session_id) {
+      releaseScope = await acquireProfileCaptureScope(user.userId, Number(existing.session_id));
+      existing = await repos.signals.get(id, user.userId);
+      if (!existing) return NextResponse.json({ success: false, error: "信号不存在" }, { status: 404 });
+    }
 
     const currentContent = parseContent(existing.content_json);
+    if (currentContent.rejectedReason === "capture_scope_withdrawn" && body.action !== "reject") {
+      return NextResponse.json({ success: false, error: "此候选的采集授权已撤回，请重新提供并确认要保存的事实" }, { status: 409 });
+    }
     let nextContent = { ...currentContent, ...(body.content_json || {}) };
     let source = existing.source;
 
@@ -252,6 +265,9 @@ export async function PATCH(request: Request) {
       { success: false, error: `更新失败: ${err instanceof Error ? err.message : "unknown"}` },
       { status: 500 },
     );
+  }
+  finally {
+    await releaseScope?.();
   }
 }
 

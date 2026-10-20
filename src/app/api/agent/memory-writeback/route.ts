@@ -2,10 +2,12 @@ import { NextResponse } from "next/server";
 import { getCurrentUser, verifyTokenVersion } from "@/lib/auth";
 import { getDatabaseDriver, isPostgresConfigured } from "@/lib/postgres";
 import { admitMemory } from "@/lib/memory/admission";
+import { acquireAgentMemoryCaptureScope, loadAgentMemorySource } from "@/lib/server/agent-memory-source";
 
 const PENDING_CANDIDATE_RESPONSE = { status: "candidate" as const, readBackVerified: true as const };
 
 export async function POST(request: Request) {
+  let releaseScope: (() => Promise<void>) | undefined;
   try {
     const user = await getCurrentUser();
     await verifyTokenVersion(user);
@@ -19,6 +21,9 @@ export async function POST(request: Request) {
       importance?: number;
       extractionMethod?: string;
       metadata?: Record<string, unknown>;
+      sessionId?: string | number;
+      runId?: string;
+      requestId?: string;
     };
 
     if (getDatabaseDriver() !== "postgres" || !isPostgresConfigured()) {
@@ -34,25 +39,35 @@ export async function POST(request: Request) {
       return NextResponse.json({ success: false, error: "sourceId is required" }, { status: 400 });
     }
 
+    releaseScope = await acquireAgentMemoryCaptureScope(user.userId, body);
+    const source = await loadAgentMemorySource(user.userId, body);
+    const quote = (body.quote || "").trim();
+    if (!source || !quote || !source.text.includes(quote) || source.personal && !source.text.includes(canonicalText)) {
+      return NextResponse.json({ success: false, error: "记忆原文未通过服务端来源核验" }, { status: 422 });
+    }
+    const admittedText = source.personal ? canonicalText : quote;
+
     const result = await admitMemory({
       userId: user.userId,
       agentId: "profile",
-      kind: "session_observation",
+      kind: source.personal ? "session_observation" : "source_document",
       sourceType: body.sourceType || "agent",
       sourceId,
       fact: {
         partition: "core",
         subject: `${body.sourceType || "agent"}:${sourceId}`,
-        predicate: body.memoryType || "agent_observation",
-        object: { observation: canonicalText },
-        canonicalText,
-        confidence: body.confidence ?? 0.55,
-        importance: body.importance ?? 0.5,
+        predicate: `${body.sourceType}_observation`,
+        object: { observation: admittedText },
+        canonicalText: admittedText,
+        confidence: 0.55,
+        importance: 0.5,
       },
       evidence: {
-        quote: body.quote || canonicalText,
-        extractionMethod: body.extractionMethod || "agent_writeback",
-        metadata: body.metadata || {},
+        quote,
+        extractionMethod: "source_verified_writeback",
+        isDocument: !source.personal,
+        isQuotation: !source.personal,
+        metadata: { sourceVerified: true, ...(source.captureScope ? { captureScope: source.captureScope } : {}) },
       },
     });
     const statusResponse = result.outcome === "candidate"
@@ -80,5 +95,7 @@ export async function POST(request: Request) {
     }
     console.error("[agent/memory-writeback] failed:", message);
     return NextResponse.json({ success: false, error: "Memory admission failed" }, { status: 500 });
+  } finally {
+    await releaseScope?.();
   }
 }

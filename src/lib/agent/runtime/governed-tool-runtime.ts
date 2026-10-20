@@ -35,6 +35,7 @@ export interface GovernedRuntimeToolInput {
   args: Record<string, unknown>;
   allowlist: readonly string[];
   requestId?: string;
+  captureRequestId?: string;
   policyDenial?: ToolResult;
   signal?: AbortSignal;
   taskContract?: { resumeEditMode?: "draft_only" | "propose" | "apply" };
@@ -62,6 +63,7 @@ export async function executeGovernedRuntimeTool(input: GovernedRuntimeToolInput
     args: input.args,
     allowlist: input.allowlist,
     idempotencyKey: input.requestId,
+    captureRequestId: input.captureRequestId,
     policyDenial: input.policyDenial,
     signal: input.signal,
     taskContract: input.taskContract,

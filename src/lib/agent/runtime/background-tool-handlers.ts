@@ -16,6 +16,7 @@ export function createBackgroundToolHandlers(registry: ToolRegistry): Record<str
           allowlist,
           signal,
           requestId: typeof job.handle.requestId === "string" ? job.handle.requestId : job.id,
+          captureRequestId: typeof job.handle.captureRequestId === "string" ? job.handle.captureRequestId : undefined,
         });
         return { toolResult };
       }]),

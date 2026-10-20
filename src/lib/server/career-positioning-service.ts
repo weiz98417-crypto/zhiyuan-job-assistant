@@ -3,6 +3,8 @@ import { loadExecutionConversation } from "@/lib/agent/runtime/execution-session
 import { getDataRepositories } from "@/lib/data-repositories";
 import { isCareerPositioningConfirmation, parseCareerPositioningScene, scopeCareerPositioningMessages, verifyCareerPositioningSources, type CareerPositioningScene } from "@/lib/agent/career-positioning-result";
 import { createHash } from "node:crypto";
+import { permitsProfileSignalCapture } from "@/lib/agent/profile-signal-capture-policy";
+import { acquireProfileCaptureScope } from "@/lib/server/profile-capture-lifecycle";
 
 export async function loadCareerPositioningScene(principal: ExecutionPrincipal, conversationId: number | null): Promise<CareerPositioningScene | null> {
   if (conversationId === null) return null;
@@ -19,11 +21,27 @@ export async function confirmCareerPositioning(principal: ExecutionPrincipal, in
   if (!Number.isSafeInteger(input.conversationId) || input.conversationId <= 0 || !isCareerPositioningConfirmation(input.confirmation)) {
     throw new Error("请明确确认当前会话的定位结果后再保存");
   }
+  const release = await acquireProfileCaptureScope(principal.userId, input.conversationId);
+  try {
+    return await persistCareerPositioning(principal, input);
+  } finally {
+    await release();
+  }
+}
+
+async function persistCareerPositioning(principal: ExecutionPrincipal, input: {
+  conversationId: number; artifact: unknown; confirmation: string;
+}): Promise<{ role: string; readBackVerified: true }> {
   const repositories = getDataRepositories();
   const conversation = await repositories.sessions.get(input.conversationId, principal.userId);
   if (!conversation) throw new Error("定位结果来源会话不存在或不属于当前账号");
   const scene = parseCareerPositioningScene(parseObject(conversation.agent_state_json ?? conversation.agentState).careerPositioningScene);
-  const messages = scopeCareerPositioningMessages(await loadExecutionConversation(principal, input.conversationId), scene);
+  const conversationMessages = await loadExecutionConversation(principal, input.conversationId);
+  const userContent = conversationMessages.filter((message) => message.role === "user").map((message) => message.content);
+  if (!permitsProfileSignalCapture(userContent.at(-1) || "", userContent.slice(0, -1))) {
+    throw new Error("当前会话禁止采集画像，请先明确重新授权");
+  }
+  const messages = scopeCareerPositioningMessages(conversationMessages, scene);
   const confirmationIndex = messages.findLastIndex((message) => message.role === "user");
   const latestUser = messages[confirmationIndex];
   if (!latestUser || latestUser.content.trim() !== input.confirmation.trim()) {

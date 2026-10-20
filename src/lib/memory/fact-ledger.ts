@@ -17,6 +17,16 @@ import { getPostgresPool, withPostgresClient } from "@/lib/postgres";
 import { assertMemoryExtractionGateOpen, assertMemoryGateOpen, assertMemoryWriteGateOpen } from "@/lib/memory/runtime-gates";
 import { memoryFactSuppressionSql, memorySourcePresenceSql } from "@/lib/memory/erasure-sql";
 
+async function assertGate(gate: "read" | "write" | "extract", client?: PoolClient): Promise<void> {
+  if (!client) {
+    if (gate === "extract") return assertMemoryExtractionGateOpen();
+    if (gate === "write") return assertMemoryWriteGateOpen();
+    return assertMemoryGateOpen("read");
+  }
+  const row = (await client.query("SELECT state, reason FROM memory_runtime_gates WHERE gate_name=$1", [gate])).rows[0];
+  if (!row || String(row.state) !== "open") throw new Error(`Memory ${gate} gate is closed: ${String(row?.reason || "release gate is not configured")}`);
+}
+
 export type FactDecision = "ADD" | "UPDATE" | "DELETE" | "NOOP";
 
 export interface FactCandidate {
@@ -99,7 +109,7 @@ export async function recordEpisode(
   client?: PoolClient,
 ): Promise<number> {
   assertPrincipal(principal);
-  await assertMemoryExtractionGateOpen();
+  await assertGate("extract", client);
   if (!input.sourceType?.trim() || !input.sourceId?.trim()) {
     throw new Error("Memory episode source identity is required");
   }
@@ -217,13 +227,13 @@ export async function writeFactOperations(
   options: { episodeId?: number; agentId?: string; runId?: string; client?: PoolClient } | number = {},
 ): Promise<RecordedFact[]> {
   assertPrincipal(principal);
-  await assertMemoryWriteGateOpen();
   const normalized = typeof options === "number" ? { episodeId: options } : options;
+  await assertGate("write", normalized.client);
   const agentId = normalized.agentId?.trim();
   if (!agentId) throw new Error("Memory fact writes require an agent identity");
   if (!normalized.episodeId) throw new Error("Memory fact writes require a source episode");
   for (const operation of operations) {
-    await assertFactWritableForPrincipal(principal, operation.candidate.partition, agentId);
+    await assertFactWritableForPrincipal(principal, operation.candidate.partition, agentId, normalized.client);
   }
 
   const execute = async (client: PoolClient): Promise<RecordedFact[]> => {
@@ -397,9 +407,9 @@ export async function recordFact(
   assertPrincipal(principal);
   if (!options.agentId) throw new Error("Memory fact writes require an agent identity");
   if (!options.episodeId) throw new Error("Memory fact writes require a source episode");
-  await assertMemoryWriteGateOpen();
-  await assertMemoryGateOpen("read");
-  await assertFactWritableForPrincipal(principal, candidate.partition, options.agentId);
+  await assertGate("write", options.client);
+  await assertGate("read", options.client);
+  await assertFactWritableForPrincipal(principal, candidate.partition, options.agentId, options.client);
   const execute = async (client: PoolClient): Promise<RecordedFact[]> => {
     const episode = await client.query("SELECT id FROM memory_episodes WHERE id=$1 AND user_id=$2 FOR UPDATE", [options.episodeId, principal.userId]);
     if (!episode.rowCount) throw new Error("Source episode does not belong to memory principal");
@@ -418,7 +428,7 @@ export async function recordFact(
       if (prior.rowCount !== 1 || !receipt.same_fact || receipt.agent_id !== options.agentId) {
         throw new Error("Memory episode was reused with a different or inactive fact");
       }
-      await assertFactReadableForPrincipal(principal, candidate.partition, options.agentId!);
+      await assertFactReadableForPrincipal(principal, candidate.partition, options.agentId!, options.client);
       return [{ factId: Number(receipt.result_fact_id), decision: receipt.decision as FactDecision, decisionId: Number(receipt.id) }];
     }
     const existing = await listOpenFacts(principal, {
@@ -454,11 +464,11 @@ export async function listOpenFacts(
   input: { partition?: string; subject?: string; limit?: number; agentId?: string; client?: PoolClient } = {},
 ): Promise<ExistingFact[]> {
   assertPrincipal(principal);
-  await assertMemoryGateOpen("read");
+  await assertGate("read", input.client);
   const agentId = input.agentId || "user";
-  if (input.partition) await assertFactReadableForPrincipal(principal, input.partition, agentId);
+  if (input.partition) await assertFactReadableForPrincipal(principal, input.partition, agentId, input.client);
   const pool = input.client || getPostgresPool();
-  const readablePartitions = await listReadablePartitionsForPrincipal(principal, agentId);
+  const readablePartitions = await listReadablePartitionsForPrincipal(principal, agentId, input.client);
   if (!readablePartitions.length) throw new Error(`Agent ${agentId} has no readable memory partitions`);
   const result = await pool.query(
     `SELECT id, partition, subject, predicate, canonical_text, valid_at, confidence
@@ -860,12 +870,13 @@ async function loadPartitionAccessForPrincipal(
   principal: ExecutionPrincipal,
   partition: string,
   agentId: string,
+  client?: PoolClient,
 ): Promise<PartitionAccess> {
   assertPrincipal(principal);
   if (!agentId.trim()) return { readable: false, writable: false };
   let rows: PartitionRow[];
   try {
-    const result = await getPostgresPool().query(
+    const result = await (client || getPostgresPool()).query(
       `SELECT partition, readable_agents, writable_agents
        FROM memory_partitions WHERE user_id = $1`,
       [principal.userId],
@@ -885,11 +896,12 @@ async function loadPartitionAccessForPrincipal(
 async function listReadablePartitionsForPrincipal(
   principal: ExecutionPrincipal,
   agentId: string,
+  client?: PoolClient,
 ): Promise<string[]> {
   assertPrincipal(principal);
   if (!agentId.trim()) return [];
   try {
-    const result = await getPostgresPool().query(
+    const result = await (client || getPostgresPool()).query(
       `SELECT partition, readable_agents FROM memory_partitions WHERE user_id = $1`,
       [principal.userId],
     );
@@ -909,8 +921,9 @@ async function assertFactReadableForPrincipal(
   principal: ExecutionPrincipal,
   partition: string,
   agentId: string,
+  client?: PoolClient,
 ): Promise<void> {
-  const access = await loadPartitionAccessForPrincipal(principal, partition, agentId);
+  const access = await loadPartitionAccessForPrincipal(principal, partition, agentId, client);
   if (!access.readable) throw new Error(`Agent ${agentId} 不可读取记忆分区 ${partition}`);
 }
 
@@ -918,8 +931,9 @@ async function assertFactWritableForPrincipal(
   principal: ExecutionPrincipal,
   partition: string,
   agentId: string,
+  client?: PoolClient,
 ): Promise<void> {
-  const access = await loadPartitionAccessForPrincipal(principal, partition, agentId);
+  const access = await loadPartitionAccessForPrincipal(principal, partition, agentId, client);
   if (!access.writable) throw new Error(`Agent ${agentId} 不可写入记忆分区 ${partition}`);
 }
 

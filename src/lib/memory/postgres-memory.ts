@@ -17,6 +17,7 @@ import {
 } from "./vector-memory";
 import { createMastraSessionContract } from "@/lib/memory/mastra-adapter";
 import { assertMemoryGateOpen, assertMemoryWriteGateOpen } from "@/lib/memory/runtime-gates";
+import { withAgentPersonalWrite } from "@/lib/server/agent-capture-scope";
 
 export type MemoryItemStatus = "candidate" | "active" | "rejected" | "archived";
 
@@ -159,6 +160,16 @@ export async function indexMemorySourceBestEffort(
   provider?: EmbeddingProvider,
   options: { maxRetries?: number; fallbackReason?: string } = {},
 ): Promise<EmbeddedMemoryChunk[]> {
+  const embedded = await prepareMemorySourceBestEffort(source, provider, options);
+  await upsertEmbeddedMemoryChunks(embedded);
+  return embedded;
+}
+
+export async function prepareMemorySourceBestEffort(
+  source: MemorySourceInput,
+  provider?: EmbeddingProvider,
+  options: { maxRetries?: number; fallbackReason?: string } = {},
+): Promise<EmbeddedMemoryChunk[]> {
   const chunks = chunkMemorySource(source);
   let activeProvider = provider;
   if (!activeProvider) {
@@ -175,13 +186,19 @@ export async function indexMemorySourceBestEffort(
       };
     }
   }
-  const embedded = await embedChunksWithRetry(chunks, activeProvider, options);
-  await upsertEmbeddedMemoryChunks(embedded);
-  return embedded;
+  return embedChunksWithRetry(chunks, activeProvider, options);
 }
 
 export async function upsertEmbeddedMemoryChunks(chunks: EmbeddedMemoryChunk[]): Promise<number> {
   if (!chunks.length) return 0;
+  const userId = chunks[0].chunk.userId;
+  if (chunks.some((item) => item.chunk.userId !== userId)) throw new Error("Memory index must belong to one owner");
+  return withAgentPersonalWrite(userId, "memory_index", (scope) => persistEmbeddedMemoryChunks(scope
+    ? chunks.map((item) => ({ ...item, chunk: { ...item.chunk, metadata: { ...item.chunk.metadata, captureScope: scope } } }))
+    : chunks), () => 0);
+}
+
+async function persistEmbeddedMemoryChunks(chunks: EmbeddedMemoryChunk[]): Promise<number> {
   await assertMemoryWriteGateOpen();
 
   return withPostgresClient(async (client) => {

@@ -234,24 +234,24 @@ describe("profile skill quality gate", () => {
     });
   });
 
-  it("captures explicit React skill and 996 constraint as confirmed user facts", () => {
+  it("keeps automatically captured React and 996 statements pending user confirmation", () => {
     const signals = scanMessage("我精通 React。我不接受 996", "s-react-996");
     const skill = signals.find((signal) => signal.signal_type === "skill_claim" && signal.content_json.skill === "React");
-    const constraint = signals.find((signal) => signal.signal_type === "dealbreaker" && signal.content_json.value === "996" && signal.source === "user_confirmed");
+    const constraint = signals.find((signal) => signal.signal_type === "dealbreaker" && signal.content_json.value === "996");
 
     expect(skill).toMatchObject({
-      source: "user_confirmed",
+      source: "auto_scan",
       content_json: {
         skill: "React",
-        status: "confirmed",
+        status: "candidate",
       },
       session_id: "s-react-996",
     });
     expect(constraint).toMatchObject({
-      source: "user_confirmed",
+      source: "auto_scan",
       content_json: {
         value: "996",
-        status: "confirmed",
+        status: "candidate",
       },
     });
 
@@ -259,9 +259,20 @@ describe("profile skill quality gate", () => {
     expect(storedSkill.accepted).toBe(true);
     expect(storedSkill.signal?.content_json).toMatchObject({
       skill: "React",
-      status: "confirmed",
-      sourceType: "manual",
+      status: "candidate",
+      sourceType: "ordinary_chat",
     });
+  });
+
+  it.each([
+    { text: "我的期望薪资不低于20K", min: 20, max: null },
+    { text: "我的期望薪资是20K到30K", min: 20, max: 30 },
+  ])("preserves only the stated salary bounds through extraction and storage: $text", ({ text, min, max }) => {
+    const salary = scanMessage(text, "salary-session").filter((signal) => signal.signal_type === "salary_expectation");
+    expect(salary).toHaveLength(1);
+    const stored = normalizeProfileSignalForStorage(salary[0]);
+    expect(stored.accepted).toBe(true);
+    expect(stored.signal?.content_json).toMatchObject({ min, max, status: "candidate" });
   });
 
   it("forces self-positioning to close into a React frontend positioning card", () => {

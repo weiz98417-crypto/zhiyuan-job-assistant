@@ -60,7 +60,8 @@ async function handler(
     return {
       success: true,
       data: { parse, ledgerStatus, candidateId: admitted.candidate?.id },
-      llmSummary: `已解析拒绝原因：${REJECTION_LABEL_DESCRIPTIONS[parse.reasonLabel]}。候选记忆已创建，等你在记忆管理里确认后生效。`,
+      llmSummary: `已解析拒绝原因：${REJECTION_LABEL_DESCRIPTIONS[parse.reasonLabel]}。${admitted.outcome === "candidate"
+        ? "候选记忆已创建，等你在记忆管理里确认后生效。" : "当前采集限制下未创建候选记忆。"}`,
       uiPayload: { type: "rejection_parse", parse, ledgerStatus, candidateId: admitted.candidate?.id },
       rawData: { parse, ledgerStatus },
     };

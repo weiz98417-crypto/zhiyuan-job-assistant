@@ -193,7 +193,6 @@ export function useAgentConversation() {
   const interviewBootstrapRef = useRef<number | null>(null);
   const seenSignalKeys = useRef<Map<string, Set<string>>>(new Map());
   const seenSignalSessionRef = useRef<string | null>(null);
-  const signalCaptureBlockedSessionsRef = useRef(new Set<number>());
   const handoffKeyRef = useRef<string>("");
   const handoffSessionCreateKeyRef = useRef<string>("");
   const createdHandoffSessionIdRef = useRef<number | null>(null);
@@ -988,10 +987,8 @@ export function useAgentConversation() {
       if (!seenSignalKeys.current.has(bucketKey)) seenSignalKeys.current.set(bucketKey, new Set());
       const sessionSeen = seenSignalKeys.current.get(bucketKey)!;
       const priorUserContent = messages.filter((message) => message.role === "user").map((message) => message.content);
-      const captureAllowed = sessionId !== null
-        && !signalCaptureBlockedSessionsRef.current.has(sessionId)
+      const captureAllowed = !hideUserMessage && sessionId !== null
         && permitsProfileSignalCapture(originalContent, priorUserContent);
-      if (sessionId !== null && !captureAllowed) signalCaptureBlockedSessionsRef.current.add(sessionId);
       const extracted = captureAllowed ? scanMessage(content, sesId) : [];
 
       // If regex found few signals but message is substantial, add raw_context for LLM enrichment

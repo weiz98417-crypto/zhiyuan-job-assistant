@@ -7,6 +7,7 @@ import type {
 import { enforceReadBackSuccessGate } from "./readback-verification";
 import { getLegacyToolGovernanceCompatibility, getToolGovernance } from "@/lib/agent/tool-governance";
 import { deriveToolCapability, hasCompleteToolCapability } from "./tool-capability";
+import { withAgentCaptureContext } from "@/lib/server/agent-capture-scope";
 import {
   sharedRuntimeResourceScheduler,
   type RuntimeResource,
@@ -148,10 +149,11 @@ export class ToolRegistry {
     }, tool.capability.deadlineMs);
     try {
       const result = await this.scheduler.run(toolResource(tool), async () => {
-        const execution = tool.handler(
+        const execute = () => tool.handler(
           params,
           context ? { ...context, signal: controller.signal } : context,
         );
+        const execution = context ? withAgentCaptureContext(context, execute) : execute();
         const aborted = new Promise<never>((_resolve, reject) => {
           controller.signal.addEventListener("abort", () => {
             reject(controller.signal.reason instanceof Error

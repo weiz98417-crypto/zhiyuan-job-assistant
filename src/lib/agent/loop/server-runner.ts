@@ -27,6 +27,7 @@ import { extractDsmlToolCalls } from "@/lib/agent/loop/dsml-tool-calls";
 import type { RunAttachmentMaterial } from "@/lib/agent/runtime/run-attachment-material";
 import { ResearchDelegationService, type ResearchDelegationContract } from "@/lib/agent/runtime/research-delegation";
 import { getDurableAgentRuntime } from "@/lib/agent/runtime/runtime-factory";
+import { withAgentCaptureContext } from "@/lib/server/agent-capture-scope";
 
 /* ── Context cap (per-tool) ── */
 const DEFAULT_TOOL_CTX_CAP = 800;
@@ -350,12 +351,12 @@ export async function* agentLoopServer(opts: {
   ) {
     const content = messages.findLast((message) => message.role === "user")?.content || "";
     const { continueDurableInterviewForAgent } = await import("@/lib/server/interview-analysis-service");
-    const result = await continueDurableInterviewForAgent(executionContext.principal, {
-      conversationId: executionContext.conversationId, content,
+    const result = await withAgentCaptureContext(executionContext, () => continueDurableInterviewForAgent(executionContext.principal, {
+      conversationId: executionContext.conversationId!, content,
       requestKey: executionContext.requestId || `${executionContext.runId}:interview-turn:${createHash("sha256").update(content).digest("hex")}`,
       materialAction: interviewRebindAction,
       materialResolution: opts.interviewRebindResolution,
-    }, { signal });
+    }, { signal }));
     if (result) {
       const text = result.message || [
         result.previousFeedback ? `反馈：${result.previousFeedback}` : "",
@@ -726,6 +727,7 @@ export async function* agentLoopServer(opts: {
             args: params,
             allowlist: toolWhitelist || executionContext!.allowlist,
             requestId: subagentMeta?.delegationId || executionContext!.requestId,
+            captureRequestId: executionContext!.captureRequestId || executionContext!.requestId,
             policyDenial,
             signal: executionContext!.signal || signal,
             taskContract: taskContract || undefined,

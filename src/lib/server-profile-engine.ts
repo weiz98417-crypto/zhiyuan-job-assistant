@@ -16,7 +16,7 @@ interface SignalSummary {
   skillClaims: { skill: string; evidence: string; confidence: number }[];
   dealBreakers: string[];
   companyPrefs: { liked: string[]; disliked: string[] };
-  salaryExpectations: { min: number; max: number } | null;
+  salaryExpectations: { min: number; max: number | null } | null;
   rawContexts: string[];
 }
 
@@ -30,7 +30,7 @@ interface SignalContent {
   liked?: string;
   disliked?: string;
   min?: number;
-  max?: number;
+  max?: number | null;
   text?: string;
   status?: string;
 }
@@ -68,14 +68,14 @@ async function extractSignals(userId: string): Promise<SignalSummary> {
   const dealBreakers: string[] = [];
   const companyPrefs: SignalSummary["companyPrefs"] = { liked: [], disliked: [] };
   const rawContexts: string[] = [];
-  let salaryMin = 0;
-  let salaryMax = 0;
+  let salaryExpectations: SignalSummary["salaryExpectations"] = null;
 
   for (const signal of signals) {
     try {
       const content = (typeof signal.content_json === "string"
         ? JSON.parse(signal.content_json)
         : signal.content_json) as SignalContent;
+      if (content.status !== "confirmed") continue;
 
       if (signal.signal_type === "role_preference" && content.role) {
         rolePreferences.push({
@@ -84,8 +84,6 @@ async function extractSignals(userId: string): Promise<SignalSummary> {
           reason: content.reason || "",
         });
       }
-
-      if (content.status === "rejected") continue;
 
       if (signal.signal_type === "skill_claim" && content.skill) {
         if (content.status !== "confirmed") continue;
@@ -109,9 +107,8 @@ async function extractSignals(userId: string): Promise<SignalSummary> {
         if (content.liked) companyPrefs.liked.push(content.liked);
         if (content.disliked) companyPrefs.disliked.push(content.disliked);
       }
-      if (signal.signal_type === "salary_expectation") {
-        if (content.min) salaryMin = content.min;
-        if (content.max) salaryMax = content.max;
+      if (signal.signal_type === "salary_expectation" && !salaryExpectations && content.min && content.min > 0) {
+        salaryExpectations = { min: content.min, max: content.max ?? null };
       }
       if (signal.signal_type === "raw_context" && content.text && content.status === "confirmed") {
         rawContexts.push(content.text.slice(0, 800));
@@ -126,7 +123,7 @@ async function extractSignals(userId: string): Promise<SignalSummary> {
     skillClaims,
     dealBreakers: sanitizeDealBreakers(dealBreakers),
     companyPrefs,
-    salaryExpectations: salaryMin > 0 || salaryMax > 0 ? { min: salaryMin, max: salaryMax } : null,
+    salaryExpectations,
     rawContexts,
   };
 }
@@ -311,7 +308,7 @@ function fusePreferences(layer2: SignalSummary, stats: BehavioralStats, llm?: Pr
     },
     industry: { ...behavioral.industry, ...(llm.industry || {}) },
     workStyle: { ...behavioral.workStyle, ...(llm.workStyle || {}) },
-    salaryTarget: llm.salaryTarget?.max > 0 ? llm.salaryTarget : behavioral.salaryTarget,
+    salaryTarget: behavioral.salaryTarget,
   };
 }
 

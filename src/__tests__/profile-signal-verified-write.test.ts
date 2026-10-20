@@ -176,7 +176,7 @@ describe("profile signal verified writes", () => {
     expect(rows[0].session_id).toBe("42");
   });
 
-  it("preserves the first explicit confirmed fact when broad scanner patterns produce duplicate keys", async () => {
+  it("stores only the admitted candidate when a client claims confirmation", async () => {
     const { db, batchRoute } = await loadRouteHarness();
     captureContext.load.mockResolvedValue({ content: "我掌握 React", priorUserContent: [] });
     const response = await batchRoute.POST(new Request("http://localhost/api/data/signals/batch", {
@@ -188,8 +188,8 @@ describe("profile signal verified writes", () => {
     expect(response.status).toBe(200);
     const rows = db.prepare("SELECT * FROM profile_signals WHERE user_id = ?").all(TEST_USER_ID) as { source: string; content_json: string }[];
     expect(rows).toHaveLength(1);
-    expect(rows[0].source).toBe("user_confirmed");
-    expect(JSON.parse(rows[0].content_json)).toMatchObject({ skill: "React", evidence: "我掌握 React", confidence: 0.92, status: "confirmed" });
+    expect(rows[0].source).toBe("auto_scan");
+    expect(JSON.parse(rows[0].content_json)).toMatchObject({ skill: "React", evidence: "我掌握 React", confidence: 0.92, status: "candidate" });
   });
 
   it.each([undefined, "auto_scan", "user_confirmed", "dingwei", "agent_chat"])("rejects unbound single-source writes with source %s", async (source) => {

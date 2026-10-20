@@ -42,12 +42,7 @@ const DEALBREAKER_PATTERNS = [
   /(?:必须|一定|得有|要有|需要|要求|只要)(?:[\s\S]{0,15}?)(带薪休假|双休|五险一金|公积金|年假|弹性工作|远程|在家办公|补充医疗|体检|期权|股票|13薪|14薪|15薪|16薪)/g,
 ];
 
-const SALARY_PATTERNS = [
-  /(\d{1,3})\s*[kK]\b/g,
-  /薪资.*?(\d{1,3})\s*[kK]/g,
-  /不低于\s*(\d{1,3})\s*[kK]/g,
-  /最少\s*(\d{1,3})\s*[kK]/g,
-];
+const SALARY_PATTERN = /(\d{1,3})\s*[kK](?:\s*(?:-|~|～|—|至|到)\s*(\d{1,3})\s*[kK])?/g;
 
 const COMPANY_NAMES = [
   "字节跳动", "阿里巴巴", "腾讯", "百度", "美团", "滴滴", "京东", "拼多多",
@@ -87,17 +82,17 @@ export function scanMessage(content: string, sessionId: string): ExtractedSignal
         skill: m[1],
         evidence,
         confidence: 0.92,
-        source: "manual",
+        source: "auto",
       });
       if (!normalized) continue;
       signals.push({
-        source: "user_confirmed",
+        source: "auto_scan",
         signal_type: "skill_claim",
         content_json: {
           skill: normalized.skill,
           evidence: normalized.evidence,
           confidence: normalized.confidence,
-          status: "confirmed",
+          status: "candidate",
         },
         session_id: sessionId,
       });
@@ -153,26 +148,27 @@ export function scanMessage(content: string, sessionId: string): ExtractedSignal
       if (value) {
         const explicit = isExplicitUserDealBreakerEvidence(evidence);
         signals.push({
-          source: explicit ? "user_confirmed" : undefined,
+          source: "auto_scan",
           signal_type: "dealbreaker",
-          content_json: { value, evidence, confidence: explicit ? 0.92 : 0.8, status: explicit ? "confirmed" : undefined },
+          content_json: { value, evidence, confidence: explicit ? 0.92 : 0.8, status: "candidate" },
           session_id: sessionId,
         });
       }
     }
   }
 
-  for (const pattern of SALARY_PATTERNS) {
-    pattern.lastIndex = 0;
+  if (/(?:我的?|本人).{0,12}(?:期望|期待|目标|薪资|薪酬|工资|收入)|(?:期望|目标|期待)(?:薪资|薪酬|工资)|\bmy\b.{0,20}\b(?:salary|compensation)\b/i.test(text)) {
+    SALARY_PATTERN.lastIndex = 0;
     let m: RegExpExecArray | null;
-    while ((m = pattern.exec(text)) !== null) {
+    while ((m = SALARY_PATTERN.exec(text)) !== null) {
       const amount = parseInt(m[1], 10);
-      if (amount >= 8 && amount <= 200) {
+      const maximum = m[2] ? parseInt(m[2], 10) : null;
+      if (amount >= 8 && amount <= 200 && (maximum === null || maximum >= amount && maximum <= 300)) {
         signals.push({
           signal_type: "salary_expectation",
           content_json: {
             min: amount,
-            max: Math.round(amount * 1.3),
+            max: maximum,
             evidence: m[0].trim(),
             confidence: 0.5,
           },
@@ -228,7 +224,7 @@ export function signalKey(s: ExtractedSignal): string {
     case "role_preference": return `role:${content.role}`;
     case "dealbreaker": return `dealbreaker:${content.value}`;
     case "company_pref": return `company:${content.company}`;
-    case "salary_expectation": return `salary:${content.min}`;
+    case "salary_expectation": return `salary:${content.min}:${content.max ?? "unknown"}`;
     case "raw_context": return `raw:${(content.hash as string) || ""}`;
     default: return JSON.stringify(content);
   }

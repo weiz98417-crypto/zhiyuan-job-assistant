@@ -27,6 +27,7 @@ describe("profile signal capture consent", () => {
     expect(permitsProfileSignalCapture(followUp, [forbiddenCanary, "继续说"])).toBe(false);
     expect(permitsProfileSignalCapture(followUp, ["不要更新画像，先帮我整理定位。"])).toBe(false);
     expect(permitsProfileSignalCapture(followUp, [])).toBe(true);
+    expect(permitsProfileSignalCapture("现在允许保存画像，我精通 React。", ["不要更新画像，先只讨论。"])).toBe(true);
   });
 
   it("continues capturing ordinary autobiographical user facts", () => {

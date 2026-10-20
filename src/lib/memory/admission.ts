@@ -3,6 +3,7 @@ import { getReadableMemoryPartitions, recordEpisode, recordFact, type FactCandid
 import { hasExplicitMemoryErasureIntent, isMemorySuppressed, liftMemorySuppression } from "@/lib/memory/erasure";
 import { assertMemoryExtractionGateOpen, assertMemoryGateOpen } from "@/lib/memory/runtime-gates";
 import { memoryFactSuppressionSql, memorySourcePresenceSql } from "@/lib/memory/erasure-sql";
+import { withAgentPersonalWrite } from "@/lib/server/agent-capture-scope";
 
 export { hasExplicitMemoryErasureIntent } from "@/lib/memory/erasure";
 
@@ -287,6 +288,14 @@ export async function listActiveMemoryFacts(userId: string, agentId = "user"): P
 }
 
 export async function admitMemory(input: MemoryAdmissionInput): Promise<MemoryAdmissionResult> {
+  const verifiedArtifact = input.kind === "verified_task" && input.evidence.verifiedReadBack === true
+    && Boolean(input.evidence.artifactId) && Boolean(input.evidence.resultEvidence);
+  return withAgentPersonalWrite<MemoryAdmissionResult>(input.userId, "memory_candidate", (scope) => admitScopedMemory(scope ? {
+    ...input, evidence: { ...input.evidence, metadata: { ...input.evidence.metadata, captureScope: scope } },
+  } : input), () => ({ outcome: "rejected", reason: "personal_capture_forbidden" }), verifiedArtifact ? undefined : input.evidence.quote);
+}
+
+async function admitScopedMemory(input: MemoryAdmissionInput): Promise<MemoryAdmissionResult> {
   await assertMemoryExtractionGateOpen();
   await expirePendingMemoryCandidates(input.userId);
   const state = await getMemoryDiscoveryState(input.userId);
