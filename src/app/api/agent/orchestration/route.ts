@@ -11,6 +11,7 @@ import { loadAgentMD } from "@/lib/agent/load-agent-md";
 import { classifyIntent, getAgentById, getAllAgents } from "@/lib/agent/registry";
 import { getAgentReadService } from "@/lib/agent/runtime/agent-read-service";
 import registry from "@/lib/agent/tools";
+import { contextToolAllowed, isRestrictedContextReadScope, resolveContextReadScope } from "@/lib/agent/context-read-scope";
 
 interface OrchestrationRequest {
   content?: string;
@@ -29,6 +30,10 @@ export async function POST(request: Request) {
     const body = await request.json() as OrchestrationRequest;
     const content = typeof body.content === "string" ? body.content : "";
     const messages = Array.isArray(body.messages) ? body.messages : [];
+    const contextReadScope = resolveContextReadScope([...messages.filter((message) => message.role === "user").map((message) => message.content), content].join("\n"));
+    const restricted = isRestrictedContextReadScope(contextReadScope);
+    const safeMessages = restricted ? contextReadScope.allowedSources.includes("history")
+      ? messages.filter((message) => message.role === "user") : [] : messages;
     const agents = getAllAgents();
     const imageAgentId = resolveImageIntakeAgentId(
       content,
@@ -37,7 +42,7 @@ export async function POST(request: Request) {
     );
     const classification = await resolveClassification({
       content,
-      messages,
+      messages: safeMessages,
       forcedAgentId: body.forcedAgentId,
       imageAgentId,
       agents,
@@ -54,15 +59,16 @@ export async function POST(request: Request) {
       systemPrompt = `你是纸鸢的 ${agent.name} 助手。根据用户需求提供帮助。`;
     }
     try {
-      const careerDNA = await getAgentReadService().getProfileDnaSummary({ userId: currentUser.userId });
+      const careerDNA = isRestrictedContextReadScope(contextReadScope) && !contextReadScope.allowedSources.includes("profile")
+        ? "" : await getAgentReadService().getProfileDnaSummary({ userId: currentUser.userId });
       if (careerDNA) systemPrompt += `\n\n## 用户画像 (Career DNA)\n${careerDNA}`;
     } catch {
       // Context enrichment is best-effort and must not block a run.
     }
 
-    const tools = agent.toolNames.length > 0
+    const tools = (agent.toolNames.length > 0
       ? registry.toOpenAITools(agent.toolNames)
-      : registry.toOpenAITools();
+      : registry.toOpenAITools()).filter((tool) => contextToolAllowed(contextReadScope, tool.function.name));
     const toolWhitelist = tools.map((tool) => tool.function.name);
     const effectiveModel = classification.modelTier === "pro" && agent.modelPro
       ? agent.modelPro
@@ -84,7 +90,8 @@ export async function POST(request: Request) {
         systemPrompt,
         toolWhitelist,
         tools,
-        annotatedMessages: messages,
+        annotatedMessages: safeMessages,
+        contextReadScope,
       },
     });
   } catch (error) {

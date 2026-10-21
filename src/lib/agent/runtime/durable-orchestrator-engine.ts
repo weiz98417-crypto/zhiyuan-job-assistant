@@ -48,6 +48,9 @@ import { projectReadOnlyOfferFacts, renderReadOnlyOfferFacts } from "@/lib/agent
 import { executeResearchChild } from "@/lib/agent/runtime/research-execution-engine";
 import type { agentLoopServer } from "@/lib/agent/loop/server-runner";
 import { restoreGovernedHandoff } from "@/lib/agent/runtime/governed-handoff";
+import { contextSourceAllowed, isRestrictedContextReadScope, type ContextReadScope } from "@/lib/agent/context-read-scope";
+import { resolveRunReadPolicy } from "@/lib/agent/runtime/run-read-policy";
+import { drainAgentReadAccesses, withAgentReadScope } from "@/lib/server/agent-read-scope";
 
 type Orchestrate = (input: {
   content: string;
@@ -70,6 +73,7 @@ type Orchestrate = (input: {
   interviewRebindAction?: InterviewRebindResolution;
   /** Server-rebuilt prompt context sections (interview binding / rebind / guided). */
   promptContextInjection?: string;
+  contextReadScope?: ContextReadScope;
 }) => AsyncIterable<Record<string, unknown> & { type: string }>;
 
 export interface DurableOrchestratorExecutionEngineOptions {
@@ -98,6 +102,7 @@ interface StoredModelCompletion {
   assistantText?: string;
   contractEvaluation?: StoredContractEvaluation;
   failure?: StoredToolFailure;
+  contextReadScope?: ContextReadScope;
 }
 
 interface StoredToolFailure {
@@ -126,8 +131,20 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
     if (input.run.taskType === "delegated_research") return executeResearchChild(this.options.runtime, input, this.options.researchLoop);
     const principal = { userId: input.run.userId };
     const pendingInputs = await this.options.runtime.listPendingInputs(principal, input.run.id);
-    let specialistHandoff = await restoreGovernedHandoff(this.options.runtime, input.run, input.checkpoint, input.signal);
-    const durableMaterial = await this.contextSource.load(principal, input.run.id);
+    const storedContract = asTaskContract(input.checkpoint?.context.taskContract) || asTaskContract(input.run.contract);
+    const { scope: contextReadScope, boundary: readBoundary, inputs: allContextInputs } = await resolveRunReadPolicy(this.options.runtime, input.run, input.checkpoint);
+    const restrictedContext = isRestrictedContextReadScope(contextReadScope);
+    let specialistHandoff = await restoreGovernedHandoff(this.options.runtime, input.run, input.checkpoint, input.signal, true, contextReadScope);
+    const durableMaterial = await withAgentReadScope(principal.userId, contextReadScope, async () => {
+      try {
+        return await this.contextSource.load(principal, input.run.id, contextReadScope);
+      } finally {
+        const accesses = drainAgentReadAccesses();
+        if (accesses.length) await this.options.runtime.recordEvent({ runId: input.run.id, workerId: input.run.ownerId!,
+          fencingToken: input.run.fencingToken, type: "run.context_access", payload: { schema: "context-access/v1",
+            caller: "persisted-context", allowedSources: contextReadScope.allowedSources, accesses } });
+      }
+    });
     const storedCompletion = readStoredModelCompletion(input.checkpoint?.context.modelCompletion);
     const recoveryAlreadyDecided = Object.keys(asRecord(input.checkpoint?.context.recovery)).length > 0;
     const resolvedGate = durableMaterial.gates.some((gate) => gate.status === "approved" || gate.status === "denied");
@@ -142,13 +159,17 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
       : undefined;
     if (
       storedCompletion
+      && (!restrictedContext || storedCompletion.contextReadScope?.allowedSources.every((source) => contextReadScope.allowedSources.includes(source)))
       && pendingInputs.length === 0
       && !(storedCompletion.outcome === "failed" && recoveryAlreadyDecided)
       && !(storedCompletion.outcome === "waiting_user" && resolvedGate)
     ) {
       return this.finalizeStoredCompletion(input, storedCompletion);
     }
-    const durableMessages = pendingInputs.map((item) => ({
+    const executionInputs = restrictedContext
+      ? allContextInputs.slice(readBoundary).filter((turn) => turn.runId === input.run.id)
+      : pendingInputs;
+    const durableMessages = executionInputs.map((item) => ({
       id: "run:" + input.run.id + ":input:" + item.id,
       role: "user" as const,
       content: item.content.content,
@@ -156,12 +177,11 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
       timestamp: item.createdAt,
     }));
     const attachment = await prepareRunAttachment({
-      run: input.run, pendingInputs: specialistHandoff ? [] : pendingInputs,
-      checkpointMaterial: input.checkpoint?.context.attachmentMaterial,
-      latestInput: durableMessages.at(-1)?.content || String(input.checkpoint?.context.latestInput || ""),
+      run: input.run, pendingInputs: specialistHandoff ? [] : restrictedContext ? executionInputs : pendingInputs,
+      checkpointMaterial: restrictedContext ? undefined : input.checkpoint?.context.attachmentMaterial,
+      latestInput: durableMessages.at(-1)?.content || (restrictedContext ? "" : String(input.checkpoint?.context.latestInput || "")),
       inspectImages: this.options.inspectImages, signal: input.signal,
     });
-    const storedContract = asTaskContract(input.checkpoint?.context.taskContract) || asTaskContract(input.run.contract);
     const originalContract = storedContract
       ? constrainTaskContract(storedContract, deriveIntentConstraints(storedContract.target + "\n" + durableMessages.map((message) => message.content).join("\n")), storedContract.target + "\n" + durableMessages.map((message) => message.content).join("\n"))
       : null;
@@ -176,13 +196,13 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
       : null;
     const jdMatchResume = jdScope?.matchResume;
     const jdSourceChanged = jdScope?.sourceChanged === true;
-    const contextInputs = jdSourceChanged
+    const currentContextInputs = jdSourceChanged
       ? durableMessages.slice(jdScope.sourceStartIndex)
       : durableMessages;
     const safeContextInputs = jdMatchResume === false
-      ? filterJDNoResumeMessages(contextInputs)
-      : contextInputs;
-    const effectiveContract = !specialistHandoff && originalContract?.taskType === "jd_evaluation"
+      ? filterJDNoResumeMessages(currentContextInputs)
+      : currentContextInputs;
+    const effectiveContract: AgentTaskContract = !specialistHandoff && originalContract?.taskType === "jd_evaluation"
       ? {
           ...originalContract,
           ...(jdMatchResume === false
@@ -190,7 +210,18 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
             : jdSourceChanged ? { target: "评估当前用户提供的 JD" } : {}),
           routing: { ...originalContract.routing, jdMatchResume },
         }
-      : originalContract || input.run.contract;
+      : originalContract || (input.run.contract as AgentTaskContract);
+    effectiveContract.routing = { ...effectiveContract.routing, contextReadScope };
+    if (restrictedContext && !specialistHandoff) {
+      effectiveContract.target = safeContextInputs.at(0)?.content || "请仅依据本轮授权输入继续。";
+      effectiveContract.journey = undefined;
+    }
+    await this.options.runtime.recordEvent({
+      runId: input.run.id, workerId: input.run.ownerId!, fencingToken: input.run.fencingToken,
+      type: "run.context_access",
+      payload: { schema: "context-access/v1", allowedSources: contextReadScope.allowedSources,
+        restricted: isRestrictedContextReadScope(contextReadScope), cacheHit: false, caller: "durable-orchestrator" },
+    });
     const durableConversationMessages = pendingInputs
       .filter((item) => item.content.persistInConversation !== false)
       .map((item) => ({
@@ -225,7 +256,10 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
       ? []
       : jdMatchResume === false
       ? filterJDNoResumeMessages(runContextMessages(priorMessages))
-      : runContextMessages(priorMessages);
+      : runContextMessages(priorMessages).filter((message) => {
+          if (!restrictedContext) return true;
+          return contextSourceAllowed(contextReadScope, "history") && message.role === "user";
+        });
     const contextCompletedToolFacts = jdMatchResume === false || jdSourceChanged ? [] : durableMaterial.completedToolFacts;
     const contextRecoveryObservations = jdMatchResume === false || jdSourceChanged ? [] : durableMaterial.recoveryObservations;
     const contextEvidence = jdMatchResume === false || jdSourceChanged ? [] : durableMaterial.evidence;
@@ -233,12 +267,13 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
       contract: effectiveContract,
       checkpoint: {
         messages: contextCheckpointMessages,
-        plan: jdSourceChanged ? {} : input.checkpoint?.plan || {},
+        plan: restrictedContext || jdSourceChanged ? {} : input.checkpoint?.plan || {},
         factRefs: jdSourceChanged ? [] : input.checkpoint?.factRefs || [],
       },
       conversationMessages: contextConversationMessages,
-      pendingInputs: [...(jdMatchResume === false || jdSourceChanged ? [] : recoveryMessages), ...attachment.contextMessages, ...safeContextInputs],
+      pendingInputs: [...(restrictedContext || jdMatchResume === false || jdSourceChanged ? [] : recoveryMessages), ...attachment.contextMessages, ...safeContextInputs],
       completedToolFacts: contextCompletedToolFacts,
+      scopedFacts: durableMaterial.scopedFacts,
       recoveryObservations: contextRecoveryObservations,
       evidence: contextEvidence,
       gates: jdSourceChanged ? [] : durableMaterial.gates,
@@ -248,6 +283,7 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
           type: "attachment", id: attachment.material.id, version: "v1", hash: attachment.material.sourceHash,
         }] : []),
       ],
+      contextReadScope,
     });
     const messages: ExecutionConversationMessage[] = rebuiltContext.messages;
     if (specialistHandoff) {
@@ -275,7 +311,7 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
       || String(input.checkpoint?.context.latestInputRequestId || input.run.requestId);
     const latestInput = latestDurableMessage?.content
       || (latestDurableMessage?.images?.length ? "请分析我刚才发送的图片。" : "")
-      || String(input.checkpoint?.context.latestInput || "");
+      || (restrictedContext ? "" : String(input.checkpoint?.context.latestInput || ""));
     if (!latestInput) throw new Error("Agent Run has no durable input to execute");
     const modelLatestInput = jdMatchResume === false
       ? safeContextInputs.at(-1)?.content || "请仅分析当前 JD；若缺少正文，请让我补充 JD 文字或截图。"
@@ -314,7 +350,7 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
 
     let assistantText = "";
     const supportingResearchLimitations = new Map<string, string>();
-    for (const recorded of await this.options.runtime.listEvents(principal, input.run.id, 0)) {
+    for (const recorded of restrictedContext ? [] : await this.options.runtime.listEvents(principal, input.run.id, 0)) {
       const event = asRecord(recorded.payload.event);
       if (event.type !== "tool_result" || event.name !== "delegate_research") continue;
       const data = asRecord(event.uiPayload);
@@ -356,7 +392,7 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
       || (isCareerPositioningConfirmation(latestInput) && Boolean(conversationMessages.findLast((message) => message.role === "assistant")?.content.includes("来源证据")));
     let sessionDirectives = await buildServerRunContextDirectives({
       principal,
-      conversationId: input.run.conversationId,
+      conversationId: restrictedContext ? null : input.run.conversationId,
       content: latestInput,
       includePositioningScene: needsPositioningScope,
     });
@@ -423,11 +459,12 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
     } catch {
       // Envelope failures must never block execution — the admitted contract stands.
     }
-    if (!needsPositioningScope && contract?.taskType === "career_positioning_guidance") sessionDirectives = await buildServerRunContextDirectives({
+    if (!restrictedContext && !needsPositioningScope && contract?.taskType === "career_positioning_guidance") sessionDirectives = await buildServerRunContextDirectives({
       principal, conversationId: input.run.conversationId, content: latestInput, includePositioningScene: true,
     });
+    const taskConversationMessages = restrictedContext ? executionContext.messages : conversationMessages;
     const positioningMessages: PositioningMessage[] = needsPositioningScope || contract?.taskType === "career_positioning_guidance"
-      ? scopeCareerPositioningMessages(conversationMessages.flatMap<PositioningMessage>((message) => (
+      ? scopeCareerPositioningMessages(taskConversationMessages.flatMap<PositioningMessage>((message) => (
       message.role === "user" || message.role === "assistant" || message.role === "tool"
         ? [{ role: message.role, content: message.content, itemId: message.itemId || message.id, toolName: message.toolName, toolResult: message.toolResult }]
         : []
@@ -458,6 +495,7 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
       rebuiltContext.plan.legacyRenewedInputIds = pendingInputs.map((item) => item.id);
     }
     if (contract) {
+      contract = { ...contract, routing: { ...contract.routing, contextReadScope } };
       const contractMessage = executionContext.messages.find((message) => (
         message.role === "system" && message.content.startsWith("Durable Run Contract:")
       ));
@@ -489,7 +527,7 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
     });
     const readOnlyFactsMode = contract?.taskType === "offer_evaluation" && contract.routing?.completionMode === "read_only_facts";
     const readOnlyFacts = readOnlyFactsMode && !clarificationQuestion
-      ? projectReadOnlyOfferFacts({ run: input.run, messages: conversationMessages, attachment: attachment.material })
+      ? projectReadOnlyOfferFacts({ run: input.run, messages: taskConversationMessages, attachment: attachment.material })
       : null;
     if ((clarificationQuestion || readOnlyFactsMode) && contract) {
       const directResponse = clarificationQuestion || (readOnlyFacts
@@ -515,6 +553,7 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
         { requiresClarification: Boolean(clarificationQuestion || !readOnlyFacts), hasAssistantResponse: true },
       );
       const completion: StoredModelCompletion = {
+        contextReadScope,
         id: randomUUID(),
         outcome: contractOutcome.status,
         charCount: directResponse.length,
@@ -576,6 +615,7 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
       workerId: input.run.ownerId!,
       fencingToken: input.run.fencingToken,
       taskContract: contract,
+      contextReadScope,
       toolAllowlist: specialistHandoff ? (specialistHandoff.allowedTools as string[])
         .filter((name) => !contract?.routing?.allowedTools || contract.routing.allowedTools.includes(name)) : undefined,
       modelRecovery,
@@ -595,10 +635,18 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
     })[Symbol.asyncIterator]();
     try {
       while (true) {
-        const next = await this.circuitBreaker.execute(
-          "provider:orchestrator",
-          () => stream.next(),
-        );
+        const next = await withAgentReadScope(input.run.userId, contextReadScope, async () => {
+          try {
+            return await this.circuitBreaker.execute("provider:orchestrator", () => stream.next());
+          } finally {
+            const accesses = drainAgentReadAccesses();
+            if (accesses.length) await this.options.runtime.recordEvent({
+              runId: input.run.id, workerId: input.run.ownerId!, fencingToken: input.run.fencingToken,
+              type: "run.context_access", payload: { schema: "context-access/v1", accesses,
+                allowedSources: contextReadScope.allowedSources, caller: "orchestrator-next" },
+            });
+          }
+        });
         if (next.done) break;
         const event = next.value;
         if (input.signal.aborted) throw new Error("Agent execution cancelled");
@@ -774,6 +822,7 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
         omittedMessageCount: executionContext.omittedCount,
         plan: rebuiltContext.plan,
         factRefs: rebuiltContext.factRefs,
+        contextReadScope,
       }).catch(() => null);
       await this.options.runtime.recordEvent({
         runId: input.run.id,
@@ -784,11 +833,11 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
       }).catch(() => undefined);
       throw error;
     }
-    const positioningScene = positioningResetInLoop
+    const positioningScene = positioningResetInLoop && !restrictedContext
       ? await loadCareerPositioningScene(principal, input.run.conversationId) : sessionDirectives.positioningScene;
     const careerPositioningFallback = contract?.taskType === "career_positioning_guidance"
       ? buildCareerPositioningFallback({
-          messages: scopeCareerPositioningMessages([...conversationMessages, ...projectedMessages].flatMap<PositioningMessage>((message) => (
+          messages: scopeCareerPositioningMessages([...taskConversationMessages, ...projectedMessages].flatMap<PositioningMessage>((message) => (
             message.role === "user" || message.role === "assistant" || message.role === "tool"
               ? [{ role: message.role, content: message.content, itemId: message.itemId || message.id, toolName: message.toolName, toolResult: message.toolResult }]
               : []
@@ -824,6 +873,7 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
         omittedMessageCount: executionContext.omittedCount,
         plan: rebuiltContext.plan,
         factRefs: rebuiltContext.factRefs,
+        contextReadScope,
       });
       await this.options.runtime.recordEvent({
         runId: input.run.id,
@@ -891,6 +941,7 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
       })),
     ], contextLimit);
     const completion: StoredModelCompletion = {
+      contextReadScope,
       id: randomUUID(),
       outcome: terminalToolFailure
         ? "failed"
@@ -955,11 +1006,12 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
     omittedMessageCount: number;
     plan: Record<string, unknown>;
     factRefs: Parameters<DurableAgentRunService["saveCheckpoint"]>[0]["factRefs"];
+    contextReadScope?: ContextReadScope;
   }) {
     const principal = { userId: input.input.run.userId };
     const current = await this.options.runtime.getRun(principal, input.input.run.id);
     const checkpoint = await this.options.runtime.getLatestCheckpoint(principal, input.input.run.id);
-    const specialistHandoff = current
+    const specialistHandoff = current && !isRestrictedContextReadScope(input.contextReadScope)
       ? await restoreGovernedHandoff(this.options.runtime, current, checkpoint, input.input.signal, false)
       : null;
     const contract = specialistHandoff ? current!.contract as AgentTaskContract : input.taskContract;
@@ -1196,6 +1248,9 @@ function readStoredModelCompletion(value: unknown): StoredModelCompletion | null
     assistantText: typeof record.assistantText === "string" ? record.assistantText : undefined,
     contractEvaluation,
     failure: readStoredToolFailure(record.failure),
+    contextReadScope: asRecord(record.contextReadScope).version === "context-read/v1"
+      && Array.isArray(asRecord(record.contextReadScope).allowedSources)
+      ? record.contextReadScope as ContextReadScope : undefined,
   };
 }
 
@@ -1343,5 +1398,6 @@ function defaultOrchestrate(input: Parameters<Orchestrate>[0]): AsyncIterable<SS
     interviewRebindAction: input.interviewRebindAction?.action,
     interviewRebindResolution: input.interviewRebindAction,
     promptContextInjection: input.promptContextInjection,
+    contextReadScope: input.contextReadScope,
   });
 }

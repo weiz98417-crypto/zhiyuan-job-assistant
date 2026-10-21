@@ -14,6 +14,9 @@ import type { GovernedRuntimeToolInput } from "@/lib/agent/runtime/governed-tool
 import * as intentEnvelope from "@/lib/agent/intent-envelope";
 import type { ExecutionConversationMessage } from "@/lib/agent/runtime/execution-session-service";
 import * as agentReadService from "@/lib/agent/runtime/agent-read-service";
+import { resolveContextReadScope } from "@/lib/agent/context-read-scope";
+import { executeGovernedHandoff, restoreGovernedHandoff } from "@/lib/agent/runtime/governed-handoff";
+import { assertAgentSourceRead } from "@/lib/server/agent-read-scope";
 
 const fixture = vi.hoisted(() => ({ runtime: null as DurableAgentRunService | null, executor: null as GovernedToolAttemptExecutor | null }));
 vi.mock("@/lib/agent/runtime/runtime-factory", () => ({ getDurableAgentRuntime: () => fixture.runtime }));
@@ -23,6 +26,75 @@ vi.mock("@/lib/agent/runtime/governed-tool-runtime", () => ({ executeGovernedRun
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
 
 describe("Runtime governed collaboration", () => {
+  it("recovers an authorized current-input-only handoff without old progress or findings", async () => {
+    const content = "仅根据当前输入回答。请交接给 evaluate 专家继续星河公司的经营风险。";
+    const { runtime, principal, run, context } = await collaborationFixture(content, ["transfer_to_agent", "fetch_jd_content", "get_profile"]);
+    const scope = resolveContextReadScope(content);
+    const contract = createAgentTaskContract({ taskType: "general_chat", target: "星河公司的经营风险" });
+    contract.routing = { ...contract.routing, allowedTools: [...context.allowlist], contextReadScope: scope };
+    await runtime.saveCheckpoint({ runId: run.id, workerId: run.ownerId!, fencingToken: run.fencingToken,
+      boundary: "restricted_goal_bound", effectiveTask: { contract, agentId: "general" },
+      context: { conversationMessages: [{ id: "collaboration-boundary-source", role: "user", content }],
+        progress: { secret: "OLD_PROGRESS_SENTINEL" }, findings: ["OLD_FINDINGS_SENTINEL"] },
+      plan: {}, budgets: {}, factRefs: [] });
+    const result = await executeGovernedHandoff(runtime, { target_agent_id: "evaluate", goal: contract.target }, { ...context, contextReadScope: scope });
+    expect(result, result.error).toMatchObject({ success: true });
+    const current = (await runtime.getRun(principal, run.id))!;
+    const checkpoint = (await runtime.getLatestCheckpoint(principal, run.id))!;
+    const restored = await restoreGovernedHandoff(runtime, current, checkpoint, new AbortController().signal);
+    expect(restored).toMatchObject({ agentId: "evaluate", allowedTools: ["fetch_jd_content"], contextReadScope: scope });
+    expect(JSON.stringify(restored)).not.toMatch(/OLD_(?:PROGRESS|FINDINGS)_SENTINEL/);
+    expect(await restoreGovernedHandoff(runtime, current, { ...checkpoint, context: {
+      ...checkpoint.context, specialistHandoff: { ...restored, contextReadScope: undefined },
+    } }, new AbortController().signal)).toBeNull();
+  });
+  it("rejects research findings when parent read permission changes during model execution", async () => {
+    const content = "请委派 general 专家研究星河公司的经营风险。";
+    const { runtime, principal, run, context } = await collaborationFixture(content, ["delegate_research", "web_search", "get_profile"]);
+    const contract = await new ResearchDelegationService(runtime).prepare({ target_agent_id: "general", goal: "星河公司的经营风险" }, context);
+    const child = await runtime.createRun(principal, { requestId: contract.delegationId, conversationId: null,
+      taskType: "delegated_research", agentId: "general", parentRunId: run.id, runtimeMode: "worker_readonly",
+      input: { content: contract.purpose, persistInConversation: false }, contract });
+    let permissionChanged = false;
+    const engine = new DurableOrchestratorExecutionEngine({ runtime, researchLoop: async function* () {
+      await runtime.transitionRun({ runId: run.id, workerId: run.ownerId!, fencingToken: run.fencingToken, nextStatus: "waiting_user" });
+      await runtime.submitInput(principal, run.id, "restrict-during-research", { content: "不要读取私人资料。仅根据当前输入回答。" });
+      permissionChanged = true;
+      yield { type: "text", content: JSON.stringify({ schema: "research-findings/v1", findings: "STALE_RESEARCH_SENTINEL",
+        keyPoints: [], sourceArtifactIds: contract.sourceArtifactIds, limitations: [] }) };
+      yield { type: "done" };
+    } });
+    expect((await new AgentWorker({ runtime, engine, workerId: "revoked-research-child" }).runOnce())?.status).toBe("failed");
+    expect(permissionChanged).toBe(true);
+    expect((await runtime.getLatestCheckpoint(principal, child.run.id))?.context.researchFindings).toBeUndefined();
+  });
+  it("runs a current-input-only research child and refuses its cached findings after authorization is revoked", async () => {
+    const content = "仅根据当前输入回答。请委派 general 专家研究星河公司的经营风险。";
+    const { runtime, principal, run, context } = await collaborationFixture(content, ["delegate_research", "web_search", "get_profile"]);
+    const service = new ResearchDelegationService(runtime);
+    const contract = await service.prepare({ target_agent_id: "general", goal: "星河公司的经营风险" }, context);
+    expect(contract.allowedTools).toEqual(["web_search"]);
+    const child = await runtime.createRun(principal, { requestId: contract.delegationId, conversationId: null,
+      taskType: "delegated_research", agentId: "general", parentRunId: run.id, runtimeMode: "worker_readonly",
+      input: { content: contract.purpose, persistInConversation: false }, contract });
+    const payloads: string[] = [];
+    const output = { schema: "research-findings/v1", findings: "先核对公开工商资料。", keyPoints: ["核对公告"],
+      sourceArtifactIds: contract.sourceArtifactIds, limitations: ["资料不足"] };
+    const engine = new DurableOrchestratorExecutionEngine({ runtime, researchLoop: async function* (input) {
+      expect(() => assertAgentSourceRead("cv", "research-loop", principal.userId)).toThrow("context_source_denied");
+      payloads.push(JSON.stringify(input)); yield { type: "text", content: JSON.stringify(output) }; yield { type: "done" };
+    } });
+    expect((await new AgentWorker({ runtime, engine, workerId: "private-research-child" }).runOnce())?.status).toBe("succeeded");
+    expect(payloads).toHaveLength(1);
+    expect(payloads[0]).not.toContain('"name":"get_profile"');
+    await runtime.transitionRun({ runId: run.id, workerId: run.ownerId!, fencingToken: run.fencingToken, nextStatus: "waiting_user" });
+    await runtime.submitInput(principal, run.id, "revoke-research", { content: "仅根据当前输入回答，不再进行之前研究。" });
+    const saved = await runtime.getLatestCheckpoint(principal, child.run.id);
+    const result = await engine.execute({ run: (await runtime.getRun(principal, child.run.id))!, checkpoint: saved,
+      signal: new AbortController().signal });
+    expect(result.outcome).toBe("failed");
+    expect(payloads).toHaveLength(1);
+  });
   it.each([
     { content: "请委派 general 专家研究如何核对星河公司风险。", goal: "如何核对星河公司风险", kind: "research" },
     { content: "请委派 general 专家研究《星河公司年报》。", goal: "《星河公司年报》", kind: "research" },

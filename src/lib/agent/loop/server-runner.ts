@@ -15,6 +15,7 @@ import { getAgentById } from "@/lib/agent/registry";
 import type { ToolExecutionContext, ToolResult, ErrorCategory } from "@/lib/agent/tools/types";
 import type { AgentDefinition } from "@/lib/agent/registry/types";
 import { enforceToolPolicy, inferCompanyFromMessages, isToolAllowedInMode } from "./tool-policy";
+import { isRestrictedContextReadScope } from "@/lib/agent/context-read-scope";
 import { ModelGatewayError, getDefaultModelChain, parseToolCallStream, streamChat, type GatewayMessage } from "@/lib/ai/model-gateway";
 import type { InterviewSessionState } from "@/types";
 import type { InterviewRebindAction, InterviewRebindResolution } from "@/lib/agent/interview-rebind-policy";
@@ -344,8 +345,10 @@ export async function* agentLoopServer(opts: {
   onModelUsage?: (report: ModelUsageReport) => void;
 }): AsyncGenerator<SSEEvent> {
   const { systemPrompt, messages, config = DEFAULT_LOOP_CONFIG, signal, interviewState, interviewRebindAction, taskContract, executionContext, modelRecovery, onModelUsage } = opts;
+  const contextReadScope = executionContext?.contextReadScope || taskContract?.routing?.contextReadScope;
   if (
     taskContract?.taskType === "interview_coaching"
+    && !isRestrictedContextReadScope(contextReadScope)
     && executionContext?.conversationId
     && !opts.frozenToolCall
   ) {
@@ -704,7 +707,7 @@ export async function* agentLoopServer(opts: {
           && Number.isFinite(executionContext.fencingToken),
         );
         if (durableExecution) {
-          const modeDenial: ToolResult | undefined = !isToolAllowedInMode(tc.name, toolWhitelist)
+          const modeDenial: ToolResult | undefined = !isToolAllowedInMode(tc.name, toolWhitelist, contextReadScope, params)
             ? {
                 success: false,
                 data: null,
@@ -714,7 +717,7 @@ export async function* agentLoopServer(opts: {
               }
             : undefined;
           const policyDenial = modeDenial || collaborationDenial
-            || enforceToolPolicy({ toolName: tc.name, params, messages: ctx, toolWhitelist, interviewState, interviewRebindAction })
+            || enforceToolPolicy({ toolName: tc.name, params, messages: ctx, toolWhitelist, interviewState, interviewRebindAction, contextReadScope })
             || enforceToolGovernance({ toolName: tc.name, params, taskContract, agentId: agent?.id })
             || undefined;
           const outcome = await executeGovernedRuntimeTool({
@@ -731,6 +734,7 @@ export async function* agentLoopServer(opts: {
             policyDenial,
             signal: executionContext!.signal || signal,
             taskContract: taskContract || undefined,
+            contextReadScope,
           });
           durableRunDirective = outcome.runDirective;
           toolResult = outcome.attempt.result || {
@@ -772,7 +776,7 @@ export async function* agentLoopServer(opts: {
             };
           }
         } else {
-        if (!isToolAllowedInMode(tc.name, toolWhitelist)) {
+        if (!isToolAllowedInMode(tc.name, toolWhitelist, contextReadScope, params)) {
           const errMsg = `工具 ${tc.name} 不在当前 Agent 模式下可用`;
           yield { type: "tool_result", name: tc.name, result: errMsg, success: false };
           ctx.push({ role: "user", content: `<!-- tool:${tc.name} result -->${errMsg}` });
@@ -780,7 +784,7 @@ export async function* agentLoopServer(opts: {
           continue;
         }
 
-        const policyResult = enforceToolPolicy({ toolName: tc.name, params, messages: ctx, toolWhitelist, interviewState, interviewRebindAction });
+        const policyResult = enforceToolPolicy({ toolName: tc.name, params, messages: ctx, toolWhitelist, interviewState, interviewRebindAction, contextReadScope });
         if (policyResult) {
           toolResult = policyResult;
           formatted = formatToolResult(toolResult, tc.name);

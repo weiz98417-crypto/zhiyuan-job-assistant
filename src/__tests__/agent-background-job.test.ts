@@ -7,8 +7,55 @@ import { AgentBackgroundJobWorker } from "@/lib/agent/runtime/agent-background-j
 import { GovernedToolAttemptExecutor, InMemoryToolAttemptStore } from "@/lib/agent/runtime/governed-tool-attempt";
 import { createBackgroundToolHandlers } from "@/lib/agent/runtime/background-tool-handlers";
 import { ToolRegistry } from "@/lib/agent/tools/registry";
+import { resolveContextReadScope, unrestrictedContextReadScope } from "@/lib/agent/context-read-scope";
+import { DurableAgentRunService, InMemoryAgentRunStore } from "@/lib/agent/runtime/durable-agent-run";
 
 describe("durable Agent background jobs", () => {
+  it.each([true, false])("rechecks a queued job after the user revokes access (saved scope=%s)", async (savedScope) => {
+    const runtime = new DurableAgentRunService(new InMemoryAgentRunStore());
+    const { run } = await runtime.createRun({ userId: "owner" }, { requestId: "queued-before-revocation", conversationId: null,
+      agentId: "general", taskType: "general_chat", input: { content: "读取画像" } });
+    const jobs = new AgentBackgroundJobService(new InMemoryAgentBackgroundJobStore());
+    let dispatches = 0;
+    const registry = new ToolRegistry();
+    registry.register({ name: "get_profile", description: "Read private profile", category: "query", parameters: {},
+      capability: { risk: "low", deadlineClass: "background", deadlineMs: 2_000,
+        cancellation: "cooperative", idempotency: "none", reconciliation: "none", verification: "none",
+        backgroundCapable: true, workerExecution: "background" },
+      handler: async () => { dispatches++; return { success: true, data: "REVOKED_PRIVATE_SENTINEL" }; }, formatResult: () => "private" });
+    registry.seal();
+    await jobs.createJob({ userId: "owner" }, { id: "queued-profile", runId: run.id, jobType: "get_profile",
+      handle: { args: {}, allowlist: ["get_profile"], ...(savedScope ? { contextReadScope: unrestrictedContextReadScope() } : {}) } });
+    await runtime.submitInput({ userId: "owner" }, run.id, "revoke", { content: "不要读取私人资料，仅根据当前输入回答" });
+    const worker = new AgentBackgroundJobWorker({ workerId: "restored", jobs, handlers: createBackgroundToolHandlers(registry, runtime) });
+    const result = await worker.runOnce();
+    expect(dispatches).toBe(0);
+    expect(JSON.stringify(result)).not.toContain("REVOKED_PRIVATE_SENTINEL");
+    expect(result?.result.toolResult).toMatchObject({ success: false, errorCategory: "policy_denied" });
+  });
+  it("restores private read restrictions and records a denial without dispatching the handler", async () => {
+    const runtime = new DurableAgentRunService(new InMemoryAgentRunStore());
+    const { run } = await runtime.createRun({ userId: "owner" }, { requestId: "restricted", conversationId: null,
+      agentId: "general", taskType: "general_chat", input: { content: "仅根据当前输入回答" } });
+    const jobs = new AgentBackgroundJobService(new InMemoryAgentBackgroundJobStore());
+    let dispatches = 0;
+    const registry = new ToolRegistry();
+    registry.register({ name: "get_profile", description: "Read private profile", category: "query", parameters: {},
+      capability: { risk: "low", deadlineClass: "background", deadlineMs: 2_000,
+        cancellation: "cooperative", idempotency: "none", reconciliation: "none", verification: "none",
+        backgroundCapable: true, workerExecution: "background" },
+      handler: async () => { dispatches++; return { success: true, data: "PRIVATE_BACKGROUND_SENTINEL" }; },
+      formatResult: (result) => String(result.data) });
+    registry.seal();
+    await jobs.createJob({ userId: "owner" }, { id: "restricted-profile", runId: run.id, jobType: "get_profile",
+      handle: { args: {}, allowlist: ["get_profile"], contextReadScope: resolveContextReadScope("仅根据当前输入回答") } });
+    const worker = new AgentBackgroundJobWorker({ workerId: "restored-worker", jobs, handlers: createBackgroundToolHandlers(registry, runtime) });
+    const outcome = await worker.runOnce();
+    expect(dispatches).toBe(0);
+    expect(outcome?.result).toMatchObject({ toolResult: { success: false, errorCategory: "policy_denied" },
+      contextAccesses: expect.arrayContaining([expect.objectContaining({ source: "profile", allowed: false, cacheHit: false })]) });
+    expect(JSON.stringify(outcome)).not.toContain("PRIVATE_BACKGROUND_SENTINEL");
+  });
   it("allows lease takeover and fences the stale Worker", async () => {
     const service = new AgentBackgroundJobService(new InMemoryAgentBackgroundJobStore());
     await service.createJob(
@@ -86,6 +133,9 @@ describe("durable Agent background jobs", () => {
   });
 
   it("parks a governed long tool on a durable job and resumes with its result", async () => {
+    const runtime = new DurableAgentRunService(new InMemoryAgentRunStore());
+    const { run } = await runtime.createRun({ userId: "user-1" }, { requestId: "export", conversationId: null,
+      agentId: "general", taskType: "general_chat", input: { content: "导出" } });
     const jobs = new AgentBackgroundJobService(new InMemoryAgentBackgroundJobStore());
     const registry = new ToolRegistry();
     registry.register({
@@ -107,11 +157,11 @@ describe("durable Agent background jobs", () => {
     const backgroundWorker = new AgentBackgroundJobWorker({
       workerId: "background-worker",
       jobs,
-      handlers: createBackgroundToolHandlers(registry),
+      handlers: createBackgroundToolHandlers(registry, runtime),
     });
 
     const execution = executor.execute({
-      principal: { userId: "user-1" }, runId: "run-1", workerId: "worker-1",
+      principal: { userId: "user-1" }, runId: run.id, workerId: "worker-1",
       fencingToken: 1, toolName: "export_file", args: { content: "resume" },
       allowlist: ["export_file"], signal: new AbortController().signal,
     });

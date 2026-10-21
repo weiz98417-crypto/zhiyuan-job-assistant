@@ -1,10 +1,11 @@
 import { createHash } from "crypto";
 import type { AgentRunCheckpoint, AgentRunFactReference, AgentRunSnapshot } from "@/lib/agent/runtime/durable-agent-run";
+import type { ContextReadScope } from "@/lib/agent/context-read-scope";
 
 export interface CollaborationSourceContent { id: string; content: string; contentHash: string }
 
 export async function readCollaborationSources(run: AgentRunSnapshot, checkpoint: AgentRunCheckpoint,
-  refs: AgentRunFactReference[]): Promise<CollaborationSourceContent[]> {
+  refs: AgentRunFactReference[], scope?: ContextReadScope): Promise<CollaborationSourceContent[]> {
   const sources: CollaborationSourceContent[] = [];
   for (const ref of refs) {
     if (!ref.hash || !ref.version) throw new Error("协作来源缺少版本或 hash");
@@ -21,7 +22,7 @@ export async function readCollaborationSources(run: AgentRunSnapshot, checkpoint
       sources.push(content(ref.id, intake.extractedText));
     } else if (ref.type === "tool_attempt") {
       const { PostgresRunContextSource } = await import("@/lib/agent/runtime/postgres-run-context-source");
-      const current = await new PostgresRunContextSource().load({ userId: run.userId }, run.id);
+      const current = await new PostgresRunContextSource().load({ userId: run.userId }, run.id, scope);
       if (!current.factRefs.some((candidate) => candidate.id === ref.id && candidate.hash === ref.hash && candidate.version === ref.version)) {
         throw new Error("协作工具来源已变更或归属不一致");
       }

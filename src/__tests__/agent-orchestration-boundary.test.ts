@@ -52,6 +52,18 @@ describe("Agent orchestration browser boundary", () => {
     expect(pageSource).not.toContain('from "@/lib/agent/loop/client-runner"');
     expect(chatSource).not.toContain('from "@/lib/agent/registry"');
   });
+  it("excludes old messages and profile enrichment on a current-input-only request", async () => {
+    const { POST } = await import("@/app/api/agent/orchestration/route");
+    getProfileDnaSummaryMock.mockClear();
+    const response = await POST(new Request("http://localhost/api/agent/orchestration", { method: "POST",
+      headers: { "Content-Type": "application/json" }, body: JSON.stringify({ forcedAgentId: "general",
+        content: "这轮不读资料，直接回答23000乘12", messages: [{ role: "user", content: "OLD_PRIVATE_SENTINEL" }] }) }));
+    const result = await response.json();
+    expect(response.status).toBe(200);
+    expect(JSON.stringify(result)).not.toMatch(/career dna|OLD_PRIVATE_SENTINEL/);
+    expect(getProfileDnaSummaryMock).not.toHaveBeenCalled();
+    expect(result.data.toolWhitelist).not.toContain("get_profile");
+  }, 30_000);
 
   it("returns serializable agent metadata and all exposed tools for general mode", async () => {
     const { POST } = await import("@/app/api/agent/orchestration/route");

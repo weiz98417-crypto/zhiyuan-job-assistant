@@ -9,6 +9,8 @@ import type {
   ExecutionPrincipal,
   OpenAgentRunGateCommand,
 } from "@/lib/agent/runtime/durable-agent-run";
+import { contextToolAllowed, contextToolSources, intersectContextReadScopes, isRestrictedContextReadScope, unrestrictedContextReadScope, type ContextReadScope } from "@/lib/agent/context-read-scope";
+import { assertAgentSourceRead, currentAgentReadScope, withAgentReadScope } from "@/lib/server/agent-read-scope";
 import type { AgentRuntimeObservation, ToolEffectState } from "@/lib/agent/runtime/observation";
 import { createToolGateScope } from "@/lib/agent/runtime/run-gate";
 import type {
@@ -88,6 +90,7 @@ export interface ExecuteGovernedToolAttemptInput {
   policyDenial?: ToolResult;
   signal?: AbortSignal;
   taskContract?: { resumeEditMode?: "draft_only" | "propose" | "apply" };
+  contextReadScope?: ContextReadScope;
 }
 
 export interface GovernedToolAttemptOutcome {
@@ -124,6 +127,7 @@ export class GovernedToolAttemptExecutor {
     workerId: string;
     fencingToken: number;
     signal?: AbortSignal;
+    contextReadScope?: ContextReadScope;
   }): Promise<{ resolved: number; unresolved: number }> {
     const attempts = await this.store.listUncertainAttempts?.(input.principal, input.runId) || [];
     let resolved = 0;
@@ -139,6 +143,7 @@ export class GovernedToolAttemptExecutor {
         allowlist: [attempt.toolName],
         idempotencyKey: attempt.idempotencyKey,
         signal: input.signal,
+        contextReadScope: input.contextReadScope || currentAgentReadScope(),
       }, attempt);
       if (outcome.attempt.effectState === "unknown") unresolved += 1;
       else resolved += 1;
@@ -147,6 +152,8 @@ export class GovernedToolAttemptExecutor {
   }
 
   async execute(input: ExecuteGovernedToolAttemptInput): Promise<GovernedToolAttemptOutcome> {
+    const inheritedScope = currentAgentReadScope();
+    if (inheritedScope) input = { ...input, contextReadScope: intersectContextReadScopes(input.contextReadScope, inheritedScope) };
     const tool = this.registry.get(input.toolName);
     const argsHash = stableHash(input.args);
     const idempotencyKey = input.idempotencyKey
@@ -162,6 +169,29 @@ export class GovernedToolAttemptExecutor {
       idempotencyKey,
       capability: tool?.capability || null,
     });
+
+    const priorScope = begun.attempt.result?.contextReadScope || unrestrictedContextReadScope();
+    const replayScopeMismatch = begun.replayed && isRestrictedContextReadScope(input.contextReadScope)
+      && contextToolSources(input.toolName, input.args).length > 0
+      && priorScope.allowedSources.some((source) => !input.contextReadScope!.allowedSources.includes(source));
+    if (!contextToolAllowed(input.contextReadScope, input.toolName, input.args) || replayScopeMismatch
+      || begun.replayed && (input.policyDenial || !input.allowlist.includes(input.toolName))) {
+      if (input.contextReadScope) withAgentReadScope(input.principal.userId, input.contextReadScope, () => {
+        for (const source of contextToolSources(input.toolName, input.args)) {
+          try { assertAgentSourceRead(source, "governed-tool:" + input.toolName, input.principal.userId, begun.replayed); }
+          catch { continue; }
+        }
+      });
+      const result: ToolResult = input.policyDenial || { success: false, data: null,
+        error: "当前资料读取范围不允许执行或复用此工具结果", errorCategory: "policy_denied", recoverable: true };
+      const observation = governanceObservation(input.toolName, result.error!, begun.attempt.id);
+      const denied = { ...begun.attempt, status: "denied" as const, effectState: "not_dispatched" as const, result, observation };
+      const attempt = begun.replayed ? denied : await this.store.finishAttempt(begun.attempt.id, {
+        workerId: input.workerId, fencingToken: input.fencingToken, status: denied.status,
+        effectState: denied.effectState, result, observation,
+      });
+      return { attempt, runDirective: "continue", observation };
+    }
 
     const gateRequired = Boolean(
       this.gates
@@ -183,6 +213,9 @@ export class GovernedToolAttemptExecutor {
       && ["succeeded", "denied", "failed", "waiting_user", "cancelled"].includes(begun.attempt.status)
       && !(begun.attempt.status === "waiting_user" && gateApproved)
     ) {
+      if (begun.attempt.result?.success) for (const source of contextToolSources(input.toolName, input.args)) {
+        if (priorScope.allowedSources.includes(source)) assertAgentSourceRead(source, "governed-tool:" + input.toolName, input.principal.userId, true);
+      }
       if (begun.attempt.status === "waiting_user" && gateDenied) {
         const denialResult: ToolResult = {
           success: false,
@@ -320,7 +353,7 @@ export class GovernedToolAttemptExecutor {
       effectState: tool?.capability?.reconciliation === "none" ? "not_dispatched" : "unknown",
     });
 
-    const result = await this.registry.execute(input.toolName, input.args, {
+    const executedResult = await this.registry.execute(input.toolName, input.args, {
       principal: input.principal,
       runId: input.runId,
       conversationId: input.conversationId,
@@ -331,7 +364,9 @@ export class GovernedToolAttemptExecutor {
       workerId: input.workerId,
       fencingToken: input.fencingToken,
       taskContract: input.taskContract,
+      contextReadScope: input.contextReadScope,
     });
+    const result = { ...executedResult, contextReadScope: input.contextReadScope || unrestrictedContextReadScope() };
     const uncertainWrite = !result.success
       && tool?.capability?.reconciliation !== "none"
       && result.errorCategory === "transient";
@@ -387,6 +422,7 @@ export class GovernedToolAttemptExecutor {
         requestId: input.idempotencyKey || attemptRecord.idempotencyKey,
         workerId: input.workerId,
         fencingToken: input.fencingToken,
+        contextReadScope: input.contextReadScope,
       }, attemptRecord.result);
       if (reconciled.state === "verified") {
         const result = reconciled.result || attemptRecord.result || {
@@ -464,6 +500,7 @@ export class GovernedToolAttemptExecutor {
         allowlist: [...input.allowlist],
         requestId: input.idempotencyKey || attempt.idempotencyKey,
         captureRequestId: input.captureRequestId,
+        contextReadScope: input.contextReadScope,
       },
     });
 
@@ -484,13 +521,17 @@ export class GovernedToolAttemptExecutor {
     attempt: ToolAttemptRecord,
     job: AgentBackgroundJobSnapshot,
   ): Promise<GovernedToolAttemptOutcome> {
-    const result = toolResultFromJob(job) || {
+    let result = toolResultFromJob(job) || {
       success: false,
       data: null,
       error: "后台作业没有返回工具结果",
       errorCategory: "transient" as const,
       recoverable: true,
     };
+    if (isRestrictedContextReadScope(input.contextReadScope) && contextToolSources(input.toolName, input.args).length > 0
+      && (result.contextReadScope || unrestrictedContextReadScope()).allowedSources.some((source) => !input.contextReadScope!.allowedSources.includes(source))) {
+      result = { success: false, data: null, error: "后台结果来自更宽的旧授权，不能复用", errorCategory: "policy_denied", recoverable: true };
+    }
     const observation = result.success ? null : backgroundObservation(input.toolName, attempt.id, result.error || "后台工具执行失败");
     const finished = await this.store.finishAttempt(attempt.id, {
       workerId: input.workerId,

@@ -4,6 +4,9 @@ import type {
   DurableAgentRunService,
 } from "@/lib/agent/runtime/durable-agent-run";
 import type { AgentRuntimeObservation } from "@/lib/agent/runtime/observation";
+import type { ContextReadScope } from "@/lib/agent/context-read-scope";
+import { resolveRunReadPolicy } from "@/lib/agent/runtime/run-read-policy";
+import { drainAgentReadAccesses, withAgentReadScope } from "@/lib/server/agent-read-scope";
 import {
   RecoverySupervisor,
   type RecoveryBudgetState,
@@ -34,6 +37,7 @@ export interface AgentWorkerOptions {
     workerId: string;
     fencingToken: number;
     signal: AbortSignal;
+    contextReadScope?: ContextReadScope;
   }) => Promise<{ resolved: number; unresolved: number }>;
   attemptDeadlineMs?: number;
 }
@@ -120,15 +124,26 @@ export class AgentWorker {
         boundary: "before_model",
         context: checkpoint?.context || {},
         plan: checkpoint?.plan || {},
-      budgets: serializeBudgets(budgets),
-      factRefs: checkpoint?.factRefs || [],
+        budgets: serializeBudgets(budgets),
+        factRefs: checkpoint?.factRefs || [],
       });
-      const reconciliation = await this.options.reconcileOutstanding?.({
-        principal,
-        runId: run.id,
-        workerId: this.options.workerId,
-        fencingToken: run.fencingToken,
-        signal: controller.signal,
+      const { scope } = await resolveRunReadPolicy(this.options.runtime, run, checkpoint);
+      const reconciliation = await withAgentReadScope(run.userId, scope, async () => {
+        try {
+          return await this.options.reconcileOutstanding?.({
+            principal,
+            runId: run.id,
+            workerId: this.options.workerId,
+            fencingToken: run.fencingToken,
+            signal: controller.signal,
+            contextReadScope: scope,
+          });
+        } finally {
+          const accesses = drainAgentReadAccesses();
+          if (accesses.length) await this.options.runtime.recordEvent({ runId: run.id, workerId: this.options.workerId,
+            fencingToken: run.fencingToken, type: "run.context_access", payload: { schema: "context-access/v1",
+              caller: "worker-reconciliation", allowedSources: scope.allowedSources, accesses } });
+        }
       });
       if (reconciliation && reconciliation.unresolved > 0) {
         await this.options.runtime.transitionRun({

@@ -2,6 +2,7 @@ import type { AgentToolParam } from "@/types";
 import type { VerifiedActionResult } from "@/lib/agent/verified-action";
 import type { ToolGovernance } from "@/lib/agent/tool-governance";
 import type { ExecutionPrincipal } from "@/lib/agent/runtime/durable-agent-run";
+import type { ContextReadScope } from "@/lib/agent/context-read-scope";
 
 export interface ToolParameter {
   type: "string" | "number" | "boolean" | "object" | "array";
@@ -49,6 +50,7 @@ export interface ToolExecutionContext {
   workerId?: string;
   fencingToken?: number;
   taskContract?: { resumeEditMode?: "draft_only" | "propose" | "apply" };
+  contextReadScope?: ContextReadScope;
 }
 
 export interface ToolReconciliationOutcome {
@@ -73,6 +75,7 @@ export type ErrorCategory = "ok" | "transient" | "permanent" | "need_user_input"
 
 export interface ToolResult {
   success: boolean;
+  contextReadScope?: ContextReadScope;
   /**
    * @deprecated Use llmSummary, uiPayload, or rawData instead.
    * Single-field data is being phased out in favor of triple-pipe architecture.

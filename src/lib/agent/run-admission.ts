@@ -21,6 +21,7 @@ import type { IntentEnvelopeResolution } from "@/lib/agent/intent-envelope";
 import { deriveIntentConstraints, type IntentConstraints } from "@/lib/agent/intent-constraints";
 import { inferJDResumeMatchingDirective } from "@/lib/agent/jd-resume-scope-intent";
 import { requestsReadOnlyOfferFacts } from "@/lib/agent/runtime/run-read-only-offer-facts";
+import { resolveContextReadScope } from "@/lib/agent/context-read-scope";
 
 export type AgentRunAdmissionKind =
   | "continue_current_run"
@@ -287,6 +288,7 @@ export function createServerOwnedContract(
         ? ["draft_read_back"]
         : undefined,
     routing: {
+      contextReadScope: resolveContextReadScope(target),
       contractPolicy: route.contractPolicy,
       memoryTask: route.memoryTask,
       allowedTools: [...route.allowedTools],

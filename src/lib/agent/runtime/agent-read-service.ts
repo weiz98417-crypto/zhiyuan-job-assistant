@@ -10,6 +10,7 @@ import type { ExecutionPrincipal } from "@/lib/agent/runtime/durable-agent-run";
 import { redactReferenceResumeText } from "@/lib/reference-resume-vector";
 import { sanitizeDealBreakers } from "@/lib/profile-skill-quality";
 import { isGarbledText } from "@/lib/agent/loop/text-quality";
+import { assertAgentSourceRead } from "@/lib/server/agent-read-scope";
 
 const ALLOWED_PROJECT_FILE_EXTENSIONS = new Set([".md", ".yml", ".yaml", ".json", ".txt"]);
 const MAX_PROJECT_FILE_CHARS = 2000;
@@ -111,6 +112,7 @@ export class AgentReadService {
     principal: ExecutionPrincipal,
     filters: ApplicationListFilters = {},
   ): Promise<AppRow[]> {
+    assertAgentSourceRead("application", "AgentReadService.listApplications", principal.userId);
     return this.adapter.listApplications(filters, principal.userId);
   }
 
@@ -138,6 +140,7 @@ export class AgentReadService {
     principal: ExecutionPrincipal,
     options: { includeSource?: boolean } = {},
   ): Promise<Record<string, unknown>> {
+    assertAgentSourceRead("cv", "AgentReadService.getCurrentResume", principal.userId);
     const getCv = requireAdapter(this.adapter.getCv, "getCv");
     const getActiveResumeDocument = requireAdapter(
       this.adapter.getActiveResumeDocument,
@@ -208,6 +211,7 @@ export class AgentReadService {
     history: unknown[];
     lastUpdated: string;
   } | null> {
+    assertAgentSourceRead("profile", "AgentReadService.getProfile", principal.userId);
     const getProfile = requireAdapter(this.adapter.getProfile, "getProfile");
     const profile = await getProfile(principal.userId);
     if (!profile) return null;
@@ -220,6 +224,7 @@ export class AgentReadService {
   }
 
   getProfileDnaSummary(_principal: ExecutionPrincipal): string {
+    assertAgentSourceRead("profile", "AgentReadService.getProfileDnaSummary", _principal.userId);
     const filePath = resolve(process.cwd(), "config", "profile.yml");
     if (!existsSync(filePath)) return "";
     const config = yaml.load(readFileSync(filePath, "utf-8"));
@@ -231,6 +236,7 @@ export class AgentReadService {
     principal: ExecutionPrincipal,
     id: number,
   ): Promise<ReferenceResumeReadModel | null> {
+    assertAgentSourceRead("reference_resume", "AgentReadService.getReferenceResume", principal.userId);
     const getReferenceResume = requireAdapter(this.adapter.getReferenceResume, "getReferenceResume");
     const resume = await getReferenceResume(id, principal.userId);
     if (!resume) return null;
@@ -259,6 +265,7 @@ export class AgentReadService {
     principal: ExecutionPrincipal,
     options: { search?: string; limit?: number } = {},
   ): Promise<ReferenceResumeSummaryReadModel[]> {
+    assertAgentSourceRead("reference_resume", "AgentReadService.listReferenceResumes", principal.userId);
     const resumes = options.search?.trim()
       ? await requireAdapter(this.adapter.searchReferenceResumes, "searchReferenceResumes")(
         options.search.trim(),
@@ -270,21 +277,25 @@ export class AgentReadService {
   }
 
   async listJds(principal: ExecutionPrincipal): Promise<JdReadModel[]> {
+    assertAgentSourceRead("jd", "AgentReadService.listJds", principal.userId);
     const listJds = requireAdapter(this.adapter.listJds, "listJds");
     return (await listJds(principal.userId)).map(toJdReadModel);
   }
 
   async getJd(principal: ExecutionPrincipal, id: number): Promise<JdReadModel | null> {
+    assertAgentSourceRead("jd", "AgentReadService.getJd", principal.userId);
     const getJd = requireAdapter(this.adapter.getJd, "getJd");
     const jd = await getJd(id, principal.userId);
     return jd ? toJdReadModel(jd) : null;
   }
 
   listReports(principal: ExecutionPrincipal): Promise<ReportRow[]> {
+    assertAgentSourceRead("jd_report", "AgentReadService.listReports", principal.userId);
     return requireAdapter(this.adapter.listReports, "listReports")(principal.userId);
   }
 
   async getReport(principal: ExecutionPrincipal, reportNum: number): Promise<ReportRow | null> {
+    assertAgentSourceRead("jd_report", "AgentReadService.getReport", principal.userId);
     const report = await requireAdapter(this.adapter.getReport, "getReport")(reportNum, principal.userId);
     return report || null;
   }
@@ -293,6 +304,7 @@ export class AgentReadService {
     principal: ExecutionPrincipal,
     id: number,
   ): Promise<Record<string, unknown> | null> {
+    assertAgentSourceRead("offer_report", "AgentReadService.getOfferReport", principal.userId);
     const report = await requireAdapter(this.adapter.getOfferReport, "getOfferReport")(id, principal.userId);
     return report || null;
   }
@@ -304,6 +316,7 @@ export class AgentReadService {
     source: "fs";
   }> {
     const normalizedPath = normalize(relativePath);
+    assertAgentSourceRead("project_file", "AgentReadService.readProjectFile");
     if (isAbsolute(relativePath) || normalizedPath.split(/[\\/]/).includes("..")) {
       throw new Error("不支持的文件路径");
     }

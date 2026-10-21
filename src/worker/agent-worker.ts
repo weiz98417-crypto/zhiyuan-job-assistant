@@ -46,7 +46,7 @@ const worker = new AgentWorker({
 const backgroundWorker = new AgentBackgroundJobWorker({
   workerId: `background:${workerId}`,
   jobs: new AgentBackgroundJobService(new PostgresAgentBackgroundJobStore()),
-  handlers: createBackgroundToolHandlers(registry),
+  handlers: createBackgroundToolHandlers(registry, runtime),
   deadlineMs: positiveInteger(process.env.AGENT_BACKGROUND_JOB_DEADLINE_MS, 5 * 60_000),
 });
 const shutdown = new AbortController();

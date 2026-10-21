@@ -8,6 +8,8 @@ import { enforceReadBackSuccessGate } from "./readback-verification";
 import { getLegacyToolGovernanceCompatibility, getToolGovernance } from "@/lib/agent/tool-governance";
 import { deriveToolCapability, hasCompleteToolCapability } from "./tool-capability";
 import { withAgentCaptureContext } from "@/lib/server/agent-capture-scope";
+import { assertAgentSourceRead, currentAgentReadScope, withAgentReadScope } from "@/lib/server/agent-read-scope";
+import { contextToolAllowed, contextToolSources, intersectContextReadScopes, isRestrictedContextReadScope, unrestrictedContextReadScope } from "@/lib/agent/context-read-scope";
 import {
   sharedRuntimeResourceScheduler,
   type RuntimeResource,
@@ -122,6 +124,22 @@ export class ToolRegistry {
     params: Record<string, unknown>,
     context?: ToolExecutionContext,
   ): Promise<ToolResult> {
+    const scope = context?.contextReadScope
+      ? intersectContextReadScopes(currentAgentReadScope(), context.contextReadScope)
+      : currentAgentReadScope();
+    if (context && scope) return withAgentReadScope(context.principal.userId, scope,
+      () => this.executeScoped(name, params, { ...context, contextReadScope: scope }));
+    return this.executeScoped(name, params, context);
+  }
+
+  private async executeScoped(name: string, params: Record<string, unknown>, context?: ToolExecutionContext): Promise<ToolResult> {
+    if (!contextToolAllowed(context?.contextReadScope || currentAgentReadScope(), name, params)) {
+      for (const source of contextToolSources(name, params)) {
+        try { assertAgentSourceRead(source, "tool-registry:" + name, context?.principal.userId); }
+        catch { continue; }
+      }
+      return { success: false, data: null, error: "当前资料读取范围不允许此工具", errorCategory: "policy_denied" };
+    }
     if (context && !context.allowlist.includes(name)) {
       return {
         success: false,
@@ -153,7 +171,10 @@ export class ToolRegistry {
           params,
           context ? { ...context, signal: controller.signal } : context,
         );
-        const execution = context ? withAgentCaptureContext(context, execute) : execute();
+        const scoped = context?.contextReadScope
+          ? () => withAgentReadScope(context.principal.userId, context.contextReadScope!, execute)
+          : execute;
+        const execution = context ? withAgentCaptureContext(context, scoped) : scoped();
         const aborted = new Promise<never>((_resolve, reject) => {
           controller.signal.addEventListener("abort", () => {
             reject(controller.signal.reason instanceof Error
@@ -185,6 +206,24 @@ export class ToolRegistry {
     context: ToolExecutionContext,
     previousResult: ToolResult | null,
   ): Promise<ToolReconciliationOutcome> {
+    const scope = context.contextReadScope
+      ? intersectContextReadScopes(currentAgentReadScope(), context.contextReadScope) : currentAgentReadScope();
+    if (scope) return withAgentReadScope(context.principal.userId, scope,
+      () => this.reconcileScoped(name, params, { ...context, contextReadScope: scope }, previousResult));
+    return this.reconcileScoped(name, params, context, previousResult);
+  }
+
+  private async reconcileScoped(name: string, params: Record<string, unknown>, context: ToolExecutionContext,
+    previousResult: ToolResult | null): Promise<ToolReconciliationOutcome> {
+    if (!contextToolAllowed(context.contextReadScope, name, params)
+      || previousResult && isRestrictedContextReadScope(context.contextReadScope)
+        && contextToolSources(name, params).length > 0
+        && (previousResult.contextReadScope || unrestrictedContextReadScope()).allowedSources.some((source) => !context.contextReadScope!.allowedSources.includes(source))) {
+      for (const source of contextToolSources(name, params)) {
+        try { assertAgentSourceRead(source, "reconcile:" + name, context.principal.userId, Boolean(previousResult)); } catch { continue; }
+      }
+      return { state: "unknown", summary: "当前读取授权不允许恢复此工具的私人资料或读回结果" };
+    }
     const tool = this.tools.get(name);
     if (!tool) return { state: "unknown", summary: `工具 ${name} 不存在，无法自动对账` };
     if (previousResult?.verifiedAction?.success === true) {

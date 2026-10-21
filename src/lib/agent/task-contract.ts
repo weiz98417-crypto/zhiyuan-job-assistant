@@ -2,6 +2,7 @@ import { stableContentHash, type VerifiedActionResult } from "@/lib/agent/verifi
 import type { AgentArtifactRef } from "@/lib/agent/task-journey";
 import { bindTaskProgram, getTaskProgram, type TaskProgramBinding } from "@/lib/agent/task-program";
 import type { IntentConstraints } from "@/lib/agent/intent-constraints";
+import type { ContextReadScope } from "@/lib/agent/context-read-scope";
 
 export type AgentTaskType =
   | "general_chat"
@@ -34,6 +35,7 @@ export interface AgentTaskContract {
   successCriteria: string[];
   validators: string[];
   routing?: {
+    contextReadScope?: ContextReadScope;
     contractPolicy?: string | null;
     memoryTask?: string | null;
     allowedTools?: string[];

@@ -6,12 +6,43 @@ import {
   type ToolAttemptStore,
 } from "@/lib/agent/runtime/governed-tool-attempt";
 import { ToolRegistry } from "@/lib/agent/tools/registry";
+import { resolveContextReadScope } from "@/lib/agent/context-read-scope";
+import { agentReadAccesses, withAgentReadScope } from "@/lib/server/agent-read-scope";
 import {
   DurableAgentRunService,
   InMemoryAgentRunStore,
 } from "@/lib/agent/runtime/durable-agent-run";
 
 describe("Governed Tool Attempt", () => {
+  it.each(["仅根据当前输入回答", "仅允许读取简历"])("never replays broader private results after %s", async (restriction) => {
+    const registry = new ToolRegistry();
+    registry.register({
+      name: "get_profile", description: "Read profile and resume", category: "query", parameters: {},
+      capability: { risk: "low", deadlineClass: "foreground_read", deadlineMs: 30_000,
+        cancellation: "cooperative", idempotency: "none", reconciliation: "none", verification: "none",
+        backgroundCapable: false, workerExecution: "server" },
+      handler: async () => ({ success: true, data: "PRIVATE_PROFILE_AND_CV" }),
+      formatResult: (result) => String(result.data),
+    });
+    registry.seal();
+    const store = new InMemoryToolAttemptStore();
+    const executor = new GovernedToolAttemptExecutor(registry, store);
+    const input = { principal: { userId: "owner" }, runId: "scope-replay", workerId: "worker", fencingToken: 1,
+      toolName: "get_profile", args: {}, allowlist: ["get_profile"], idempotencyKey: "same-read" };
+    expect((await executor.execute(input)).attempt.result?.success).toBe(true);
+    const scope = resolveContextReadScope(restriction);
+    await withAgentReadScope("owner", scope, async () => {
+      const replay = await executor.execute({ ...input, contextReadScope: scope });
+      expect(replay.attempt.result?.success).toBe(false);
+      expect(JSON.stringify(replay)).not.toContain("PRIVATE_PROFILE_AND_CV");
+      expect(agentReadAccesses()).toEqual(expect.arrayContaining([
+        expect.objectContaining({ source: "profile", allowed: false, cacheHit: true }),
+      ]));
+    });
+    expect((await store.listRunAttempts("scope-replay"))[0]).toMatchObject({
+      status: "succeeded", result: { data: "PRIVATE_PROFILE_AND_CV" },
+    });
+  });
   it("persists an action denial without terminating the Run", async () => {
     const registry = new ToolRegistry();
     registry.register({

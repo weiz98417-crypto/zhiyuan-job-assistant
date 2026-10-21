@@ -9,6 +9,7 @@ import type { Application, AgentInteraction, AgentDecision, AgentPreferenceModel
 import db from "@/lib/db";
 import { assertBrowserOwner, requireBrowserOwner } from "@/lib/browser-owner";
 import { getDataRepositories } from "@/lib/data-repositories";
+import { contextSourceAllowed, isRestrictedContextReadScope, type ContextReadScope } from "@/lib/agent/context-read-scope";
 
 /* ── Context types ── */
 
@@ -40,6 +41,7 @@ export interface AssembleOptions {
   knowledgeCtx?: KnowledgeContext;
   maxApplications?: number;
   userId?: string;
+  contextReadScope?: ContextReadScope;
 }
 
 const SERVER_DEFAULT_PREFERENCES: AgentPreferenceModel = {
@@ -99,16 +101,16 @@ async function buildPipelineSummary(userId?: string): Promise<PipelineSummary> {
 
 /* ── Dynamic data assembler (parallel queries) ── */
 
-async function assembleDynamicData(maxApps = 5, userId?: string): Promise<AgentDynamicData> {
+async function assembleDynamicData(maxApps = 5, userId?: string, scope?: ContextReadScope): Promise<AgentDynamicData> {
   const repos = userId ? getDataRepositories() : null;
   const [profile, recentInteractions, pendingDecisions, preferences, pipelineSummary, rawApps] =
     await Promise.all([
-      userId && repos ? loadServerProfile(userId) : loadProfile(),
-      userId ? Promise.resolve([]) : getRecentInteractions(5),
-      userId ? Promise.resolve([]) : getPendingDecisions(),
-      userId ? Promise.resolve({ ...SERVER_DEFAULT_PREFERENCES }) : loadPreferences(),
-      buildPipelineSummary(userId),
-      userId && repos
+      !contextSourceAllowed(scope, "profile") ? null : userId && repos ? loadServerProfile(userId) : loadProfile(),
+      userId || !contextSourceAllowed(scope, "history") ? Promise.resolve([]) : getRecentInteractions(5),
+      userId || !contextSourceAllowed(scope, "history") ? Promise.resolve([]) : getPendingDecisions(),
+      userId || !contextSourceAllowed(scope, "profile") ? Promise.resolve({ ...SERVER_DEFAULT_PREFERENCES }) : loadPreferences(),
+      contextSourceAllowed(scope, "application") ? buildPipelineSummary(userId) : { total: 0, byStatus: {}, recentActivity: 0, staleCount: 0, healthSignal: "green" as const },
+      !contextSourceAllowed(scope, "application") ? [] : userId && repos
         ? repos.applications.list({ limit: maxApps }, userId).then((rows) => rows.map(appRowToApplication))
         : db.applications.orderBy("updatedAt").reverse().limit(maxApps).toArray(),
     ]);
@@ -366,7 +368,7 @@ export async function assembleContext(options: AssembleOptions): Promise<Assembl
 
   // Parallel: dynamic data + knowledge + tools
   const [dynamicData, knowledge, tools] = await Promise.all([
-    assembleDynamicData(maxApplications, userId),
+    assembleDynamicData(maxApplications, userId, options.contextReadScope),
     Promise.resolve(injectKnowledge(scenario, knowledgeCtx)),
     Promise.resolve(scenario !== "explore" ? buildToolListForLLM() : ""),
   ]);
@@ -374,9 +376,9 @@ export async function assembleContext(options: AssembleOptions): Promise<Assembl
 
   // Check cache
   const hash = pipelineHash(dynamicData.pipelineSummary);
-  const cacheKey = getCacheKey(ownerKey, scenario, hash);
+  const cacheKey = JSON.stringify([...JSON.parse(getCacheKey(ownerKey, scenario, hash)), options.contextReadScope || null]);
   const cached = contextCache.get(cacheKey);
-  if (cached && cached.expiresAt > Date.now()) {
+  if (!isRestrictedContextReadScope(options.contextReadScope) && cached && cached.expiresAt > Date.now()) {
     return cached.context;
   }
 
@@ -390,7 +392,7 @@ export async function assembleContext(options: AssembleOptions): Promise<Assembl
   };
 
   // Cache
-  contextCache.set(cacheKey, { context, expiresAt: Date.now() + CACHE_TTL_MS });
+  if (!isRestrictedContextReadScope(options.contextReadScope)) contextCache.set(cacheKey, { context, expiresAt: Date.now() + CACHE_TTL_MS });
 
   return context;
 }

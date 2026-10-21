@@ -3,6 +3,9 @@ import { getProfileBlocks, listFactProvenance, searchFactsHybrid, type FactProve
 import { createEmbeddingProvider, normalizeMemorySourceFilters, type EmbeddingProvider, type MemorySnippet, type MemorySourceFilter } from "@/lib/memory/vector-memory";
 import { assertMemoryGateOpen } from "@/lib/memory/runtime-gates";
 import { expandGovernedFactSourceTypes } from "@/lib/memory/source-policy";
+import { assertAgentSourceRead, currentAgentReadScope } from "@/lib/server/agent-read-scope";
+import { memorySourceAllowed } from "@/lib/agent/context-read-scope";
+import { MEMORY_SOURCE_TYPES } from "@/lib/memory/vector-memory";
 
 export interface GovernedMemoryResult {
   snippets: MemorySnippet[];
@@ -39,6 +42,14 @@ export async function retrieveGovernedMemory(input: {
   sourceTypes?: MemorySourceFilter[];
   limit?: number;
 }): Promise<GovernedMemoryResult> {
+  assertAgentSourceRead("memory", "retrieveGovernedMemory", input.principal.userId);
+  const scope = currentAgentReadScope();
+  if (scope) {
+    const allowedSources = MEMORY_SOURCE_TYPES.filter((source) => memorySourceAllowed(scope, source));
+    input = { ...input, sourceTypes: input.sourceTypes === undefined ? allowedSources
+      : normalizeMemorySourceFilters(input.sourceTypes).filter((source) => allowedSources.includes(source)) };
+    if (!input.sourceTypes?.length) return { snippets: [], facts: [], profile: [], warnings: [] };
+  }
   await assertMemoryReadGateOpen();
   const limit = Math.max(1, Math.min(input.limit ?? 8, 20));
   const warnings: string[] = [];

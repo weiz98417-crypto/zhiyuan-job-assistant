@@ -6,6 +6,9 @@ import { readCollaborationSources, type CollaborationSourceContent } from "@/lib
 import { getTaskProgram } from "@/lib/agent/task-program";
 import type { AgentTaskContract } from "@/lib/agent/task-contract";
 import { readCollaborationAuthorization } from "@/lib/agent/runtime/collaboration-authorization";
+import { contextToolAllowed, intersectContextReadScopes, isRestrictedContextReadScope, unrestrictedContextReadScope, type ContextReadScope } from "@/lib/agent/context-read-scope";
+import { currentAgentReadScope } from "@/lib/server/agent-read-scope";
+import { resolveRunReadPolicy } from "./run-read-policy";
 
 export interface ResearchDelegationContract {
   kind: "governed-research/v1";
@@ -19,6 +22,7 @@ export interface ResearchDelegationContract {
   sourceRefs: AgentRunFactReference[];
   sourceContents: CollaborationSourceContent[];
   allowedTools: string[];
+  contextReadScope?: ContextReadScope;
   outputSchema: "research-findings/v1";
   constraints: { readOnly: true; noUserInteraction: true; noPersonalMemoryWrite: true };
 }
@@ -37,8 +41,12 @@ export class ResearchDelegationService {
   async prepare(params: Record<string, unknown>, context: ToolExecutionContext): Promise<ResearchDelegationContract> {
     const parent = await this.runtime.getRun(context.principal, context.runId);
     assertCurrentWorker(parent, context);
+    const policy = await resolveRunReadPolicy(this.runtime, parent!);
+    const readScope = policy.scope;
+    const effectiveReadScope = intersectContextReadScopes(intersectContextReadScopes(context.contextReadScope || unrestrictedContextReadScope(), currentAgentReadScope() || unrestrictedContextReadScope()), readScope);
     const targetAgentId = String(params.target_agent_id || "");
     const validation = validateDelegation({ targetAgentId, agentAllowlist: [...context.allowlist] });
+    validation.effectiveTools = validation.effectiveTools.filter((tool) => contextToolAllowed(effectiveReadScope, tool));
     if (!validation.allowed || validation.effectiveTools.length === 0) throw new Error(validation.reason || "委派目标没有可用的只读研究工具");
     const contractTools = record(record(parent!.contract).routing).allowedTools;
     if (contractTools !== undefined && (!Array.isArray(contractTools)
@@ -49,6 +57,10 @@ export class ResearchDelegationService {
     const messages = Array.isArray(checkpoint?.context.conversationMessages) ? checkpoint.context.conversationMessages : [];
     const purpose = typeof params.goal === "string" ? params.goal.trim() : "";
     const authorization = readCollaborationAuthorization(messages, "research", targetAgentId, purpose);
+    if (isRestrictedContextReadScope(effectiveReadScope) && !effectiveReadScope.allowedSources.includes("history")
+      && !policy.inputs.slice(policy.boundary).some((turn) => turn.content.content === authorization.quote)) {
+      throw new Error("研究授权不属于当前允许的输入范围");
+    }
     const { turnId, quote } = authorization;
     const parentContract = parent!.contract as AgentTaskContract;
     const program = getTaskProgram(parentContract.taskType);
@@ -65,11 +77,19 @@ export class ResearchDelegationService {
     if (sourceArtifactIds.some((id) => id !== turnId && !availableRefs.some((source) => source.id === id))) throw new Error("研究来源不属于当前 Run 已绑定材料");
     const sourceRefs = availableRefs.filter((source) => sourceArtifactIds.includes(source.id));
     if (!checkpoint) throw new Error("研究委派缺少来源检查点");
-    const sourceContents = await readCollaborationSources(parent!, checkpoint, sourceRefs);
+    const allowedInputs = policy.inputs.slice(policy.boundary).filter((turn) => turn.runId === parent!.id);
+    if (isRestrictedContextReadScope(effectiveReadScope) && sourceRefs.some((ref) => ref.type === "attachment")
+      && !allowedInputs.some((turn) => turn.content.images?.some((image) =>
+        (record(checkpoint.context.attachmentMaterial).sourceImages as unknown[] | undefined)?.includes(image)))) {
+      throw new Error("研究附件不属于当前允许的输入范围");
+    }
+    const sourceContents = await readCollaborationSources(parent!, checkpoint, sourceRefs, effectiveReadScope);
     const delegationId = "dlg-" + digest(stableJson({ parentRunId: parent!.id, targetAgentId, purpose, dependency,
-      authorization, sourceArtifactIds, sourceRefs, sourceContents, allowedTools: validation.effectiveTools })).slice(0, 40);
+      authorization, sourceArtifactIds, sourceRefs, sourceContents, allowedTools: validation.effectiveTools,
+      ...(isRestrictedContextReadScope(effectiveReadScope) ? { contextReadScope: effectiveReadScope } : {}) })).slice(0, 40);
     return { kind: "governed-research/v1", delegationId, parentRunId: parent!.id, targetAgentId, purpose, dependency,
       authorization, sourceArtifactIds, sourceRefs, sourceContents, allowedTools: validation.effectiveTools, outputSchema: "research-findings/v1",
+      ...(isRestrictedContextReadScope(effectiveReadScope) ? { contextReadScope: effectiveReadScope } : {}),
       constraints: { readOnly: true, noUserInteraction: true, noPersonalMemoryWrite: true } };
   }
 
@@ -94,6 +114,7 @@ export class ResearchDelegationService {
         const current = await this.runtime.getRun(context.principal, childId);
         if (!current || current.parentRunId !== context.runId) throw new Error("委派子 Run 的归属不一致");
         if (current.status === "succeeded") {
+          if (stableJson(await this.prepare(params, context)) !== stableJson(contract)) throw new Error("研究结果回收前授权或读取范围已变更");
           const checkpoint = await this.runtime.getLatestCheckpoint(context.principal, childId);
           const findings = parseResearchFindings(checkpoint?.context.researchFindings, contract);
           const data = { delegationId: contract.delegationId, childRunId: childId, targetAgentId: contract.targetAgentId,
@@ -120,6 +141,10 @@ export class ResearchDelegationService {
         uiPayload: { type: "delegation", ...data, agentId: contract.targetAgentId, goal: contract.purpose } };
     }
   }
+}
+
+export async function resolveResearchParentReadScope(runtime: DurableAgentRunService, parent: AgentRunSnapshot): Promise<ContextReadScope> {
+  return (await resolveRunReadPolicy(runtime, parent)).scope;
 }
 
 export function parseResearchFindings(value: unknown, contract: ResearchDelegationContract): ResearchFindings {

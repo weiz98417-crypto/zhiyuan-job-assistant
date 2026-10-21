@@ -1,6 +1,7 @@
 import type { ToolResult } from "@/lib/agent/tools/types";
 import type { InterviewQuestionNode, InterviewSessionState, InterviewTurn } from "@/types";
 import type { InterviewRebindAction } from "@/lib/agent/interview-rebind-policy";
+import { contextToolAllowed, type ContextReadScope } from "@/lib/agent/context-read-scope";
 
 export interface ToolPolicyInput {
   toolName: string;
@@ -9,6 +10,7 @@ export interface ToolPolicyInput {
   toolWhitelist?: string[];
   interviewState?: InterviewSessionState;
   interviewRebindAction?: InterviewRebindAction;
+  contextReadScope?: ContextReadScope;
 }
 
 export const GLOBAL_CONTEXT_TOOLS = new Set([
@@ -19,7 +21,8 @@ export const GLOBAL_CONTEXT_TOOLS = new Set([
   "get_report_detail",
 ]);
 
-export function isToolAllowedInMode(toolName: string, toolWhitelist?: string[]): boolean {
+export function isToolAllowedInMode(toolName: string, toolWhitelist?: string[], contextReadScope?: ContextReadScope, params: Record<string, unknown> = {}): boolean {
+  if (!contextToolAllowed(contextReadScope, toolName, params)) return false;
   if (!toolWhitelist) return true;
   return toolWhitelist.includes(toolName) || GLOBAL_CONTEXT_TOOLS.has(toolName);
 }
@@ -191,6 +194,9 @@ function explicitlyAskedForWeb(text: string): boolean {
 }
 
 export function enforceToolPolicy(input: ToolPolicyInput): ToolResult | null {
+  if (!contextToolAllowed(input.contextReadScope, input.toolName, input.params)) {
+    return { success: false, data: null, error: "当前任务未授权读取该私人资料来源。", errorCategory: "policy_denied", recoverable: false };
+  }
   const userText = latestUserText(input.messages);
   const hasActiveInterview = hasActiveInterviewSession(input.interviewState);
 

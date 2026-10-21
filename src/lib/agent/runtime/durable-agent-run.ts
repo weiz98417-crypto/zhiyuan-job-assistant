@@ -241,6 +241,7 @@ export interface AgentRunStore {
   getRun(principal: ExecutionPrincipal, runId: string): Promise<AgentRunSnapshot | null>;
   getRunByRequestId(principal: ExecutionPrincipal, requestId: string): Promise<AgentRunSnapshot | null>;
   listPendingInputs(principal: ExecutionPrincipal, runId: string): Promise<AgentRunInputRecord[]>;
+  listContextInputs(principal: ExecutionPrincipal, runId: string): Promise<AgentRunInputRecord[]>;
   consumeInputs(command: ConsumeAgentRunInputsCommand): Promise<void>;
   recordEvent(command: RecordAgentRunEventCommand): Promise<AgentRunEvent>;
   heartbeat(command: HeartbeatAgentRunCommand): Promise<AgentRunSnapshot>;
@@ -363,6 +364,10 @@ export class DurableAgentRunService {
 
   listPendingInputs(principal: ExecutionPrincipal, runId: string): Promise<AgentRunInputRecord[]> {
     return this.store.listPendingInputs(principal, runId);
+  }
+
+  listContextInputs(principal: ExecutionPrincipal, runId: string): Promise<AgentRunInputRecord[]> {
+    return this.store.listContextInputs(principal, runId);
   }
 
   consumeInputs(command: ConsumeAgentRunInputsCommand): Promise<void> {
@@ -814,6 +819,19 @@ export class InMemoryAgentRunStore implements AgentRunStore {
       .filter((input) => input.runId === runId && input.status === "pending")
       .sort((left, right) => left.id - right.id)
       .map((input) => this.cloneInput(input));
+  }
+
+  async listContextInputs(principal: ExecutionPrincipal, runId: string): Promise<AgentRunInputRecord[]> {
+    const run = this.runsById.get(runId);
+    if (!run || run.userId !== principal.userId) return [];
+    const latestInputId = Math.max(0, ...Array.from(this.inputsByRequest.values()).filter((input) => input.runId === runId).map((input) => input.id));
+    return Array.from(this.inputsByRequest.values())
+      .filter((input) => {
+        const sourceRun = this.runsById.get(input.runId);
+        return input.id <= latestInputId && input.userId === principal.userId && input.inputType === "turn" && input.status !== "rejected"
+          && (input.runId === runId || run.conversationId !== null && sourceRun?.conversationId === run.conversationId);
+      })
+      .sort((left, right) => left.id - right.id).map((input) => this.cloneInput(input));
   }
 
   async consumeInputs(command: ConsumeAgentRunInputsCommand): Promise<void> {

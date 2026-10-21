@@ -2,6 +2,7 @@ import { assembleAgentMemoryContext } from "@/lib/agent/memory-context";
 import { getAgentReadService } from "@/lib/agent/runtime/agent-read-service";
 import type { ToolDefinition, ToolExecutionContext, ToolResult } from "../types";
 import { fetchAgentMemoryContext } from "../memory-helpers";
+import { contextSourceAllowed } from "@/lib/agent/context-read-scope";
 
 async function handler(
   params: Record<string, unknown> = {},
@@ -17,10 +18,10 @@ async function handler(
     if (context) {
       const service = getAgentReadService();
       const [dna, profile, cv, references] = await Promise.all([
-        service.getProfileDnaSummary(context.principal),
-        service.getProfile(context.principal),
-        service.getCurrentResume(context.principal),
-        service.listReferenceResumes(context.principal),
+        contextSourceAllowed(context.contextReadScope, "profile") ? service.getProfileDnaSummary(context.principal) : "",
+        contextSourceAllowed(context.contextReadScope, "profile") ? service.getProfile(context.principal) : null,
+        contextSourceAllowed(context.contextReadScope, "cv") ? service.getCurrentResume(context.principal) : null,
+        contextSourceAllowed(context.contextReadScope, "reference_resume") ? service.listReferenceResumes(context.principal) : [],
       ]);
       dnaSummary = dna;
       profileData = profile as Record<string, unknown> | null;
@@ -105,7 +106,7 @@ async function handler(
       semanticTopK: 4,
     };
     const memoryContext = context
-      ? await assembleAgentMemoryContext({ ...memoryInput, userId: context.principal.userId })
+      ? await assembleAgentMemoryContext({ ...memoryInput, userId: context.principal.userId, contextReadScope: context.contextReadScope })
       : await fetchAgentMemoryContext(memoryInput);
     if (memoryContext?.llmSummary) summaryParts.push(`Long-term memory: ${memoryContext.llmSummary}`);
 

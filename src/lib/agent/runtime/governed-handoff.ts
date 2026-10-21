@@ -8,6 +8,8 @@ import { readCollaborationSources } from "@/lib/agent/runtime/collaboration-sour
 import { readCollaborationAuthorization } from "@/lib/agent/runtime/collaboration-authorization";
 import { constrainTaskContract } from "@/lib/agent/run-admission";
 import { deriveIntentConstraints } from "@/lib/agent/intent-constraints";
+import { contextToolAllowed, intersectContextReadScopes, isRestrictedContextReadScope, type ContextReadScope } from "@/lib/agent/context-read-scope";
+import { resolveRunReadPolicy } from "./run-read-policy";
 
 export async function executeGovernedHandoff(runtime: DurableAgentRunService, params: Record<string, unknown>,
   context: ToolExecutionContext): Promise<ToolResult> {
@@ -17,6 +19,10 @@ export async function executeGovernedHandoff(runtime: DurableAgentRunService, pa
     assertCurrentWorker(run, context);
     if (!context.allowlist.includes("transfer_to_agent")) throw new Error("当前 Run 未授权主责交接工具");
     const contract = run!.contract as AgentTaskContract;
+    const policy = await resolveRunReadPolicy(runtime, run!);
+    const scope = intersectContextReadScopes(context.contextReadScope, policy.scope);
+    const restricted = isRestrictedContextReadScope(scope);
+    if (restricted && stableJson(contract.routing?.contextReadScope) !== stableJson(scope)) throw new Error("受限交接必须先重新绑定当前输入与读取范围");
     if (!contract?.taskType || !contract.target || !contract.program) throw new Error("主责交接缺少已绑定目标和 Program");
     const targetAgentId = typeof params.target_agent_id === "string" ? params.target_agent_id : "";
     const card = getAgentCard(targetAgentId);
@@ -29,6 +35,8 @@ export async function executeGovernedHandoff(runtime: DurableAgentRunService, pa
     const goal = typeof params.goal === "string" ? params.goal.trim() : "";
     const authorization = readCollaborationAuthorization(messages, "handoff", targetAgentId, goal);
     const { turnId, quote } = authorization;
+    if (restricted && !scope.allowedSources.includes("history")
+      && !policy.inputs.slice(policy.boundary).some((turn) => turn.content.content === quote)) throw new Error("交接授权不属于当前允许的输入");
     if (goal !== contract.target || params.target_task_type !== undefined && params.target_task_type !== contract.taskType) {
       const validation = validateHandoff({ currentTask: contract.taskType, targetAgentId });
       const reason = "跨目标交接必须通过 Run Admission 创建新 Run；当前 Run 保留原目标，交接尚未执行。";
@@ -42,9 +50,12 @@ export async function executeGovernedHandoff(runtime: DurableAgentRunService, pa
     const sourceArtifactIds = [...new Set([turnId, ...((requested === undefined ? checkpoint.factRefs.map((ref) => ref.id) : requested) as string[])])].sort();
     if (sourceArtifactIds.some((id) => id !== turnId && !checkpoint.factRefs.some((ref) => ref.id === id))) throw new Error("交接来源不属于当前 Run");
     const sourceRefs = checkpoint.factRefs.filter((ref) => sourceArtifactIds.includes(ref.id));
-    const sourceContents = await readCollaborationSources(run!, checkpoint, sourceRefs);
+    if (restricted && sourceRefs.some((ref) => ref.type === "attachment")
+      && !policy.inputs.slice(policy.boundary).some((turn) => turn.runId === run!.id && turn.content.images?.some((image) =>
+        (record(checkpoint.context.attachmentMaterial).sourceImages as unknown[] | undefined)?.includes(image)))) throw new Error("交接附件不属于当前输入");
+    const sourceContents = await readCollaborationSources(run!, checkpoint, sourceRefs, scope);
     const allowedTools = agent.toolNames.filter((name) => context.allowlist.includes(name)
-      && (!contract.routing?.allowedTools || contract.routing.allowedTools.includes(name)));
+      && (!contract.routing?.allowedTools || contract.routing.allowedTools.includes(name)) && contextToolAllowed(scope, name));
     if (!allowedTools.length) throw new Error("交接目标没有在当前 Run 允许范围内的工具");
     const handoffId = "handoff-" + digest(stableJson({ runId: run!.id, targetAgentId, goal, authorization,
       sourceRefs, sourceContents, sourceArtifactIds, contract, allowedTools })).slice(0, 40);
@@ -54,8 +65,9 @@ export async function executeGovernedHandoff(runtime: DurableAgentRunService, pa
     const handoff = prior ? record(prior.payload.handoff) : saved.handoffId === handoffId ? saved : {
       handoffId, runId: run!.id, agentId: targetAgentId, fromAgentId: run!.agentId, goal,
       fromTask: contract.taskType, toTask: contract.taskType, contract, reason: quote, authorization, sourceArtifactIds, sourceRefs, sourceContents,
-      constraints: contract.routing?.intentConstraints || {}, allowedTools, progress: checkpoint.plan,
-      findings: messages.filter((entry) => record(entry).role === "tool").slice(-5).map((entry) => ({
+      constraints: contract.routing?.intentConstraints || {}, allowedTools, progress: restricted ? {} : checkpoint.plan,
+      ...(restricted ? { contextReadScope: scope } : {}),
+      findings: (restricted ? [] : messages).filter((entry) => record(entry).role === "tool").slice(-5).map((entry) => ({
         sourceId: record(entry).id || record(entry).itemId,
         summary: typeof record(entry).content === "string" ? String(record(entry).content).slice(0, 900) : "" })),
       readBackVerified: true,
@@ -91,13 +103,16 @@ export async function executeGovernedHandoff(runtime: DurableAgentRunService, pa
 }
 
 export async function restoreGovernedHandoff(runtime: DurableAgentRunService, run: AgentRunSnapshot,
-  checkpoint: AgentRunCheckpoint | null, signal: AbortSignal, repairAudit = true): Promise<Record<string, unknown> | null> {
+  checkpoint: AgentRunCheckpoint | null, signal: AbortSignal, repairAudit = true, scope?: ContextReadScope): Promise<Record<string, unknown> | null> {
+  const policy = await resolveRunReadPolicy(runtime, run, checkpoint);
+  scope = intersectContextReadScopes(scope, policy.scope);
   const events = await runtime.listEvents({ userId: run.userId }, run.id, 0);
   const audited = events.findLast((event) => event.type === "run.handoff_completed");
   const saved = record(checkpoint?.context.specialistHandoff);
   const planned = record(checkpoint?.plan.specialistHandoff);
   const handoff = Object.keys(saved).length ? saved : Object.keys(planned).length ? planned : record(audited?.payload.handoff);
   if (!Object.keys(handoff).length) return null;
+  if (isRestrictedContextReadScope(scope) && stableJson(handoff.contextReadScope) !== stableJson(scope)) return null;
   const contract = run.contract as AgentTaskContract;
   const frozenContract = handoff.contract as AgentTaskContract;
   const authorization = record(handoff.authorization);
@@ -122,6 +137,8 @@ export async function restoreGovernedHandoff(runtime: DurableAgentRunService, ru
   const messages = Array.isArray(checkpoint.context.conversationMessages) ? checkpoint.context.conversationMessages : [];
   const sourceMessage = messages.map(record).find((entry) => (entry.id || entry.itemId) === authorization.turnId && entry.role === "user");
   const verifiedAuthorization = readCollaborationAuthorization(sourceMessage ? [sourceMessage] : [], "handoff", targetAgentId, contract.target);
+  if (isRestrictedContextReadScope(scope) && !scope.allowedSources.includes("history")
+    && !policy.inputs.slice(policy.boundary).some((turn) => turn.content.content === verifiedAuthorization.quote)) return null;
   if (stableJson(authorization) !== stableJson(verifiedAuthorization) || handoff.reason !== authorization.quote
     || !sourceArtifactIds.includes(authorization.turnId)
     || sourceArtifactIds.some((id) => id !== authorization.turnId && !sourceRefs.some((ref) => record(ref).id === id))
@@ -129,7 +146,7 @@ export async function restoreGovernedHandoff(runtime: DurableAgentRunService, ru
       || !checkpoint.factRefs.some((current) => stableJson(current) === stableJson(ref)))) {
     throw new Error("持久化主责交接的授权或来源已变更");
   }
-  const sourceContents = await readCollaborationSources(run, checkpoint, sourceRefs as AgentRunFactReference[]);
+  const sourceContents = await readCollaborationSources(run, checkpoint, sourceRefs as AgentRunFactReference[], scope);
   const handoffId = "handoff-" + digest(stableJson({ runId: run.id, targetAgentId, goal: contract.target, authorization,
     sourceRefs, sourceContents, sourceArtifactIds, contract: frozenContract, allowedTools })).slice(0, 40);
   if (handoff.handoffId !== handoffId || stableJson(handoff.sourceContents) !== stableJson(sourceContents)

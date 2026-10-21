@@ -23,6 +23,8 @@ import type { AgentTaskContract } from "@/lib/agent/task-contract";
 import { injectKnowledge, type AgentScenario } from "@/lib/agent/knowledge";
 import type { ModelRecoveryPolicy } from "@/lib/agent/loop/types";
 import type { RunAttachmentMaterial } from "@/lib/agent/runtime/run-attachment-material";
+import type { ContextReadScope } from "@/lib/agent/context-read-scope";
+import { contextSourceAllowed } from "@/lib/agent/context-read-scope";
 
 // ── Types ──
 
@@ -51,6 +53,7 @@ export interface OrchestratorContext {
   interviewRebindResolution?: InterviewRebindResolution;
   /** M1 gap closure: server-rebuilt prompt sections (interview/rebind/guided). */
   promptContextInjection?: string;
+  contextReadScope?: ContextReadScope;
 }
 
 export interface OrchestratorResult {
@@ -84,10 +87,12 @@ async function buildAgentContext(
   }
   if (ctx.durable && ctx.principal) {
     const { getAgentReadService } = await import("@/lib/agent/runtime/agent-read-service");
-    const profile = await getAgentReadService().getProfile(ctx.principal).catch(() => null);
+    const profile = contextSourceAllowed(ctx.contextReadScope, "profile")
+      ? await getAgentReadService().getProfile(ctx.principal).catch(() => null)
+      : null;
     return {
       careerDNA: profile ? durableProfileSummary(profile) : "",
-      memoryDigest: ctx.memoryDigest,
+      memoryDigest: contextSourceAllowed(ctx.contextReadScope, "memory") ? ctx.memoryDigest : undefined,
       agentStateInjection: ctx.agentState ? JSON.stringify(ctx.agentState, null, 2) : undefined,
       currentMessages: ctx.messages,
       agentKnowledge: durableKnowledgeForAgent(agent.knowledgeSubset || []),
@@ -256,6 +261,7 @@ export async function* orchestrateGen(
           workerId: ctx.workerId,
           fencingToken: ctx.fencingToken,
           taskContract: ctx.taskContract || undefined,
+          contextReadScope: ctx.contextReadScope,
         }
       : undefined,
     onModelUsage: ctx.runId

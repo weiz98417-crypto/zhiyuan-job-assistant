@@ -811,6 +811,22 @@ export class PostgresAgentRunStore implements AgentRunStore {
     });
   }
 
+  async listContextInputs(principal: ExecutionPrincipal, runId: string): Promise<AgentRunInputRecord[]> {
+    return this.withClient(async (client) => {
+      const result = await client.query(`
+        SELECT input.*
+        FROM agent_run_inputs input
+        JOIN agent_runs source_run ON source_run.id = input.run_id AND source_run.user_id = input.user_id
+        JOIN agent_runs target_run ON target_run.id = $1 AND target_run.user_id = $2
+        WHERE input.user_id = $2 AND input.input_type = 'turn' AND input.status <> 'rejected'
+          AND input.id <= (SELECT MAX(own_input.id) FROM agent_run_inputs own_input WHERE own_input.run_id = $1 AND own_input.user_id = $2)
+          AND (input.run_id = $1 OR target_run.session_id IS NOT NULL AND source_run.session_id = target_run.session_id)
+        ORDER BY input.id ASC
+      `, [runId, principal.userId]);
+      return result.rows.map(normalizeInput);
+    });
+  }
+
   async consumeInputs(command: ConsumeAgentRunInputsCommand): Promise<void> {
     if (command.inputIds.length === 0) return;
     await this.withClient(async (client) => {

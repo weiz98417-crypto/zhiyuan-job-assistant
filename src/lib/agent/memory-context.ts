@@ -22,6 +22,8 @@ import {
 import { assertMemoryReadGateOpen, retrieveGovernedMemory, type GovernedMemoryResult } from "@/lib/memory/retrieval";
 import { resolveGovernedFactSourceType } from "@/lib/memory/source-policy";
 import { containsSensitiveJobMemoryContent } from "@/lib/memory/admission";
+import { contextSourceAllowed, intersectContextReadScopes, memorySourceAllowed, type ContextReadScope } from "@/lib/agent/context-read-scope";
+import { currentAgentReadScope } from "@/lib/server/agent-read-scope";
 
 export { resolveAgentMemoryPolicy } from "@/lib/agent/memory-policy";
 
@@ -59,10 +61,19 @@ export interface AssembleAgentMemoryContextInput {
   semanticSnippets?: MemorySnippet[];
   userTextTask?: string;
   contentTask?: string;
+  contextReadScope?: ContextReadScope;
 }
 
 export async function assembleAgentMemoryContext(input: AssembleAgentMemoryContextInput): Promise<AgentMemoryContext> {
-  const policy = resolveAgentMemoryPolicy(input.task);
+  const originalPolicy = resolveAgentMemoryPolicy(input.task);
+  const inheritedScope = currentAgentReadScope();
+  const scope = inheritedScope ? intersectContextReadScopes(input.contextReadScope, inheritedScope) : input.contextReadScope;
+  const scopeSources = { profile: "profile", cv: "cv", jds: "jd", reports: "jd_report", offers: "offer", offer_reports: "offer_report", memory_items: "memory", sessions: "history" } as const;
+  const policy = { ...originalPolicy,
+    allowedSourceTypes: originalPolicy.allowedSourceTypes.filter((source) => memorySourceAllowed(scope, source)),
+    structuredScopes: originalPolicy.structuredScopes.filter((source) => contextSourceAllowed(scope, scopeSources[source])),
+    semanticTopK: contextSourceAllowed(scope, "memory") ? originalPolicy.semanticTopK : 0,
+  };
   const agentId = input.agentId || inferAgentId(policy.task);
   const warnings: string[] = [];
   let deniedSources: MemoryPolicyDenial[] = [];
@@ -76,9 +87,11 @@ export async function assembleAgentMemoryContext(input: AssembleAgentMemoryConte
     return buildEmptyContext({ policy, agentId, warnings, deniedSources });
   }
 
+  if (!policy.allowedSourceTypes.length && !policy.structuredScopes.length) return buildEmptyContext({ policy, agentId, warnings, deniedSources });
+
   const postgresMemoryEnabled = getDatabaseDriver() === "postgres" && isPostgresConfigured();
   let governedMemory: GovernedMemoryResult | null = null;
-  if (postgresMemoryEnabled && (policy.semanticTopK > 0 || policy.structuredScopes.includes("profile") || policy.structuredScopes.includes("memory_items"))) {
+  if (postgresMemoryEnabled && contextSourceAllowed(scope, "memory") && (policy.semanticTopK > 0 || policy.structuredScopes.includes("profile") || policy.structuredScopes.includes("memory_items"))) {
     try {
       governedMemory = await retrieveGovernedMemory({
         principal: { userId: input.userId },
@@ -107,7 +120,7 @@ export async function assembleAgentMemoryContext(input: AssembleAgentMemoryConte
   }
 
   const rawStructuredFacts = await readStructuredFacts(input.userId, policy, {
-    includeLegacyProfile: !postgresMemoryEnabled,
+    includeLegacyProfile: !postgresMemoryEnabled || !contextSourceAllowed(scope, "memory"),
     includeLegacySessions: !postgresMemoryEnabled,
     includeLegacyMemoryItems: !postgresMemoryEnabled,
   }).catch(() => {
@@ -127,7 +140,9 @@ export async function assembleAgentMemoryContext(input: AssembleAgentMemoryConte
     ? rawStructuredFacts.filter((fact) => fact.sourceType !== "profile")
     : rawStructuredFacts;
 
-  const semanticSnippets = postgresMemoryEnabled ? governedMemory?.snippets || [] : input.semanticSnippets || [];
+  const semanticSnippets = contextSourceAllowed(scope, "memory")
+    ? (postgresMemoryEnabled ? governedMemory?.snippets || [] : input.semanticSnippets || []).filter((snippet) => memorySourceAllowed(scope, snippet.sourceType))
+    : [];
   if (postgresMemoryEnabled && input.semanticSnippets?.length) warnings.push("semantic:unverified_external_input");
 
   const enforced = enforceAgentMemoryPolicy({

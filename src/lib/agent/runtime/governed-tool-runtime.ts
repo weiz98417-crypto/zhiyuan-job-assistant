@@ -7,6 +7,7 @@ import {
 } from "@/lib/agent/runtime/governed-tool-attempt";
 import { PostgresToolAttemptStore } from "@/lib/agent/runtime/postgres-tool-attempt-store";
 import type { ExecutionPrincipal } from "@/lib/agent/runtime/durable-agent-run";
+import type { ContextReadScope } from "@/lib/agent/context-read-scope";
 import { AgentBackgroundJobService } from "@/lib/agent/runtime/agent-background-job";
 import { PostgresAgentBackgroundJobStore } from "@/lib/agent/runtime/postgres-background-job-store";
 import { getDurableAgentRuntime } from "@/lib/agent/runtime/runtime-factory";
@@ -39,6 +40,7 @@ export interface GovernedRuntimeToolInput {
   policyDenial?: ToolResult;
   signal?: AbortSignal;
   taskContract?: { resumeEditMode?: "draft_only" | "propose" | "apply" };
+  contextReadScope?: ContextReadScope;
 }
 
 export async function executeGovernedRuntimeTool(input: GovernedRuntimeToolInput): Promise<GovernedToolAttemptOutcome> {
@@ -67,6 +69,7 @@ export async function executeGovernedRuntimeTool(input: GovernedRuntimeToolInput
     policyDenial: input.policyDenial,
     signal: input.signal,
     taskContract: input.taskContract,
+    contextReadScope: input.contextReadScope,
   });
 }
 
@@ -76,6 +79,7 @@ export function reconcileGovernedRuntimeTools(input: {
   workerId: string;
   fencingToken: number;
   signal?: AbortSignal;
+  contextReadScope?: ContextReadScope;
 }): Promise<{ resolved: number; unresolved: number }> {
   return getExecutor().reconcileOutstanding(input);
 }

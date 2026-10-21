@@ -2,6 +2,7 @@ import type {
   AgentRunFactReference,
   ExecutionPrincipal,
 } from "@/lib/agent/runtime/durable-agent-run";
+import { contextSourceAllowed, isRestrictedContextReadScope, type ContextReadScope } from "@/lib/agent/context-read-scope";
 
 export interface RunContextMessage {
   id?: string;
@@ -12,6 +13,7 @@ export interface RunContextMessage {
 
 export interface DurableRunContextMaterial {
   completedToolFacts: Array<{ toolName: string; summary: string; sourceRef?: AgentRunFactReference }>;
+  scopedFacts?: boolean;
   recoveryObservations: Array<{ toolName: string; summary: string }>;
   evidence: Array<{ type: string; content: string }>;
   gates: Array<{
@@ -26,7 +28,7 @@ export interface DurableRunContextMaterial {
 }
 
 export interface DurableRunContextSource {
-  load(principal: ExecutionPrincipal, runId: string): Promise<DurableRunContextMaterial>;
+  load(principal: ExecutionPrincipal, runId: string, scope?: ContextReadScope): Promise<DurableRunContextMaterial>;
 }
 
 export interface BuildRunContextInput {
@@ -39,10 +41,12 @@ export interface BuildRunContextInput {
   conversationMessages?: RunContextMessage[];
   pendingInputs: RunContextMessage[];
   completedToolFacts: Array<{ toolName: string; summary: string }>;
+  scopedFacts?: boolean;
   recoveryObservations?: Array<{ toolName: string; summary: string }>;
   evidence: Array<{ type: string; content: string }>;
   gates: DurableRunContextMaterial["gates"];
   factRefs?: AgentRunFactReference[];
+  contextReadScope?: ContextReadScope;
 }
 
 export interface RebuiltRunContext {
@@ -55,7 +59,10 @@ export interface RebuiltRunContext {
 
 export function buildRunContext(input: BuildRunContextInput): RebuiltRunContext {
   const checkpointMessages = input.checkpoint?.messages || [];
-  const baseMessages = checkpointMessages.length > 0
+  const restricted = isRestrictedContextReadScope(input.contextReadScope);
+  const baseMessages = restricted
+    ? contextSourceAllowed(input.contextReadScope, "history") ? (input.conversationMessages || []).filter((message) => message.role === "user") : []
+    : checkpointMessages.length > 0
     ? checkpointMessages
     : input.conversationMessages || [];
   const messages: RunContextMessage[] = [
@@ -66,23 +73,23 @@ export function buildRunContext(input: BuildRunContextInput): RebuiltRunContext 
     ...baseMessages.map(cloneMessage),
   ];
 
-  for (const fact of input.completedToolFacts) {
+  for (const fact of restricted && !input.scopedFacts ? [] : input.completedToolFacts) {
     messages.push({
       role: "tool",
       content: `[VERIFIED_TOOL_FACT tool=${fact.toolName}] ${fact.summary}`,
     });
   }
-  for (const observation of input.recoveryObservations || []) {
+  for (const observation of restricted ? [] : input.recoveryObservations || []) {
     messages.push({
       role: "system",
       content: `[RECOVERY_TOOL_OBSERVATION tool=${observation.toolName}] ${observation.summary}`,
     });
   }
-  for (const item of input.evidence) {
+  for (const item of restricted ? [] : input.evidence) {
     if (item.type !== "model.output_complete") continue;
     messages.push({ role: "assistant", content: item.content });
   }
-  for (const gate of input.gates) {
+  for (const gate of restricted ? [] : input.gates) {
     messages.push({
       role: "system",
       content: `[RUN_GATE tool=${gate.toolName} status=${gate.status} scope=${gate.scopeHash}]`,
@@ -100,8 +107,8 @@ export function buildRunContext(input: BuildRunContextInput): RebuiltRunContext 
     contract: input.contract,
     plan: { ...(input.checkpoint?.plan || {}) },
     factRefs: deduplicateFactRefs([
-      ...(input.checkpoint?.factRefs || []),
-      ...(input.factRefs || []),
+      ...(restricted ? [] : input.checkpoint?.factRefs || []),
+      ...(restricted && !input.scopedFacts ? [] : input.factRefs || []),
     ]),
     compacted: false,
   };
