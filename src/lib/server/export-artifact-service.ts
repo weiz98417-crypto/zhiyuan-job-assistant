@@ -17,6 +17,13 @@ export interface CreateBinaryExportArtifactInput {
   filename: string;
   format: "pdf";
   contentType: "application/pdf";
+  source?: ExportArtifactSource;
+}
+
+export interface ExportArtifactSource {
+  type: "jd_report";
+  reportNum: number;
+  snapshotHash: string;
 }
 
 export interface ExportArtifactRecord {
@@ -30,6 +37,7 @@ export interface ExportArtifactRecord {
   readBackVerified: boolean;
   downloadUrl: string;
   createdAt: string;
+  source?: ExportArtifactSource;
 }
 
 export interface ReadExportArtifactResult {
@@ -76,6 +84,7 @@ export async function createBinaryExportArtifact(
     filename: filename.toLowerCase().endsWith(".pdf") ? filename : `${filename}.pdf`,
     format: input.format,
     contentType: input.contentType,
+    source: input.source,
   }, options);
 }
 
@@ -86,6 +95,7 @@ async function persistExportArtifact(
     filename: string;
     format: ExportArtifactFormat;
     contentType: string;
+    source?: ExportArtifactSource;
   },
   options: { rootDir?: string },
 ): Promise<ExportArtifactRecord> {
@@ -103,6 +113,7 @@ async function persistExportArtifact(
     readBackVerified: false,
     downloadUrl: `/api/agent/artifacts/${artifactId}`,
     createdAt: new Date().toISOString(),
+    ...(input.source ? { source: input.source } : {}),
   };
   const contentPath = artifactContentPath(rootDir, artifactId, input.format);
   const metadataPath = artifactMetadataPath(rootDir, artifactId);

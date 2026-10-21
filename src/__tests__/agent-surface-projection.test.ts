@@ -8,6 +8,13 @@ import {
 } from "@/lib/agent/surface-projection";
 
 describe("agent user-safe surface projection", () => {
+  it.each([["download_report_pdf", "report_blocks"], ["generate_interview_questions", "resume_document"],
+    ["evaluate_jd_full", "recent_jd_context"]])("FIX-05 hides historical %s cards with the wrong %s artifact", (toolName, type) => {
+    const view = projectToolResultForUser({ toolName, success: true, uiPayload: { type, content: "WRONG_SOURCE" } });
+    expect(view.status).toBe("failed");
+    expect(view.uiPayload).toBeUndefined();
+    expect(JSON.stringify(view)).not.toContain("WRONG_SOURCE");
+  });
   it("hides internal skill text when a tool has no safe view", () => {
     const internal = "自我定位引导完成## 职业方向探索\n4 阶段引导框架已加载";
     const view = projectToolResultForUser({ toolName: "mine_profile", success: true });

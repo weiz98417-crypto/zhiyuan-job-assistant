@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from "crypto";
+import { hashToolInput } from "@/lib/agent/runtime/tool-attempt-identity";
 import { orchestrateGen } from "@/lib/agent/orchestrator";
 import type { SSEEvent } from "@/lib/agent/loop/types";
 import type { ModelRecoveryPolicy } from "@/lib/agent/loop/types";
@@ -369,6 +370,7 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
       eventSequenceCursor = Math.max(eventSequenceCursor, ...priorEvents.map((item) => item.sequence), 0);
     } catch {}
     let pendingRecoverableFailure = "";
+    const activeToolCalls = new Map<string, { name: string; argsHash: string }>();
     let terminalToolFailure: StoredToolFailure | undefined;
     let waitingUserRequested = false;
     let waitingUserToolName: string | undefined;
@@ -694,7 +696,21 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
           }
         });
         if (next.done) break;
-        const event = next.value;
+        let event = next.value;
+        if (event.type === "tool_call" && typeof event.toolCallId === "string") activeToolCalls.set(event.toolCallId,
+          { name: String(event.name), argsHash: hashToolInput(event.params) });
+        if (event.type === "tool_result" && (event.binding || event.success === true)) {
+          const binding = asRecord(event.binding);
+          if (binding.runId !== input.run.id || binding.userId !== principal.userId || binding.toolName !== event.name
+            || typeof binding.attemptId !== "string" || !binding.attemptId || !/^[a-f0-9]{64}$/.test(String(binding.argsHash))
+            || typeof event.toolCallId !== "string" || activeToolCalls.get(event.toolCallId)?.name !== event.name
+            || activeToolCalls.get(event.toolCallId)?.argsHash !== (binding.requestedArgsHash || binding.argsHash)) {
+            pendingRecoverableFailure = "工具结果未通过调用归属核对";
+            event = { type: "tool_result", name: event.name, toolCallId: event.toolCallId,
+              success: false, result: pendingRecoverableFailure };
+          }
+          if (typeof event.toolCallId === "string") activeToolCalls.delete(event.toolCallId);
+        }
         if (input.signal.aborted) throw new Error("Agent execution cancelled");
         const projectionItemId = event.type === "tool_result"
           ? `${input.run.id}:tool:${eventSequenceCursor + 1}`

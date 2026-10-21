@@ -40,6 +40,8 @@ describe("positioning confirmation through the Worker", () => {
         constraints: { writePolicy: "allowed", noProfileWrite: false, noResumeWrite: false, noReferenceResumeWrite: false } } });
     governed.mockImplementation(async (input) => ({ runDirective: "continue", attempt: { result: input.policyDenial || {
       success: true, data: { done: true, readBackVerified: true, summary: "定位假设已依据原始来源保存，并完成读回核对。" }, errorCategory: "ok",
+      binding: { runId: input.runId, userId: input.principal.userId, toolName: input.toolName,
+        attemptId: "positioning-fixture-attempt", argsHash: hashToolInput(input.args) },
     } } }));
     model.mockImplementation(() => { throw new Error("Positioning confirmation must not invoke model"); });
     const worker = new AgentWorker({ workerId: "positioning-confirm-worker", runtime,
@@ -90,9 +92,9 @@ describe("positioning confirmation through the Worker", () => {
         constraints: { writePolicy: "allowed", noProfileWrite: false, noResumeWrite: false, noReferenceResumeWrite: false } } });
     const orchestration = vi.fn(async function* (input) {
       expect(input.frozenToolCall).toBeUndefined();
-      yield { type: "tool_result", name: "mine_profile", success: true, data: resetInLoop
+      yield* fixtureToolReceipt(input, { type: "tool_result", name: "mine_profile", success: true, data: resetInLoop
         ? { reset: true, stage: 0, done: false, readBackVerified: true, careerPositioningScene: scene }
-        : { stage: 0, done: false } };
+        : { stage: 0, done: false } });
       yield { type: "text", content: "定位结论：你精通React，适合AI产品经理" };
     });
     const worker = new AgentWorker({ workerId: "positioning-reset-worker", runtime,
@@ -154,3 +156,5 @@ describe("server-owned positioning scene directives", () => {
       content: "评估这个JD", includePositioningScene: false })).resolves.toMatchObject({ positioningScene: null });
   });
 });
+import { fixtureToolReceipt } from "./fixtures/tool-receipt";
+import { hashToolInput } from "@/lib/agent/runtime/tool-attempt-identity";

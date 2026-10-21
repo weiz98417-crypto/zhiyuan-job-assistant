@@ -19,7 +19,6 @@ import { isRestrictedContextReadScope } from "@/lib/agent/context-read-scope";
 import { ModelGatewayError, getDefaultModelChain, parseToolCallStream, streamChat, type GatewayMessage } from "@/lib/ai/model-gateway";
 import type { InterviewSessionState } from "@/types";
 import type { InterviewRebindAction, InterviewRebindResolution } from "@/lib/agent/interview-rebind-policy";
-import { requiresReadBackVerification } from "@/lib/agent/tools/readback-verification";
 import { inferCompletedCriteriaFromToolResult, type AgentTaskContract } from "@/lib/agent/task-contract";
 import { createTaskProgramStopGuard } from "@/lib/agent/task-program";
 import { enforceToolGovernance } from "@/lib/agent/tool-governance";
@@ -422,7 +421,6 @@ export async function* agentLoopServer(opts: {
   let autoRetryCount = 0;
   let forceTextOnly = false; // Set after degradeToUser: next LLM response is text-only, no tools
   const MAX_AUTO_RETRY = 2;
-  const recentCalls: { name: string; params: string; result: string }[] = [];
   const intermediateSteps: { tool: string; params: string; category: ErrorCategory; summary: string }[] = [];
   const successfulTools = new Set<string>();
   const completedProgramCriteria = new Set<string>();
@@ -665,20 +663,14 @@ export async function* agentLoopServer(opts: {
       const paramsKey = JSON.stringify(params);
       let subagentMeta: ResearchDelegationContract | null = null;
       let collaborationDenial: ToolResult | undefined;
-      const recent = requiresReadBackVerification(tc.name) || tc.name === "delegate_research"
-        ? undefined
-        : recentCalls.find((c) => c.name === tc.name && c.params === paramsKey);
       let toolResult: ToolResult;
       let formatted: string;
       let durableRunDirective: "continue" | "recover" | "wait_user" = "continue";
 
-      if (recent) {
-        toolResult = { success: true, data: recent.result, errorCategory: "ok" as const };
-        formatted = recent.result;
-      } else {
+      {
         state.phase = "executing";
         yield { type: "phase", phase: "executing" };
-        yield { type: "tool_call", name: tc.name, params };
+        yield { type: "tool_call", name: tc.name, params, toolCallId: tc.id };
 
         if (tc.name === "delegate_research" && executionContext?.workerId) {
           try {
@@ -762,8 +754,8 @@ export async function* agentLoopServer(opts: {
             && toolResult.data
             && typeof toolResult.data === "object"
             && Number((toolResult.data as Record<string, unknown>).reportNum) > 0
-            && (toolResult.data as Record<string, unknown>).reportReadBackVerified !== false
-            && (toolResult.data as Record<string, unknown>).jdReadBackVerified !== false
+            && (toolResult.data as Record<string, unknown>).reportReadBackVerified === true
+            && (toolResult.data as Record<string, unknown>).jdReadBackVerified === true
           ) {
             const d = toolResult.data as Record<string, unknown>;
             yield {
@@ -861,6 +853,8 @@ export async function* agentLoopServer(opts: {
       yield {
         type: "tool_result",
         name: tc.name,
+        toolCallId: tc.id,
+        binding: toolResult.binding,
         result: formatted,
         success: toolResult.success,
         data: toolResult.data,
@@ -983,12 +977,6 @@ export async function* agentLoopServer(opts: {
         continue; // DO NOT cache degraded results
       }
 
-      // Only cache successful / non-degraded results
-      if (toolResult.success && !requiresReadBackVerification(tc.name) && tc.name !== "delegate_research") {
-        recentCalls.push({ name: tc.name, params: paramsKey, result: formatted });
-        if (recentCalls.length > 5) recentCalls.shift();
-      }
-
       if (action.autoRetry) {
         autoRetryCount++;
       } else {
@@ -1014,7 +1002,7 @@ export async function* agentLoopServer(opts: {
 
       if (outcomeMeta?.suppressLlmContext) {
         const d = (toolResult.data as { filename?: string }) || {};
-        ctx.push({ role: "user", content: `<!-- tool:${tc.name} result -->已导出文件: ${d.filename || "download"}。用户设备已自动下载。` });
+        ctx.push({ role: "user", content: `<!-- tool:${tc.name} result -->已生成可下载文件: ${d.filename || "download"}，请通过下载卡片获取。` });
       } else {
         const llmText = getLLMContext(toolResult, tc.name);
         const followup = outcomeMeta?.followup

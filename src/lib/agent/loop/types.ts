@@ -35,8 +35,9 @@ export type SSEEvent =
   | { type: "interview_state_updated"; conversationId: number; checkpointVersion: number; questionId?: string; engineSessionId: string; turnFingerprint?: string; action: string; status: string; readBackVerified: boolean; requiresReview?: boolean }
   | { type: "phase"; phase: AgentPhase }
   | { type: "thinking_content"; content: string }
-  | { type: "tool_call"; name: string; params: Record<string, unknown> }
-  | { type: "tool_result"; name: string; result: string; success: boolean; data?: unknown; uiPayload?: Record<string, unknown>; verifiedAction?: VerifiedActionResult }
+  | { type: "tool_call"; name: string; params: Record<string, unknown>; toolCallId?: string }
+  | { type: "tool_result"; name: string; result: string; success: boolean; data?: unknown; uiPayload?: Record<string, unknown>; verifiedAction?: VerifiedActionResult;
+      toolCallId?: string; binding?: import("@/lib/agent/runtime/tool-result-binding").ToolResultBinding }
   | { type: "tool_error"; name: string; error: string; recoverable: boolean; category?: import("@/lib/agent/tools/types").ErrorCategory }
   | { type: "run_directive"; directive: "continue" | "recover" | "wait_user"; reason?: string }
   | { type: "result_quality"; quality: ResultQuality }

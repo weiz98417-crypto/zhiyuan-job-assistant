@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { fixtureToolReceipt } from "./fixtures/tool-receipt";
 import { taskAgentId } from "@/lib/agent/guided-session-state";
 import {
   DurableAgentRunService,
@@ -217,8 +218,11 @@ describe("Agent task runtime E2E", () => {
       saveConversation: async (_principal, _conversationId, messages) => {
         savedConversations.push(messages);
       },
-      orchestrate: async function* () {
-        for (const event of events) yield event;
+      orchestrate: async function* (input) {
+        for (const event of events) {
+          if (event.type === "tool_result" && event.success === true) yield* fixtureToolReceipt(input, { ...event, name: String(event.name) });
+          else yield event;
+        }
         yield { type: "done" };
       },
     });

@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { fixtureToolReceipt } from "./fixtures/tool-receipt";
 import {
   DurableAgentRunService,
   InMemoryAgentRunStore,
@@ -35,13 +36,13 @@ describe("AgentChat durable attachment purpose", () => {
       },
     });
     let transcript: Array<{ role: string; content: string; toolName?: string }> = [];
-    const orchestrate = vi.fn(async function* (input: { messages: Array<{ role: string; content: string }>; taskContract: { taskType: string } | null }) {
+    const orchestrate = vi.fn(async function* (input: { runId: string; userId: string; messages: Array<{ role: string; content: string }>; taskContract: { taskType: string } | null }) {
       expect(input.taskContract?.taskType).toBe("jd_evaluation");
       expect(input.messages.map((message) => message.content).join("\n")).toContain("E2E_JD_CURRENT_ONLY");
-      yield {
+      yield* fixtureToolReceipt(input, {
         type: "tool_result", name: "evaluate_jd_full", success: true, result: "E2E_JD_CURRENT_ONLY 已评估",
         data: { reportNum: 91, reportReadBackVerified: true },
-      };
+      });
       yield { type: "text", content: "当前 JD 的 Agent 评估职责与产品规划要求已完成分析，报告 91。" };
     });
     const createWorker = (workerId: string) => new AgentWorker({
@@ -121,15 +122,16 @@ describe("AgentChat durable attachment purpose", () => {
         : "INITIAL_BATCH_JD，招聘数据产品经理，负责数据平台和业务指标，要求项目交付和数据建模。",
     }));
     const orchestrate = vi.fn(async function* (input: {
+      runId: string; userId: string;
       messages: Array<{ content: string }>;
       attachmentMaterial?: { images: string[] } | null;
     }) {
       expect(input.attachmentMaterial?.images).toEqual([expected]);
       expect(input.messages.map((message) => message.content).join("\n")).toContain("SELECTED_CURRENT_JD");
-      yield {
+      yield* fixtureToolReceipt(input, {
         type: "tool_result", name: "evaluate_jd_full", success: true, result: "当前选定图片已评估",
         data: { reportNum: 92, reportReadBackVerified: true },
-      };
+      });
       yield { type: "text", content: "选定图片中的 Agent 评估要求已经完成分析，报告 92。" };
     });
     const makeWorker = (workerId: string) => new AgentWorker({

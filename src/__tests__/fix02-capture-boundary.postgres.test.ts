@@ -176,16 +176,21 @@ describe.skipIf(!connectionString)("FIX-02 personal capture boundary with indepe
     const { PostgresAgentRunStore } = await import("@/lib/agent/runtime/postgres-agent-run-store");
     const { DurableOrchestratorExecutionEngine } = await import("@/lib/agent/runtime/durable-orchestrator-engine");
     const { buildContractForTask } = await import("@/lib/agent/run-admission");
-    const { getReportDetail } = await import("@/lib/agent/tools/query/get-report-detail");
+    const { executeGovernedRuntimeTool } = await import("@/lib/agent/runtime/governed-tool-runtime");
     const runtime = new DurableAgentRunService(new PostgresAgentRunStore());
     const run = await runtime.claimNextRun({ workerId: "fix04-report-worker" });
     expect(run?.id).toBe(input.runId);
     await runtime.saveCheckpoint({ runId: run!.id, workerId: run!.ownerId!, fencingToken: run!.fencingToken, boundary: "before_model", context: { taskContract: buildContractForTask("jd_evaluation", input.content) }, plan: {}, budgets: {}, factRefs: [] });
     const engine = new DurableOrchestratorExecutionEngine({ runtime, loadConversation: async () => [], saveConversation: async () => undefined,
       orchestrate: async function* () {
-        const result = await getReportDetail.handler({ reportNum: 17 }, { principal, runId: run!.id, conversationId: input.sessionId, allowlist: ["get_report_detail"] });
+        const args = { reportNum: 17 };
+        yield { type: "tool_call", name: "get_report_detail", params: args, toolCallId: "fix04-report-call" };
+        const outcome = await executeGovernedRuntimeTool({ principal, runId: run!.id, conversationId: input.sessionId,
+          workerId: run!.ownerId!, fencingToken: run!.fencingToken, toolName: "get_report_detail", args, allowlist: ["get_report_detail"] });
+        const result = outcome.attempt.result!;
         expect(result.success).toBe(true);
-        yield { type: "tool_result", name: "get_report_detail", success: result.success, data: result.data, result: result.llmSummary || "" };
+        yield { type: "tool_result", name: "get_report_detail", toolCallId: "fix04-report-call", binding: result.binding,
+          success: result.success, data: result.data, result: result.llmSummary || "" };
         yield { type: "text", content: "报告指出需要随时响应客户，建议确认值班安排和补偿。" };
       } });
     expect((await engine.execute({ run: run!, checkpoint: await runtime.getLatestCheckpoint(principal, run!.id), signal: new AbortController().signal })).outcome).toBe("succeeded");

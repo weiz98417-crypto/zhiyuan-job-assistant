@@ -4,6 +4,7 @@ import { intersectContextReadScopes, unrestrictedContextReadScope, type ContextR
 import { agentReadAccesses, withAgentReadScope } from "@/lib/server/agent-read-scope";
 import type { DurableAgentRunService } from "./durable-agent-run";
 import { resolveRunReadPolicy } from "./run-read-policy";
+import { hashToolInput } from "./tool-attempt-identity";
 
 export function createBackgroundToolHandlers(registry: ToolRegistry, runtime: DurableAgentRunService): Record<string, AgentBackgroundJobHandler> {
   return Object.fromEntries(
@@ -28,7 +29,11 @@ export function createBackgroundToolHandlers(registry: ToolRegistry, runtime: Du
             captureRequestId: typeof job.handle.captureRequestId === "string" ? job.handle.captureRequestId : undefined,
             contextReadScope: scope,
           });
-          return { toolResult: { ...toolResult, contextReadScope: scope }, contextAccesses: [...agentReadAccesses()] };
+          return { toolResult: { ...toolResult, contextReadScope: scope,
+            ...(job.toolAttemptId ? { binding: { attemptId: job.toolAttemptId, runId: job.runId,
+              userId: job.userId, toolName: tool.name, argsHash: hashToolInput(args),
+              ...(typeof job.handle.requestedArgsHash === "string" ? { requestedArgsHash: job.handle.requestedArgsHash } : {}) } } : {}) },
+            contextAccesses: [...agentReadAccesses()] };
         });
       }]),
   );

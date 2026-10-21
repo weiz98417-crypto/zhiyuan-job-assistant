@@ -15,7 +15,8 @@ export function projectDurableUiEvent(
     requiresReview: event.requiresReview === true,
   };
   if (type === "phase") return { type, phase: safeIdentifier(event.phase) };
-  if (type === "tool_call") return { type, name: safeIdentifier(event.name) };
+  if (type === "tool_call") return { type, name: safeIdentifier(event.name),
+    ...(event.toolCallId ? { toolCallId: safeIdentifier(event.toolCallId) } : {}) };
   if (type === "tool_result") {
     const verifiedAction = record(event.verifiedAction);
     const verifier = record(verifiedAction.verifier);
@@ -29,6 +30,9 @@ export function projectDurableUiEvent(
       type,
       ...(typeof event.itemId === "string" ? { itemId: event.itemId.slice(0, 180) } : {}),
       name: safeIdentifier(event.name),
+      ...(event.toolCallId ? { toolCallId: safeIdentifier(event.toolCallId) } : {}),
+      ...(event.binding ? { attemptId: safeIdentifier(record(event.binding).attemptId),
+        argsHash: safeIdentifier(record(event.binding).argsHash) } : {}),
       success,
       summary: safeView.summary || (success ? "工具执行成功" : "工具执行未成功"),
       safeView,

@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { fixtureToolReceipt } from "./fixtures/tool-receipt";
 import { admitAgentRun } from "@/lib/agent/run-admission";
 import { DurableAgentRunService, InMemoryAgentRunStore } from "@/lib/agent/runtime/durable-agent-run";
 import { DurableOrchestratorExecutionEngine, type DurableOrchestratorExecutionEngineOptions } from "@/lib/agent/runtime/durable-orchestrator-engine";
@@ -24,7 +25,12 @@ async function runTurn(content: string, orchestrate: NonNullable<DurableOrchestr
   const engine = new DurableOrchestratorExecutionEngine({
     runtime, loadConversation: async () => messages,
     saveConversation: async (_principal, _conversationId, saved) => { messages = saved; },
-    orchestrate,
+    orchestrate: async function* (input) {
+      for await (const event of orchestrate(input)) {
+        if (event.type === "tool_result" && event.success === true) yield* fixtureToolReceipt(input, { ...event, name: String(event.name) });
+        else yield event;
+      }
+    },
   });
   const result = await new AgentWorker({ runtime, engine, workerId: "operation-worker" }).runOnce();
   return { result, messages, runtime, principal, runId: created.run.id, replay: async () => engine.execute({ run: result!, checkpoint: await runtime.getLatestCheckpoint(principal, created.run.id), signal: new AbortController().signal }) };

@@ -30,8 +30,8 @@ describe("worker interview context continuation", () => {
       input: { content: answer }, contract: { ...createAgentTaskContract({ taskType: recoverClarification ? "general_chat" : "interview_coaching", target: "继续当前面试" }), successCriteria: [recoverClarification ? "clarification question asked" : "one question generated"] },
     });
     const run = await runtime.claimNextRun({ workerId: "worker-context" });
-    const orchestrate = vi.fn<NonNullable<DurableOrchestratorExecutionEngineOptions["orchestrate"]>>(async function* () {
-      yield { type: "tool_result", name: "start_interview_session", success: true, result: "当前面试状态已读回", data: { sessionId: "77", readBackVerified: true, question } };
+    const orchestrate = vi.fn<NonNullable<DurableOrchestratorExecutionEngineOptions["orchestrate"]>>(async function* (input) {
+      yield* fixtureToolReceipt(input, { type: "tool_result", name: "start_interview_session", success: true, result: "当前面试状态已读回", data: { sessionId: "77", readBackVerified: true, question } });
       yield { type: "text", content: "我们沿着这道题，先说你负责的具体部分。" };
     });
     const engine = new DurableOrchestratorExecutionEngine({ runtime, loadConversation: async () => [{ role: "assistant", content: question }], saveConversation: async () => undefined, orchestrate });
@@ -44,3 +44,4 @@ describe("worker interview context continuation", () => {
     expect(result.outcome).toBe("succeeded");
   });
 });
+import { fixtureToolReceipt } from "./fixtures/tool-receipt";

@@ -17,6 +17,28 @@ afterEach(() => {
 });
 
 describe("durable server Agent Loop gates", () => {
+  it("FIX-05 retains structured receipts and checks governance on repeated model tool calls", async () => {
+    vi.stubEnv("DEEPSEEK_API_KEY", "test-key");
+    vi.stubEnv("ZHIPU_API_KEY", "");
+    executeGovernedRuntimeTool.mockResolvedValue({ runDirective: "continue", attempt: { id: "attempt-profile",
+      result: { success: true, data: { marker: "structured-profile" }, llmSummary: "Profile loaded",
+        uiPayload: { type: "profile_view_card", title: "My profile" } } } });
+    const call = (id: string) => `data: ${JSON.stringify({ choices: [{ delta: { tool_calls: [{ index: 0, id,
+      function: { name: "get_profile", arguments: "{}" } }] } }] })}\n\ndata: [DONE]\n\n`;
+    const responses = [call("call-first"), call("call-again"), 'data: {"choices":[{"delta":{"content":"已读取，继续分析。"}}]}\n\ndata: [DONE]\n\n'];
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(responses.shift(), { headers: { "Content-Type": "text/event-stream" } })));
+    const events = [];
+    for await (const event of agentLoopServer({ systemPrompt: "Read the profile then answer.",
+      messages: [{ role: "user", content: "读取画像后分析" }],
+      tools: [{ type: "function", function: { name: "get_profile", description: "Profile", parameters: { type: "object", properties: {} } } }],
+      executionContext: { principal: { userId: "owner" }, runId: "profile-run", workerId: "worker", fencingToken: 1,
+        requestId: "input-1", allowlist: ["get_profile"] } })) events.push(event);
+    const results = events.filter((event) => event.type === "tool_result");
+    expect(results).toHaveLength(2);
+    expect(results[1]).toMatchObject({ data: { marker: "structured-profile" }, uiPayload: { type: "profile_view_card" } });
+    expect(executeGovernedRuntimeTool).toHaveBeenCalledTimes(2);
+  });
+
   it("FIX-04 delivers a read-only JD answer without nudging for persistence or approval", async () => {
     vi.stubEnv("DEEPSEEK_API_KEY", "test-key");
     vi.stubEnv("ZHIPU_API_KEY", "");

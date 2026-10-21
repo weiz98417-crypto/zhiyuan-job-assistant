@@ -1,6 +1,7 @@
 import { randomUUID } from "crypto";
 import type { PoolClient } from "pg";
 import { withPostgresClient } from "@/lib/postgres";
+import { assertToolAttemptIdentity } from "@/lib/agent/runtime/tool-attempt-identity";
 import type { AgentRuntimeObservation, ToolEffectState } from "@/lib/agent/runtime/observation";
 import type {
   BeginToolAttemptInput,
@@ -25,8 +26,22 @@ export class PostgresToolAttemptStore implements ToolAttemptStore {
           WHERE run_id = $1 AND idempotency_key = $2
         `, [input.runId, input.idempotencyKey]);
         if (existing.rows[0]) {
+          const attempt = normalizeAttempt(existing.rows[0]);
+          assertToolAttemptIdentity(attempt, input);
           await client.query("COMMIT");
-          return { attempt: normalizeAttempt(existing.rows[0]), replayed: true };
+          return { attempt, replayed: true };
+        }
+        if (input.legacyIdempotencyKey) {
+          const legacy = await client.query(`
+            SELECT * FROM agent_tool_attempts
+            WHERE run_id = $1 AND idempotency_key = $2
+          `, [input.runId, input.legacyIdempotencyKey]);
+          if (legacy.rows[0]?.tool_name === input.toolName && legacy.rows[0]?.args_hash === input.argsHash) {
+            const attempt = normalizeAttempt(legacy.rows[0]);
+            assertToolAttemptIdentity(attempt, input);
+            await client.query("COMMIT");
+            return { attempt, replayed: true };
+          }
         }
 
         const sequence = await client.query(`
@@ -166,7 +181,7 @@ async function assertRunOwnership(
   }
 }
 
-function normalizeAttempt(row: Record<string, unknown>): ToolAttemptRecord {
+export function normalizeAttempt(row: Record<string, unknown>): ToolAttemptRecord {
   const capability = recordValue(row.capability_json);
   const result = recordValue(row.result_json);
   const error = recordValue(row.error_json);

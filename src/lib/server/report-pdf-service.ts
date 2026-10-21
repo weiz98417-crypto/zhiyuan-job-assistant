@@ -9,6 +9,7 @@ import {
 import { markdownToSafeHtml } from "@/lib/server-markdown";
 import type { ReportRow } from "@/lib/server-db";
 import { formatFivePointScore } from "@/lib/score-scale";
+import { reportPdfSource } from "@/lib/server/report-pdf-source";
 
 const BLOCK_LABELS: Record<string, string> = {
   a: "A 职位概览",
@@ -64,6 +65,7 @@ export async function createReportPdfArtifact(
     filename,
     format: "pdf",
     contentType: "application/pdf",
+    source: reportPdfSource(report),
   });
   return {
     ...artifact,

@@ -125,7 +125,7 @@ describe("resolved Agent Gate resume regression", () => {
             : [],
         }),
       },
-      orchestrate: async function* ({ runId, workerId, fencingToken, frozenToolCall }) {
+      orchestrate: async function* ({ runId, userId, workerId, fencingToken, frozenToolCall }) {
         orchestrateCalls += 1;
         if (orchestrateCalls === 1) {
           const gate = await runtime.openGate({
@@ -158,13 +158,13 @@ describe("resolved Agent Gate resume regression", () => {
           return;
         }
         resumedFrozenCall = frozenToolCall;
-        yield {
+        yield* fixtureToolReceipt({ runId, userId }, {
           type: "tool_result",
           name: "scan_portals",
           success: true,
           data: { scanId: "scan-1", readBackVerified: true },
           uiPayload: { type: "job_discovery_run", scanId: "scan-1", status: "queued", readBackVerified: true },
-        };
+        });
         yield { type: "text", content: "岗位发现已开始。" };
         yield { type: "done" };
       },
@@ -180,3 +180,4 @@ describe("resolved Agent Gate resume regression", () => {
     expect(resumedFrozenCall).toEqual({ name: "scan_portals", args: { confirmed: true } });
   });
 });
+import { fixtureToolReceipt } from "./fixtures/tool-receipt";

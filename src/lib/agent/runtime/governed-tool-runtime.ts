@@ -11,6 +11,7 @@ import type { ContextReadScope } from "@/lib/agent/context-read-scope";
 import { AgentBackgroundJobService } from "@/lib/agent/runtime/agent-background-job";
 import { PostgresAgentBackgroundJobStore } from "@/lib/agent/runtime/postgres-background-job-store";
 import { getDurableAgentRuntime } from "@/lib/agent/runtime/runtime-factory";
+import { hashToolInput } from "@/lib/agent/runtime/tool-attempt-identity";
 
 let executor: GovernedToolAttemptExecutor | null = null;
 
@@ -44,6 +45,7 @@ export interface GovernedRuntimeToolInput {
 }
 
 export async function executeGovernedRuntimeTool(input: GovernedRuntimeToolInput): Promise<GovernedToolAttemptOutcome> {
+  const requestedArgsHash = hashToolInput(input.args);
   if (!input.policyDenial && (input.toolName === "import_resume" || input.toolName === "save_reference_resume")) {
     try {
       input = { ...input, args: await bindResumeMaterialToolArgs(input.principal, input.toolName, input.args, {
@@ -63,6 +65,7 @@ export async function executeGovernedRuntimeTool(input: GovernedRuntimeToolInput
     fencingToken: input.fencingToken,
     toolName: input.toolName,
     args: input.args,
+    requestedArgsHash,
     allowlist: input.allowlist,
     idempotencyKey: input.requestId,
     captureRequestId: input.captureRequestId,

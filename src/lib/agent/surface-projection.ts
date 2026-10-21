@@ -187,6 +187,14 @@ export function projectToolResultForUser(input: {
   const label = TOOL_LABELS[toolName] || (success ? "已完成处理" : "处理未完成");
   const status = success ? "success" : "failed";
   const payloadType = typeof input.uiPayload?.type === "string" ? input.uiPayload.type : "";
+  const expectedPayloads: Record<string, readonly string[]> = {
+    download_report_pdf: ["download", "file_download"],
+    generate_interview_questions: ["interview_questions"],
+    evaluate_jd_full: ["report_blocks", "jd_report", "run_gate"],
+  };
+  if (payloadType && expectedPayloads[toolName] && !expectedPayloads[toolName].includes(payloadType)) {
+    return { kind: "status", toolName, status: "failed", label: "工具结果待核对", summary: "结果与目标产物不一致，请重新核对。" };
+  }
 
   if (input.uiPayload && SAFE_PAYLOAD_TYPES.has(payloadType)) {
     const uiPayload = sanitizePayload(input.uiPayload);

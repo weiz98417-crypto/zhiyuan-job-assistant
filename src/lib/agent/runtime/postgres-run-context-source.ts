@@ -2,6 +2,9 @@ import type { PoolClient } from "pg";
 import { isRestrictedContextReadScope, PRIVATE_CONTEXT_SOURCES, type ContextReadScope } from "@/lib/agent/context-read-scope";
 import { assertAgentSourceRead } from "@/lib/server/agent-read-scope";
 import { withPostgresClient } from "@/lib/postgres";
+import { normalizeAttempt } from "@/lib/agent/runtime/postgres-tool-attempt-store";
+import { assertToolAttemptIdentity } from "@/lib/agent/runtime/tool-attempt-identity";
+import { bindToolResult } from "@/lib/agent/runtime/tool-result-binding";
 import type {
   DurableRunContextMaterial,
   DurableRunContextSource,
@@ -14,10 +17,9 @@ export class PostgresRunContextSource implements DurableRunContextSource {
 
   async load(principal: { userId: string }, runId: string, scope?: ContextReadScope): Promise<DurableRunContextMaterial> {
     const restricted = isRestrictedContextReadScope(scope);
-    return this.withClient(async (client) => {
+    const stored = await this.withClient(async (client) => {
       const attempts = await client.query(`
-          SELECT attempt.id, attempt.tool_name, attempt.args_hash, attempt.effect_state,
-                 attempt.result_json, attempt.updated_at
+          SELECT attempt.*
           FROM agent_tool_attempts attempt
           JOIN agent_runs run ON run.id = attempt.run_id
           WHERE attempt.run_id = $1 AND run.user_id = $2 AND attempt.status = 'succeeded'
@@ -59,57 +61,75 @@ export class PostgresRunContextSource implements DurableRunContextSource {
           ORDER BY event.sequence ASC
         `, [runId, principal.userId, restricted]);
 
-      const completed = attempts.rows;
-      for (const row of completed) {
-        const allowedSources = record(record(row.result_json).contextReadScope).allowedSources;
-        for (const source of PRIVATE_CONTEXT_SOURCES) {
-          if (Array.isArray(allowedSources) && allowedSources.includes(source)) {
-            assertAgentSourceRead(source, "postgres-run-context-source", principal.userId, true);
-          }
+      return { attempts: attempts.rows, recoveryAttempts: recoveryAttempts.rows, gates: gates.rows, evidence: evidence.rows };
+    });
+    const { recoveryAttempts, gates, evidence } = stored;
+    const completed: Record<string, unknown>[] = [];
+    const invalidAttempts: Array<{ toolName: string; summary: string }> = [];
+    for (const row of stored.attempts) {
+      const requiresBinding = Boolean(record(row.result_json).binding)
+        || ["download_report_pdf", "generate_interview_questions", "evaluate_jd_full"].includes(String(row.tool_name));
+      if (requiresBinding) {
+        const attempt = normalizeAttempt(row);
+        try {
+          assertToolAttemptIdentity(attempt, { principal, runId, toolName: attempt.toolName, argsHash: attempt.argsHash });
+          if (!(await bindToolResult(attempt.result || { success: false, data: null }, attempt)).success) throw new Error("Invalid receipt");
+        } catch {
+          invalidAttempts.push({ toolName: attempt.toolName, summary: "工具回执或目标产物未通过核对，禁止作为已完成事实使用" });
+          continue;
         }
       }
-      return {
-        ...(restricted ? { scopedFacts: true } : {}),
-        completedToolFacts: completed.map((row) => ({
-          toolName: String(row.tool_name || ""),
-          summary: attemptSummary(row),
-          sourceRef: { type: "tool_attempt", id: String(row.id || ""), version: String(row.effect_state || "succeeded"),
-            hash: String(row.args_hash || "") || undefined },
-        })),
-        recoveryObservations: (restricted ? [] : recoveryAttempts.rows).map((row) => ({
-          toolName: String(row.tool_name || "unknown"),
-          summary: recoverySummary(row),
-        })),
-        evidence: (restricted ? [] : evidence.rows).flatMap((row) => {
-          const payload = record(row.payload_json);
-          const summary = cleanSummary(payload.summary);
-          if (summary && String(row.event_type) === "run.model_output_complete") {
-            return [{ type: "model.output_complete", content: summary }];
-          }
-          const charCount = Number(payload.charCount || 0);
-          return [{
-            type: String(row.event_type) === "run.model_output_interrupted"
-              ? "model.output_interrupted"
-              : "model.output_complete_meta",
-            content: `charCount=${Number.isFinite(charCount) ? Math.max(0, charCount) : 0}`,
-          }];
-        }),
-        gates: (restricted ? [] : gates.rows).map((row) => ({
-          gateId: String(row.id || ""),
-          toolName: String(row.tool_name || ""),
-          status: String(row.status || ""),
-          scopeHash: String(row.scope_hash || ""),
-          request: record(row.request_json),
-          resolvedAt: row.resolved_at instanceof Date ? row.resolved_at.toISOString() : String(row.resolved_at || "") || null,
-        })),
-        factRefs: completed.map((row) => ({
-          type: "tool_attempt",
-          id: String(row.id || ""),
-          version: String(row.effect_state || "succeeded"),
-          hash: String(row.args_hash || "") || undefined,
-        })),
-      };
-    });
+      completed.push(row);
+    }
+    for (const row of completed) {
+      const allowedSources = record(record(row.result_json).contextReadScope).allowedSources;
+      for (const source of PRIVATE_CONTEXT_SOURCES) {
+        if (Array.isArray(allowedSources) && allowedSources.includes(source)) {
+          assertAgentSourceRead(source, "postgres-run-context-source", principal.userId, true);
+        }
+      }
+    }
+    return {
+      ...(restricted ? { scopedFacts: true } : {}),
+      completedToolFacts: completed.map((row) => ({
+        toolName: String(row.tool_name || ""),
+        summary: attemptSummary(row),
+        sourceRef: { type: "tool_attempt", id: String(row.id || ""), version: String(row.effect_state || "succeeded"),
+          hash: String(row.args_hash || "") || undefined },
+      })),
+      recoveryObservations: [...invalidAttempts, ...(restricted ? [] : recoveryAttempts).map((row) => ({
+        toolName: String(row.tool_name || "unknown"),
+        summary: recoverySummary(row),
+      }))],
+      evidence: (restricted ? [] : evidence).flatMap((row) => {
+        const payload = record(row.payload_json);
+        const summary = cleanSummary(payload.summary);
+        if (summary && String(row.event_type) === "run.model_output_complete") {
+          return [{ type: "model.output_complete", content: summary }];
+        }
+        const charCount = Number(payload.charCount || 0);
+        return [{
+          type: String(row.event_type) === "run.model_output_interrupted"
+            ? "model.output_interrupted"
+            : "model.output_complete_meta",
+          content: `charCount=${Number.isFinite(charCount) ? Math.max(0, charCount) : 0}`,
+        }];
+      }),
+      gates: (restricted ? [] : gates).map((row) => ({
+        gateId: String(row.id || ""),
+        toolName: String(row.tool_name || ""),
+        status: String(row.status || ""),
+        scopeHash: String(row.scope_hash || ""),
+        request: record(row.request_json),
+        resolvedAt: row.resolved_at instanceof Date ? row.resolved_at.toISOString() : String(row.resolved_at || "") || null,
+      })),
+      factRefs: completed.map((row) => ({
+        type: "tool_attempt",
+        id: String(row.id || ""),
+        version: String(row.effect_state || "succeeded"),
+        hash: String(row.args_hash || "") || undefined,
+      })),
+    };
   }
 }
 

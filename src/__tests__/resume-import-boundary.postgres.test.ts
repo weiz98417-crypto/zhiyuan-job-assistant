@@ -134,6 +134,12 @@ describe.skipIf(!connectionString)("FIX-01 resume import service and PostgreSQL 
     const approvedInput = { ...input, fencingToken: resumed!.fencingToken };
     const result = await executeGovernedRuntimeTool(approvedInput);
     expect(result.attempt.result).toMatchObject({ success: true, data: { persisted: { status: "active", readBackVerified: true } } });
+    expect(result.attempt.result?.binding).toMatchObject({ argsHash: result.attempt.argsHash,
+      requestedArgsHash: createHash("sha256").update(JSON.stringify({ source: "paste", text })).digest("hex") });
+    expect(result.attempt.result?.binding?.requestedArgsHash).not.toBe(result.attempt.argsHash);
+    const frozenReplay = await executeGovernedRuntimeTool({ ...approvedInput, args: gate.rows[0].request_json.args });
+    expect(frozenReplay.attempt.id).toBe(result.attempt.id);
+    expect(frozenReplay.attempt.result?.success).toBe(true);
     const after = await canonicalState();
     expect(after.documents).toHaveLength(1);
     expect(after.sources).toHaveLength(1);

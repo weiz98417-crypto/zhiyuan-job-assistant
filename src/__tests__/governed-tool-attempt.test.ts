@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { createHash } from "crypto";
 import {
   GovernedToolAttemptExecutor,
   InMemoryToolAttemptStore,
@@ -316,7 +317,8 @@ describe("Governed Tool Attempt", () => {
       userId: "user-1",
       sequence: 1,
       toolName: "save_profile",
-      argsHash: "args",
+      args: { title: "AI 产品经理" },
+      argsHash: createHash("sha256").update('{"title":"AI 产品经理"}').digest("hex"),
       idempotencyKey: "write-1",
       capability: registry.get("save_profile")!.capability!,
       status: "running",
@@ -386,7 +388,8 @@ describe("Governed Tool Attempt", () => {
       userId: "user-1",
       sequence: 1,
       toolName: "save_profile",
-      argsHash: "args",
+      args: { title: "AI 产品经理" },
+      argsHash: createHash("sha256").update('{"title":"AI 产品经理"}').digest("hex"),
       idempotencyKey: "write-1",
       capability: registry.get("save_profile")!.capability!,
       status: "reconciling",

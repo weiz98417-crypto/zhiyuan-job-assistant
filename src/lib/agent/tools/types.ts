@@ -74,6 +74,7 @@ export interface ToolReconciliationOutcome {
 export type ErrorCategory = "ok" | "transient" | "permanent" | "need_user_input" | "policy_denied";
 
 export interface ToolResult {
+  binding?: import("@/lib/agent/runtime/tool-result-binding").ToolResultBinding;
   success: boolean;
   contextReadScope?: ContextReadScope;
   /**

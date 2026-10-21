@@ -1,4 +1,6 @@
 import { createHash, randomUUID } from "crypto";
+import { assertToolAttemptIdentity, hashToolInput } from "@/lib/agent/runtime/tool-attempt-identity";
+import { bindToolResult, invalidToolReceipt } from "@/lib/agent/runtime/tool-result-binding";
 import type { ToolRegistry } from "@/lib/agent/tools/registry";
 import type {
   ToolCapability,
@@ -57,6 +59,7 @@ export interface BeginToolAttemptInput {
   args: Record<string, unknown>;
   argsHash: string;
   idempotencyKey: string;
+  legacyIdempotencyKey?: string;
   capability: ToolCapability | null;
 }
 
@@ -84,6 +87,7 @@ export interface ExecuteGovernedToolAttemptInput {
   fencingToken: number;
   toolName: string;
   args: Record<string, unknown>;
+  requestedArgsHash?: string;
   allowlist: readonly string[];
   idempotencyKey?: string;
   captureRequestId?: string;
@@ -133,6 +137,7 @@ export class GovernedToolAttemptExecutor {
     let resolved = 0;
     let unresolved = 0;
     for (const attempt of attempts) {
+      assertToolAttemptIdentity(attempt, { ...input, toolName: attempt.toolName, argsHash: hashToolInput(attempt.args) });
       const outcome = await this.reconcileAttempt({
         principal: input.principal,
         runId: input.runId,
@@ -155,9 +160,11 @@ export class GovernedToolAttemptExecutor {
     const inheritedScope = currentAgentReadScope();
     if (inheritedScope) input = { ...input, contextReadScope: intersectContextReadScopes(input.contextReadScope, inheritedScope) };
     const tool = this.registry.get(input.toolName);
-    const argsHash = stableHash(input.args);
-    const idempotencyKey = input.idempotencyKey
+    const argsHash = hashToolInput(input.args);
+    const legacyIdempotencyKey = input.idempotencyKey
       || stableHash({ runId: input.runId, toolName: input.toolName, argsHash });
+    const idempotencyKey = `tool:v2:${hashToolInput({ userId: input.principal.userId,
+      runId: input.runId, requestId: input.idempotencyKey || null, toolName: input.toolName, argsHash })}`;
     const begun = await this.store.beginAttempt({
       principal: input.principal,
       runId: input.runId,
@@ -167,8 +174,10 @@ export class GovernedToolAttemptExecutor {
       args: input.args,
       argsHash,
       idempotencyKey,
+      legacyIdempotencyKey,
       capability: tool?.capability || null,
     });
+    assertToolAttemptIdentity(begun.attempt, { ...input, argsHash });
 
     const priorScope = begun.attempt.result?.contextReadScope || unrestrictedContextReadScope();
     const replayScopeMismatch = begun.replayed && isRestrictedContextReadScope(input.contextReadScope)
@@ -243,9 +252,12 @@ export class GovernedToolAttemptExecutor {
         });
         return { attempt, runDirective: "continue", observation };
       }
+      const replayResult = await bindToolResult(begun.attempt.result || invalidToolReceipt(), begun.attempt, input.requestedArgsHash);
+      const replayAttempt = { ...begun.attempt, result: replayResult,
+        status: begun.attempt.status === "succeeded" && !replayResult.success ? "failed" as const : begun.attempt.status };
       return {
-        attempt: begun.attempt,
-        runDirective: begun.attempt.status === "waiting_user"
+        attempt: replayAttempt,
+        runDirective: begun.attempt.status === "succeeded" && !replayResult.success ? "recover" : begun.attempt.status === "waiting_user"
           ? "wait_user"
           : begun.attempt.status === "failed"
             ? "recover"
@@ -359,14 +371,15 @@ export class GovernedToolAttemptExecutor {
       conversationId: input.conversationId,
       allowlist: input.allowlist,
       signal: input.signal,
-      requestId: idempotencyKey,
+      requestId: begun.attempt.idempotencyKey,
       captureRequestId: input.captureRequestId,
       workerId: input.workerId,
       fencingToken: input.fencingToken,
       taskContract: input.taskContract,
       contextReadScope: input.contextReadScope,
     });
-    const result = { ...executedResult, contextReadScope: input.contextReadScope || unrestrictedContextReadScope() };
+    const result = await bindToolResult({ ...executedResult,
+      contextReadScope: input.contextReadScope || unrestrictedContextReadScope() }, begun.attempt, input.requestedArgsHash);
     const uncertainWrite = !result.success
       && tool?.capability?.reconciliation !== "none"
       && result.errorCategory === "transient";
@@ -419,18 +432,24 @@ export class GovernedToolAttemptExecutor {
           conversationId: input.conversationId,
         allowlist: input.allowlist,
         signal: input.signal,
-        requestId: input.idempotencyKey || attemptRecord.idempotencyKey,
+        requestId: attemptRecord.idempotencyKey,
         workerId: input.workerId,
         fencingToken: input.fencingToken,
         contextReadScope: input.contextReadScope,
       }, attemptRecord.result);
       if (reconciled.state === "verified") {
-        const result = reconciled.result || attemptRecord.result || {
+        const result = await bindToolResult(reconciled.result || attemptRecord.result || {
           success: true,
           data: { readBackVerified: true },
           errorCategory: "ok" as const,
           llmSummary: reconciled.summary,
-        };
+        }, attemptRecord, input.requestedArgsHash);
+        if (!result.success) {
+          const observation = unknownEffectObservation(input.toolName, attemptRecord.id, result.error);
+          const attempt = await this.store.finishAttempt(attemptRecord.id, { workerId: input.workerId,
+            fencingToken: input.fencingToken, status: "reconciling", effectState: "unknown", result, observation });
+          return { attempt, runDirective: "recover", observation };
+        }
         const attempt = await this.store.finishAttempt(attemptRecord.id, {
           workerId: input.workerId,
           fencingToken: input.fencingToken,
@@ -498,15 +517,19 @@ export class GovernedToolAttemptExecutor {
       handle: {
         args: input.args,
         allowlist: [...input.allowlist],
-        requestId: input.idempotencyKey || attempt.idempotencyKey,
+        requestId: attempt.idempotencyKey,
         captureRequestId: input.captureRequestId,
         contextReadScope: input.contextReadScope,
+        requestedArgsHash: input.requestedArgsHash,
       },
     });
 
     while (!input.signal?.aborted) {
       const job = await this.backgroundJobs.getJob(input.principal, jobId);
       if (!job) throw new Error("Background job not found");
+      if (job.id !== jobId || job.runId !== input.runId || job.userId !== input.principal.userId
+        || job.toolAttemptId !== attempt.id || job.jobType !== input.toolName
+        || hashToolInput(job.handle.args) !== attempt.argsHash) throw new Error("Background tool receipt identity mismatch");
       if (job.status === "succeeded") return this.finishBackground(input, running, job);
       if (["failed", "cancelled"].includes(job.status)) return this.failBackground(input, running, job);
       await wait(50, input.signal);
@@ -532,14 +555,19 @@ export class GovernedToolAttemptExecutor {
       && (result.contextReadScope || unrestrictedContextReadScope()).allowedSources.some((source) => !input.contextReadScope!.allowedSources.includes(source))) {
       result = { success: false, data: null, error: "后台结果来自更宽的旧授权，不能复用", errorCategory: "policy_denied", recoverable: true };
     }
-    const observation = result.success ? null : backgroundObservation(input.toolName, attempt.id, result.error || "后台工具执行失败");
+    result = await bindToolResult(result, attempt, input.requestedArgsHash);
+    const uncertainWrite = !result.success && attempt.capability?.reconciliation !== "none"
+      && result.errorCategory === "transient";
+    const observation = result.success ? null : uncertainWrite
+      ? unknownEffectObservation(input.toolName, attempt.id, result.error)
+      : backgroundObservation(input.toolName, attempt.id, result.error || "后台工具执行失败");
     const finished = await this.store.finishAttempt(attempt.id, {
       workerId: input.workerId,
       fencingToken: input.fencingToken,
-      status: result.success ? "succeeded" : "failed",
+      status: result.success ? "succeeded" : uncertainWrite ? "reconciling" : "failed",
       effectState: result.success
         ? attempt.capability?.verification === "none" ? "not_executed" : "verified"
-        : "not_executed",
+        : uncertainWrite ? "unknown" : "not_executed",
       result,
       observation,
     });
@@ -582,7 +610,16 @@ export class InMemoryToolAttemptStore implements ToolAttemptStore {
   async beginAttempt(input: BeginToolAttemptInput): Promise<{ attempt: ToolAttemptRecord; replayed: boolean }> {
     const key = `${input.runId}:${input.idempotencyKey}`;
     const existing = this.attemptsByKey.get(key);
-    if (existing) return { attempt: cloneAttempt(existing), replayed: true };
+    if (existing) {
+      assertToolAttemptIdentity(existing, input);
+      return { attempt: cloneAttempt(existing), replayed: true };
+    }
+    const legacy = input.legacyIdempotencyKey
+      ? this.attemptsByKey.get(`${input.runId}:${input.legacyIdempotencyKey}`) : undefined;
+    if (legacy && legacy.toolName === input.toolName && legacy.argsHash === input.argsHash) {
+      assertToolAttemptIdentity(legacy, input);
+      return { attempt: cloneAttempt(legacy), replayed: true };
+    }
 
     const now = new Date().toISOString();
     const sequence = (this.sequenceByRun.get(input.runId) || 0) + 1;

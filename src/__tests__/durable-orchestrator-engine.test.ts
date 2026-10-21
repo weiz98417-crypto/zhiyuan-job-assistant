@@ -7,6 +7,7 @@ import { DurableOrchestratorExecutionEngine } from "@/lib/agent/runtime/durable-
 import { AgentWorker } from "@/lib/agent/runtime/agent-worker";
 import { createAgentTaskContract, type AgentTaskType } from "@/lib/agent/task-contract";
 import * as intentEnvelope from "@/lib/agent/intent-envelope";
+import { fixtureToolReceipt as toolReceipt } from "./fixtures/tool-receipt";
 
 const ADVISORY_TASKS: AgentTaskType[] = [
   "general_chat",
@@ -29,6 +30,46 @@ const USER_INPUT_TASKS: AgentTaskType[] = [
 ];
 
 describe("Durable Orchestrator execution engine", () => {
+  it.each(["missing", "wrong-args", "foreign-owner", "wrong-call"])("FIX-05 refuses %s tool receipts before the parent consumes them", async (scenario) => {
+    const runtime = new DurableAgentRunService(new InMemoryAgentRunStore());
+    const principal = { userId: "fix05-owner" };
+    await runtime.createRun(principal, { requestId: `fix05-${scenario}`, conversationId: 51, taskType: "general_chat", agentId: "general",
+      input: { content: "读取报告后回答" }, contract: createAgentTaskContract({ taskType: "general_chat", target: "读取报告后回答" }) });
+    const run = (await runtime.claimNextRun({ workerId: "fix05-worker" }))!;
+    let saved: unknown;
+    const engine = new DurableOrchestratorExecutionEngine({ runtime, loadConversation: async () => [], saveConversation: async (_owner, _session, messages) => { saved = messages; },
+      orchestrate: async function* (input) {
+        yield { type: "tool_call", name: "get_report_detail", toolCallId: "call-current", params: {} };
+        yield { type: "tool_result", name: "get_report_detail", toolCallId: scenario === "wrong-call" ? "call-other" : "call-current",
+          success: true, result: "WRONG_RESULT_MUST_NOT_BE_CONSUMED", data: { text: "WRONG_RESULT_MUST_NOT_BE_CONSUMED" },
+          uiPayload: { type: "report_blocks", blocks: { a: { content: "WRONG_RESULT_MUST_NOT_BE_CONSUMED" } } },
+          ...(scenario === "missing" ? {} : { binding: { runId: input.runId, userId: scenario === "foreign-owner" ? "foreign" : input.userId,
+            toolName: "get_report_detail", attemptId: "fixture-attempt", argsHash: scenario === "wrong-args" ? "a".repeat(64)
+              : "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a" } }) };
+        yield { type: "done" };
+      } });
+    await expect(engine.execute({ run, checkpoint: null, signal: new AbortController().signal })).rejects.toThrow("工具结果未通过调用归属核对");
+    expect(JSON.stringify(saved)).not.toContain("WRONG_RESULT_MUST_NOT_BE_CONSUMED");
+    expect(JSON.stringify(await runtime.listEvents(principal, run.id, 0))).not.toContain("WRONG_RESULT_MUST_NOT_BE_CONSUMED");
+  });
+
+  it("FIX-05 accepts an authorized execution hash while retaining the original request identity", async () => {
+    const runtime = new DurableAgentRunService(new InMemoryAgentRunStore());
+    const principal = { userId: "fix05-owner" };
+    await runtime.createRun(principal, { requestId: "fix05-request-hash", conversationId: null, taskType: "general_chat", agentId: "general",
+      input: { content: "核对并继续" }, contract: createAgentTaskContract({ taskType: "general_chat", target: "核对并继续" }) });
+    const run = (await runtime.claimNextRun({ workerId: "fix05-worker" }))!;
+    const engine = new DurableOrchestratorExecutionEngine({ runtime, loadConversation: async () => [], saveConversation: async () => undefined,
+      orchestrate: async function* (input) {
+        yield { type: "tool_call", name: "import_resume", toolCallId: "material-call", params: {} };
+        yield { type: "tool_result", name: "import_resume", toolCallId: "material-call", success: true, result: "已核对", binding: {
+          runId: input.runId, userId: input.userId, toolName: "import_resume", attemptId: "material-attempt", argsHash: "b".repeat(64),
+          requestedArgsHash: "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a" } };
+        yield { type: "text", content: "材料已核对，可以继续。" };
+      } });
+    expect((await engine.execute({ run, checkpoint: null, signal: new AbortController().signal })).outcome).toBe("succeeded");
+  });
+
   it("CHAT-REPLY-001 delivers a low-confidence clarification once and resumes the next user turn", async () => {
     const runtime = new DurableAgentRunService(new InMemoryAgentRunStore());
     const created = await runtime.createRun(
@@ -170,8 +211,8 @@ describe("Durable Orchestrator execution engine", () => {
       saveConversation: async (_principal, _conversationId, messages) => {
         savedConversations.push(messages);
       },
-      orchestrate: async function* () {
-        yield { type: "tool_result", name: "test_tool", success: true, result: "工具结果可用" };
+      orchestrate: async function* (input) {
+        yield* toolReceipt(input, { type: "tool_result", name: "test_tool", success: true, result: "工具结果可用" });
         yield { type: "done" };
       },
     });
@@ -213,14 +254,14 @@ describe("Durable Orchestrator execution engine", () => {
       saveConversation: async (_principal, _conversationId, messages) => {
         savedConversations.push(messages);
       },
-      orchestrate: async function* () {
-        yield {
+      orchestrate: async function* (input) {
+        yield* toolReceipt(input, {
           type: "tool_result",
           name: "self_positioning",
           success: true,
           result: "4 阶段引导框架已加载，请引导用户从第一阶段开始。",
           data: { phases: ["第一阶段：设定期望"] },
-        };
+        });
         yield { type: "done" };
       },
     });
@@ -260,10 +301,10 @@ describe("Durable Orchestrator execution engine", () => {
       runtime,
       loadConversation: async () => [],
       saveConversation: async () => undefined,
-      orchestrate: async function* () {
+      orchestrate: async function* (input) {
         yield { type: "tool_result", name: "first_tool", success: false, result: "暂时失败" };
         yield { type: "tool_error", name: "first_tool", error: "暂时失败", recoverable: true, category: "transient" };
-        yield { type: "tool_result", name: "safe_tool", success: true, result: "安全结果" };
+        yield* toolReceipt(input, { type: "tool_result", name: "safe_tool", success: true, result: "安全结果" });
         yield { type: "text", content: "我换了一种安全方法，已经完成任务。" };
         yield { type: "done" };
       },
@@ -295,8 +336,8 @@ describe("Durable Orchestrator execution engine", () => {
       runtime,
       loadConversation: async () => [],
       saveConversation: async () => undefined,
-      orchestrate: async function* () {
-        yield { type: "tool_result", name: "test_tool", success: true, result: "未验证的工具结果" };
+      orchestrate: async function* (input) {
+        yield* toolReceipt(input, { type: "tool_result", name: "test_tool", success: true, result: "未验证的工具结果" });
         yield { type: "done" };
       },
     });
@@ -413,13 +454,13 @@ describe("Durable Orchestrator execution engine", () => {
       saveConversation: async (_principal, _conversationId, messages) => {
         savedConversation = messages;
       },
-      orchestrate: async function* () {
+      orchestrate: async function* (input) {
         modelCalls += 1;
         if (modelCalls === 1) {
           yield { type: "text", content: "无法识别截图。" };
           return;
         }
-        yield { type: "tool_result", name: "read_file", success: true, result: "已读取本轮简历文字" };
+        yield* toolReceipt(input, { type: "tool_result", name: "read_file", success: true, result: "已读取本轮简历文字" });
         yield { type: "text", content: "这份简历可以增加量化成果。" };
       },
     });
@@ -763,9 +804,9 @@ describe("Durable Orchestrator execution engine", () => {
       saveConversation: async (_principal, _conversationId, messages) => {
         savedConversation = messages;
       },
-      orchestrate: async function* () {
+      orchestrate: async function* (input) {
         modelCalls += 1;
-        yield {
+        yield* toolReceipt(input, {
           type: "tool_result",
           name: "evaluate_jd_full",
           success: true,
@@ -775,7 +816,7 @@ describe("Durable Orchestrator execution engine", () => {
             blocks: Object.fromEntries("abcdefg".split("").map((key) => [key, `${key} 分析结果`])),
             reportNum: 7,
           },
-        };
+        });
         yield { type: "text", content: "已保存 JD 评估报告。" };
       },
     });
@@ -807,16 +848,16 @@ describe("Durable Orchestrator execution engine", () => {
       runtime,
       loadConversation: async () => [],
       saveConversation: async () => undefined,
-      orchestrate: async function* () {
+      orchestrate: async function* (input) {
         yield { type: "phase", phase: "executing" };
-        yield {
+        yield* toolReceipt(input, {
           type: "tool_result",
           name: "read_file",
           success: true,
           result: "候选人姓名：张三；手机号：13800000000",
           data: { resumeText: "候选人姓名：张三；手机号：13800000000" },
           uiPayload: { type: "resume_view", version: "v3", fullText: "候选人姓名：张三" },
-        };
+        });
         yield { type: "text", content: "已读取你的简历。" };
         yield { type: "done" };
       },
@@ -983,13 +1024,13 @@ describe("Durable Orchestrator execution engine", () => {
       runtime,
       loadConversation: async () => [],
       saveConversation: async () => undefined,
-      orchestrate: async function* () {
+      orchestrate: async function* (input) {
         orchestrateCalls += 1;
         if (orchestrateCalls === 1) {
           yield { type: "text", content: "报告已经导出。" };
           return;
         }
-        yield {
+        yield* toolReceipt(input, {
           type: "tool_result",
           name: "export_file",
           success: true,
@@ -1000,7 +1041,7 @@ describe("Durable Orchestrator execution engine", () => {
             sha256: "verified-hash",
             readBackVerified: true,
           },
-        };
+        });
         yield { type: "text", content: "报告已导出并完成校验。" };
       },
     });
@@ -1221,7 +1262,7 @@ describe("Durable Orchestrator execution engine", () => {
       saveConversation: async () => undefined,
       orchestrate: async function* (input) {
         observedContract = input.taskContract;
-        yield { type: "tool_result", name: "read_file", success: true, result: "已读取简历" };
+        yield* toolReceipt(input, { type: "tool_result", name: "read_file", success: true, result: "已读取简历" });
         yield { type: "text", content: "已读取你的简历。" };
       },
     });
@@ -1266,7 +1307,7 @@ describe("Durable Orchestrator execution engine", () => {
       },
       orchestrate: async function* (input) {
         observedMessages = input.messages;
-        yield { type: "tool_result", name: "read_file", success: true, result: "已读取简历" };
+        yield* toolReceipt(input, { type: "tool_result", name: "read_file", success: true, result: "已读取简历" });
         yield { type: "text", content: "已读取你的简历。" };
       },
     });
