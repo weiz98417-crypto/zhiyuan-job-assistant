@@ -13,6 +13,7 @@ import {
   hasProfileWriteIntent,
   hasReferenceResumeSaveIntent,
   hasResumeWriteIntent,
+  independentRequestText,
 } from "@/lib/agent/write-intent";
 import {
   getGuidedSwitchDecision,
@@ -25,6 +26,8 @@ import {
 } from "@/lib/agent/guided-session-state";
 
 import { deriveIntentConstraints, type IntentConstraints } from "@/lib/agent/intent-constraints";
+import { requestsPendingRejectionCandidate } from "@/lib/agent/pending-memory-intent";
+import { isTaskContinuation } from "@/lib/agent/task-operation";
 export type { IntentConstraints, IntentWritePolicy } from "@/lib/agent/intent-constraints";
 
 export interface ReferencedMaterial {
@@ -197,6 +200,13 @@ export async function resolveIntentEnvelope(input: {
 } & IntentConversationContext): Promise<IntentEnvelopeResolution> {
   const { content } = input;
   const audit: string[] = [];
+  const continuingTask = input.activeGuidedSession;
+  if (isTaskContinuation(content) && isGuidedSessionActive(continuingTask)) {
+    return { kind: "resolved", source: "fast_path", envelope: {
+      primaryTask: continuingTask.taskType, constraints: deriveIntentConstraints(content), referencedMaterials: [], confidence: "high",
+      audit: [`envelope.fast_path:guided_continuation:${continuingTask.taskType}`],
+    } };
+  }
 
   for (const fast of FAST_PATHS) {
     if (fast.test(content)) {
@@ -319,10 +329,11 @@ function fallbackIntent(
 ): AgentTaskType | null {
   const constraints = deriveIntentConstraints(content);
   const documentType = input.imageIntake?.documentType || input.preferredDocumentType;
+  if (requestsPendingRejectionCandidate(content)) return "general_chat";
 
   if (constraints.noProfileWrite || constraints.noResumeWrite || constraints.noReferenceResumeWrite) {
     // Negated-write turns: keep the user's primary goal, never flip to a write task.
-    const requested = inferRequestedTaskFromText(content);
+    const requested = inferRequestedTaskFromText(independentRequestText(content));
     if (requested && !taskIsWriteTask(requested, constraints)) return requested;
     if (/(定位|方向|迷茫|适合做什么)/.test(content)) return "career_positioning_guidance";
     if (constraints.noResumeWrite) return "resume_query";

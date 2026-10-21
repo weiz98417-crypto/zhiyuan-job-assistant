@@ -1,22 +1,13 @@
-import { createHash } from "node:crypto";
 import { getDataRepositories } from "@/lib/data-repositories";
 import { getDatabaseDriver, isPostgresConfigured } from "@/lib/postgres";
 import type { ExecutionPrincipal } from "@/lib/agent/runtime/durable-agent-run";
 import type { InterviewSessionState } from "@/types";
 import type { DurableRunContextMaterial } from "@/lib/agent/runtime/run-context";
 import { reconcileRunGateMessages } from "@/lib/agent/run-gate-message-status";
-import { getSessionMemoryAdapter, type SessionMemoryMessage } from "@/lib/memory/postgres-memory";
+import { getSessionMemoryAdapter } from "@/lib/memory/postgres-memory";
+import { fromSessionMemoryMessage, toSessionMemoryMessage, type ExecutionConversationMessage } from "@/lib/memory/session-message-codec";
 
-export interface ExecutionConversationMessage {
-  id?: string;
-  itemId?: string;
-  role: string;
-  content: string;
-  images?: string[];
-  toolName?: string;
-  toolResult?: unknown;
-  timestamp?: string;
-}
+export type { ExecutionConversationMessage } from "@/lib/memory/session-message-codec";
 
 export function compactExecutionConversation(
   messages: ExecutionConversationMessage[],
@@ -118,40 +109,6 @@ export async function saveExecutionConversation(
 
 function usesDurableSessionMemory(): boolean {
   return getDatabaseDriver() === "postgres" && isPostgresConfigured();
-}
-
-function toSessionMemoryMessage(message: ExecutionConversationMessage, index: number): SessionMemoryMessage {
-  const metadata: Record<string, unknown> = {};
-  metadata.role = message.role;
-  if (message.images) metadata.images = [...message.images];
-  if (message.toolName) metadata.toolName = message.toolName;
-  if (message.toolResult !== undefined) metadata.toolResult = message.toolResult;
-  return {
-    id: message.id || message.itemId || createHash("sha256")
-      .update(`${message.role}\u0000${message.timestamp || ""}\u0000${index}`)
-      .digest("hex"),
-    role: message.role,
-    content: message.content,
-    createdAt: message.timestamp,
-    ...(Object.keys(metadata).length ? { metadata: { execution: metadata } } : {}),
-  };
-}
-
-function fromSessionMemoryMessage(message: SessionMemoryMessage): ExecutionConversationMessage {
-  const execution = message.metadata?.execution;
-  const metadata = execution && typeof execution === "object" && !Array.isArray(execution)
-    ? execution as Record<string, unknown>
-    : {};
-  return {
-    id: message.id,
-    itemId: message.id,
-    role: typeof metadata.role === "string" ? metadata.role : message.role,
-    content: message.content,
-    images: Array.isArray(metadata.images) ? metadata.images.filter((value): value is string => typeof value === "string") : undefined,
-    toolName: typeof metadata.toolName === "string" ? metadata.toolName : undefined,
-    toolResult: metadata.toolResult,
-    timestamp: message.createdAt,
-  };
 }
 
 export function parseInterviewState(value: unknown): InterviewSessionState | undefined {

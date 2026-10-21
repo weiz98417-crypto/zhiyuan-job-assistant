@@ -8,6 +8,7 @@ vi.mock("@/lib/agent/runtime/governed-tool-runtime", () => ({ executeGovernedRun
 
 import { agentLoopServer } from "@/lib/agent/loop/server-runner";
 import { createAgentTaskContract } from "@/lib/agent/task-contract";
+import { admitAgentRun } from "@/lib/agent/run-admission";
 
 afterEach(() => {
   executeGovernedRuntimeTool.mockReset();
@@ -16,6 +17,22 @@ afterEach(() => {
 });
 
 describe("durable server Agent Loop gates", () => {
+  it("FIX-04 delivers a read-only JD answer without nudging for persistence or approval", async () => {
+    vi.stubEnv("DEEPSEEK_API_KEY", "test-key");
+    vi.stubEnv("ZHIPU_API_KEY", "");
+    const prompt = "只分析这个JD的风险，不保存报告。JD：负责产品规划，要求三年经验，需要随时响应客户。";
+    const admission = admitAgentRun({ conversationId: 410, input: { content: prompt } });
+    const response = 'data: {"choices":[{"delta":{"content":"随时响应客户可能意味着待命，应明确值班制度。"}}]}\n\ndata: [DONE]\n\n';
+    const fetchModel = vi.fn(async () => new Response(response, { headers: { "Content-Type": "text/event-stream" } }));
+    vi.stubGlobal("fetch", fetchModel);
+    const events = [];
+    for await (const event of agentLoopServer({ systemPrompt: "Analyze only the supplied JD.", messages: [{ role: "user", content: prompt }], tools: [], taskContract: admission.contract! })) events.push(event);
+    expect(events.filter((event) => event.type === "text").map((event) => event.content).join("")).toContain("明确值班制度");
+    expect(JSON.stringify(events)).not.toContain("system:task-incomplete");
+    expect(fetchModel).toHaveBeenCalledTimes(1);
+    expect(executeGovernedRuntimeTool).not.toHaveBeenCalled();
+  });
+
   it("ends the model cycle immediately after a persistent Run Gate requests user input", async () => {
     vi.stubEnv("DEEPSEEK_API_KEY", "test-key");
     vi.stubEnv("ZHIPU_API_KEY", "");

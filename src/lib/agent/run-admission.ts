@@ -22,6 +22,7 @@ import { deriveIntentConstraints, type IntentConstraints } from "@/lib/agent/int
 import { inferJDResumeMatchingDirective } from "@/lib/agent/jd-resume-scope-intent";
 import { requestsReadOnlyOfferFacts } from "@/lib/agent/runtime/run-read-only-offer-facts";
 import { resolveContextReadScope } from "@/lib/agent/context-read-scope";
+import { resolveTaskOperation } from "@/lib/agent/task-operation";
 
 export type AgentRunAdmissionKind =
   | "continue_current_run"
@@ -273,6 +274,8 @@ export function createServerOwnedContract(
   const resumeEditMode = taskType === "resume_edit" ? (route.resumeEditMode || "propose") : undefined;
   const draftOnly = resumeEditMode === "draft_only";
   const contract = createAgentTaskContract({
+    operationPlan: requiresClarification ? { operation: "query", phase: "clarify", writeScope: [] }
+      : resolveTaskOperation(taskType, target, intentConstraints, resumeEditMode),
     taskType,
     target,
     requiresUserApproval: draftOnly ? false : undefined,
@@ -322,7 +325,7 @@ export function constrainTaskContract(contract: AgentTaskContract, constraints: 
     noReferenceResumeWrite: previous?.noReferenceResumeWrite === true || constraints.noReferenceResumeWrite,
   };
   if (!previous && combined.writePolicy === "allowed"
-    && !combined.noProfileWrite && !combined.noResumeWrite && !combined.noReferenceResumeWrite) return contract;
+    && !combined.noProfileWrite && !combined.noResumeWrite && !combined.noReferenceResumeWrite && !contract.writeScope) return contract;
   const boundedContract: AgentTaskContract = {
     ...contract,
     routing: { ...contract.routing, intentConstraints: combined },

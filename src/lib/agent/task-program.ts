@@ -1,4 +1,5 @@
 import type { AgentTaskContract, AgentTaskType } from "@/lib/agent/task-contract";
+import type { TaskOperationPlan } from "@/lib/agent/task-operation";
 
 export type TaskProgramExecutionDepth = "deterministic" | "conversational";
 
@@ -46,13 +47,16 @@ export function getTaskProgram(taskType: AgentTaskType): TaskProgram {
   return TASK_PROGRAM_REGISTRY[taskType];
 }
 
-export function bindTaskProgram(taskType: AgentTaskType): TaskProgramBinding {
+export function bindTaskProgram(taskType: AgentTaskType, operationPlan?: TaskOperationPlan): TaskProgramBinding {
   const taskProgram = getTaskProgram(taskType);
+  const executionDepth = operationPlan
+    ? operationPlan.writeScope.length > 0 || operationPlan.operation === "request" || operationPlan.operation === "approve" ? "deterministic" : "conversational"
+    : taskProgram.executionDepth;
   return {
     id: taskProgram.id,
     version: taskProgram.version,
-    executionDepth: taskProgram.executionDepth,
-    stages: [...taskProgram.stages],
+    executionDepth,
+    stages: operationPlan ? [...(executionDepth === "conversational" ? CONVERSATIONAL_STAGES : DETERMINISTIC_STAGES)] : [...taskProgram.stages],
   };
 }
 
@@ -75,7 +79,8 @@ export const TASK_INCOMPLETE_MARKER = "<!-- system:task-incomplete -->";
 export function createTaskProgramStopGuard(taskOrContract: AgentTaskType | AgentTaskContract): TaskProgramStopGuard | null {
   const taskType = typeof taskOrContract === "string" ? taskOrContract : taskOrContract.taskType;
   const taskProgram = TASK_PROGRAM_REGISTRY[taskType];
-  if (!taskProgram || taskProgram.executionDepth !== "deterministic") return null;
+  const executionDepth = typeof taskOrContract === "string" ? taskProgram?.executionDepth : taskOrContract.program?.executionDepth || taskProgram?.executionDepth;
+  if (!taskProgram || executionDepth !== "deterministic") return null;
   const criteria = typeof taskOrContract === "string"
     ? taskProgram.successCriteria
     : taskOrContract.successCriteria;

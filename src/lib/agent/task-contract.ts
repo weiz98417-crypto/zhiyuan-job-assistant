@@ -3,6 +3,7 @@ import type { AgentArtifactRef } from "@/lib/agent/task-journey";
 import { bindTaskProgram, getTaskProgram, type TaskProgramBinding } from "@/lib/agent/task-program";
 import type { IntentConstraints } from "@/lib/agent/intent-constraints";
 import type { ContextReadScope } from "@/lib/agent/context-read-scope";
+import { isConversationalOperation, operationNeedsSource, type TaskOperationPlan } from "@/lib/agent/task-operation";
 
 export type AgentTaskType =
   | "general_chat"
@@ -24,6 +25,9 @@ export type AgentTaskType =
 export type ResumeEditMode = "draft_only" | "propose" | "apply";
 
 export interface AgentTaskContract {
+  operation?: TaskOperationPlan["operation"];
+  phase?: TaskOperationPlan["phase"];
+  writeScope?: TaskOperationPlan["writeScope"];
   taskType: AgentTaskType;
   program?: TaskProgramBinding;
   target: string;
@@ -193,6 +197,7 @@ const DEFAULT_VALIDATORS: Record<AgentTaskType, string[]> = {
 };
 
 export function createAgentTaskContract(input: {
+  operationPlan?: TaskOperationPlan;
   taskType: AgentTaskType;
   target: string;
   requiresUserApproval?: boolean;
@@ -209,16 +214,26 @@ export function createAgentTaskContract(input: {
     ? (input.resumeEditMode || input.routing?.resumeEditMode || "propose")
     : undefined;
   const draftOnly = resumeEditMode === "draft_only";
+  const conversational = input.operationPlan && isConversationalOperation(input.operationPlan);
+  const preservesTaskCriteria = input.operationPlan?.operation === "query"
+    && ["general_chat", "career_positioning_guidance", "resume_query", "resume_diagnosis"].includes(input.taskType);
+  const operationCriteria = conversational && !draftOnly && !preservesTaskCriteria
+    ? [...(operationNeedsSource(input.taskType, input.operationPlan!.operation, input.target) ? ["operation source bound"] : []), "operation response generated"]
+    : undefined;
+  const binding = bindTaskProgram(input.taskType, input.operationPlan);
+  const pendingMemory = input.operationPlan?.writeScope.includes("memory_candidate");
+  const applicationWrite = input.operationPlan?.writeScope.includes("application");
   return {
+    ...input.operationPlan,
     taskType: input.taskType,
-    program: bindTaskProgram(input.taskType),
+    program: binding,
     target: input.target,
-    requiresUserApproval: input.requiresUserApproval ?? (draftOnly ? false : input.taskType === "resume_edit" || input.taskType === "job_search"),
+    requiresUserApproval: input.requiresUserApproval ?? (conversational ? false : input.taskType === "resume_edit" || input.taskType === "job_search"),
     resumeEditMode,
     baseVersion: input.baseVersion,
     baseHash: input.baseHash,
-    successCriteria: input.successCriteria || (draftOnly ? ["draft generated", "draft read-back verification passes"] : [...taskProgram.successCriteria]) || DEFAULT_SUCCESS_CRITERIA[input.taskType],
-    validators: input.validators || (draftOnly ? ["draft_read_back"] : [...taskProgram.validators]) || DEFAULT_VALIDATORS[input.taskType],
+    successCriteria: input.successCriteria || (pendingMemory ? ["pending memory candidate created"] : applicationWrite ? ["application write read-back verification passes"] : operationCriteria) || (draftOnly ? ["draft generated", "draft read-back verification passes"] : [...taskProgram.successCriteria]) || DEFAULT_SUCCESS_CRITERIA[input.taskType],
+    validators: input.validators || (pendingMemory ? ["pending_candidate_receipt"] : applicationWrite ? ["application_read_back", "transition_event"] : operationCriteria ? ["operation_response", ...(operationNeedsSource(input.taskType, input.operationPlan!.operation, input.target) ? ["source_content_present"] : [])] : draftOnly ? ["draft_read_back"] : [...taskProgram.validators]) || DEFAULT_VALIDATORS[input.taskType],
     routing: input.routing,
     journey: input.journey,
     createdAt: new Date().toISOString(),
@@ -300,6 +315,13 @@ export function inferCompletedCriteriaFromToolResult(
   const data = isRecord(signals.data) ? signals.data : {};
   const uiPayload = signals.uiPayload || {};
   const verifiedReadBack = hasVerifiedReadBack(signals.verifiedAction);
+  if (signals.toolName === "log_rejection_notice" && contract.writeScope?.includes("memory_candidate")
+    && data.ledgerStatus === "pending_confirmation" && typeof data.candidateId === "number" && data.candidateId > 0) {
+    completed.add("pending memory candidate created");
+  }
+  if (["track_application", "update_application_status"].includes(signals.toolName) && contract.writeScope?.includes("application")
+    && isRecord(data.data) && typeof data.data.id === "number" && isRecord(data.event) && typeof data.event.id === "number"
+    && (signals.readBackVerified === true || uiPayload.readBackVerified === true)) completed.add("application write read-back verification passes");
 
   if (contract.taskType === "resume_edit") {
     const draftOnly = contract.resumeEditMode === "draft_only" || contract.routing?.resumeEditMode === "draft_only";
@@ -472,6 +494,12 @@ export function buildContractUnmetAssistantMessage(
   contract: AgentTaskContract,
   unmetCriteria: string[],
 ): string {
+  if (unmetCriteria.includes("operation source bound")) {
+    const source = contract.taskType === "jd_evaluation" ? "JD 正文、清晰截图或链接"
+      : contract.taskType === "offer_evaluation" ? "Offer 原文或清晰截图"
+        : contract.taskType === "file_export" ? "要导出的材料或报告编号" : "要查看的简历内容或明确来源";
+    return `请补充${source}。我会沿用当前任务继续处理。`;
+  }
   if (contract.taskType === "resume_edit") {
     if (contract.resumeEditMode === "draft_only" || contract.routing?.resumeEditMode === "draft_only") {
       return "简历优化草稿还没有完成持久化校验，我先不把它当作可用结果。请补充可读的简历内容或稍后重试。";
@@ -513,6 +541,7 @@ export function shouldAwaitUserAfterContractUnmet(
 ): boolean {
   const completed = new Set(completedCriteria);
   const unmet = new Set(unmetCriteria);
+  if (unmet.has("operation source bound")) return true;
   if (contract.taskType === "resume_query") return unmet.has("resume context read");
   if (contract.taskType === "resume_diagnosis") return unmet.has("answer generated");
   if (contract.taskType === "jd_evaluation") {

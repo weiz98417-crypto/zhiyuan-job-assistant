@@ -35,6 +35,10 @@ export function detectNegatedWriteIntent(content: string): NegatedWriteTarget | 
   return null;
 }
 
+export function independentRequestText(content: string): string {
+  return content.split(/[。；;\n]|，(?=请|帮我|然后|只)/).filter((clause) => !detectNegatedWriteIntent(clause)).join("。");
+}
+
 export function hasResumeWriteIntent(content: string): boolean {
   if (detectNegatedWriteIntent(content) === "resume") return false;
   return /(优化|修改|改写|润色|重写|生成|创建|保存|写入|应用|用这个|撤销|回滚|导入|同步|替换).{0,16}(简历|履历|resume|cv)|(简历|履历|resume|cv).{0,16}(优化|修改|改写|润色|重写|生成|创建|保存|写入|应用|用这个|撤销|回滚|导入|同步|替换)/i.test(content);

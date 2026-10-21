@@ -164,15 +164,15 @@ describe("FIX-03 task-scoped private context at the Worker boundary", () => {
 
   it("keeps a stricter admitted contract even when the input has no textual restriction", async () => {
     const runtime = new DurableAgentRunService(new InMemoryAgentRunStore());
-    const contract = buildContractForTask("general_chat", "23000乘12是多少？");
+    const contract = buildContractForTask("general_chat", "请说明如何安排求职准备时间。");
     contract.routing = { ...contract.routing, contextReadScope: resolveContextReadScope("仅根据当前输入回答") };
     await runtime.createRun({ userId: "owner" }, { conversationId: 585, requestId: "contract-scope",
-      agentId: "general", taskType: "general_chat", input: { content: "23000乘12是多少？" }, contract });
+      agentId: "general", taskType: "general_chat", input: { content: "请说明如何安排求职准备时间。" }, contract });
     const payloads: string[] = [];
     const engine = new DurableOrchestratorExecutionEngine({ runtime,
       loadConversation: async () => [{ role: "assistant", content: "OLD_CONTRACT_SENTINEL" }],
       saveConversation: async () => undefined,
-      orchestrate: async function* (input) { payloads.push(JSON.stringify(input)); yield { type: "text", content: "276000" }; },
+      orchestrate: async function* (input) { payloads.push(JSON.stringify(input)); yield { type: "text", content: "先明确目标，再准备材料。" }; },
     });
     await new AgentWorker({ runtime, engine, workerId: "contract-worker" }).runOnce();
     expect(payloads).toHaveLength(1);

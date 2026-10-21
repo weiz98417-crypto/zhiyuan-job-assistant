@@ -1,6 +1,7 @@
 import type { AgentTaskContract, AgentTaskType } from "@/lib/agent/task-contract";
 import type { ToolDefinition, ToolResult } from "@/lib/agent/tools/types";
 import { getActionToolRisk } from "@/lib/agent/tools/action-tool-risk";
+import type { TaskWriteDomain } from "@/lib/agent/task-operation";
 
 export type ToolEffect =
   | "read"
@@ -35,6 +36,7 @@ export type ToolTaskType = AgentTaskType | "general_chat" | "job_search" | "syst
 export interface ToolGovernance {
   name: string;
   effect: ToolEffect;
+  writeDomain?: TaskWriteDomain;
   allowedTaskTypes: ToolTaskType[];
   agentAllowlist: string[];
   documentTypes?: ToolDocumentType[];
@@ -132,6 +134,7 @@ export const TOOL_GOVERNANCE_REGISTRY: Record<string, ToolGovernance> = {
     userVisibleNameZh: "JD 风险分析",
   }),
   apply_resume_edit_proposal: meta({
+    writeDomain: "resume",
     name: "apply_resume_edit_proposal",
     effect: "high_risk_write",
     allowedTaskTypes: ["resume_edit"],
@@ -185,6 +188,7 @@ export const TOOL_GOVERNANCE_REGISTRY: Record<string, ToolGovernance> = {
     userVisibleNameZh: "Offer 深度对比",
   }),
   create_resume_edit_proposal: meta({
+    writeDomain: "resume_proposal",
     name: "create_resume_edit_proposal",
     effect: "high_risk_write",
     allowedTaskTypes: ["resume_edit"],
@@ -218,6 +222,7 @@ export const TOOL_GOVERNANCE_REGISTRY: Record<string, ToolGovernance> = {
     userVisibleNameZh: "技能差距分析",
   }),
   discard_resume_edit_proposal: meta({
+    writeDomain: "resume_proposal",
     name: "discard_resume_edit_proposal",
     effect: "high_risk_write",
     allowedTaskTypes: ["resume_edit"],
@@ -229,6 +234,7 @@ export const TOOL_GOVERNANCE_REGISTRY: Record<string, ToolGovernance> = {
     userVisibleNameZh: "放弃简历草稿",
   }),
   download_report_pdf: meta({
+    writeDomain: "file",
     name: "download_report_pdf",
     effect: "export",
     allowedTaskTypes: ["file_export", "jd_evaluation", "offer_evaluation"],
@@ -251,6 +257,7 @@ export const TOOL_GOVERNANCE_REGISTRY: Record<string, ToolGovernance> = {
     userVisibleNameZh: "JD 初步评估",
   }),
   evaluate_jd_full: meta({
+    writeDomain: "report",
     name: "evaluate_jd_full",
     effect: "high_risk_write",
     allowedTaskTypes: ["jd_evaluation"],
@@ -263,6 +270,7 @@ export const TOOL_GOVERNANCE_REGISTRY: Record<string, ToolGovernance> = {
     conflictPriority: 90,
   }),
   evaluate_offer: meta({
+    writeDomain: "report",
     name: "evaluate_offer",
     effect: "high_risk_write",
     allowedTaskTypes: ["offer_evaluation"],
@@ -275,6 +283,7 @@ export const TOOL_GOVERNANCE_REGISTRY: Record<string, ToolGovernance> = {
     conflictPriority: 90,
   }),
   export_file: meta({
+    writeDomain: "file",
     name: "export_file",
     effect: "export",
     allowedTaskTypes: ["file_export", "jd_evaluation", "offer_evaluation", "resume_edit"],
@@ -446,6 +455,7 @@ export const TOOL_GOVERNANCE_REGISTRY: Record<string, ToolGovernance> = {
     userVisibleNameZh: "天气查询",
   }),
   import_resume: meta({
+    writeDomain: "resume",
     name: "import_resume",
     effect: "high_risk_write",
     allowedTaskTypes: ["resume_edit"],
@@ -468,6 +478,7 @@ export const TOOL_GOVERNANCE_REGISTRY: Record<string, ToolGovernance> = {
     userVisibleNameZh: "仅解析简历",
   }),
   mine_profile: meta({
+    writeDomain: "profile",
     name: "mine_profile",
     effect: "high_risk_write",
     allowedTaskTypes: ["career_positioning_guidance", "profile_update"],
@@ -490,6 +501,7 @@ export const TOOL_GOVERNANCE_REGISTRY: Record<string, ToolGovernance> = {
     userVisibleNameZh: "优化简历段落",
   }),
   prepare_interview_full: meta({
+    writeDomain: "interview_session",
     name: "prepare_interview_full",
     effect: "write",
     allowedTaskTypes: ["interview_coaching"],
@@ -523,6 +535,7 @@ export const TOOL_GOVERNANCE_REGISTRY: Record<string, ToolGovernance> = {
     userVisibleNameZh: "读取 Offer 报告",
   }),
   rollback_resume_edit_proposal: meta({
+    writeDomain: "resume",
     name: "rollback_resume_edit_proposal",
     effect: "high_risk_write",
     allowedTaskTypes: ["resume_edit"],
@@ -534,6 +547,7 @@ export const TOOL_GOVERNANCE_REGISTRY: Record<string, ToolGovernance> = {
     userVisibleNameZh: "回滚简历修改",
   }),
   save_reference_resume: meta({
+    writeDomain: "reference_resume",
     name: "save_reference_resume",
     effect: "high_risk_write",
     allowedTaskTypes: ["reference_resume_save"],
@@ -545,6 +559,7 @@ export const TOOL_GOVERNANCE_REGISTRY: Record<string, ToolGovernance> = {
     userVisibleNameZh: "保存优秀简历",
   }),
   save_resume_section: meta({
+    writeDomain: "resume",
     name: "save_resume_section",
     effect: "high_risk_write",
     allowedTaskTypes: ["resume_edit"],
@@ -556,6 +571,7 @@ export const TOOL_GOVERNANCE_REGISTRY: Record<string, ToolGovernance> = {
     userVisibleNameZh: "保存简历段落",
   }),
   scan_portals: meta({
+    writeDomain: "job_search",
     name: "scan_portals",
     effect: "high_risk_write",
     allowedTaskTypes: ["job_search", "general_chat"],
@@ -599,6 +615,7 @@ export const TOOL_GOVERNANCE_REGISTRY: Record<string, ToolGovernance> = {
     userVisibleNameZh: "读取投递上下文",
   }),
   track_application: meta({
+    writeDomain: "application",
     name: "track_application",
     effect: "write",
     allowedTaskTypes: ["jd_evaluation", "job_search", "general_chat"],
@@ -611,6 +628,7 @@ export const TOOL_GOVERNANCE_REGISTRY: Record<string, ToolGovernance> = {
     conflictPriority: 82,
   }),
   update_application_status: meta({
+    writeDomain: "application",
     name: "update_application_status",
     effect: "write",
     allowedTaskTypes: ["jd_evaluation", "job_search", "interview_coaching", "offer_evaluation", "general_chat"],
@@ -623,6 +641,7 @@ export const TOOL_GOVERNANCE_REGISTRY: Record<string, ToolGovernance> = {
     conflictPriority: 86,
   }),
   log_rejection_notice: meta({
+    writeDomain: "memory_candidate",
     name: "log_rejection_notice",
     effect: "write",
     allowedTaskTypes: ["general_chat", "interview_coaching", "job_search", "offer_evaluation"],
@@ -690,6 +709,7 @@ export const TOOL_GOVERNANCE_REGISTRY: Record<string, ToolGovernance> = {
     conflictPriority: 90,
   }),
   start_interview_session: meta({
+    writeDomain: "interview_session",
     name: "start_interview_session",
     effect: "high_risk_write",
     allowedTaskTypes: ["interview_coaching"],
@@ -701,6 +721,7 @@ export const TOOL_GOVERNANCE_REGISTRY: Record<string, ToolGovernance> = {
     userVisibleNameZh: "开始面试会话",
   }),
   update_report_metadata: meta({
+    writeDomain: "report",
     name: "update_report_metadata",
     effect: "high_risk_write",
     allowedTaskTypes: ["jd_evaluation", "offer_evaluation"],
@@ -830,11 +851,11 @@ export function evaluateToolGovernance(input: {
 
   const constraints = contract?.routing?.intentConstraints;
   const hasWriteEffect = effect === "write" || effect === "high_risk_write" || effect === "export" || effect === "admin";
-  const forbiddenDomain = hasWriteEffect && governance?.documentTypes?.some((type) => (
-    (type === "profile" && constraints?.noProfileWrite)
-    || (type === "resume" && constraints?.noResumeWrite && input.toolName !== "create_resume_edit_proposal" && input.toolName !== "save_reference_resume")
-    || (input.toolName === "save_reference_resume" && constraints?.noReferenceResumeWrite)
-  ));
+  const forbiddenDomain = hasWriteEffect && (
+    governance?.writeDomain === "profile" && constraints?.noProfileWrite
+    || governance?.writeDomain === "resume" && constraints?.noResumeWrite
+    || governance?.writeDomain === "reference_resume" && constraints?.noReferenceResumeWrite
+  );
   if ((constraints?.writePolicy === "forbidden" && hasWriteEffect) || forbiddenDomain) {
     return {
       allowed: false,
@@ -842,6 +863,13 @@ export function evaluateToolGovernance(input: {
       contractPolicy: policy,
       governance,
       reason: "本轮用户明确禁止该写入，不能调用 " + input.toolName + "。",
+    };
+  }
+  if (hasWriteEffect && contract?.writeScope) {
+    const domain = governance?.writeDomain;
+    if (!domain || !contract.writeScope.includes(domain)) return {
+      allowed: false, effect, contractPolicy: policy, governance,
+      reason: `当前操作 ${contract.operation} 未授权工具 ${input.toolName} 的写入范围。`,
     };
   }
   if (
@@ -894,7 +922,9 @@ export function evaluateToolGovernance(input: {
     };
   }
 
-  if (contract && policy && !isEffectAllowedByPolicy(effect, policy)) {
+  const scopedWrite = governance.writeDomain && ["memory_candidate", "application"].includes(governance.writeDomain)
+    && contract?.writeScope?.includes(governance.writeDomain);
+  if (contract && policy && !scopedWrite && !isEffectAllowedByPolicy(effect, policy)) {
     return {
       allowed: false,
       effect,

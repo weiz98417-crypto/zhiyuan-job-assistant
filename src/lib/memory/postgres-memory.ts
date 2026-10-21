@@ -18,6 +18,9 @@ import {
 import { createMastraSessionContract } from "@/lib/memory/mastra-adapter";
 import { assertMemoryGateOpen, assertMemoryWriteGateOpen } from "@/lib/memory/runtime-gates";
 import { withAgentPersonalWrite } from "@/lib/server/agent-capture-scope";
+import { toSessionMemoryMessage, type SessionMemoryMessage } from "@/lib/memory/session-message-codec";
+
+export { resolveExecutionRole, type SessionMemoryMessage } from "@/lib/memory/session-message-codec";
 
 export type MemoryItemStatus = "candidate" | "active" | "rejected" | "archived";
 
@@ -417,21 +420,9 @@ export async function assertMemoryReadGateOpen(): Promise<void> {
   await assertMemoryGateOpen("read");
 }
 
-export interface SessionMemoryMessage { id?: string; role: string; content: string; createdAt?: string; metadata?: Record<string, unknown> }
 export interface SessionMemoryIdentity { userId: string; conversationId: number }
 export interface SessionMemoryAdapter { readonly provider: "postgres" | "mastra"; append(identity: SessionMemoryIdentity, messages: SessionMemoryMessage[], requestId?: string): Promise<void>; load(identity: SessionMemoryIdentity): Promise<SessionMemoryMessage[]>; eraseTarget(identity: SessionMemoryIdentity, targetText: string): Promise<{ redactedCount: number }> }
 export class SessionMemoryConfigurationError extends Error { constructor(message: string) { super(message); this.name = "SessionMemoryConfigurationError"; } }
-
-/** 单一事实源：worker 写入时把原始 role 存进 metadata.execution.role（mastra 只认四种
- *  role，其余映射为 signal）。读侧（transcript 组装、送达校验）统一从这里还原原始
- *  role，避免各处手写同型提取。 */
-export function resolveExecutionRole(message: SessionMemoryMessage): string {
-  const execution = message.metadata?.execution;
-  const originalRole = execution && typeof execution === "object" && !Array.isArray(execution)
-    ? (execution as Record<string, unknown>).role
-    : undefined;
-  return typeof originalRole === "string" ? originalRole : message.role;
-}
 
 function assertSessionIdentity(identity: SessionMemoryIdentity): void {
   if (!identity.userId?.trim() || !Number.isInteger(identity.conversationId) || identity.conversationId <= 0) {
@@ -573,7 +564,7 @@ export class PostgresSessionMemoryAdapter implements SessionMemoryAdapter {
         const derivedRow = derivedResult.rows[0] as { id?: number; content?: unknown } | undefined;
         const current = derivedRow
           ? parseStoredSessionMessages(derivedRow.content)
-          : parseSessionMessages(result.rows[0].messages_json);
+          : parseSessionMessages(result.rows[0].messages_json).map(toSessionMemoryMessage);
         const state = parseJsonObject(result.rows[0].agent_state_json);
         const requestIds = Array.isArray(state.memoryRequestIds)
           ? state.memoryRequestIds.filter((value): value is string => typeof value === "string")
@@ -585,7 +576,7 @@ export class PostgresSessionMemoryAdapter implements SessionMemoryAdapter {
         const keyToIndex = new Map<string, number>();
         current.forEach((message, index) => sessionMessageKeys(message).forEach((key) => keyToIndex.set(key, index)));
         const merged = [...current];
-        let changed = false;
+        let changed = !derivedRow && current.length > 0;
         for (const message of normalized) {
           const existingIndex = sessionMessageKeys(message).map((key) => keyToIndex.get(key)).find((index): index is number => index !== undefined);
           if (existingIndex === undefined) {
@@ -663,7 +654,7 @@ export class PostgresSessionMemoryAdapter implements SessionMemoryAdapter {
       if (derived.rows[0]) return stored;
       const legacy = parseSessionMessages(result.rows[0].messages_json);
       if (!legacy.length) return [];
-      return legacy;
+      return legacy.map(toSessionMemoryMessage);
     });
   }
 

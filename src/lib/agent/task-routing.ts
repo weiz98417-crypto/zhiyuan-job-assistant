@@ -16,11 +16,13 @@ import {
   type GuidedSessionState,
 } from "@/lib/agent/guided-session-state";
 import { isLegalTaskTransition } from "@/lib/agent/task-journey";
+import { requestsPendingRejectionCandidate } from "@/lib/agent/pending-memory-intent";
 import {
   detectNegatedWriteIntent,
   hasProfileWriteIntent,
   hasReferenceResumeSaveIntent,
   hasResumeWriteIntent,
+  independentRequestText,
 } from "@/lib/agent/write-intent";
 
 export interface AgentTaskRouteDecision {
@@ -164,6 +166,12 @@ export function routeAgentTask(input: {
   const envelopeAuditPrefix = (input.envelopeAudit || []).join("|");
 
   if (negatedWriteTarget && !input.envelopeTask) {
+    if (requestsPendingRejectionCandidate(content)) return buildRouteDecision({ taskType: "general_chat", auditSummary: "intent:rejection_pending:no_canonical_write" });
+    const positiveRequest = independentRequestText(content);
+    const independentTask = inferRequestedTaskFromText(positiveRequest);
+    if (independentTask && !isResumeProposalIntent(content) && independentTask !== "resume_edit" && independentTask !== "profile_update" && independentTask !== "reference_resume_save") {
+      return buildRouteDecision({ taskType: independentTask, imageDecision, auditSummary: `intent:${independentTask}:negated_write:${negatedWriteTarget}` });
+    }
     if (negatedWriteTarget === "resume" && isReferenceResumeSaveIntent(content)) {
       return buildRouteDecision({ taskType: "reference_resume_save", imageDecision,
         auditSummary: "intent:reference_resume_save:no_canonical_resume_write" });

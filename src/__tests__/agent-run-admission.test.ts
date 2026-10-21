@@ -1,7 +1,92 @@
 import { describe, expect, it } from "vitest";
 import { admitAgentRun } from "@/lib/agent/run-admission";
+import { evaluateToolGovernance } from "@/lib/agent/tool-governance";
 
 describe("Agent Run Admission", () => {
+  it.each([
+    "解释这份JD报告为什么要保存",
+    "解释这份JD报告里的保存报告功能",
+  ])("keeps a description of report persistence read-only: %s", (content) => {
+    const decision = admitAgentRun({ conversationId: 616, input: { content } });
+    expect(decision.contract).toMatchObject({ operation: "explain", writeScope: [] });
+    expect(evaluateToolGovernance({ toolName: "evaluate_jd_full", taskContract: decision.contract }).allowed).toBe(false);
+  });
+
+  it("marks a missing discovery target as clarification without execution permission", () => {
+    const decision = admitAgentRun({ conversationId: 616, input: { content: "找岗位" } });
+    expect(decision.kind).toBe("clarify");
+    expect(decision.contract).toMatchObject({ phase: "clarify", writeScope: [] });
+  });
+
+  it("treats preparation and drafts as response operations without requiring approval", () => {
+    const preparation = admitAgentRun({ conversationId: 616, input: { content: "先准备一下面试要用的材料" } });
+    expect(preparation.contract).toMatchObject({ operation: "prepare", phase: "respond", writeScope: [], requiresUserApproval: false });
+    const draft = admitAgentRun({ conversationId: 616, input: { content: "起草一份求职自荐信草稿" } });
+    expect(draft.contract).toMatchObject({ operation: "draft", phase: "draft", writeScope: [], requiresUserApproval: false });
+  });
+
+  it("records approval as a distinct operation while retaining the formal write checks", () => {
+    const decision = admitAgentRun({ conversationId: 616, input: { content: "确认应用这个简历修改提案" } });
+    expect(decision.contract).toMatchObject({ operation: "approve", phase: "execute", requiresUserApproval: true });
+    expect(decision.contract?.successCriteria).toContain("target section read-back hash matches applied content");
+  });
+
+  it("authorizes an explicitly requested application update without granting unrelated report or profile writes", () => {
+    const decision = admitAgentRun({ conversationId: 616, input: { content: "把投递记录17的状态更新为已拒绝" } });
+    expect(decision.contract).toMatchObject({ operation: "execute", writeScope: ["application"] });
+    expect(evaluateToolGovernance({ toolName: "update_application_status", taskContract: decision.contract }).allowed).toBe(true);
+    expect(evaluateToolGovernance({ toolName: "log_rejection_notice", taskContract: decision.contract }).allowed).toBe(false);
+  });
+
+  it("keeps explicit report persistence when the user also requests an explanation", () => {
+    const decision = admitAgentRun({ conversationId: 616, input: { content: "解释这个JD的风险，并保存完整报告。JD：负责AI产品规划交付，要求三年经验。" } });
+    expect(decision.contract).toMatchObject({ operation: "execute", phase: "execute", writeScope: ["report"] });
+    expect(decision.contract?.successCriteria).toContain("saved report read-back verification passes");
+  });
+
+  it("permits legitimate file export with verification rather than mistaking it for a CV write", () => {
+    const decision = admitAgentRun({ conversationId: 616, input: { content: "导出报告17的PDF" } });
+    expect(decision.contract).toMatchObject({ operation: "execute", writeScope: ["file"] });
+    expect(decision.contract?.routing?.allowedTools).toContain("export_file");
+    expect(decision.contract?.successCriteria).toContain("file hash verified");
+  });
+
+  it("preserves a separately requested JD report when only CV writes are forbidden", () => {
+    const decision = admitAgentRun({ conversationId: 616, input: { content: "不要修改简历，请完整评估这个JD并保存报告。JD：负责AI产品规划交付，要求三年产品经验。" } });
+    expect(decision.taskType).toBe("jd_evaluation");
+    expect(decision.contract).toMatchObject({ operation: "execute", phase: "execute", writeScope: ["report"] });
+    expect(decision.contract?.successCriteria).toContain("saved report read-back verification passes");
+    expect(evaluateToolGovernance({ toolName: "evaluate_jd_full", taskContract: decision.contract }).allowed).toBe(true);
+    expect(evaluateToolGovernance({ toolName: "save_resume_section", taskContract: decision.contract }).allowed).toBe(false);
+  });
+
+  it("allows an explicitly requested pending rejection candidate while keeping CV writes forbidden", () => {
+    const decision = admitAgentRun({
+      conversationId: 589,
+      input: { content: "不要修改我的简历。请把拒信记录为pending候选，等我确认后再生效。拒信原文：感谢申请，岗位经验不符。" },
+    });
+    expect(decision.taskType).toBe("general_chat");
+    expect(decision.contract).toMatchObject({ operation: "request", phase: "await_approval", writeScope: ["memory_candidate"] });
+    expect(decision.contract?.routing?.allowedTools).toContain("log_rejection_notice");
+    expect(evaluateToolGovernance({ toolName: "log_rejection_notice", taskContract: decision.contract }).allowed).toBe(true);
+    expect(evaluateToolGovernance({ toolName: "save_resume_section", taskContract: decision.contract }).allowed).toBe(false);
+    expect(evaluateToolGovernance({ toolName: "mine_profile", params: { action: "complete" }, taskContract: decision.contract }).allowed).toBe(false);
+  });
+
+  it("answers a supplied JD risk question without requiring a saved evaluation report", () => {
+    const decision = admitAgentRun({
+      conversationId: 410,
+      input: { content: "仅分析这个JD的风险，不要保存报告。JD：负责AI产品规划和交付，要求三年经验，需要随时响应客户，薪资面议。" },
+      entryHints: { agentId: "evaluate" },
+    });
+
+    expect(decision.taskType).toBe("jd_evaluation");
+    expect(decision.contract).toMatchObject({ operation: "query", phase: "respond", writeScope: [] });
+    expect(decision.contract?.successCriteria).toEqual(["operation source bound", "operation response generated"]);
+    expect(decision.contract?.routing?.allowedTools).toContain("analyze_jd_risks");
+    expect(decision.contract?.routing?.allowedTools).not.toContain("evaluate_jd_full");
+  });
+
   it("keeps career positioning as the primary goal when profile writes are forbidden", () => {
     const decision = admitAgentRun({
       conversationId: 12,

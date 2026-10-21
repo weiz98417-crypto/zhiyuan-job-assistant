@@ -51,6 +51,8 @@ import { restoreGovernedHandoff } from "@/lib/agent/runtime/governed-handoff";
 import { contextSourceAllowed, isRestrictedContextReadScope, type ContextReadScope } from "@/lib/agent/context-read-scope";
 import { resolveRunReadPolicy } from "@/lib/agent/runtime/run-read-policy";
 import { drainAgentReadAccesses, withAgentReadScope } from "@/lib/server/agent-read-scope";
+import { arithmeticResponse, hasOperationSource, isTaskContinuation, operationAttachmentSource, operationSourceTool } from "@/lib/agent/task-operation";
+import { projectSessionPreferences, sessionPreferencesResponse } from "@/lib/agent/runtime/run-session-preferences";
 
 type Orchestrate = (input: {
   content: string;
@@ -359,9 +361,11 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
       else if (data.dependency === "supporting" && typeof data.limitation === "string") supportingResearchLimitations.set(data.delegationId, data.limitation);
     }
     const projectedMessages: ExecutionConversationMessage[] = [];
+    let admittedBinding: Record<string, unknown> | undefined;
     let eventSequenceCursor = input.run.eventCursor;
     try {
       const priorEvents = await this.options.runtime.listEvents(principal, input.run.id, 0);
+      admittedBinding = priorEvents.find((event) => event.type === "run.contract_bound")?.payload.admitted as Record<string, unknown> | undefined;
       eventSequenceCursor = Math.max(eventSequenceCursor, ...priorEvents.map((item) => item.sequence), 0);
     } catch {}
     let pendingRecoverableFailure = "";
@@ -402,7 +406,10 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
       const envelope = attachment.envelope || await resolveIntentEnvelope({
         content: latestInput,
         agentId: input.run.agentId || undefined,
-        activeGuidedSession: sessionDirectives?.activeGuidedSession,
+        activeGuidedSession: sessionDirectives?.activeGuidedSession || (isTaskContinuation(latestInput) && contract ? {
+          taskId: input.run.id, taskType: contract.taskType, agentId: taskAgentId(contract.taskType), status: "active",
+          phase: contract.phase, startedAt: input.run.createdAt, lastUpdatedAt: input.run.updatedAt, source: "agent_state",
+        } : undefined),
         messages: executionContext.messages,
         interviewContext: sessionDirectives?.interviewContext,
       }).catch(() => undefined);
@@ -428,6 +435,7 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
           clarificationQuestion = envelope.question;
           contract = {
             ...buildContractForTask("general_chat", latestInput, undefined, contract?.routing?.intentConstraints || envelope.envelope.constraints),
+            phase: "clarify",
             successCriteria: ["clarification question asked"],
           };
         } else if (!envelope.envelope.primaryTask) {
@@ -459,10 +467,41 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
     } catch {
       // Envelope failures must never block execution — the admitted contract stands.
     }
+    if (contract && !specialistHandoff && !clarificationQuestion && !isTaskContinuation(latestInput)) {
+      const currentOperation = buildContractForTask(contract.taskType, latestInput, contract.journey?.artifacts, contract.routing?.intentConstraints || deriveIntentConstraints(latestInput));
+      if (currentOperation.successCriteria.includes("operation response generated")
+        || currentOperation.operation === "draft" && contract.resumeEditMode !== currentOperation.resumeEditMode) {
+        contract = constrainTaskContract({ ...currentOperation, routing: {
+          ...currentOperation.routing,
+          completionMode: currentOperation.routing?.completionMode || (currentOperation.operation === "query" ? contract.routing?.completionMode : undefined),
+          activeTaskId: contract.routing?.activeTaskId,
+          activeTaskType: contract.routing?.activeTaskType,
+          activeTaskPhase: contract.routing?.activeTaskPhase,
+          routeLocked: contract.routing?.routeLocked,
+          jdMatchResume: currentOperation.routing?.jdMatchResume ?? contract.routing?.jdMatchResume,
+          allowedTools: currentOperation.routing?.allowedTools?.filter((name) => !contract!.routing?.allowedTools || contract!.routing.allowedTools.includes(name)),
+          contextReadScope,
+        } }, contract.routing?.intentConstraints || deriveIntentConstraints(latestInput));
+        effectiveAgentId = taskAgentId(contract.taskType);
+      }
+    }
     if (!restrictedContext && !needsPositioningScope && contract?.taskType === "career_positioning_guidance") sessionDirectives = await buildServerRunContextDirectives({
       principal, conversationId: input.run.conversationId, content: latestInput, includePositioningScene: true,
     });
     const taskConversationMessages = restrictedContext ? executionContext.messages : conversationMessages;
+    const sessionPreferences = projectSessionPreferences(taskConversationMessages);
+    const sessionResponse = sessionPreferencesResponse(latestInput, sessionPreferences);
+    if (sessionResponse && !specialistHandoff && !clarificationQuestion) {
+      contract = { ...buildContractForTask("general_chat", latestInput, undefined, contract?.routing?.intentConstraints),
+        operation: "query", phase: "respond", writeScope: [], successCriteria: ["operation response generated"], validators: ["session_fact_source"] };
+      effectiveAgentId = "general";
+    }
+    executionContext.messages = executionContext.messages.filter((message) => !(message.role === "system" && message.content.startsWith("Current session preferences (user statements, session use only):")));
+    if (sessionPreferences) executionContext.messages.push({ role: "system", content: "Current session preferences (user statements, session use only):\n" + JSON.stringify(sessionPreferences) });
+    if (contract?.successCriteria.includes("operation source bound") && (
+      attachment.material && operationAttachmentSource(contract.taskType, attachment.material.intake)
+      || taskConversationMessages.some((message) => message.role === "user" && hasOperationSource(contract!.taskType, message.content))
+    )) completedCriteria.add("operation source bound");
     const positioningMessages: PositioningMessage[] = needsPositioningScope || contract?.taskType === "career_positioning_guidance"
       ? scopeCareerPositioningMessages(taskConversationMessages.flatMap<PositioningMessage>((message) => (
       message.role === "user" || message.role === "assistant" || message.role === "tool"
@@ -496,6 +535,12 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
     }
     if (contract) {
       contract = { ...contract, routing: { ...contract.routing, contextReadScope } };
+      const auditBinding = (value: AgentTaskContract | null) => value ? {
+        taskType: value.taskType, operation: value.operation, phase: value.phase, writeScope: value.writeScope,
+        successCriteria: value.successCriteria, requiresUserApproval: value.requiresUserApproval,
+      } : {};
+      await this.options.runtime.recordEvent({ runId: input.run.id, workerId: input.run.ownerId!, fencingToken: input.run.fencingToken,
+        type: "run.contract_bound", payload: { requestId: latestInputRequestId, admitted: admittedBinding || auditBinding(originalContract), effective: auditBinding(contract) } });
       const contractMessage = executionContext.messages.find((message) => (
         message.role === "system" && message.content.startsWith("Durable Run Contract:")
       ));
@@ -526,11 +571,12 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
       factRefs: rebuiltContext.factRefs,
     });
     const readOnlyFactsMode = contract?.taskType === "offer_evaluation" && contract.routing?.completionMode === "read_only_facts";
+    const arithmetic = contract?.operation === "explain" ? arithmeticResponse(latestInput) : null;
     const readOnlyFacts = readOnlyFactsMode && !clarificationQuestion
       ? projectReadOnlyOfferFacts({ run: input.run, messages: taskConversationMessages, attachment: attachment.material })
       : null;
-    if ((clarificationQuestion || readOnlyFactsMode) && contract) {
-      const directResponse = clarificationQuestion || (readOnlyFacts
+    if ((clarificationQuestion || arithmetic || sessionResponse || readOnlyFactsMode) && contract) {
+      const directResponse = clarificationQuestion || arithmetic || sessionResponse || (readOnlyFacts
         ? renderReadOnlyOfferFacts(readOnlyFacts)
         : "请补充这份 Offer 的文字或清晰截图。我会仅整理原文事实，未知条件保持未明确，不保存报告或更新业务数据。");
       const directFactRefs = readOnlyFacts
@@ -549,8 +595,8 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
       );
       const contractOutcome = resolveTaskContractRunOutcome(
         contract,
-        clarificationQuestion ? ["clarification question asked"] : readOnlyFacts ? ["source material bound", "read-only facts generated"] : [],
-        { requiresClarification: Boolean(clarificationQuestion || !readOnlyFacts), hasAssistantResponse: true },
+        clarificationQuestion ? ["clarification question asked"] : arithmetic || sessionResponse ? ["operation response generated"] : readOnlyFacts ? ["source material bound", "read-only facts generated"] : [],
+        { requiresClarification: Boolean(clarificationQuestion || !arithmetic && !sessionResponse && !readOnlyFacts), hasAssistantResponse: true },
       );
       const completion: StoredModelCompletion = {
         contextReadScope,
@@ -756,6 +802,7 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
           }
           if (contract) {
             const data = event.data && typeof event.data === "object" ? event.data as Record<string, unknown> : {};
+            if (event.success === true && operationSourceTool(contract.taskType, String(event.name || ""), event.data)) completedCriteria.add("operation source bound");
             const criteria = inferCompletedCriteriaFromToolResult(contract, {
               toolName: String(event.name || ""),
               toolSuccess: event.success === true,
@@ -1362,6 +1409,7 @@ const emptyRunContextSource: DurableRunContextSource = {
 
 function addAssistantCriteria(contract: AgentTaskContract | null, completed: Set<string>): void {
   if (!contract) return;
+  if (contract.successCriteria.includes("operation response generated")) completed.add("operation response generated");
   if (contract.taskType === "general_chat") completed.add("answer generated");
   if (contract.taskType === "resume_query") completed.add("answer generated");
   if (contract.taskType === "resume_diagnosis") completed.add("answer generated");

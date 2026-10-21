@@ -93,6 +93,133 @@ describe.skipIf(!connectionString)("FIX-02 personal capture boundary with indepe
     return result;
   }
 
+  it("FIX-04 creates only the separately requested pending rejection candidate when CV writes are forbidden", async () => {
+    const notice = "感谢参加面试，本轮因岗位需求调整暂不推进，祝您求职顺利。";
+    const input = await admitted(`不要修改我的简历。请把拒信记录为pending候选，等我确认后再生效。拒信原文：${notice}`);
+    const { admitAgentRun } = await import("@/lib/agent/run-admission");
+    const admission = admitAgentRun({ conversationId: input.sessionId, input: { content: input.content } });
+    const { logRejectionNotice } = await import("@/lib/agent/tools/action/log-rejection-notice");
+    const { ToolRegistry } = await import("@/lib/agent/tools/registry");
+    const registry = new ToolRegistry();
+    registry.register(logRejectionNotice);
+    const model = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ company: "Fixture", role: "前端", reasonLabel: "position_filled", quote: "岗位需求调整暂不推进", freeText: "" }) } }] })));
+    vi.stubEnv("DEEPSEEK_API_KEY", "synthetic-model-fixture");
+    try {
+      const before = await snapshot();
+      const response = await registry.execute("log_rejection_notice", { text: notice }, {
+        principal, runId: input.runId, conversationId: input.sessionId, captureRequestId: input.requestId,
+        requestId: "fix04-pending-request", allowlist: admission.contract!.routing!.allowedTools!,
+      });
+      expect(response.success).toBe(true);
+      expect(response.data).toMatchObject({ ledgerStatus: "pending_confirmation", candidateId: expect.any(Number) });
+      const after = await snapshot();
+      expect(after.memory_admission_candidates).toHaveLength(1);
+      expect(after.memory_admission_candidates[0]).toMatchObject({ status: "pending", fact_id: null });
+      for (const table of Object.keys(before).filter((name) => name !== "memory_admission_candidates")) expect(after[table]).toEqual(before[table]);
+      const { PostgresAgentRunStore } = await import("@/lib/agent/runtime/postgres-agent-run-store");
+      const store = new PostgresAgentRunStore();
+      const claimed = await store.claimNextRun({ workerId: "fix04-pending-worker" });
+      expect(claimed?.id).toBe(input.runId);
+      await store.transitionRun({ runId: claimed!.id, workerId: claimed!.ownerId!, fencingToken: claimed!.fencingToken, nextStatus: "verifying" });
+      await store.transitionRun({ runId: claimed!.id, workerId: claimed!.ownerId!, fencingToken: claimed!.fencingToken, nextStatus: "succeeded" });
+    } finally {
+      model.mockRestore();
+      vi.stubEnv("DEEPSEEK_API_KEY", "");
+    }
+  });
+
+  it("FIX-04 preserves a corrected salary across real PostgreSQL transcript reloads with zero personal capture", async () => {
+    const initial = await admitted("我想在杭州，期望月薪20K，仅本会话使用，不保存。");
+    const { getDataRepositories } = await import("@/lib/data-repositories");
+    await getDataRepositories().sessions.update(initial.sessionId, principal.userId, { messages: [{ role: "user", content: initial.content }] });
+    const { loadExecutionConversation, saveExecutionConversation } = await import("@/lib/agent/runtime/execution-session-service");
+    await loadExecutionConversation(principal, initial.sessionId);
+    const next = await followUp(initial, "更正为22K，仅会话，不写入正式资料");
+    const { DurableAgentRunService } = await import("@/lib/agent/runtime/durable-agent-run");
+    const { PostgresAgentRunStore } = await import("@/lib/agent/runtime/postgres-agent-run-store");
+    const { DurableOrchestratorExecutionEngine } = await import("@/lib/agent/runtime/durable-orchestrator-engine");
+    const { buildContractForTask } = await import("@/lib/agent/run-admission");
+    const store = new PostgresAgentRunStore();
+    const runtime = new DurableAgentRunService(store);
+    const before = await snapshot();
+    const run = await runtime.claimNextRun({ workerId: "fix04-salary-worker" });
+    expect(run?.id).toBe(next.runId);
+    await runtime.saveCheckpoint({ runId: run!.id, workerId: run!.ownerId!, fencingToken: run!.fencingToken, boundary: "before_model",
+      context: { taskContract: buildContractForTask("general_chat", next.content) }, plan: {}, budgets: {}, factRefs: [] });
+    const engine = new DurableOrchestratorExecutionEngine({ runtime, loadConversation: loadExecutionConversation, saveConversation: saveExecutionConversation,
+      orchestrate: async function* () { throw new Error("Session facts must not need a model or a write tool"); } });
+    const corrected = await engine.execute({ run: run!, checkpoint: await runtime.getLatestCheckpoint(principal, run!.id), signal: new AbortController().signal });
+    expect(corrected.outcome).toBe("succeeded");
+    const persisted = await loadExecutionConversation(principal, initial.sessionId);
+    expect(persisted.at(-1)?.content).toContain("期望月薪22K");
+    await runtime.transitionRun({ runId: run!.id, workerId: run!.ownerId!, fencingToken: run!.fencingToken, nextStatus: "verifying" });
+    await runtime.transitionRun({ runId: run!.id, workerId: run!.ownerId!, fencingToken: run!.fencingToken, nextStatus: "succeeded" });
+    const query = "我当前的目标城市和期望月薪是多少？";
+    const created = await runtime.createRun(principal, { conversationId: initial.sessionId, requestId: randomUUID(), taskType: "general_chat", agentId: "general", input: { content: query }, contract: buildContractForTask("general_chat", query) });
+    const refreshed = await runtime.claimNextRun({ workerId: "fix04-salary-refresh-worker" });
+    expect(refreshed?.id).toBe(created.run.id);
+    const reloadedEngine = new DurableOrchestratorExecutionEngine({ runtime, loadConversation: loadExecutionConversation, saveConversation: saveExecutionConversation,
+      orchestrate: async function* () { throw new Error("Reload must use persisted session facts"); } });
+    expect((await reloadedEngine.execute({ run: refreshed!, checkpoint: null, signal: new AbortController().signal })).outcome).toBe("succeeded");
+    const transcript = await loadExecutionConversation(principal, initial.sessionId);
+    expect(transcript.at(-1)?.content).toContain("杭州，期望月薪22K");
+    expect(transcript.filter((message) => message.content.includes("本会话已更正为"))).toHaveLength(1);
+    expect(await snapshot()).toEqual(before);
+    await runtime.transitionRun({ runId: refreshed!.id, workerId: refreshed!.ownerId!, fencingToken: refreshed!.fencingToken, nextStatus: "verifying" });
+    await runtime.transitionRun({ runId: refreshed!.id, workerId: refreshed!.ownerId!, fencingToken: refreshed!.fencingToken, nextStatus: "succeeded" });
+  });
+
+  it("FIX-04 explains a saved JD report using the actual PostgreSQL tool result", async () => {
+    const input = await admitted("只解释这份JD报告17的风险，不保存报告");
+    await independent!.query("INSERT INTO reports(user_id,report_num,blocks_json) VALUES($1,17,$2)", [principal.userId, JSON.stringify({ a: { content: "岗位明确要求随时响应客户，因此建议核实值班安排和补偿制度。", score: 3 } })]);
+    const { DurableAgentRunService } = await import("@/lib/agent/runtime/durable-agent-run");
+    const { PostgresAgentRunStore } = await import("@/lib/agent/runtime/postgres-agent-run-store");
+    const { DurableOrchestratorExecutionEngine } = await import("@/lib/agent/runtime/durable-orchestrator-engine");
+    const { buildContractForTask } = await import("@/lib/agent/run-admission");
+    const { getReportDetail } = await import("@/lib/agent/tools/query/get-report-detail");
+    const runtime = new DurableAgentRunService(new PostgresAgentRunStore());
+    const run = await runtime.claimNextRun({ workerId: "fix04-report-worker" });
+    expect(run?.id).toBe(input.runId);
+    await runtime.saveCheckpoint({ runId: run!.id, workerId: run!.ownerId!, fencingToken: run!.fencingToken, boundary: "before_model", context: { taskContract: buildContractForTask("jd_evaluation", input.content) }, plan: {}, budgets: {}, factRefs: [] });
+    const engine = new DurableOrchestratorExecutionEngine({ runtime, loadConversation: async () => [], saveConversation: async () => undefined,
+      orchestrate: async function* () {
+        const result = await getReportDetail.handler({ reportNum: 17 }, { principal, runId: run!.id, conversationId: input.sessionId, allowlist: ["get_report_detail"] });
+        expect(result.success).toBe(true);
+        yield { type: "tool_result", name: "get_report_detail", success: result.success, data: result.data, result: result.llmSummary || "" };
+        yield { type: "text", content: "报告指出需要随时响应客户，建议确认值班安排和补偿。" };
+      } });
+    expect((await engine.execute({ run: run!, checkpoint: await runtime.getLatestCheckpoint(principal, run!.id), signal: new AbortController().signal })).outcome).toBe("succeeded");
+    await runtime.transitionRun({ runId: run!.id, workerId: run!.ownerId!, fencingToken: run!.fencingToken, nextStatus: "verifying" });
+    await runtime.transitionRun({ runId: run!.id, workerId: run!.ownerId!, fencingToken: run!.fencingToken, nextStatus: "succeeded" });
+  });
+
+  it("preserves both legacy execution and memory message formats on an unchanged first save", async () => {
+    principal.userId = `fix04-${randomUUID()}`;
+    await independent!.query("INSERT INTO users (id,username,password_hash,display_name,status) VALUES ($1,$1,'synthetic','FIX-04 fixture','active')", [principal.userId]);
+    const { getDataRepositories } = await import("@/lib/data-repositories");
+    const sessionId = await getDataRepositories().sessions.create({ title: "FIX-04 legacy compatibility" }, principal.userId);
+    const legacy = [
+      { role: "user", content: "legacy request", timestamp: "2026-10-01T00:00:00.000Z" },
+      { id: "legacy-tool", role: "signal", content: "saved tool result", createdAt: "2026-10-01T00:00:01.000Z", metadata: { execution: { role: "tool", toolName: "read_file", toolResult: { text: "legacy source content" } } } },
+    ];
+    await independent!.query("UPDATE sessions SET messages_json=$1 WHERE id=$2 AND user_id=$3", [JSON.stringify(legacy), sessionId, principal.userId]);
+    const { loadExecutionConversation, saveExecutionConversation } = await import("@/lib/agent/runtime/execution-session-service");
+    const loaded = await loadExecutionConversation(principal, sessionId);
+    expect(loaded).toMatchObject([
+      { role: "user", content: "legacy request", timestamp: "2026-10-01T00:00:00.000Z" },
+      { role: "tool", toolName: "read_file", toolResult: { text: "legacy source content" }, timestamp: "2026-10-01T00:00:01.000Z" },
+    ]);
+    await saveExecutionConversation(principal, sessionId, loaded);
+    expect(await loadExecutionConversation(principal, sessionId)).toEqual(loaded);
+    const simpleSession = await getDataRepositories().sessions.create({ title: "FIX-04 unchanged legacy" }, principal.userId);
+    await independent!.query("UPDATE sessions SET messages_json=$1 WHERE id=$2 AND user_id=$3", [JSON.stringify([legacy[0]]), simpleSession, principal.userId]);
+    const simple = await loadExecutionConversation(principal, simpleSession);
+    await saveExecutionConversation(principal, simpleSession, simple);
+    expect(await loadExecutionConversation(principal, simpleSession)).toEqual(simple);
+    await saveExecutionConversation(principal, sessionId, loaded);
+    expect(await loadExecutionConversation(principal, sessionId)).toEqual(loaded);
+  });
+
   it.each([
     "不要更新简历。我精通 React。",
     "Do not update my CV. 我精通 React。",
