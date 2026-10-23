@@ -19,7 +19,7 @@ import { composeInterview, familyForRole, type QuestionBankStore } from "@/lib/s
 import { getPostgresPool } from "@/lib/postgres";
 import { canonicalResumeSectionsJson, stableResumeHash } from "@/lib/resume/document";
 import { COACH_MODES, type AnswerScore, type CoachMode, type InterviewQuestion } from "@/types";
-import type { InterviewRebindAction, InterviewRebindResolution } from "@/lib/agent/interview-rebind-policy";
+import { classifyInterviewMaterialReference, type InterviewRebindAction, type InterviewRebindResolution } from "@/lib/agent/interview-rebind-policy";
 
 /** Spec 26：评分器/题库的测试注入点（与生产默认实现同形）。 */
 export interface InterviewServiceOverrides {
@@ -59,6 +59,7 @@ export interface GenerateInterviewQuestionsInput {
 export interface ScoreInterviewAnswerInput {
   question: string;
   answer: string;
+  answerSegments?: string[];
   mode?: CoachMode;
   context?: string;
   /** 所属面试会话（durable session id）；独立评分缺省时以答案指纹为会话代理。 */
@@ -142,7 +143,7 @@ const INTERVIEW_CHECKPOINT_FIELDS = [
 ] as const;
 
 type InterviewSessionTurnResult = {
-  action?: "followup" | "next" | "done" | "paused" | "resumed" | "cancelled" | "help" | "format" | "material_context";
+  action?: "followup" | "next" | "done" | "paused" | "resumed" | "cancelled" | "help" | "format" | "meta" | "text_mode" | "material_context";
   sessionId: string;
   phase?: InterviewPhase;
   question?: string;
@@ -370,6 +371,7 @@ export async function scoreInterviewAnswerForAgent(
   const rubricResult = await scoreAnswerWithRubric({
     question,
     answer,
+    answerSegments: input.answerSegments,
     mode,
     context: stringValue(input.context),
     memorySummary: memoryContext.llmSummary,
@@ -383,6 +385,7 @@ export async function scoreInterviewAnswerForAgent(
     const observations = buildUnscoredObservations(answer);
     observations.push("这一题的评分没跑出来，但不影响继续——下一题正常作答即可");
     score = {
+      scoringStatus: "unscored",
       dimensions: { structure: 0, specificity: 0, highlight: 0, timing: 0 },
       overall: 0,
       suggestions: observations,
@@ -567,6 +570,55 @@ export async function handleInterviewSessionTurnForAgent(
   }
 
   const control = classifyInterviewControl(answer);
+  if (control && control !== "skip" && control !== "resume") {
+    let action: InterviewSessionTurnResult["action"];
+    let message: string;
+    if (session.phase === "done" || session.status === "completed" || session.status === "abandoned") {
+      action = session.status === "abandoned" ? "cancelled" : "done";
+      message = "本场面试已经结束，已保存的回答保持不变。开始新的面试请新建会话。";
+    } else if (control === "pause") {
+      session.status = "paused";
+      action = "paused";
+      message = "面试已暂停，当前题目和已记录的回答已保存。发送“继续面试”即可恢复。";
+    } else if (control === "finish" || control === "cancel") {
+      if (session.pendingAnswer) {
+        session.answers.push({
+          questionId: session.currentQuestion?.id || "", question: session.currentQuestion?.text || "",
+          answer: completePendingInterviewAnswer(session), primaryAnswer: session.pendingAnswer,
+          answerTurnId: `turn_user_${session.currentQuestion?.id || ""}`, createdAt: new Date().toISOString(),
+          followups: session.currentFollowups.map((question, index) => ({ question, answer: session.pendingFollowupAnswers?.[index] || "" })),
+        });
+        session.pendingAnswer = undefined;
+        session.pendingFollowupAnswers = [];
+      }
+      session.phase = "done";
+      const abandoned = control === "cancel" || session.answers.length === 0;
+      session.status = abandoned ? "abandoned" : "completed";
+      session.pendingMaterialChange = undefined;
+      action = abandoned ? "cancelled" : "done";
+      message = control === "cancel" ? "面试已取消，已记录的回答保留，不生成新的评分或复盘。"
+        : abandoned ? "本场尚未记录有效回答，面试已结束，已出题记录保留，未生成复盘。" : buildInterviewSummary(session);
+    } else {
+      action = control;
+      if (control === "format") session.responseStyle = "question_only";
+      message = control === "format"
+        ? `后续只问一道问题，当前题目仍然是：${session.currentFollowups.at(-1) || session.currentQuestion?.text || "当前暂无题目"}`
+        : control === "meta"
+          ? `本场绑定 ${session.company} ${session.role}；${session.sourceBinding?.jdText ? "使用已冻结的JD" : "未绑定JD"}，${session.sourceBinding?.cvText ? "使用已冻结的简历" : "未绑定简历"}。已记录 ${session.answers.length} 道回答，当前题目保持不变。`
+          : control === "text_mode"
+            ? `可以直接用文字回答，当前材料和题目保持不变：${session.currentFollowups.at(-1) || session.currentQuestion?.text || "当前暂无题目"}`
+            : `当前题目：${session.currentFollowups.at(-1) || session.currentQuestion?.text || "当前暂无题目"}\n可以按“背景 → 你的职责和行动 → 真实结果”回答，缺少数字时直接说明，不要编造经历。${/示例|示范|参考答案/.test(answer) ? '\n示例（虚构，仅演示表达，不作为你的经历或回答）：项目交付前发现口径不一致；我负责核对需求，整理差异并与相关同事逐项确认，保留检查记录；交付后继续跟踪异常。请替换成你实际做过的事情，没有量化结果就如实说明。' : ""}`;
+    }
+    const result: InterviewSessionTurnResult = {
+      action, sessionId: String(sessionId), phase: session.phase, status: session.status,
+      question: session.currentFollowups.at(-1) || session.currentQuestion?.text,
+      questionIndex: session.questionIndex, sourceBinding: session.sourceBinding, message,
+      ...(action === "done" ? { summary: message, answers: session.answers } : {}), readBackVerified: true,
+    };
+    await persistInterviewCheckpoint(principal, sessionId, session, agentState, turnFingerprint, result);
+    if (action === "done") await persistVerifiedInterviewWeakness(principal, sessionId, session);
+    return result;
+  }
   if (session.legacyRecovery?.requiresReview) {
     const review = session.legacyRecovery.review;
     const confirmLegacy = answer.trim().match(/^确认(?:恢复题目|从头面试)\s+([a-f0-9]{12})(?:\s+(\d+))?$/);
@@ -663,10 +715,12 @@ export async function handleInterviewSessionTurnForAgent(
     return result;
   }
   const ownResumeReference = answer.match(/(?:CV|简历|resume)[\s-_]*(v\d+)\b/i);
-  const directOwnResumeChange = !!ownResumeReference && /切换|换成|改用|用|从头|重开|重新开始/i.test(answer);
+  const ownMaterialDecision = classifyInterviewMaterialReference(answer);
+  const directOwnResumeChange = !!ownResumeReference && ownMaterialDecision.explicit
+    && ["switch_active_material", "restart_as_new_interview"].includes(ownMaterialDecision.intent);
   const materialAction = directOwnResumeChange && !input.materialResolution
     ? "auto_restart_interview" : input.materialResolution?.action || input.materialAction;
-  if (materialAction && materialAction !== "continue_current_session") {
+  if (!control && materialAction && materialAction !== "continue_current_session") {
     const supporting = materialAction === "use_as_supporting_context" || materialAction === "keep_current_binding";
     const supportingMaterial = input.materialResolution
       ? await readVerifiedInterviewMaterial(principal, input.materialResolution, input.requestKey || turnFingerprint) : undefined;
@@ -703,7 +757,7 @@ export async function handleInterviewSessionTurnForAgent(
     await persistInterviewCheckpoint(principal, sessionId, session, agentState, turnFingerprint, result);
     return result;
   }
-  if (session.legacyRecovery?.requiresReview || session.pendingMaterialChange?.requiresReview) {
+  if (session.legacyRecovery?.requiresReview || session.pendingMaterialChange?.requiresReview && control !== "skip") {
     const message = session.legacyRecovery?.requiresReview
       ? "本场历史面试记录需要复核，已暂停自动出题与评分。发送“查看历史面试复核”可核对原题和回答并选择恢复。原记录隔离保留，这条消息不会作为面试答案。"
       : "本场材料切换需要单独确认目标材料和新场边界，面试保持暂停。当前消息不会计入回答或评分，原材料绑定保持不变。";
@@ -720,35 +774,12 @@ export async function handleInterviewSessionTurnForAgent(
     if (session.phase === "done" || session.status === "completed" || session.status === "abandoned") {
       action = session.status === "abandoned" ? "cancelled" : "done";
       message = "本场面试已经结束，已保存的回答保持不变。开始新的面试请新建会话。";
-    } else if (control === "pause") {
-      session.status = "paused";
-      action = "paused";
-      message = "面试已暂停，当前题目和已记录的回答已保存。发送“继续面试”即可恢复。";
     } else if (control === "resume") {
       session.status = "active";
       action = "resumed";
       message = `继续当前题目：${session.currentFollowups.at(-1) || session.currentQuestion?.text || "当前暂无题目"}`;
-    } else if (control === "finish" || control === "cancel") {
-      if (session.pendingAnswer) {
-        session.answers.push({
-          questionId: session.currentQuestion?.id || "", question: session.currentQuestion?.text || "",
-          answer: completePendingInterviewAnswer(session), primaryAnswer: session.pendingAnswer,
-          answerTurnId: `turn_user_${session.currentQuestion?.id || ""}`, createdAt: new Date().toISOString(),
-          followups: session.currentFollowups.map((question, index) => ({ question, answer: session.pendingFollowupAnswers?.[index] || "" })),
-        });
-        session.pendingAnswer = undefined;
-        session.pendingFollowupAnswers = [];
-      }
-      session.phase = "done";
-      session.status = control === "cancel" ? "abandoned" : "completed";
-      action = control === "cancel" ? "cancelled" : "done";
-      message = control === "cancel" ? "面试已取消，已记录的回答保留，不生成新的评分或复盘。" : buildInterviewSummary(session);
     } else {
-      action = control;
-      if (control === "format") session.responseStyle = "question_only";
-      message = control === "format"
-        ? `后续只问一道问题，当前题目仍然是：${session.currentFollowups.at(-1) || session.currentQuestion?.text || "当前暂无题目"}`
-        : `当前题目：${session.currentFollowups.at(-1) || session.currentQuestion?.text || "当前暂无题目"}\n可以按“背景 → 你的职责和行动 → 真实结果”回答，缺少数字时直接说明，不要编造经历。`;
+      throw new Error("无法处理当前面试控制");
     }
     const result: InterviewSessionTurnResult = {
       action, sessionId: String(sessionId), phase: session.phase, status: session.status,
@@ -763,11 +794,14 @@ export async function handleInterviewSessionTurnForAgent(
   if (session.phase === "done" || session.status === "completed" || session.status === "abandoned") {
     throw new Error("本场面试已经结束，请新建面试会话");
   }
-  if (session.status === "paused") throw new Error("面试已暂停，请先发送“继续面试”恢复当前题目");
+  if (session.status === "paused" && control !== "skip") throw new Error("面试已暂停，请先发送“继续面试”恢复当前题目");
+  if (control === "skip") session.status = "active";
 
   // Spec 27：追问判定从纯长度规则升级为内容缺口判定（LLM 不可用时长度规则兜底）。
   // 硬上限（eng review S1-4）：每主问题 ≤2 次追问，reverse 阶段不追问——防无限横链。
-  const followUpAllowed = control !== "skip" && session.allowFollowUps !== false && session.phase !== "reverse" && session.currentFollowups.length < 2;
+  const totalFollowups = session.answers.reduce((count, recorded) => count + recorded.followups.length, 0) + session.currentFollowups.length;
+  const followUpAllowed = control !== "skip" && session.allowFollowUps !== false && session.phase !== "reverse"
+    && session.currentFollowups.length < 2 && totalFollowups < 8;
   if (control !== "skip") {
     if (!session.pendingAnswer) session.pendingAnswer = answer;
     else session.pendingFollowupAnswers = [...(session.pendingFollowupAnswers || []), answer];
@@ -815,6 +849,17 @@ export async function handleInterviewSessionTurnForAgent(
   const advancedSession = advance(session);
 
   if (advancedSession.phase === "done") {
+    if (session.answers.length === 0) {
+      session.status = "abandoned";
+      session.pendingMaterialChange = undefined;
+      const result: InterviewSessionTurnResult = {
+        action: "cancelled", status: "abandoned", phase: "done", sessionId: String(sessionId),
+        sourceBinding: session.sourceBinding, readBackVerified: true,
+        message: "本场尚未记录有效回答，面试已结束，已出题记录保留，未生成复盘。",
+      };
+      await persistInterviewCheckpoint(principal, sessionId, session, agentState, turnFingerprint, result);
+      return result;
+    }
     const summary = buildInterviewSummary(session);
     const result: InterviewSessionTurnResult = {
       action: "done",
@@ -833,7 +878,7 @@ export async function handleInterviewSessionTurnForAgent(
       readBackVerified: true,
     };
     await persistInterviewCheckpoint(principal, sessionId, session, agentState, turnFingerprint, result);
-    if (control !== "skip") await persistVerifiedInterviewWeakness(principal, sessionId, session);
+    await persistVerifiedInterviewWeakness(principal, sessionId, session);
     try {
       const { recordStoryCandidates } = await import("@/lib/server/interview-story-bank");
       await recordStoryCandidates(principal, session.answers.map((item) => ({
@@ -994,7 +1039,7 @@ async function generateSessionQuestion(
 function completePendingInterviewAnswer(session: DurableInterviewSession): string {
   return [
     session.pendingAnswer || "",
-    ...(session.pendingFollowupAnswers || []).map((followupAnswer, index) => `追问：${session.currentFollowups[index] || ""}\n回答：${followupAnswer}`),
+    ...(session.pendingFollowupAnswers || []),
   ].filter(Boolean).join("\n\n");
 }
 
@@ -1042,8 +1087,9 @@ async function scoreSessionAnswer(
     const result = await scoreInterviewAnswerForAgent(principal, {
       question: session.currentQuestion?.text || "模拟面试回答",
       answer,
+      answerSegments: [session.pendingAnswer || "", ...(session.pendingFollowupAnswers || [])].filter(Boolean),
       mode: sessionCoachMode(session),
-      context: formatSessionBinding(session),
+      context: [formatSessionBinding(session), ...session.currentFollowups.map((question) => `追问题目（不是回答证据）：${question}`)].join("\n"),
       sessionId,
       family: familyForRole(session.role),
     }, { signal, deferTrendWriteback: true });
@@ -1112,9 +1158,11 @@ async function persistInterviewCheckpoint(
 }
 
 async function persistVerifiedInterviewWeakness(principal: ExecutionPrincipal, sessionId: number, session: DurableInterviewSession): Promise<void> {
-  const answer = session.answers.at(-1);
-  if (!answer?.rubric) return;
-  await persistInterviewWeaknessEvents(principal, answer.rubric.bands, sessionSurrogateFor(String(sessionId), answer.question, answer.answer), familyForRole(session.role));
+  if (session.status !== "completed" || session.phase !== "done") return;
+  for (const answer of session.answers) {
+    if (!answer.rubric) continue;
+    await persistInterviewWeaknessEvents(principal, answer.rubric.bands, sessionSurrogateFor(String(sessionId), answer.question, answer.answer), familyForRole(session.role));
+  }
 }
 
 async function readVerifiedInterviewMaterial(
@@ -1259,12 +1307,12 @@ function interviewStateEvidence(sessionId: number, session: DurableInterviewSess
     questionId: session.currentFollowups.length
       ? `${session.currentQuestion?.id}_followup_${session.currentFollowups.length}` : session.currentQuestion?.id,
     engineSessionId: session.id, turnFingerprint, action, status: session.status || "active", readBackVerified: true,
-    requiresReview: session.legacyRecovery?.requiresReview === true || session.pendingMaterialChange?.requiresReview === true,
+    requiresReview: session.phase !== "done" && (session.legacyRecovery?.requiresReview === true || session.pendingMaterialChange?.requiresReview === true),
   };
 }
 
 function parseInterviewSession(value: unknown): DurableInterviewSession | null {
-  const parsed = parseJsonUnknownObject(value);
+  const parsed = structuredClone(parseJsonUnknownObject(value));
   const company = stringValue(parsed.company);
   const role = stringValue(parsed.role);
   const phase = stringValue(parsed.phase) as InterviewPhase;
@@ -1366,14 +1414,14 @@ function formatSessionBinding(session: DurableInterviewSession): string {
 }
 
 function buildInterviewSummary(session: DurableInterviewSession): string {
-  const scored = session.answers.filter((answer) => Number.isFinite(answer.score));
+  const scored = session.answers.flatMap((answer) => answer.rubric && Number.isFinite(answer.rubric.overallBand) ? [answer.rubric.overallBand] : []);
   const average = scored.length
-    ? (scored.reduce((total, answer) => total + Number(answer.score), 0) / scored.length).toFixed(1)
+    ? (scored.reduce((total, band) => total + band, 0) / scored.length).toFixed(1)
     : "暂缺";
   const suggestions = session.answers.map((answer) => answer.feedback).filter(Boolean).slice(-3);
   return [
     `模拟面试完成，共记录 ${session.answers.length} 道回答。`,
-    `可用评分平均分：${average}${average === "暂缺" ? "" : "/10"}。`,
+    `可用评分平均分：${average}${average === "暂缺" ? "" : "/4"}。`,
     suggestions.length ? `重点改进：${suggestions.join("；")}` : "评分服务暂不可用，回答均已保存，可稍后复盘。",
   ].join("\n");
 }

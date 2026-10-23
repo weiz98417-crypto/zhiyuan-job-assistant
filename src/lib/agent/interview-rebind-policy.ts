@@ -1,3 +1,5 @@
+import { classifyInterviewControl } from "@/lib/agent/interview/engine";
+
 export type InterviewMaterialKind = "jd" | "resume" | "unknown";
 
 export type InterviewMaterialIntent =
@@ -91,7 +93,7 @@ export function classifyInterviewMaterialReference(text: string): InterviewMater
   const normalized = text.trim();
   const kind = materialKind(normalized);
   const mentionsMaterial = MATERIAL_PATTERN.test(normalized);
-  if (!mentionsMaterial) {
+  if (!mentionsMaterial || classifyInterviewControl(normalized)) {
     return {
       intent: "continue_current_session",
       materialKind: "unknown",
@@ -105,7 +107,8 @@ export function classifyInterviewMaterialReference(text: string): InterviewMater
   const changeDirective = MATERIAL_CHANGE_DIRECTIVE_PATTERN.test(normalized);
   const wantsRestart = changeDirective && RESTART_PATTERN.test(normalized) && !NEGATED_RESTART_PATTERN.test(normalized);
   const wantsSwitch = changeDirective && SWITCH_PATTERN.test(normalized);
-  const wantsSupport = SUPPORTING_PATTERN.test(normalized);
+  const wantsSupport = SUPPORTING_PATTERN.test(normalized)
+    && /(?:^|[，。；;！？!?])\s*(?:请|麻烦|帮我|你先|现在|也|再|顺便|可以)*(?:参考(?!过)|补充|结合看|一起看|看看|作为背景|supporting|context)/i.test(normalized);
   const ambiguousOther = AMBIGUOUS_OTHER_PATTERN.test(normalized);
   const namedTarget = hasNamedTarget(normalized);
   const query = cleanQuery(normalized);
@@ -143,7 +146,7 @@ export function classifyInterviewMaterialReference(text: string): InterviewMater
     };
   }
 
-  if ((wantsSwitch || wantsRestart || ambiguousOther) && !namedTarget) {
+  if ((wantsSwitch || wantsRestart || ambiguousOther && (changeDirective || /^(?:另一个|另一份|别的|其他|另外|新的|other|another)/i.test(normalized))) && !namedTarget) {
     return {
       intent: "needs_clarification",
       materialKind: kind,
@@ -155,12 +158,12 @@ export function classifyInterviewMaterialReference(text: string): InterviewMater
   }
 
   return {
-    intent: "use_as_supporting_context",
+    intent: "continue_current_session",
     materialKind: kind,
     confidence: "low",
     explicit: false,
     query,
-    reason: "The material mention is weak, so it should not silently change the active binding.",
+    reason: "A material mention without a current instruction remains part of the answer.",
   };
 }
 

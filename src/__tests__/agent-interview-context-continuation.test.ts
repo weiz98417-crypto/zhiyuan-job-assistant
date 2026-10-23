@@ -41,7 +41,7 @@ describe("worker interview context continuation", () => {
     expect(orchestrate.mock.calls[0][0].promptContextInjection).toContain(question);
     expect(JSON.stringify(mocks.complete.mock.calls[0][0].messages)).toContain("interview_coaching");
     expect(JSON.stringify(mocks.complete.mock.calls[0][0].messages)).toContain(question);
-    expect(result.outcome).toBe("succeeded");
+    expect(result.outcome).toBe("waiting_user");
   });
 });
 import { fixtureToolReceipt } from "./fixtures/tool-receipt";

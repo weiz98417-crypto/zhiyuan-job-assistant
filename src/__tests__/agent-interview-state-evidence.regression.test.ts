@@ -18,9 +18,14 @@ vi.mock("@/lib/data-repositories", () => ({
 
 describe("Worker interview domain-state evidence", () => {
   it.each([
-    { action: "paused", status: "paused", requiresReview: false, expectedOutcome: "succeeded" },
-    { action: "resumed", status: "active", requiresReview: false, expectedOutcome: "succeeded" },
-    { action: "next", status: "active", requiresReview: false, expectedOutcome: "succeeded" },
+    { action: "paused", status: "paused", requiresReview: false, expectedOutcome: "waiting_user" },
+    { action: "resumed", status: "active", requiresReview: false, expectedOutcome: "waiting_user" },
+    { action: "next", status: "active", requiresReview: false, expectedOutcome: "waiting_user" },
+    { action: "help", status: "active", requiresReview: false, expectedOutcome: "waiting_user" },
+    { action: "meta", status: "active", requiresReview: false, expectedOutcome: "waiting_user" },
+    { action: "text_mode", status: "active", requiresReview: false, expectedOutcome: "waiting_user" },
+    { action: "done", status: "completed", requiresReview: false, expectedOutcome: "succeeded" },
+    { action: "cancelled", status: "abandoned", requiresReview: false, expectedOutcome: "cancelled" },
     { action: "paused", status: "paused", requiresReview: true, expectedOutcome: "waiting_user" },
   ])("records $action with requiresReview=$requiresReview without a tool attempt or new-tool result", async ({ action, status, requiresReview, expectedOutcome }) => {
     const runtime = new DurableAgentRunService(new InMemoryAgentRunStore());

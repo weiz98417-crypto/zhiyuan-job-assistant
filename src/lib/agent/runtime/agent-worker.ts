@@ -13,7 +13,7 @@ import {
 } from "@/lib/agent/runtime/recovery-supervisor";
 
 export interface AgentRunExecutionResult {
-  outcome: "succeeded" | "waiting_user" | "failed";
+  outcome: "succeeded" | "waiting_user" | "failed" | "cancelled";
   failure?: AgentRuntimeObservation;
 }
 
@@ -187,6 +187,12 @@ export class AgentWorker {
           fencingToken: run.fencingToken,
           nextStatus: "waiting_user",
         });
+      }
+      if (result.outcome === "cancelled") {
+        await this.options.runtime.transitionRun({ runId: run.id, workerId: this.options.workerId,
+          fencingToken: run.fencingToken, nextStatus: "cancel_requested" });
+        return this.options.runtime.transitionRun({ runId: run.id, workerId: this.options.workerId,
+          fencingToken: run.fencingToken, nextStatus: "cancelled" });
       }
       if (result.outcome === "failed") {
         const failure = result.failure;

@@ -8,6 +8,11 @@ import {
 } from "@/lib/agent/surface-projection";
 
 describe("agent user-safe surface projection", () => {
+  it("preserves unscored status and actionable interview feedback", () => {
+    const view = projectToolResultForUser({ toolName: "score_interview_answer", success: true,
+      uiPayload: { type: "interview_score", scoringStatus: "unscored", suggestions: ["请补充你的实际行动"] } });
+    expect(view.uiPayload).toMatchObject({ scoringStatus: "unscored", suggestions: ["请补充你的实际行动"] });
+  });
   it.each([["download_report_pdf", "report_blocks"], ["generate_interview_questions", "resume_document"],
     ["evaluate_jd_full", "recent_jd_context"]])("FIX-05 hides historical %s cards with the wrong %s artifact", (toolName, type) => {
     const view = projectToolResultForUser({ toolName, success: true, uiPayload: { type, content: "WRONG_SOURCE" } });

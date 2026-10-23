@@ -115,7 +115,7 @@ const SAFE_PAYLOAD_FIELDS: Record<string, readonly string[]> = {
   image_intake: ["status", "route", "reason", "confidence", "clarificationQuestion", "retryHint", "imagesCount", "perImage"],
   interview_questions: ["questions", "company", "role", "mode", "sessionId", "readBackVerified"],
   interview_session: ["sessionId", "company", "role", "mode", "status", "currentQuestion", "answered", "readBackVerified"],
-  interview_score: ["sessionId", "score", "feedback", "dimensions", "readBackVerified", "bands", "overallBand", "evidence", "states", "review", "scoringVersion"],
+  interview_score: ["sessionId", "score", "feedback", "dimensions", "readBackVerified", "bands", "overallBand", "evidence", "states", "review", "scoringVersion", "scoringStatus", "suggestions"],
   rejection_parse: ["parse", "candidateId", "ledgerStatus"],
   job_discovery_batch: ["jobs", "offset", "nextOffset", "source", "hasMore"],
   job_discovery_confirmation: ["criteria", "profileDerived", "primaryAction"],

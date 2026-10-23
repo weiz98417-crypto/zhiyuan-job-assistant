@@ -236,8 +236,9 @@ describe("Agent task runtime E2E", () => {
     const contractEvent = runEvents.find((event) => event.type === "run.contract_evaluated");
     const savedText = savedConversations.flat().map((message) => message.content).join("\n");
 
-    expect(result.outcome).toBe("succeeded");
-    expect(contractEvent?.payload).toMatchObject({ canClaimSuccess: true, outcome: "succeeded" });
+    const waitingForInterviewAnswer = taskType === "interview_coaching";
+    expect(result.outcome).toBe(waitingForInterviewAnswer ? "waiting_user" : "succeeded");
+    expect(contractEvent?.payload).toMatchObject({ canClaimSuccess: !waitingForInterviewAnswer, outcome: waitingForInterviewAnswer ? "waiting_user" : "succeeded" });
     expect(savedText).not.toContain("这次任务还没有满足成功条件");
     if (expectedDelivery) expect(savedText).toMatch(expectedDelivery);
   });

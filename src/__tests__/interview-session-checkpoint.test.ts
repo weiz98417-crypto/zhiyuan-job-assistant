@@ -138,6 +138,58 @@ describe("durable interview session checkpoints", () => {
     expect(row.interview_state_json.answers).toHaveLength(0);
   });
 
+  it("keeps requests for help, examples, interview metadata and text input outside answer evidence", async () => {
+    const principal = { userId: "user-1" };
+    const started = await handleInterviewSessionTurnForAgent(principal, {
+      company: "甲公司", role: "AI 产品经理", jdText: "SQL岗位", cvText: "我的真实经历",
+    });
+    const original = structuredClone((await boundaries.sessions.get(42, principal.userId)).interview_state_json);
+    const commands = [
+      ["这题我不会回答，可以给我一个示例吗？", "help"],
+      ["能解释一下这道题的意思吗？", "help"],
+      ["你是根据哪份JD和简历出题的？", "meta"],
+      ["麦克风权限被拒绝了，改用文字回答吧", "text_mode"],
+      ["接下来每次只问一道题，不用给示范答案", "format"],
+    ];
+    for (const [content, action] of commands) {
+      const result = await handleInterviewSessionTurnForAgent(principal, {
+        sessionId: started.sessionId, answer: content, requestKey: content,
+        materialAction: "use_as_supporting_context",
+      });
+      expect(result).toMatchObject({ action, question: started.question, readBackVerified: true });
+      if (content.includes("示例")) expect(result.message).toContain("示例（虚构");
+      const state = (await boundaries.sessions.get(42, principal.userId)).interview_state_json;
+      expect(state.sourceBinding).toEqual(original.sourceBinding);
+      expect(state.questions).toEqual(original.questions);
+      expect(state.currentFollowups).toEqual([]);
+      expect(state.pendingAnswer).toBeUndefined();
+      expect(state.answers).toEqual([]);
+      expect(state.pendingMaterialChange).toBeUndefined();
+      expect(projectDurableInterviewEngineState(state)?.questionGraph[0].answerTurnIds).toEqual([]);
+    }
+    expect(boundaries.recordWeaknessEvent).not.toHaveBeenCalled();
+  });
+
+  it.each(["paused", "pending-material"])("accepts skip and finish while %s without recording controls or rebinding", async (scenario) => {
+    const principal = { userId: "user-1" };
+    const started = await handleInterviewSessionTurnForAgent(principal, { company: "甲公司", role: "AI 产品经理", jdText: "JD-A" });
+    await handleInterviewSessionTurnForAgent(principal, {
+      sessionId: started.sessionId, answer: scenario === "paused" ? "暂停面试" : "换成另一份JD",
+      requestKey: "suspend", ...(scenario === "pending-material" ? { materialAction: "ask_clarification" as const } : {}),
+    });
+    const skipped = await handleInterviewSessionTurnForAgent(principal, { sessionId: started.sessionId, answer: "跳过这题", requestKey: "paused-skip" });
+    expect(skipped).toMatchObject({ action: "next", phase: "tech", previousScore: null });
+    const ended = await handleInterviewSessionTurnForAgent(principal, { sessionId: started.sessionId, answer: "结束面试", requestKey: "pending-finish" });
+    expect(ended).toMatchObject({ action: "cancelled", status: "abandoned", phase: "done" });
+    expect(ended.message).toContain("未生成复盘");
+    const state = (await boundaries.sessions.get(42, principal.userId)).interview_state_json;
+    expect(state.questions).toHaveLength(2);
+    expect(state.answers).toEqual([]);
+    expect(state.sourceBinding.jdText).toBe("JD-A");
+    expect(state.pendingMaterialChange).toBeUndefined();
+    expect(boundaries.recordWeaknessEvent).not.toHaveBeenCalled();
+  });
+
   it("starts the Agent tool through the durable engine and can accept its next answer", async () => {
     const principal = { userId: "user-1" };
     const started = await startInterviewSessionForAgent(principal, { company: "甲公司", role: "AI 产品经理", requestKey: "start-1" });
@@ -166,6 +218,96 @@ describe("durable interview session checkpoints", () => {
     ]);
     expect(projection?.questionGraph.filter((question) => question.kind === "follow_up").every((question) => question.parentId === answer.questionId)).toBe(true);
     expect(projectDurableInterviewEngineState(row.interview_state_json)).toEqual(projection);
+  });
+
+  it("rejects scoring citations copied from a follow-up prompt instead of a candidate answer", async () => {
+    const principal = { userId: "user-1" };
+    let decisions = 0;
+    const rubricInputs: string[] = [];
+    boundaries.llmRetry.mockImplementation(async () => new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({
+      questions: [{ category: "technical", question: "请说明面试官给出的999万元目标。", source: "jd" }],
+    }) } }] }), { headers: { "Content-Type": "application/json" } }));
+    vi.stubEnv("DEEPSEEK_API_KEY", "fixture-unused-key");
+    setInterviewServiceOverridesForTests({
+      followUpCompletion: async () => ({ text: JSON.stringify({ needsFollowUp: ++decisions === 1, gap: "缺少个人行动" }) }),
+      rubricCompletion: async (request) => {
+        rubricInputs.push(request.messages[0].content);
+        return { text: JSON.stringify({ bands: { structure: 1, specificity: 1, highlight: 1, timing: 1 },
+          evidence: { structure: "999万元目标", specificity: "999万元目标", highlight: "999万元目标", timing: "999万元目标" } }) };
+      },
+    });
+    try {
+      const started = await handleInterviewSessionTurnForAgent(principal, { company: "甲公司", role: "数据产品经理" });
+      await handleInterviewSessionTurnForAgent(principal, { sessionId: started.sessionId, answer: "我负责数据校验，协调团队收集反馈并参与方案评审", requestKey: "own-primary" });
+      await handleInterviewSessionTurnForAgent(principal, { sessionId: started.sessionId, answer: "我编写SQL并提供可复核记录，让同事根据原始查询逐一检查结果", requestKey: "own-followup" });
+      const state = (await boundaries.sessions.get(42, principal.userId)).interview_state_json;
+      expect(state.answers[0].score).toBeUndefined();
+      expect(state.answers[0].rubric).toBeUndefined();
+      expect(state.answers[0].answer).not.toContain("999万元目标");
+      expect(projectDurableInterviewEngineState(state)?.scoreArtifacts).toEqual([]);
+      expect(rubricInputs).toHaveLength(2);
+      expect(boundaries.recordWeaknessEvent).not.toHaveBeenCalled();
+    } finally { vi.unstubAllEnvs(); }
+  });
+
+  it("keeps question and answer provenance stable across help, replay and projection", async () => {
+    const principal = { userId: "user-1" };
+    const started = await handleInterviewSessionTurnForAgent(principal, { company: "甲公司", role: "AI 产品经理", requestKey: "source-start" });
+    const first = await handleInterviewSessionTurnForAgent(principal, { sessionId: started.sessionId, answer: "我负责周报自动化", requestKey: "source-a1" });
+    const pending = projectDurableInterviewEngineState((await boundaries.sessions.get(42, principal.userId)).interview_state_json)!;
+    const main = pending.questionGraph[0];
+    const followup = pending.questionGraph[1];
+    expect(main.sourceTurnId).toBe(pending.transcript.find((turn) => turn.role === "assistant" && turn.questionNodeId === main.id)?.id);
+    expect(followup.parentId).toBe(main.id);
+    expect(followup.sourceTurnId).toBe(pending.transcript.find((turn) => turn.role === "assistant" && turn.questionNodeId === followup.id)?.id);
+    await handleInterviewSessionTurnForAgent(principal, { sessionId: started.sessionId, answer: "给个示例", requestKey: "source-help" });
+    await handleInterviewSessionTurnForAgent(principal, { sessionId: started.sessionId, answer: "我编写SQL", requestKey: "source-a2" });
+    const replay = await handleInterviewSessionTurnForAgent(principal, { sessionId: started.sessionId, answer: "我编写SQL", requestKey: "source-a2" });
+    expect(replay.recovered).toBe(true);
+    await handleInterviewSessionTurnForAgent(principal, { sessionId: started.sessionId, answer: "结束面试", requestKey: "source-end" });
+    const final = projectDurableInterviewEngineState((await boundaries.sessions.get(42, principal.userId)).interview_state_json)!;
+    expect(final.questionGraph[0].answerTurnIds).toEqual(main.answerTurnIds);
+    expect(final.questionGraph[1].answerTurnIds).toHaveLength(1);
+    expect(final.recap?.questionFeedback?.[1].sourceTurnIds).toEqual(final.questionGraph[1].answerTurnIds);
+    expect(final.transcript.filter((turn) => turn.role === "user").map((turn) => turn.content)).toEqual(["我负责周报自动化", "我编写SQL"]);
+    expect(first.evidence?.questionId).toBe(followup.id);
+  });
+
+  it("finishes after eight main questions and two reverse questions with at most eight follow-ups", async () => {
+    const principal = { userId: "user-1" };
+    const started = await handleInterviewSessionTurnForAgent(principal, { company: "甲公司", role: "AI 产品经理", requestKey: "budget-start" });
+    let result: Awaited<ReturnType<typeof handleInterviewSessionTurnForAgent>> = started;
+    for (let turn = 0; turn < 25 && result.action !== "done"; turn += 1) {
+      result = await handleInterviewSessionTurnForAgent(principal, { sessionId: started.sessionId, answer: "我的职责是SQL校验", requestKey: `budget-answer-${turn}` });
+    }
+    const state = (await boundaries.sessions.get(42, principal.userId)).interview_state_json;
+    const projection = projectDurableInterviewEngineState(state)!;
+    expect(result).toMatchObject({ action: "done", phase: "done", readBackVerified: true });
+    expect(projection.questionGraph.filter((question) => question.kind === "main")).toHaveLength(8);
+    expect(projection.questionGraph.filter((question) => question.kind === "reverse_question")).toHaveLength(2);
+    expect(projection.questionGraph.filter((question) => question.kind === "follow_up")).toHaveLength(8);
+    expect(state.answers.every((answer: { followups: unknown[] }) => answer.followups.length <= 2)).toBe(true);
+    expect(state.answers).toHaveLength(10);
+    expect(projection.recap?.questionFeedback).toHaveLength(18);
+    const questionCount = state.questions.length;
+    const repeated = await handleInterviewSessionTurnForAgent(principal, { sessionId: started.sessionId, answer: "结束面试", requestKey: "budget-finished" });
+    expect(repeated.action).toBe("done");
+    expect((await boundaries.sessions.get(42, principal.userId)).interview_state_json.questions).toHaveLength(questionCount);
+  });
+
+  it("cancels after every question is skipped without creating an empty recap", async () => {
+    const principal = { userId: "user-1" };
+    const started = await handleInterviewSessionTurnForAgent(principal, { company: "甲公司", role: "数据产品经理" });
+    let result = started;
+    for (let question = 0; question < 10; question += 1) result = await handleInterviewSessionTurnForAgent(principal, {
+      sessionId: started.sessionId, answer: "下一题", requestKey: `skip-all-${question}`,
+    });
+    expect(result).toMatchObject({ action: "cancelled", status: "abandoned", phase: "done" });
+    const state = (await boundaries.sessions.get(42, principal.userId)).interview_state_json;
+    expect(state.answers).toEqual([]);
+    expect(state.questions).toHaveLength(10);
+    expect(projectDurableInterviewEngineState(state)?.recap).toBeUndefined();
+    expect(boundaries.recordWeaknessEvent).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -668,9 +810,25 @@ describe("durable interview session checkpoints", () => {
     await expect(handleInterviewSessionTurnForAgent(principal, { sessionId: "42", answer, requestKey: "lost-answer" })).rejects.toThrow("另一条消息更新");
     expect(boundaries.recordWeaknessEvent).not.toHaveBeenCalled();
     await handleInterviewSessionTurnForAgent(principal, { sessionId: "42", answer, requestKey: "lost-answer" });
+    expect(boundaries.recordWeaknessEvent).not.toHaveBeenCalled();
+    const ended = await handleInterviewSessionTurnForAgent(principal, { sessionId: "42", answer: "结束面试", requestKey: "verified-end" });
+    expect(ended.summary).toContain("1.0/4");
     expect(boundaries.recordWeaknessEvent).toHaveBeenCalledTimes(4);
     expect(boundaries.recordWeaknessEvent).toHaveBeenCalledWith(expect.objectContaining({
       sessionSurrogate: "sess:42", userId: "user-1", band: 1,
     }));
+  });
+
+  it("records narrative JD and resume mentions as actual answers without opening a material change", async () => {
+    const principal = { userId: "user-1" };
+    const { classifyInterviewMaterialReference, resolveInterviewRebindAction } = await import("@/lib/agent/interview-rebind-policy");
+    const started = await handleInterviewSessionTurnForAgent(principal, { company: "甲公司", role: "AI 产品经理" });
+    const content = "我用简历v2记录从头设计SQL流程的经历，也参考过岗位JD描述，项目是周报自动化。";
+    const resolution = resolveInterviewRebindAction(classifyInterviewMaterialReference(content), null);
+    await handleInterviewSessionTurnForAgent(principal, { sessionId: started.sessionId, answer: content, requestKey: "narrative-cv", materialResolution: resolution });
+    const state = (await boundaries.sessions.get(42, principal.userId)).interview_state_json;
+    expect(state.status).toBe("active");
+    expect(state.pendingMaterialChange).toBeUndefined();
+    expect(state.pendingAnswer || state.answers[0]?.primaryAnswer).toBe(content);
   });
 });

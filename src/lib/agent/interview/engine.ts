@@ -1,13 +1,13 @@
 /**
  * Interview Simulation Engine — session state machine.
  *
- * Phase flow: intro → tech(3题) → behavioral(2题) → reverse → summary
+ * Phase flow: intro → tech(4题) → behavioral(3题) → reverse(2题) → summary
  *
  * Each question: ask → (followup?) → score → next
  */
 
 export type InterviewPhase = "intro" | "tech" | "behavioral" | "reverse" | "summary" | "done";
-export type InterviewControl = "pause" | "resume" | "skip" | "finish" | "cancel" | "help" | "format";
+export type InterviewControl = "pause" | "resume" | "skip" | "finish" | "cancel" | "help" | "format" | "meta" | "text_mode";
 
 export function classifyInterviewControl(content: string): InterviewControl | undefined {
   const text = content.trim().toLowerCase().replace(/[\s，,。.!！?？：:]+/g, "");
@@ -17,7 +17,12 @@ export function classifyInterviewControl(content: string): InterviewControl | un
   if (/^(?:请|帮我)?(?:结束|结束面试|结束模拟面试|结束模拟|复盘|总结|做个复盘|面试复盘|finish|recap|summary)$/.test(text)) return "finish";
   if (/^(?:请|帮我)?(?:取消|取消面试|取消模拟面试|放弃面试|cancel)$/.test(text)) return "cancel";
   if (/^(?:请|帮我)?(?:提示|给个提示|给我提示|示范|给个示范|给我示范|给个示例|给我示例|给个示范答案|换个问法|换问法|那你给|你给|hint|help)$/.test(text)) return "help";
+  if (/^(?:(?:这题|这道题|这个问题)(?:我)?(?:不会(?:回答|答)?|没思路|不知道怎么答)(?:可以|能不能|能否)?)?(?:请|麻烦|能不能|能否|可以|你能|能|帮我|请你)?(?:给(?:我)?(?:一|个|一个)?(?:提示|示例|示范|示范答案|参考答案)|解释(?:一下)?(?:这道题|这题|题目|这个问题)(?:的意思)?|换(?:个|一个)问法)(?:吗|么|吧|一下)?$/.test(text)) return "help";
+  if (/^(?:你是|现在是|本场是|这场是)?(?:根据|基于|用的|用)(?:哪份|哪个|什么)(?:jd|简历|材料)(?:(?:和|与)(?:jd|简历))?(?:出题|进行面试)?(?:的|吗)?$/.test(text)
+    || /^(?:这场|本场|现在|当前)?(?:面试)?(?:一共|总共)?(?:有)?(?:几|多少)(?:道)?题(?:了|吗)?$/.test(text)) return "meta";
+  if (/^(?:(?:麦克风|语音)(?:权限)?(?:被拒绝了?|拒绝|不可用|用不了|不能用|没权限)(?:了)?(?:我想|请|帮我)?)?(?:改用|切换到|换成|用|使用)(?:文字|文本|打字)(?:回答|作答|输入|模式)?(?:吧|可以吗)?$/.test(text)) return "text_mode";
   if (/^(?:请)?(?:以后|接下来|后面)?(?:只问问题|只问一题|只出一道题|格式短一点|格式简短一点|不要解释|不要这些格式|问题简短一点)(?:不要解释|不要点评|不要示范|不要这些格式)?$/.test(text)) return "format";
+  if (/^(?:请)?(?:以后|接下来|后面)?(?:每次|每轮)?只(?:问|出)(?:一|1)道?题(?:不用|不要|别)(?:给)?(?:解释|点评|示范答案|示例|格式)$/.test(text)) return "format";
   return undefined;
 }
 
@@ -115,7 +120,7 @@ export interface InterviewSession {
 }
 
 const PHASE_ORDER: InterviewPhase[] = ["intro", "tech", "behavioral", "reverse"];
-const PHASE_QUESTION_COUNTS: Record<string, number> = { intro: 1, tech: 3, behavioral: 2, reverse: 3, summary: 0 };
+const PHASE_QUESTION_COUNTS: Record<string, number> = { intro: 1, tech: 4, behavioral: 3, reverse: 2, summary: 0 };
 
 /** Create a new interview session */
 export function createSession(company: string, role: string, sourceBinding?: InterviewSession["sourceBinding"]): InterviewSession {

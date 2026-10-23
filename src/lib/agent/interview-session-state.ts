@@ -448,6 +448,7 @@ export function projectDurableInterviewEngineState(value: unknown): InterviewSes
     const nodeId = String(question.id || `q_${sessionKey}_${index}`);
     const node: InterviewQuestionNode = {
       id: nodeId,
+      sourceTurnId: `turn_assistant_${nodeId}`,
       kind: question.phase === "reverse" || question.type === "reverse" ? "reverse_question" : "main",
       reason: `durable 引擎阶段：${String(question.phase || "tech")}`,
       question: questionText, answerTurnIds: [], createdAt: String(question.createdAt || createdAt),
@@ -478,6 +479,7 @@ export function projectDurableInterviewEngineState(value: unknown): InterviewSes
       const followupNodeId = `${nodeId}_followup_${followupIndex + 1}`;
       const followupNode: InterviewQuestionNode = {
         id: followupNodeId, kind: "follow_up", parentId: nodeId, reason: "durable 引擎追问记录",
+        sourceTurnId: `turn_assistant_${followupNodeId}`,
         question: String(followup.question), answerTurnIds: [], createdAt: node.createdAt,
       };
       questionGraph.push(followupNode);

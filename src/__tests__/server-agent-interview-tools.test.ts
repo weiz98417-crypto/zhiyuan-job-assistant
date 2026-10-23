@@ -84,4 +84,14 @@ describe("server interview tools", () => {
     );
     expect(globalThis.fetch).not.toHaveBeenCalled();
   });
+
+  it("presents a failed score as unscored with actionable feedback instead of a zero grade", () => {
+    const text = scoreInterviewAnswer.formatResult!({ success: true, data: {
+      scoringStatus: "unscored", overall: 0, dimensions: { structure: 0, specificity: 0, highlight: 0, timing: 0 },
+      suggestions: ["请补充你的实际行动"],
+    } });
+    expect(text).toContain("未评分");
+    expect(text).toContain("请补充你的实际行动");
+    expect(text).not.toMatch(/0\/5|0\/4/);
+  });
 });

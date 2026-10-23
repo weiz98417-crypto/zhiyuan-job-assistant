@@ -11,6 +11,7 @@ import { llmRetry } from "@/lib/llm-retry";
 import { parseLlmJsonObject } from "@/lib/llm-json";
 import { loadRegistryText } from "@/lib/agent/knowledge/registry/loader";
 import { COACH_MODES, type AnswerScore, type CoachMode } from "@/types";
+import { classifyInterviewControl } from "@/lib/agent/interview/engine";
 
 export const INTERVIEW_SCORING_VERSION = "interview-rubric-v2";
 
@@ -58,6 +59,7 @@ const MODE_WEIGHTS: Record<CoachMode, Record<Dimension, number>> = {
 export interface RubricScoringInput {
   question: string;
   answer: string;
+  answerSegments?: string[];
   mode?: CoachMode;
   context?: string;
   memorySummary?: string;
@@ -83,14 +85,15 @@ export function findMissingEvidence(parsed: {
   bands?: unknown;
   evidence?: unknown;
   overallBand?: unknown;
-}, answer?: string): string[] {
+}, answer?: string, answerSegments?: string[]): string[] {
   const bands = (parsed.bands && typeof parsed.bands === "object" ? parsed.bands : {}) as Record<string, unknown>;
   const evidence = (parsed.evidence && typeof parsed.evidence === "object" ? parsed.evidence : {}) as Record<string, string>;
   const missing: string[] = DIMENSIONS.filter((dimension) => {
     const band = bands[dimension];
     if (typeof band !== "number" || !Number.isInteger(band) || band < 0 || band > 4) return true;
     const quote = evidence[dimension];
-    return typeof quote !== "string" || quote.trim().length < 2 || answer !== undefined && !answer.includes(quote);
+    return typeof quote !== "string" || quote.trim().length < 2 || answer !== undefined && !answer.includes(quote)
+      || answerSegments !== undefined && !answerSegments.some((segment) => segment.includes(quote));
   });
   if (parsed.overallBand !== undefined && (typeof parsed.overallBand !== "number"
     || !Number.isInteger(parsed.overallBand) || parsed.overallBand < 0 || parsed.overallBand > 4)) missing.push("overallBand");
@@ -218,6 +221,7 @@ export async function scoreAnswerWithRubric(
   input: RubricScoringInput,
   options: { completion?: RubricCompletion } = {},
 ): Promise<RubricScoringResult> {
+  if (classifyInterviewControl(input.answer)) return { unscored: true, reason: "interview_control_is_not_an_answer", scoringVersion: INTERVIEW_SCORING_VERSION };
   const mode: CoachMode = input.mode && input.mode in COACH_MODES ? input.mode : "behavioral";
 
   let parsed = await callRubricOnce(input, mode, options.completion);
@@ -231,7 +235,7 @@ export async function scoreAnswerWithRubric(
       return { unscored: true, reason: "重试后仍无法解析为 JSON", scoringVersion: INTERVIEW_SCORING_VERSION };
     }
   }
-  let missing = findMissingEvidence(parsed, input.answer);
+  let missing = findMissingEvidence(parsed, input.answer, input.answerSegments);
   if (missing.length > 0) {
     if (reevaluated) {
       return { unscored: true, reason: `重评后仍缺有效引用或档位（${MISSING_EVIDENCE_VETO}）：${missing.join("、")}`, scoringVersion: INTERVIEW_SCORING_VERSION };
@@ -246,7 +250,7 @@ export async function scoreAnswerWithRubric(
     if (!parsed) {
       return { unscored: true, reason: `重评后仍无法解析（${MISSING_EVIDENCE_VETO}）`, scoringVersion: INTERVIEW_SCORING_VERSION };
     }
-    missing = findMissingEvidence(parsed, input.answer);
+    missing = findMissingEvidence(parsed, input.answer, input.answerSegments);
     if (missing.length > 0) {
       return { unscored: true, reason: `重评后仍缺证据引用（${MISSING_EVIDENCE_VETO}）：${missing.join("、")}`, scoringVersion: INTERVIEW_SCORING_VERSION };
     }

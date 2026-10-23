@@ -373,6 +373,7 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
     const activeToolCalls = new Map<string, { name: string; argsHash: string }>();
     let terminalToolFailure: StoredToolFailure | undefined;
     let waitingUserRequested = false;
+    let interviewOutcome: AgentRunExecutionResult["outcome"] | undefined;
     let waitingUserToolName: string | undefined;
     let hasUserVisibleArtifact = false;
     let latestSuccessfulToolResult: {
@@ -752,15 +753,17 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
         ) {
           if (event.requiresReview === true) {
             waitingUserRequested = true;
+            interviewOutcome = "waiting_user";
           } else {
             const action = String(event.action || "");
             const status = String(event.status || "");
             const questionAction = ["started", "next", "followup"].includes(action) && status === "active";
             const controlAction = action === "paused" && status === "paused"
-              || ["resumed", "material_context", "help", "format"].includes(action) && status === "active"
+              || ["resumed", "material_context", "help", "format", "meta", "text_mode"].includes(action) && ["active", "paused"].includes(status)
               || action === "done" && status === "completed"
               || action === "cancelled" && status === "abandoned";
             if (questionAction || controlAction) {
+              interviewOutcome = status === "abandoned" ? "cancelled" : status === "completed" ? "succeeded" : "waiting_user";
               completedCriteria.add("JD/resume context bound");
               completedCriteria.add("session state updated without losing context");
               if (questionAction && typeof event.questionId === "string" && event.questionId.trim()) {
@@ -796,6 +799,11 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
               : undefined,
           });
           if (event.success === true) {
+            const interviewData = asRecord(event.data);
+            if (contract?.taskType === "interview_coaching" && event.name === "start_interview_session"
+              && interviewData.readBackVerified === true && typeof interviewData.question === "string" && interviewData.question.trim()) {
+              interviewOutcome = "waiting_user";
+            }
             pendingRecoverableFailure = "";
             hasUserVisibleArtifact ||= safeView.kind !== "silent";
             latestSuccessfulToolResult = {
@@ -1008,6 +1016,8 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
       id: randomUUID(),
       outcome: terminalToolFailure
         ? "failed"
+        : interviewOutcome
+          ? interviewOutcome
         : contractNoticeRequired
           ? "waiting_user"
           : contractOutcome?.status
@@ -1020,10 +1030,10 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
       failure: terminalToolFailure,
       contractEvaluation: contractOutcome
         ? {
-            canClaimSuccess: contractOutcome.gate.canClaimSuccess,
+            canClaimSuccess: (!interviewOutcome || interviewOutcome === "succeeded") && contractOutcome.gate.canClaimSuccess,
             completedCriteria: contractOutcome.gate.completedCriteria,
             unmetCriteria: contractOutcome.gate.unmetCriteria,
-            outcome: contractNoticeRequired ? "waiting_user" : contractOutcome.status,
+            outcome: interviewOutcome || (contractNoticeRequired ? "waiting_user" : contractOutcome.status),
           }
         : undefined,
     };
@@ -1159,7 +1169,7 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
       }
     }
     await this.saveConversation(principal, input.run.conversationId, conversationMessages);
-    if ((completion.outcome === "succeeded" || completion.outcome === "waiting_user") && completion.assistantText?.trim()) {
+    if (["succeeded", "waiting_user", "cancelled"].includes(completion.outcome) && completion.assistantText?.trim()) {
       const textRecorded = events.some((event) => (
         event.type === "run.ui_event"
         && event.payload.completionId === completion.id
@@ -1291,11 +1301,11 @@ function readStoredModelCompletion(value: unknown): StoredModelCompletion | null
   const outcome = String(record.outcome || "");
   if (
     typeof record.id !== "string"
-    || !["succeeded", "waiting_user", "failed"].includes(outcome)
+    || !["succeeded", "waiting_user", "failed", "cancelled"].includes(outcome)
   ) return null;
   const contractRecord = asRecord(record.contractEvaluation);
   const contractOutcome = String(contractRecord.outcome || "");
-  const contractEvaluation = ["succeeded", "waiting_user", "failed"].includes(contractOutcome)
+  const contractEvaluation = ["succeeded", "waiting_user", "failed", "cancelled"].includes(contractOutcome)
     ? {
         canClaimSuccess: contractRecord.canClaimSuccess === true,
         completedCriteria: stringArray(contractRecord.completedCriteria),

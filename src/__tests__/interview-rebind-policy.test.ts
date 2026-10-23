@@ -66,10 +66,10 @@ describe("interview material reference classifier", () => {
     expect(decision.explicit).toBe(false);
   });
 
-  it("does not silently switch on weak material mentions", () => {
+  it("keeps weak material mentions within the current answer", () => {
     const decision = classifyInterviewMaterialReference("这个 JD 里好像也提到了数据分析");
 
-    expect(decision.intent).toBe("use_as_supporting_context");
+    expect(decision.intent).toBe("continue_current_session");
     expect(decision.confidence).toBe("low");
     expect(decision.explicit).toBe(false);
   });
@@ -177,7 +177,7 @@ describe("interview material reference classifier", () => {
     const decision = classifyInterviewMaterialReference("这个 JD 里好像也提到了数据分析");
     const resolution = resolveInterviewRebindAction(decision, null);
 
-    expect(resolution.action).toBe("use_as_supporting_context");
+    expect(resolution.action).toBe("continue_current_session");
   });
 
   it("formats runtime directives that keep read tools flexible but gate state changes", () => {

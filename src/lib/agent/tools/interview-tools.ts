@@ -246,6 +246,7 @@ function scoreFormat(result: ToolResult): string {
   if (!result.success) return `评分失败: ${result.error}`;
   const d = result.data as AnswerScore | null;
   if (!d) return "评分完成（无数据）";
+  if (d.scoringStatus === "unscored") return ["未评分：本题回答已保留，可继续面试。", ...(d.suggestions || [])].join("\n");
 
   const dims = d.dimensions;
   const dimLabels: Record<string, string> = {

@@ -600,6 +600,7 @@ export interface CoachResult {
 }
 
 export interface AnswerScore {
+  scoringStatus?: "unscored";
   dimensions: {
     structure: number;        // 结构完整度 1-5
     specificity: number;      // 具体程度 1-5
@@ -972,6 +973,7 @@ export interface InterviewQuestionNode {
   id: string;
   kind: InterviewQuestionKind;
   parentId?: string;
+  sourceTurnId?: string;
   reason?: string;
   question: string;
   answerTurnIds: string[];

@@ -6,16 +6,16 @@ describe("interview engine recovery", () => {
     const session = createSession("甲公司", "AI 产品经理");
     const visited: string[] = [];
 
-    for (let index = 0; index < 9; index += 1) {
+    for (let index = 0; index < 10; index += 1) {
       visited.push(session.phase);
       advance(session);
     }
 
     expect(visited).toEqual([
       "intro",
-      "tech", "tech", "tech",
-      "behavioral", "behavioral",
-      "reverse", "reverse", "reverse",
+      "tech", "tech", "tech", "tech",
+      "behavioral", "behavioral", "behavioral",
+      "reverse", "reverse",
     ]);
     expect(session.phase).toBe("done");
   });
