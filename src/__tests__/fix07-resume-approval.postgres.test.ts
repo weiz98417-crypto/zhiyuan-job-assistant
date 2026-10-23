@@ -85,10 +85,13 @@ describe.skipIf(!connectionString)("FIX-07 durable resume proposal approval", ()
     throw new Error("FIX-07 worker did not receive the queued run");
   }
 
-  async function naturalProposal() {
+  async function naturalProposal(includeMatchingSummary = false) {
     const principal = { userId: `fix07-${randomUUID()}` };
     await independent!.query("INSERT INTO users(id,username,password_hash,display_name,status) VALUES ($1,$1,'synthetic','FIX-07','active')", [principal.userId]);
-    const initialCv = { activeVersion: "v1", versions: { v1: { name: "初版", sections: [{ id: "skills", title: "技能", content: originalContent }] } } };
+    const initialCv = { activeVersion: "v1", versions: { v1: { name: "初版", sections: [
+      { id: "skills", title: "技能", content: originalContent },
+      ...(includeMatchingSummary ? [{ id: "summary", title: "个人概述", content: originalContent }] : []),
+    ] } } };
     await repositories.cv.upsert(principal.userId, initialCv);
     const conversationId = await repositories.sessions.create({ title: "FIX-07", messages: [] }, principal.userId);
     const content = "优化技能板块，给我一个待审批的修改提案";
@@ -209,13 +212,19 @@ describe.skipIf(!connectionString)("FIX-07 durable resume proposal approval", ()
     expect((await independent!.query("SELECT data_json FROM cv_data WHERE user_id=$1", [fixture.principal.userId])).rows[0].data_json).toEqual(fixture.initialCv);
   }, 30_000);
 
-  it.each(["base version", "candidate content"])("blocks an approved proposal when its %s has changed", async (mutation) => {
-    const fixture = await naturalProposal();
+  it.each(["base version", "candidate content", "target section", "original content", "risk flags"])("blocks an approved proposal when its %s has changed", async (mutation) => {
+    const fixture = await naturalProposal(mutation === "target section");
     const pending = await requestApplication(fixture);
     if (mutation === "base version") {
       await repositories.cv.upsert(fixture.principal.userId, { ...fixture.initialCv, activeVersion: "v2", versions: {
         ...fixture.initialCv.versions, v2: { name: "用户后续修改", sections: [{ id: "skills", title: "技能", content: originalContent + "学习Python中。" }] },
       } });
+    } else if (mutation === "target section") {
+      await independent!.query("UPDATE resume_edit_proposals SET section_id='summary' WHERE id=$1", [fixture.proposal.id]);
+    } else if (mutation === "original content") {
+      await independent!.query("UPDATE resume_edit_proposals SET original_content='' WHERE id=$1", [fixture.proposal.id]);
+    } else if (mutation === "risk flags") {
+      await independent!.query("UPDATE resume_edit_proposals SET risk_flags_json='[\"new_risk_requires_review\"]' WHERE id=$1", [fixture.proposal.id]);
     } else {
       const changed = proposedContent + "保持事实边界。";
       const { stableContentHash } = await import("@/lib/agent/verified-action");
@@ -229,9 +238,9 @@ describe.skipIf(!connectionString)("FIX-07 durable resume proposal approval", ()
     expect((await independent!.query("SELECT tool_name FROM agent_tool_attempts WHERE run_id=$1", [pending.run.id])).rows.every((row) => row.tool_name === "apply_resume_edit_proposal")).toBe(true);
   }, 30_000);
 
-  it("discards a proposal only through its separate explicit approved action", async () => {
+  it.each(["废弃简历修改提案", "确认，废弃简历修改提案", "同意废弃这个提案", "不要了，废弃这个简历修改提案"])("discards a proposal only through its separate explicit approved action: %s", async (command) => {
     const fixture = await naturalProposal();
-    const content = `废弃简历修改提案 ${fixture.proposal.id}`;
+    const content = `${command} ${fixture.proposal.id}`;
     const { admitAgentRun } = await import("@/lib/agent/run-admission");
     const admitted = admitAgentRun({ conversationId: fixture.conversationId, input: { content }, entryHints: { agentId: "resume" } });
     const { run } = await runtime.createRun(fixture.principal, { requestId: randomUUID(), conversationId: fixture.conversationId,
@@ -301,16 +310,20 @@ describe.skipIf(!connectionString)("FIX-07 durable resume proposal approval", ()
     await runtime.transitionRun({ runId: run.id, workerId: claimed!.ownerId!, fencingToken: claimed!.fencingToken, nextStatus: "failed" });
   }, 30_000);
 
-  it("does not read or freeze private CV content before a restricted tool request is denied", async () => {
+  it.each(["explicit", "inherited"])("does not read or freeze private CV content before a request with %s restrictions is denied", async (restriction) => {
     const fixture = await naturalProposal();
     const { run } = await runtime.createRun(fixture.principal, { requestId: randomUUID(), conversationId: fixture.conversationId,
       input: { content: `不要读取私人资料。应用简历修改提案 ${fixture.proposal.id}` }, taskType: "resume_edit", agentId: "resume" });
     const claimed = await runtime.claimNextRun({ workerId: `fix07-${randomUUID()}` });
     expect(claimed?.id).toBe(run.id);
     const { executeGovernedRuntimeTool } = await import("@/lib/agent/runtime/governed-tool-runtime");
-    const outcome = await executeGovernedRuntimeTool({ principal: fixture.principal, runId: run.id, workerId: claimed!.ownerId!, fencingToken: claimed!.fencingToken,
+    const { withAgentReadScope } = await import("@/lib/server/agent-read-scope");
+    const { unrestrictedContextReadScope } = await import("@/lib/agent/context-read-scope");
+    const restrictedScope = { version: "context-read/v1" as const, allowedSources: [] };
+    const execute = () => executeGovernedRuntimeTool({ principal: fixture.principal, runId: run.id, workerId: claimed!.ownerId!, fencingToken: claimed!.fencingToken,
       requestId: randomUUID(), toolName: "apply_resume_edit_proposal", args: { proposalId: fixture.proposal.id }, allowlist: ["apply_resume_edit_proposal"],
-      contextReadScope: { version: "context-read/v1", allowedSources: [] } });
+      contextReadScope: restriction === "explicit" ? restrictedScope : unrestrictedContextReadScope() });
+    const outcome = restriction === "explicit" ? await execute() : await withAgentReadScope(fixture.principal.userId, restrictedScope, execute);
     expect(outcome.attempt.result?.success).toBe(false);
     expect(outcome.attempt.args).toEqual({ proposalId: fixture.proposal.id });
     await runtime.transitionRun({ runId: run.id, workerId: claimed!.ownerId!, fencingToken: claimed!.fencingToken, nextStatus: "failed" });

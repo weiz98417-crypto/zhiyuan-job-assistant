@@ -29,9 +29,9 @@ const SAVE_CLAIM_RE = /(已|已经|成功).{0,8}(保存|写入|更新|同步).{0
 const PROPOSAL_ID_RE = /\brep[_-][A-Za-z0-9._-]+\b/g;
 const DRAFT_ID_RE = /\bdraft_[A-Za-z0-9._-]+\b/g;
 const PROPOSAL_CONTEXT_RE = /(简历修改提案|修改提案|提案|proposal|rep[_-][A-Za-z0-9._-]+)/i;
-const PROPOSAL_APPLY_RE = /(应用|保存|写入|确认|采用|用这个|就这个|同意)/i;
-const PROPOSAL_DISCARD_RE = /^(?:请|帮我|直接|\s)*(?:废弃|丢弃|删除提案|discard)/i;
-const PROPOSAL_ROLLBACK_RE = /(回滚|撤销|还原|恢复|退回)/i;
+const PROPOSAL_APPLY_RE = /^(应用|保存|写入|采用|用这个|就这个|apply)/i;
+const PROPOSAL_DISCARD_RE = /^(废弃|丢弃|删除提案|discard)/i;
+const PROPOSAL_ROLLBACK_RE = /^(回滚|撤销|还原|恢复|退回|rollback)/i;
 
 const SECTION_HINTS: Array<[ResumeSectionId, RegExp]> = [
   ["skills", /(技能清单|专业技能|技能|核心能力|技术工具|领域理解|skills?)/i],
@@ -228,8 +228,9 @@ export function buildResumeEditProposalActionPlan(messages: ResumeSaveGuardMessa
   const latestUser = [...messages].reverse().find((message) => message.role === "user" && message.content.trim());
   const userText = latestUser?.content || "";
   if (!userText) return null;
-  if (/(?:不要|不应用|不保存|不同意|拒绝|取消|算了|don't|do not|reject|deny)|[？?]|(?:如何|怎么|为什么|解释|改成|改为|替换|再优化|重新优化|explain|change to)/i.test(userText)) return null;
-  if (!/^(?:请|帮我|直接|确认|批准|同意|[，,\s])*(?:应用|保存|写入|采用|用这个|就这个|废弃|丢弃|删除提案|回滚|撤销|还原|恢复|退回|apply|discard|rollback)\s*/i.test(userText)) return null;
+  const commandText = userText.replace(/^不要了[，,\s]+(?=废弃|丢弃|删除提案|discard)/i, "")
+    .replace(/^(?:请|帮我|直接|确认|批准|同意|[，,\s])*/i, "");
+  if (/(?:不要|不应用|不保存|不同意|拒绝|取消|算了|don't|do not|reject|deny)|[？?]|(?:如何|怎么|为什么|解释|改成|改为|替换|再优化|重新优化|explain|change to)/i.test(commandText)) return null;
 
   const explicitIds = [...new Set(Array.from(userText.matchAll(PROPOSAL_ID_RE)).map((match) => match[0]))];
   if (explicitIds.length > 1) return null;
@@ -237,11 +238,11 @@ export function buildResumeEditProposalActionPlan(messages: ResumeSaveGuardMessa
   const hasProposalContext = PROPOSAL_CONTEXT_RE.test(userText) || Boolean(explicitId) || recentMessages(messages).some((message) => PROPOSAL_CONTEXT_RE.test(message.content || ""));
   if (!hasProposalContext) return null;
 
-  const action: ResumeEditProposalAction | null = PROPOSAL_ROLLBACK_RE.test(userText)
+  const action: ResumeEditProposalAction | null = PROPOSAL_ROLLBACK_RE.test(commandText)
     ? "rollback"
-    : PROPOSAL_DISCARD_RE.test(userText)
+    : PROPOSAL_DISCARD_RE.test(commandText)
       ? "discard"
-      : PROPOSAL_APPLY_RE.test(userText) || /^apply\s/i.test(userText)
+      : PROPOSAL_APPLY_RE.test(commandText)
         ? "apply"
         : null;
   if (!action) return null;

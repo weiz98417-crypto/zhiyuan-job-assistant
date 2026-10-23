@@ -21,6 +21,7 @@ describe("Task Program registry", () => {
   it("binds the selected Program version and stages into the Run Contract", () => {
     const contract = createAgentTaskContract({
       taskType: "resume_edit",
+      resumeEditMode: "apply",
       target: "项目经历",
     });
 

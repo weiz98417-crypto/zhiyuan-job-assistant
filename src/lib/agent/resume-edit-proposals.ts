@@ -4,9 +4,11 @@ import type { ResumeSectionId } from "@/lib/agent/resume-save-guard";
 export type ResumeEditProposalStatus = "pending" | "applied" | "discarded" | "stale" | "rolled_back";
 
 export interface ResumeEditProposalSnapshot {
+  sectionId: ResumeSectionId;
   baseVersion: string;
   baseHash: string;
   proposedHash: string;
+  patchHash: string;
 }
 
 export interface ResumeEditProposalRecord {
@@ -148,6 +150,18 @@ export function parseCvDataJson(value: unknown): Record<string, unknown> {
   return typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
 }
 
+export function snapshotResumeEditProposal(proposal: ResumeEditProposalRecord): ResumeEditProposalSnapshot {
+  return {
+    sectionId: proposal.section_id,
+    baseVersion: proposal.base_version,
+    baseHash: proposal.base_hash,
+    proposedHash: proposal.proposed_hash,
+    patchHash: stableContentHash({ id: proposal.id, sectionId: proposal.section_id,
+      originalContent: proposal.original_content, proposedContent: proposal.proposed_content,
+      reason: proposal.reason, riskFlags: proposal.risk_flags_json }),
+  };
+}
+
 export function applyResumeEditProposalToCvData(
   proposal: ResumeEditProposalRecord,
   inputCvData: Record<string, unknown>,
@@ -156,8 +170,9 @@ export function applyResumeEditProposalToCvData(
   if (proposal.status !== "pending") {
     throw new ResumeEditProposalApplyError("proposal_not_pending", "Resume edit proposal is not pending.");
   }
-  if (expected && (expected.baseVersion !== proposal.base_version || expected.baseHash !== proposal.base_hash
-    || expected.proposedHash !== proposal.proposed_hash || expected.proposedHash !== stableContentHash(proposal.proposed_content))) {
+  const currentSnapshot = snapshotResumeEditProposal(proposal);
+  if (expected && (Object.keys(currentSnapshot).some((key) => expected[key as keyof ResumeEditProposalSnapshot] !== currentSnapshot[key as keyof ResumeEditProposalSnapshot])
+    || expected.proposedHash !== stableContentHash(proposal.proposed_content))) {
     throw new ResumeEditProposalApplyError("base_version_conflict", "Proposal content changed after approval; a new confirmation is required.");
   }
 

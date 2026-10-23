@@ -231,6 +231,7 @@ describe("agent run ledger and task contracts", () => {
   it("requires task criteria before an agent can claim durable success", () => {
     const contract = createAgentTaskContract({
       taskType: "resume_edit",
+      resumeEditMode: "apply",
       target: "cv.projects",
       baseHash: "hash:old",
     });
@@ -296,6 +297,7 @@ describe("agent run ledger and task contracts", () => {
   it("does not treat a legacy save proposal as final resume success", () => {
     const contract = createAgentTaskContract({
       taskType: "resume_edit",
+      resumeEditMode: "apply",
       target: "cv.skills",
       baseHash: "hash:old",
     });
@@ -325,6 +327,7 @@ describe("agent run ledger and task contracts", () => {
   it("allows final resume success through an applied proposal with read-back evidence", () => {
     const contract = createAgentTaskContract({
       taskType: "resume_edit",
+      resumeEditMode: "apply",
       target: "cv.skills",
       baseHash: "hash:old",
     });

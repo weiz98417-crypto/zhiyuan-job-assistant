@@ -14,11 +14,11 @@ type RuntimeEvent = Record<string, unknown> & { type: string };
 
 const resumeContent = "负责 Agent 产品设计并推动核心求职流程上线。";
 const resumeVerifiedAction = buildVerifiedActionSuccess({
-  action: "apply_resume_edit_proposal",
+  action: "create_resume_edit_proposal",
   targetType: "cv",
   targetField: "experience",
   versionId: "v2",
-  data: { proposalId: "proposal-1", readBackVerified: true },
+  data: { id: "rep_runtime_1", status: "pending", readBackVerified: true },
   expectedContent: resumeContent,
   readBackContent: resumeContent,
 });
@@ -69,13 +69,14 @@ const CASES: Array<{
     events: [
       {
         type: "tool_result",
-        name: "apply_resume_edit_proposal",
+        name: "create_resume_edit_proposal",
         success: true,
-        result: "简历修改已应用并读回验证",
-        data: { proposalId: "proposal-1", readBackVerified: true },
+        result: "简历修改提案已创建并读回验证",
+        data: { id: "rep_runtime_1", status: "pending", proposedContent: resumeContent,
+          baseVersion: "v2", baseHash: "hash:resume-fixture", readBackVerified: true },
         verifiedAction: resumeVerifiedAction,
       },
-      { type: "text", content: "修改已应用，并完成版本与读回校验。" },
+      { type: "text", content: "修改提案已生成，请审阅后申请应用。" },
     ],
   },
   {

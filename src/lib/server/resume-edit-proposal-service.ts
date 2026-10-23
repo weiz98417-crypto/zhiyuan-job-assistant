@@ -4,6 +4,7 @@ import { getDataRepositories } from "@/lib/data-repositories";
 import {
   parseCvDataJson,
   resumeEditProposalToDTO,
+  snapshotResumeEditProposal,
   type ResumeEditProposalDTO,
   type ResumeEditProposalSnapshot,
 } from "@/lib/agent/resume-edit-proposals";
@@ -152,9 +153,9 @@ export async function freezeResumeEditProposalForUser(principal: ExecutionPrinci
   const proposal = await repositories.resumeEditProposals.get(proposalId, principal.userId);
   if (!proposal) throw new ResumeProposalServiceError("not_found", "简历修改提案不存在或不属于当前用户");
   if (proposal.status !== "pending") throw new ResumeProposalServiceError("conflict", "提案不是待审批状态，请重新核对");
-  const snapshot = { proposalId, baseVersion: proposal.base_version, baseHash: proposal.base_hash, proposedHash: proposal.proposed_hash };
-  if (Object.keys(args).some((key) => !["proposalId", "id", "baseVersion", "baseHash", "proposedHash"].includes(key))
-    || ["baseVersion", "baseHash", "proposedHash"].some((key) => args[key] !== undefined && args[key] !== snapshot[key as keyof typeof snapshot])
+  const snapshot = { proposalId, ...snapshotResumeEditProposal(proposal) };
+  if (Object.keys(args).some((key) => key !== "id" && !(key in snapshot))
+    || Object.keys(snapshot).some((key) => args[key] !== undefined && args[key] !== snapshot[key as keyof typeof snapshot])
     || proposal.proposed_hash !== stableContentHash(proposal.proposed_content)) {
     throw new ResumeProposalServiceError("conflict", "提案参数或正文已变化，必须重新审阅并确认");
   }

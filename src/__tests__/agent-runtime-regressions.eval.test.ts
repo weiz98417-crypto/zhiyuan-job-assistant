@@ -208,9 +208,10 @@ describe("agent runtime regression evals", () => {
     expect(fetchMock).toHaveBeenCalledWith("/api/cv/data");
   });
 
-  it("regression: the first resume optimization draft waits for approval instead of failing", () => {
+  it("regression: a resume application flow waits for approval after optimization instead of failing", () => {
     const contract = createAgentTaskContract({
       taskType: "resume_edit",
+      resumeEditMode: "apply",
       target: RESUME_RUNTIME_INCIDENT_20260717.optimizeRequest,
       baseVersion: "v3",
       baseHash: "fnv1a32:incident",

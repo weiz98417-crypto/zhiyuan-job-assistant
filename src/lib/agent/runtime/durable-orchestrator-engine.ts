@@ -25,6 +25,7 @@ import {
   sharedRuntimeCircuitBreaker,
 } from "@/lib/agent/runtime/runtime-circuit-breaker";
 import {
+  createAgentTaskContract,
   inferCompletedCriteriaFromToolResult,
   resolveTaskContractRunOutcome,
   type AgentTaskContract,
@@ -55,7 +56,6 @@ import { drainAgentReadAccesses, withAgentReadScope } from "@/lib/server/agent-r
 import { arithmeticResponse, hasOperationSource, isTaskContinuation, operationAttachmentSource, operationSourceTool } from "@/lib/agent/task-operation";
 import { projectSessionPreferences, sessionPreferencesResponse } from "@/lib/agent/runtime/run-session-preferences";
 import { buildResumeEditProposalActionPlan } from "@/lib/agent/resume-save-guard";
-import { createAgentTaskContract } from "@/lib/agent/task-contract";
 
 type Orchestrate = (input: {
   content: string;

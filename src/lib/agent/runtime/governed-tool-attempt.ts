@@ -218,31 +218,31 @@ export class GovernedToolAttemptExecutor {
       : false;
 
     if (gateDenied && !gateApproved) {
-        const denialResult: ToolResult = {
-          success: false,
-          data: { scopeHash: gateScopeHash },
-          error: "用户已拒绝此操作",
-          errorCategory: "need_user_input",
-          recoverable: false,
-          uiPayload: {
-            type: "run_gate",
-            runId: input.runId,
-            toolName: input.toolName,
-            risk: tool?.capability?.risk || "high",
-            scopeHash: gateScopeHash,
-            status: "denied",
-          },
-        };
-        const observation = governanceObservation(input.toolName, denialResult.error || "用户已拒绝此操作", begun.attempt.id);
-        const attempt = await this.store.finishAttempt(begun.attempt.id, {
-          workerId: input.workerId,
-          fencingToken: input.fencingToken,
+      const denialResult: ToolResult = {
+        success: false,
+        data: { scopeHash: gateScopeHash },
+        error: "用户已拒绝此操作",
+        errorCategory: "need_user_input",
+        recoverable: false,
+        uiPayload: {
+          type: "run_gate",
+          runId: input.runId,
+          toolName: input.toolName,
+          risk: tool?.capability?.risk || "high",
+          scopeHash: gateScopeHash,
           status: "denied",
-          effectState: "not_dispatched",
-          result: denialResult,
-          observation,
-        });
-        return { attempt, runDirective: "continue", observation };
+        },
+      };
+      const observation = governanceObservation(input.toolName, denialResult.error || "用户已拒绝此操作", begun.attempt.id);
+      const attempt = await this.store.finishAttempt(begun.attempt.id, {
+        workerId: input.workerId,
+        fencingToken: input.fencingToken,
+        status: "denied",
+        effectState: "not_dispatched",
+        result: denialResult,
+        observation,
+      });
+      return { attempt, runDirective: "continue", observation };
     }
     if (
       begun.replayed

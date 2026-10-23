@@ -13,6 +13,7 @@ import {
   applyResumeEditProposalForUser,
   reconcileResumeEditProposalForUser,
 } from "@/lib/server/resume-edit-proposal-service";
+import type { ResumeEditProposalSnapshot } from "@/lib/agent/resume-edit-proposals";
 
 function getProposalId(params: Record<string, unknown>): string {
   return String(params.proposalId || params.id || "").trim();
@@ -67,7 +68,9 @@ async function handler(
   if (context) {
     try {
       const data = typeof params.baseVersion === "string" && typeof params.baseHash === "string" && typeof params.proposedHash === "string"
-        ? await applyResumeEditProposalForUser(context.principal, proposalId, { baseVersion: params.baseVersion, baseHash: params.baseHash, proposedHash: params.proposedHash })
+        && typeof params.sectionId === "string" && typeof params.patchHash === "string"
+        ? await applyResumeEditProposalForUser(context.principal, proposalId, { baseVersion: params.baseVersion, baseHash: params.baseHash,
+          proposedHash: params.proposedHash, sectionId: params.sectionId as ResumeEditProposalSnapshot["sectionId"], patchHash: params.patchHash })
         : await applyResumeEditProposalForUser(context.principal, proposalId);
       const documentValidation = validateDocumentFieldContent(data.appliedContent, {
         minCompactLength: 1,
