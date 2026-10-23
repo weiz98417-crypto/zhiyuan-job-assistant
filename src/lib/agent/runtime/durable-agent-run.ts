@@ -682,7 +682,8 @@ export class InMemoryAgentRunStore implements AgentRunStore {
     run.snapshotVersion += 1;
     run.ownerId = null;
     run.leaseExpiresAt = null;
-    const gate: AgentRunGate = {
+    const existingGate = [...this.gatesById.values()].find((gate) => gate.runId === run.id && gate.scopeHash === command.scopeHash && gate.status === "pending");
+    const gate: AgentRunGate = existingGate || {
       id: randomUUID(),
       runId: run.id,
       userId: run.userId,

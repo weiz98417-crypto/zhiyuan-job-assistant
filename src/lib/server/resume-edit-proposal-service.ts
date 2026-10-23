@@ -5,6 +5,7 @@ import {
   parseCvDataJson,
   resumeEditProposalToDTO,
   type ResumeEditProposalDTO,
+  type ResumeEditProposalSnapshot,
 } from "@/lib/agent/resume-edit-proposals";
 import {
   validateResumeSectionContent,
@@ -145,9 +146,29 @@ export async function createResumeEditProposalForUser(
   };
 }
 
+export async function freezeResumeEditProposalForUser(principal: ExecutionPrincipal, args: Record<string, unknown>) {
+  const proposalId = String(args.proposalId || args.id || "").trim();
+  const repositories = getDataRepositories();
+  const proposal = await repositories.resumeEditProposals.get(proposalId, principal.userId);
+  if (!proposal) throw new ResumeProposalServiceError("not_found", "简历修改提案不存在或不属于当前用户");
+  if (proposal.status !== "pending") throw new ResumeProposalServiceError("conflict", "提案不是待审批状态，请重新核对");
+  const snapshot = { proposalId, baseVersion: proposal.base_version, baseHash: proposal.base_hash, proposedHash: proposal.proposed_hash };
+  if (Object.keys(args).some((key) => !["proposalId", "id", "baseVersion", "baseHash", "proposedHash"].includes(key))
+    || ["baseVersion", "baseHash", "proposedHash"].some((key) => args[key] !== undefined && args[key] !== snapshot[key as keyof typeof snapshot])
+    || proposal.proposed_hash !== stableContentHash(proposal.proposed_content)) {
+    throw new ResumeProposalServiceError("conflict", "提案参数或正文已变化，必须重新审阅并确认");
+  }
+  const active = getActiveVersion(parseCvDataJson((await repositories.cv.get(principal.userId))?.data_json));
+  if (!active || active.id !== proposal.base_version || stableContentHash(active.version) !== proposal.base_hash) {
+    throw new ResumeProposalServiceError("conflict", "简历已经发生变化，旧提案不能应用，请重新生成并确认");
+  }
+  return snapshot;
+}
+
 export async function applyResumeEditProposalForUser(
   principal: ExecutionPrincipal,
   proposalId: string,
+  expected?: ResumeEditProposalSnapshot,
 ) {
   const repositories = getDataRepositories();
   const existing = await repositories.resumeEditProposals.get(proposalId, principal.userId);
@@ -168,7 +189,7 @@ export async function applyResumeEditProposalForUser(
       readBackVerified: true as const,
     };
   }
-  const applied = await repositories.resumeEditProposals.apply(proposalId, principal.userId);
+  const applied = await repositories.resumeEditProposals.apply(proposalId, principal.userId, expected);
   const cvRow = await repositories.cv.get(principal.userId);
   const readBackContent = findSectionContent(parseCvDataJson(cvRow?.data_json), applied.sectionId);
   if (readBackContent !== applied.appliedContent) {

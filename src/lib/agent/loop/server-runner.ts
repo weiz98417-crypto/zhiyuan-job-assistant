@@ -886,6 +886,9 @@ export async function* agentLoopServer(opts: {
       }
 
       if (durableRunDirective === "wait_user") {
+        if (tc.name === "apply_resume_edit_proposal" && !toolResult.success && toolResult.uiPayload?.type !== "run_gate") {
+          yield { type: "text", content: toolResult.error || "提案尚未通过核对，请重新审阅后再确认。" };
+        }
         if (subagentMeta && !toolResult.success) yield { type: "text", content: toolResult.error || "必需研究尚未完成，等待恢复。" };
         yield { type: "done" };
         return;

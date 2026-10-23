@@ -66,7 +66,9 @@ async function handler(
 
   if (context) {
     try {
-      const data = await applyResumeEditProposalForUser(context.principal, proposalId);
+      const data = typeof params.baseVersion === "string" && typeof params.baseHash === "string" && typeof params.proposedHash === "string"
+        ? await applyResumeEditProposalForUser(context.principal, proposalId, { baseVersion: params.baseVersion, baseHash: params.baseHash, proposedHash: params.proposedHash })
+        : await applyResumeEditProposalForUser(context.principal, proposalId);
       const documentValidation = validateDocumentFieldContent(data.appliedContent, {
         minCompactLength: 1,
         targetLabel: data.sectionId,

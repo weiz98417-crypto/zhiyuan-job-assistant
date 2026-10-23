@@ -214,6 +214,7 @@ export function createAgentTaskContract(input: {
     ? (input.resumeEditMode || input.routing?.resumeEditMode || "propose")
     : undefined;
   const draftOnly = resumeEditMode === "draft_only";
+  const proposalOnly = resumeEditMode === "propose";
   const conversational = input.operationPlan && isConversationalOperation(input.operationPlan);
   const preservesTaskCriteria = input.operationPlan?.operation === "query"
     && ["general_chat", "career_positioning_guidance", "resume_query", "resume_diagnosis"].includes(input.taskType);
@@ -232,7 +233,7 @@ export function createAgentTaskContract(input: {
     resumeEditMode,
     baseVersion: input.baseVersion,
     baseHash: input.baseHash,
-    successCriteria: input.successCriteria || (pendingMemory ? ["pending memory candidate created"] : applicationWrite ? ["application write read-back verification passes"] : operationCriteria) || (draftOnly ? ["draft generated", "draft read-back verification passes"] : [...taskProgram.successCriteria]) || DEFAULT_SUCCESS_CRITERIA[input.taskType],
+    successCriteria: input.successCriteria || (pendingMemory ? ["pending memory candidate created"] : applicationWrite ? ["application write read-back verification passes"] : operationCriteria) || (proposalOnly ? ["pending proposal read-back verification passes"] : draftOnly ? ["draft generated", "draft read-back verification passes"] : [...taskProgram.successCriteria]) || DEFAULT_SUCCESS_CRITERIA[input.taskType],
     validators: input.validators || (pendingMemory ? ["pending_candidate_receipt"] : applicationWrite ? ["application_read_back", "transition_event"] : operationCriteria ? ["operation_response", ...(operationNeedsSource(input.taskType, input.operationPlan!.operation, input.target) ? ["source_content_present"] : [])] : draftOnly ? ["draft_read_back"] : [...taskProgram.validators]) || DEFAULT_VALIDATORS[input.taskType],
     routing: input.routing,
     journey: input.journey,
@@ -324,6 +325,15 @@ export function inferCompletedCriteriaFromToolResult(
     && (signals.readBackVerified === true || uiPayload.readBackVerified === true)) completed.add("application write read-back verification passes");
 
   if (contract.taskType === "resume_edit") {
+    if (["discard_resume_edit_proposal", "rollback_resume_edit_proposal"].includes(signals.toolName)
+      && isRecord(data.proposal) && hasNonEmptyString(data.proposal.id) && data.readBackVerified === true
+      && data.proposal.status === (signals.toolName === "discard_resume_edit_proposal" ? "discarded" : "rolled_back")) {
+      completed.add("proposal action read-back verification passes");
+    }
+    if (contract.resumeEditMode === "propose" && signals.toolName === "create_resume_edit_proposal"
+      && data.status === "pending" && hasNonEmptyString(data.id) && hasNonEmptyString(data.proposedContent)
+      && hasNonEmptyString(data.baseVersion) && hasNonEmptyString(data.baseHash)
+      && data.readBackVerified === true && verifiedReadBack) completed.add("pending proposal read-back verification passes");
     const draftOnly = contract.resumeEditMode === "draft_only" || contract.routing?.resumeEditMode === "draft_only";
     if (signals.toolName === "optimize_resume_section" || signals.toolName === "create_resume_edit_proposal" || signals.toolName === "apply_resume_edit_proposal" || signals.toolName === "save_resume_section") {
       completed.add("draft generated");

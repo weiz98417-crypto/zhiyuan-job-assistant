@@ -19,6 +19,7 @@ import {
   type ResumeEditProposalRecord,
   type ResumeEditProposalRollbackResult,
   type ResumeEditProposalStatus,
+  type ResumeEditProposalSnapshot,
 } from "@/lib/agent/resume-edit-proposals";
 import type {
   ApplicationEventRow,
@@ -313,7 +314,7 @@ export interface DataRepositories {
     get(id: string, userId: string): Promise<ResumeEditProposalRecord | undefined>;
     listPending(userId: string): Promise<ResumeEditProposalRecord[]>;
     listByStatus(userId: string, status: ResumeEditProposalStatus, limit?: number): Promise<ResumeEditProposalRecord[]>;
-    apply(id: string, userId: string): Promise<ResumeEditProposalApplyResult>;
+    apply(id: string, userId: string, expected?: ResumeEditProposalSnapshot): Promise<ResumeEditProposalApplyResult>;
     discard(id: string, userId: string): Promise<ResumeEditProposalRecord>;
     rollback(id: string, userId: string): Promise<ResumeEditProposalRollbackResult>;
   };
@@ -1949,14 +1950,14 @@ function createSqliteResumeEditProposalRepository(): DataRepositories["resumeEdi
         LIMIT ?
       `).all(userId, status, safeLimit) as ResumeEditProposalRecord[];
     },
-    async apply(id, userId) {
+    async apply(id, userId, expected) {
       const db = getDb();
       const tx = db.transaction(() => {
         const proposal = db.prepare("SELECT * FROM resume_edit_proposals WHERE id = ? AND user_id = ?").get(id, userId) as ResumeEditProposalRecord | undefined;
         if (!proposal) throw new ResumeEditProposalApplyError("proposal_not_found", "Resume edit proposal was not found.");
 
         const cvRow = db.prepare("SELECT data_json FROM cv_data WHERE user_id = ?").get(userId) as { data_json?: string } | undefined;
-        const applied = applyResumeEditProposalToCvData(proposal, parseCvDataJson(cvRow?.data_json));
+        const applied = applyResumeEditProposalToCvData(proposal, parseCvDataJson(cvRow?.data_json), expected);
 
         const result = db.prepare("UPDATE cv_data SET data_json = ?, updated_at = datetime('now') WHERE user_id = ?").run(JSON.stringify(applied.cvData), userId);
         if (result.changes === 0) throw new ResumeEditProposalApplyError("cv_missing", "CV data row was not found.");
@@ -2049,7 +2050,7 @@ function createPostgresResumeEditProposalRepository(): DataRepositories["resumeE
         LIMIT $3
       `, [userId, status, safeLimit])).rows));
     },
-    async apply(id, userId) {
+    async apply(id, userId, expected) {
       return withPostgresClient(async (client) => {
         await client.query("BEGIN");
         try {
@@ -2063,7 +2064,7 @@ function createPostgresResumeEditProposalRepository(): DataRepositories["resumeE
             "SELECT data_json FROM cv_data WHERE user_id = $1 FOR UPDATE",
             [userId],
           ));
-          const applied = applyResumeEditProposalToCvData(proposal, parseCvDataJson(cvRow?.data_json));
+          const applied = applyResumeEditProposalToCvData(proposal, parseCvDataJson(cvRow?.data_json), expected);
 
           const writeResult = await client.query(
             "UPDATE cv_data SET data_json = $1::jsonb, updated_at = now() WHERE user_id = $2",

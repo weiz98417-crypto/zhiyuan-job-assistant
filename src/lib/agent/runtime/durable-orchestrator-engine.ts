@@ -54,6 +54,8 @@ import { resolveRunReadPolicy } from "@/lib/agent/runtime/run-read-policy";
 import { drainAgentReadAccesses, withAgentReadScope } from "@/lib/server/agent-read-scope";
 import { arithmeticResponse, hasOperationSource, isTaskContinuation, operationAttachmentSource, operationSourceTool } from "@/lib/agent/task-operation";
 import { projectSessionPreferences, sessionPreferencesResponse } from "@/lib/agent/runtime/run-session-preferences";
+import { buildResumeEditProposalActionPlan } from "@/lib/agent/resume-save-guard";
+import { createAgentTaskContract } from "@/lib/agent/task-contract";
 
 type Orchestrate = (input: {
   content: string;
@@ -151,7 +153,7 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
     const storedCompletion = readStoredModelCompletion(input.checkpoint?.context.modelCompletion);
     const recoveryAlreadyDecided = Object.keys(asRecord(input.checkpoint?.context.recovery)).length > 0;
     const resolvedGate = durableMaterial.gates.some((gate) => gate.status === "approved" || gate.status === "denied");
-    const latestApprovedGate = storedCompletion?.outcome === "waiting_user"
+    const latestApprovedGate = storedCompletion?.outcome === "waiting_user" && pendingInputs.length === 0
       ? [...durableMaterial.gates].reverse().find((gate) => (
           gate.status === "approved"
           && gate.request
@@ -403,7 +405,12 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
       content: latestInput,
       includePositioningScene: needsPositioningScope,
     });
-    if (!specialistHandoff) try {
+    const resumeProposalAction = !specialistHandoff && !restrictedContext
+      ? buildResumeEditProposalActionPlan(conversationMessages) : null;
+    const resumeProposalDenied = pendingInputs.length === 0 && resumeProposalAction
+      && [...durableMaterial.gates].reverse().find((gate) => gate.toolName === `${resumeProposalAction.action}_resume_edit_proposal`
+        && asRecord(gate.request?.args).proposalId === resumeProposalAction.proposalId)?.status === "denied";
+    if (!specialistHandoff && !resumeProposalAction) try {
       const { resolveIntentEnvelope } = await import("@/lib/agent/intent-envelope");
       const { taskAgentId: envelopeTaskAgentId } = await import("@/lib/agent/guided-session-state");
       const envelope = attachment.envelope || await resolveIntentEnvelope({
@@ -469,6 +476,16 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
       }
     } catch {
       // Envelope failures must never block execution — the admitted contract stands.
+    }
+    if (resumeProposalAction) {
+      const actionContract = buildContractForTask("resume_edit", latestInput, undefined, contract?.routing?.intentConstraints);
+      contract = constrainTaskContract(createAgentTaskContract({ taskType: "resume_edit", target: latestInput,
+        resumeEditMode: "apply", operationPlan: { operation: "request", phase: "await_approval", writeScope: ["resume_proposal", "resume"] },
+        routing: { ...actionContract.routing, resumeEditMode: "apply" },
+        ...(resumeProposalAction.action !== "apply" ? { successCriteria: ["proposal action read-back verification passes"] } : {}),
+      }), contract?.routing?.intentConstraints || deriveIntentConstraints(latestInput));
+      effectiveAgentId = "resume";
+      completedCriteria.clear();
     }
     if (contract && !specialistHandoff && !clarificationQuestion && !isTaskContinuation(latestInput)) {
       const currentOperation = buildContractForTask(contract.taskType, latestInput, contract.journey?.artifacts, contract.routing?.intentConstraints || deriveIntentConstraints(latestInput));
@@ -578,8 +595,8 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
     const readOnlyFacts = readOnlyFactsMode && !clarificationQuestion
       ? projectReadOnlyOfferFacts({ run: input.run, messages: taskConversationMessages, attachment: attachment.material })
       : null;
-    if ((clarificationQuestion || arithmetic || sessionResponse || readOnlyFactsMode) && contract) {
-      const directResponse = clarificationQuestion || arithmetic || sessionResponse || (readOnlyFacts
+    if ((resumeProposalDenied || clarificationQuestion || arithmetic || sessionResponse || readOnlyFactsMode) && contract) {
+      const directResponse = resumeProposalDenied ? "已拒绝这次简历提案操作，正式简历未改变。提案仍保留；如需删除，请单独选择废弃。" : clarificationQuestion || arithmetic || sessionResponse || (readOnlyFacts
         ? renderReadOnlyOfferFacts(readOnlyFacts)
         : "请补充这份 Offer 的文字或清晰截图。我会仅整理原文事实，未知条件保持未明确，不保存报告或更新业务数据。");
       const directFactRefs = readOnlyFacts
@@ -604,7 +621,7 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
       const completion: StoredModelCompletion = {
         contextReadScope,
         id: randomUUID(),
-        outcome: contractOutcome.status,
+        outcome: resumeProposalDenied ? "cancelled" : contractOutcome.status,
         charCount: directResponse.length,
         toolResultCount: 0,
         assistantText: directResponse,
@@ -612,7 +629,7 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
           canClaimSuccess: contractOutcome.gate.canClaimSuccess,
           completedCriteria: contractOutcome.gate.completedCriteria,
           unmetCriteria: contractOutcome.gate.unmetCriteria,
-          outcome: contractOutcome.status,
+          outcome: resumeProposalDenied ? "cancelled" : contractOutcome.status,
         },
       };
       await this.options.runtime.saveCheckpoint({
@@ -679,7 +696,7 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
             name: String(latestApprovedGate.request?.toolName || latestApprovedGate.toolName),
             args: latestApprovedGate.request?.args as Record<string, unknown>,
           }
-        : undefined,
+        : resumeProposalAction ? { name: `${resumeProposalAction.action}_resume_edit_proposal`, args: { proposalId: resumeProposalAction.proposalId } } : undefined,
       signal: input.signal,
     })[Symbol.asyncIterator]();
     try {
@@ -861,7 +878,8 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
         ) {
           pendingRecoverableFailure = String(event.error || "Tool execution failed");
         }
-        if (event.type === "tool_error" && event.recoverable === false) {
+        if (event.type === "tool_error" && event.recoverable === false
+          && !(waitingUserRequested && event.category === "need_user_input" && event.name === "apply_resume_edit_proposal")) {
           terminalToolFailure = {
             toolName: String(event.name || "tool"),
             message: String(event.error || "操作未能完成"),

@@ -3,6 +3,12 @@ import type { ResumeSectionId } from "@/lib/agent/resume-save-guard";
 
 export type ResumeEditProposalStatus = "pending" | "applied" | "discarded" | "stale" | "rolled_back";
 
+export interface ResumeEditProposalSnapshot {
+  baseVersion: string;
+  baseHash: string;
+  proposedHash: string;
+}
+
 export interface ResumeEditProposalRecord {
   id: string;
   user_id?: string;
@@ -43,6 +49,8 @@ export interface ResumeEditProposalDTO {
   status: ResumeEditProposalStatus;
   createdAt?: string;
   updatedAt?: string;
+  patch: { sectionId: ResumeSectionId; originalContent: string; proposedContent: string };
+  source: { kind: "resume_version"; version: string; hash: string; sectionId: ResumeSectionId };
 }
 
 export interface ResumeEditProposalApplyResult {
@@ -122,6 +130,8 @@ export function resumeEditProposalToDTO(row: ResumeEditProposalRecord): ResumeEd
     status: row.status,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
+    patch: { sectionId: row.section_id, originalContent: row.original_content, proposedContent: row.proposed_content },
+    source: { kind: "resume_version", version: row.base_version, hash: row.base_hash, sectionId: row.section_id },
   };
 }
 
@@ -141,9 +151,14 @@ export function parseCvDataJson(value: unknown): Record<string, unknown> {
 export function applyResumeEditProposalToCvData(
   proposal: ResumeEditProposalRecord,
   inputCvData: Record<string, unknown>,
+  expected?: ResumeEditProposalSnapshot,
 ): ResumeEditProposalApplyResult {
   if (proposal.status !== "pending") {
     throw new ResumeEditProposalApplyError("proposal_not_pending", "Resume edit proposal is not pending.");
+  }
+  if (expected && (expected.baseVersion !== proposal.base_version || expected.baseHash !== proposal.base_hash
+    || expected.proposedHash !== proposal.proposed_hash || expected.proposedHash !== stableContentHash(proposal.proposed_content))) {
+    throw new ResumeEditProposalApplyError("base_version_conflict", "Proposal content changed after approval; a new confirmation is required.");
   }
 
   const cvData = JSON.parse(JSON.stringify(inputCvData || {})) as Record<string, unknown>;

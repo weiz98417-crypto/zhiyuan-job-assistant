@@ -23,6 +23,7 @@ import { inferJDResumeMatchingDirective } from "@/lib/agent/jd-resume-scope-inte
 import { requestsReadOnlyOfferFacts } from "@/lib/agent/runtime/run-read-only-offer-facts";
 import { resolveContextReadScope } from "@/lib/agent/context-read-scope";
 import { resolveTaskOperation } from "@/lib/agent/task-operation";
+import { buildResumeEditProposalActionPlan } from "@/lib/agent/resume-save-guard";
 
 export type AgentRunAdmissionKind =
   | "continue_current_run"
@@ -107,6 +108,10 @@ const DRAFT_ONLY_ALLOWED_TOOLS = new Set([
 ]);
 
 function specializeResumeEditRoute(route: AgentTaskRouteDecision, target: string): AgentTaskRouteDecision {
+  if (route.taskType === "resume_edit" && (buildResumeEditProposalActionPlan([{ role: "user", content: target }])
+    || /^(?:确认|批准|同意).{0,12}(?:应用|写入|执行)/.test(target))) {
+    return { ...route, resumeEditMode: "apply" };
+  }
   if (route.taskType !== "resume_edit" || !isDraftOnlyResumeIntent(target)) return route;
   return {
     ...route,

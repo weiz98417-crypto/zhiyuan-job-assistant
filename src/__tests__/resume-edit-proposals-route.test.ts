@@ -37,6 +37,18 @@ afterEach(() => {
 });
 
 describe("resume edit proposals route", () => {
+  it("rejects direct application without a durable approval gate", async () => {
+    vi.doMock("@/lib/auth", () => ({ getCurrentUser: async () => TEST_USER }));
+    const apply = vi.fn();
+    vi.doMock("@/lib/data-repositories", () => ({ getDataRepositories: () => ({ resumeEditProposals: { apply } }) }));
+    const route = await import("@/app/api/cv/edit-proposals/[id]/apply/route");
+    const response = await route.POST(new Request("http://localhost/api/cv/edit-proposals/rep-pending/apply", { method: "POST" }),
+      { params: Promise.resolve({ id: "rep-pending" }) });
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({ success: false, code: "approval_required" });
+    expect(apply).not.toHaveBeenCalled();
+  });
+
   it("lists the latest applied proposal for the rollback affordance", async () => {
     vi.doMock("@/lib/auth", () => ({
       getCurrentUser: async () => TEST_USER,

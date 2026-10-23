@@ -582,6 +582,9 @@ export function ResumeEditProposalCard({
         </div>
         <div className="space-y-3 px-3 py-3">
           {id && <div className="text-[11px] text-[var(--color-muted)] break-all">提案 ID: {id}</div>}
+          {textValue(proposal.baseVersion || payload.baseVersion) && (
+            <div className="text-[11px] text-[var(--color-muted)] break-all">来源：本人简历 {textValue(proposal.baseVersion || payload.baseVersion)} · {sectionId} · {textValue(proposal.baseHash || payload.baseHash)}</div>
+          )}
           {reason && <div className="text-xs text-[var(--color-muted)] break-words">{reason}</div>}
 
           {isDiscarded ? (
@@ -623,7 +626,7 @@ export function ResumeEditProposalCard({
                   className="inline-flex items-center gap-1.5 rounded-[var(--radius-sm)] bg-[var(--color-primary)] px-3 py-1.5 text-xs font-medium text-white transition-opacity hover:opacity-90 disabled:opacity-50"
                 >
                   {submitting === "apply" ? <Loader2 size={13} className="animate-spin" /> : <Check size={13} />}
-                  应用
+                  申请应用
                 </button>
                 <button
                   type="button"

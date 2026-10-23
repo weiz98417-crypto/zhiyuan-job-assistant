@@ -199,7 +199,7 @@ export class GovernedToolAttemptExecutor {
         workerId: input.workerId, fencingToken: input.fencingToken, status: denied.status,
         effectState: denied.effectState, result, observation,
       });
-      return { attempt, runDirective: "continue", observation };
+      return { attempt, runDirective: input.policyDenial?.errorCategory === "need_user_input" ? "wait_user" : "continue", observation };
     }
 
     const gateRequired = Boolean(
@@ -217,15 +217,7 @@ export class GovernedToolAttemptExecutor {
       ? await this.gates!.isGateDenied(input.principal, input.runId, gateScopeHash)
       : false;
 
-    if (
-      begun.replayed
-      && ["succeeded", "denied", "failed", "waiting_user", "cancelled"].includes(begun.attempt.status)
-      && !(begun.attempt.status === "waiting_user" && gateApproved)
-    ) {
-      if (begun.attempt.result?.success) for (const source of contextToolSources(input.toolName, input.args)) {
-        if (priorScope.allowedSources.includes(source)) assertAgentSourceRead(source, "governed-tool:" + input.toolName, input.principal.userId, true);
-      }
-      if (begun.attempt.status === "waiting_user" && gateDenied) {
+    if (gateDenied && !gateApproved) {
         const denialResult: ToolResult = {
           success: false,
           data: { scopeHash: gateScopeHash },
@@ -251,6 +243,14 @@ export class GovernedToolAttemptExecutor {
           observation,
         });
         return { attempt, runDirective: "continue", observation };
+    }
+    if (
+      begun.replayed
+      && ["succeeded", "denied", "failed", "waiting_user", "cancelled"].includes(begun.attempt.status)
+      && !(begun.attempt.status === "waiting_user" && gateApproved)
+    ) {
+      if (begun.attempt.result?.success) for (const source of contextToolSources(input.toolName, input.args)) {
+        if (priorScope.allowedSources.includes(source)) assertAgentSourceRead(source, "governed-tool:" + input.toolName, input.principal.userId, true);
       }
       const replayResult = await bindToolResult(begun.attempt.result || invalidToolReceipt(), begun.attempt, input.requestedArgsHash);
       const replayAttempt = { ...begun.attempt, result: replayResult,

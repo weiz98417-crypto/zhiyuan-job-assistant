@@ -2,7 +2,7 @@ import { validateDocumentFieldContent } from "@/lib/agent/verified-action";
 
 export type ResumeSectionId = "summary" | "experience" | "projects" | "education" | "skills";
 
-type ResumeSaveGuardMessage = { role: string; content: string };
+type ResumeSaveGuardMessage = { role: string; content: string; toolResult?: unknown };
 
 export interface ResumeSavePlan {
   section: ResumeSectionId;
@@ -30,7 +30,7 @@ const PROPOSAL_ID_RE = /\brep[_-][A-Za-z0-9._-]+\b/g;
 const DRAFT_ID_RE = /\bdraft_[A-Za-z0-9._-]+\b/g;
 const PROPOSAL_CONTEXT_RE = /(简历修改提案|修改提案|提案|proposal|rep[_-][A-Za-z0-9._-]+)/i;
 const PROPOSAL_APPLY_RE = /(应用|保存|写入|确认|采用|用这个|就这个|同意)/i;
-const PROPOSAL_DISCARD_RE = /(废弃|丢弃|拒绝|不要|不用|取消|算了)/i;
+const PROPOSAL_DISCARD_RE = /^(?:请|帮我|直接|\s)*(?:废弃|丢弃|删除提案|discard)/i;
 const PROPOSAL_ROLLBACK_RE = /(回滚|撤销|还原|恢复|退回)/i;
 
 const SECTION_HINTS: Array<[ResumeSectionId, RegExp]> = [
@@ -212,8 +212,14 @@ export function buildResumeSavePlan(messages: ResumeSaveGuardMessage[], toolWhit
 
 function latestProposalIdFromMessages(messages: ResumeSaveGuardMessage[]): string {
   for (const message of recentMessages(messages).reverse()) {
+    if (message.role !== "assistant" && message.role !== "tool") continue;
+    const toolResult = message.toolResult && typeof message.toolResult === "object" ? message.toolResult as Record<string, unknown> : {};
+    const payload = toolResult.uiPayload && typeof toolResult.uiPayload === "object" ? toolResult.uiPayload as Record<string, unknown> : undefined;
+    if (payload && String(payload.type || "").startsWith("resume_edit_proposal")
+      && typeof payload.id === "string" && /^rep[_-][A-Za-z0-9._-]+$/.test(payload.id)) return payload.id;
     const matches = Array.from((message.content || "").matchAll(PROPOSAL_ID_RE));
-    if (matches.length > 0) return matches[matches.length - 1][0];
+    const ids = [...new Set(matches.map((match) => match[0]))];
+    if (ids.length > 0) return ids.length === 1 ? ids[0] : "";
   }
   return "";
 }
@@ -222,8 +228,12 @@ export function buildResumeEditProposalActionPlan(messages: ResumeSaveGuardMessa
   const latestUser = [...messages].reverse().find((message) => message.role === "user" && message.content.trim());
   const userText = latestUser?.content || "";
   if (!userText) return null;
+  if (/(?:不要|不应用|不保存|不同意|拒绝|取消|算了|don't|do not|reject|deny)|[？?]|(?:如何|怎么|为什么|解释|改成|改为|替换|再优化|重新优化|explain|change to)/i.test(userText)) return null;
+  if (!/^(?:请|帮我|直接|确认|批准|同意|[，,\s])*(?:应用|保存|写入|采用|用这个|就这个|废弃|丢弃|删除提案|回滚|撤销|还原|恢复|退回|apply|discard|rollback)\s*/i.test(userText)) return null;
 
-  const explicitId = Array.from(userText.matchAll(PROPOSAL_ID_RE)).at(-1)?.[0] || "";
+  const explicitIds = [...new Set(Array.from(userText.matchAll(PROPOSAL_ID_RE)).map((match) => match[0]))];
+  if (explicitIds.length > 1) return null;
+  const explicitId = explicitIds[0] || "";
   const hasProposalContext = PROPOSAL_CONTEXT_RE.test(userText) || Boolean(explicitId) || recentMessages(messages).some((message) => PROPOSAL_CONTEXT_RE.test(message.content || ""));
   if (!hasProposalContext) return null;
 
@@ -231,7 +241,7 @@ export function buildResumeEditProposalActionPlan(messages: ResumeSaveGuardMessa
     ? "rollback"
     : PROPOSAL_DISCARD_RE.test(userText)
       ? "discard"
-      : PROPOSAL_APPLY_RE.test(userText)
+      : PROPOSAL_APPLY_RE.test(userText) || /^apply\s/i.test(userText)
         ? "apply"
         : null;
   if (!action) return null;

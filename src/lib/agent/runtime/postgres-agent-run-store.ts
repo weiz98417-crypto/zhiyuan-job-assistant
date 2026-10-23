@@ -588,8 +588,9 @@ export class PostgresAgentRunStore implements AgentRunStore {
           throw new Error("Stale Agent Run owner");
         }
         const next = transitionAgentRun(current.status, "waiting_user");
-        const gateId = randomUUID();
-        const inserted = await client.query(`
+        const existing = await client.query("SELECT * FROM agent_run_gates WHERE run_id=$1 AND scope_hash=$2 AND status='pending' ORDER BY created_at DESC LIMIT 1", [current.id, command.scopeHash]);
+        const gateId = existing.rows[0]?.id || randomUUID();
+        const inserted = existing.rows.length ? existing : await client.query(`
           INSERT INTO agent_run_gates (
             id, run_id, user_id, scope_hash, tool_name, risk, status, request_json
           ) VALUES ($1, $2, $3, $4, $5, $6, 'pending', $7::jsonb)
