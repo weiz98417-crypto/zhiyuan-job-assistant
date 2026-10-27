@@ -10,13 +10,14 @@ interface EvalJDParams {
   jdUrl?: string;
   images?: string[];
   language?: "zh" | "en";
+  cvVersion?: string;
 }
 
 async function handler(
   params: Record<string, unknown>,
   context?: ToolExecutionContext,
 ): Promise<ToolResult> {
-  const { jdText, jdUrl, images, language } = params as EvalJDParams;
+  const { jdText, jdUrl, images, language, cvVersion } = params as EvalJDParams;
 
   const hasText = typeof jdText === "string" && jdText.trim().length >= 50;
   const hasUrl = typeof jdUrl === "string" && /^https?:\/\//.test(jdUrl.trim());
@@ -33,6 +34,7 @@ async function handler(
         jdUrl,
         images,
         language,
+        cvVersion,
       }, { signal: context.signal });
       return { success: true, data: result, errorCategory: "ok" };
     } catch (error) {
@@ -77,7 +79,7 @@ async function handler(
     const res = await fetch("/api/evaluate", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ jdText: evalText || jdText, language: language || "zh" }),
+      body: JSON.stringify({ jdText: evalText || jdText, language: language || "zh", cvVersion }),
     });
 
     if (!res.ok) {
@@ -126,6 +128,7 @@ export const evaluateJD: ToolDefinition = {
     jdUrl: { type: "string", required: false, description: "JD 链接 URL" },
     images: { type: "array", required: false, description: "截图 base64 数组，最多 5 张" },
     language: { type: "string", required: false, description: "语言: zh/en，默认 zh" },
+    cvVersion: { type: "string", required: false, description: "用户指定的本人简历版本，如 v1；不指定则读取当前版本。" },
     archetype: { type: "string", required: false, description: "覆盖自动检测的 archetype，如 'AI产品经理'" },
   },
   category: "action",

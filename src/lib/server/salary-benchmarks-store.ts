@@ -50,7 +50,7 @@ const SEED_AS_OF = (seedJson as { asOf?: string }).asOf || '';
 /** 静态 seed 时效标注（Spec 30 / WP4）：9 个月内=静态参考；超期=方向参考（CEO 审查：过期权威数据比模糊措辞更危险）。 */
 export function staticSeedLabel(): string {
   if (seedAsOfStale()) {
-    return `方向参考（数据截至 ${SEED_AS_OF}，仅看量级）`;
+    return `方向参考（${seedJson.sources.join("、")}；数据截至 ${SEED_AS_OF}，仅看量级）`;
   }
   return `静态参考（${seedJson.sources.join("、")}；数据截至 ${SEED_AS_OF}）`;
 }
@@ -69,14 +69,14 @@ export function staticSeedEntries(): SalaryBenchmarkEntry[] {
   for (const industry of industries) {
     const multiplier = seed.industryMultipliers[industry] || 1;
     for (const base of seed.pLevelBase) {
-      const median = Math.round(base.medianMonthlyK * multiplier);
+      const median = Math.round(base.medianMonthlyK * multiplier * 1000);
       entries.push({
         city: base.city,
         family: industry,
         levelBand: base.level,
-        p25: Math.round(base.minMonthlyK * multiplier),
+        p25: Math.round(base.minMonthlyK * multiplier * 1000),
         p50: median,
-        p75: Math.round(base.maxMonthlyK * multiplier),
+        p75: Math.round(base.maxMonthlyK * multiplier * 1000),
         unit: "CNY/month",
         source: "static_seed",
         sampleSize: 0,

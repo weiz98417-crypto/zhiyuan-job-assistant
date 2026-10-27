@@ -15,6 +15,8 @@ import {
 } from "@/lib/server/jd-evaluation-persistence";
 import { scanJDRisks, type JDRiskSignal } from "@/lib/server/jd-risk-service";
 import { assertReadableJDPage } from "@/lib/server/jd-page-validation";
+import { loadJDResumeEvidence, type JDResumeEvidence } from "./jd-resume-evidence";
+import { stableContentHash } from "@/lib/agent/verified-action";
 import {
   getJDResumeMatchingPreference,
   setJDResumeMatchingPreference,
@@ -24,6 +26,7 @@ export interface DurableJDEvaluationInput {
   jdText?: string;
   jdUrl?: string;
   cvText?: string;
+  cvVersion?: string;
   matchResume?: boolean;
   targetCompany?: string;
   images?: string[];
@@ -42,7 +45,7 @@ export interface DurableJDEvaluationAdapters {
   getLatestJd(principal: ExecutionPrincipal): Promise<{ body: string; company: string; role: string } | null>;
   inspectImages(images: string[], signal?: AbortSignal): Promise<DurableJDImageResult>;
   fetchJdUrl(url: string, signal?: AbortSignal): Promise<string>;
-  getResumeText(principal: ExecutionPrincipal): Promise<string>;
+  getResumeText(principal: ExecutionPrincipal, versionId?: string): Promise<string | JDResumeEvidence>;
   getMemoryContext(principal: ExecutionPrincipal, query: string): Promise<string>;
   getResumeMatchingPreference?(principal: ExecutionPrincipal, jdText: string): Promise<boolean | null>;
   setResumeMatchingPreference?(principal: ExecutionPrincipal, jdText: string, matchResume: boolean): Promise<void>;
@@ -84,24 +87,24 @@ export async function runDurableJDEvaluation(
   if (input.matchResume !== undefined) {
     await adapters.setResumeMatchingPreference?.(principal, resolved.jdText, matchResume);
   }
-  const [resumeText, memoryContext, risks] = await Promise.all([
+  const [resumeEvidence, memoryContext, risks] = await Promise.all([
     !matchResume
       ? Promise.resolve("")
-      : input.cvText?.trim()
-      ? Promise.resolve(input.cvText.trim())
-      : adapters.getResumeText(principal).catch(() => ""),
+      : adapters.getResumeText(principal, input.cvVersion),
     matchResume
       ? adapters.getMemoryContext(principal, `${resolved.company}\n${resolved.jdText.slice(0, 1200)}`).catch(() => "")
       : Promise.resolve(""),
     adapters.scanRisks(resolved.jdText).catch(() => []),
   ]);
-  const cvText = [
-    resumeText,
-    memoryContext ? `Long-term memory context:\n${memoryContext}` : "",
-  ].filter(Boolean).join("\n\n");
+  const source = typeof resumeEvidence === "string"
+    ? { text: resumeEvidence, versionId: input.cvVersion || "", contentHash: stableContentHash(resumeEvidence) }
+    : resumeEvidence;
+  const cvText = source.text || (!input.cvVersion && matchResume ? input.cvText?.trim() || "" : "");
   const evaluated = await adapters.evaluate({
     jdText: resolved.jdText,
     cvText,
+    cvSource: matchResume ? { versionId: source.versionId || "用户提供文本", contentHash: source.text ? source.contentHash : stableContentHash(cvText) } : undefined,
+    memoryContext,
     matchResume,
     targetCompany: input.targetCompany?.trim() || resolved.company,
     language: input.language,
@@ -224,18 +227,7 @@ const defaultAdapters: DurableJDEvaluationAdapters = {
     };
   },
   fetchJdUrl: fetchJDTextFromUrl,
-  async getResumeText(principal) {
-    const resume = await getAgentReadService().getCurrentResume(principal);
-    const versions = objectValue(resume.versions);
-    const active = objectValue(versions[stringValue(resume.activeVersion)]);
-    return arrayValue(active.sections)
-      .flatMap((section) => {
-        const item = objectValue(section);
-        const content = stringValue(item.content);
-        return content ? [`【${stringValue(item.title) || stringValue(item.id)}】\n${content}`] : [];
-      })
-      .join("\n\n");
-  },
+  getResumeText: loadJDResumeEvidence,
   async getMemoryContext(principal, query) {
     const context = await assembleAgentMemoryContext({
       userId: principal.userId,
@@ -244,6 +236,7 @@ const defaultAdapters: DurableJDEvaluationAdapters = {
       query,
       budgetChars: 1200,
       semanticTopK: 5,
+      contextReadScope: { version: "context-read/v1", allowedSources: ["profile", "memory"] },
     });
     return context.llmSummary || "";
   },
@@ -331,16 +324,6 @@ function toPersistedBlocks(evaluation: JDEvaluationResult): Record<string, { con
 
 function formatRiskContext(risks: JDRiskSignal[]): string {
   return risks.map((risk) => `- [${risk.severity}] ${risk.signal}: ${risk.excerpt}`).join("\n");
-}
-
-function objectValue(value: unknown): Record<string, unknown> {
-  return value && typeof value === "object" && !Array.isArray(value)
-    ? value as Record<string, unknown>
-    : {};
-}
-
-function arrayValue(value: unknown): unknown[] {
-  return Array.isArray(value) ? value : [];
 }
 
 function stringValue(value: unknown): string {

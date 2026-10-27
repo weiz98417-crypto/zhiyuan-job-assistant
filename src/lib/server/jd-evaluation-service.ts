@@ -2,6 +2,8 @@ import { llmRetry } from "@/lib/llm-retry";
 import { loadModeDocument } from "@/lib/agent/knowledge/registry/loader";
 import { computeEvaluationOverallScore } from "@/lib/evaluation-scoring";
 import { isFivePointScore } from "@/lib/score-scale";
+import { completeEvidenceBoundEvaluation, JD_FACTUALITY_INSTRUCTION } from "./jd-evaluation-factuality";
+import { loadJDSalaryEvidence } from "./jd-salary-evidence";
 
 const DEEPSEEK_API_URL = "https://api.deepseek.com/chat/completions";
 const DEFAULT_MODEL = "deepseek-flash";
@@ -17,6 +19,8 @@ export interface JDEvaluationInput {
   jdText: string;
   language?: "zh" | "en";
   cvText?: string;
+  cvSource?: { versionId: string; contentHash: string };
+  memoryContext?: string;
   matchResume?: boolean;
   userProfile?: JDEvaluationUserProfile;
   targetCompany?: string;
@@ -72,39 +76,26 @@ export async function evaluateJobDescription(
   const language = input.language === "en" ? "en" : "zh";
   const completion = options.completion || createDefaultCompletionAdapter();
   // Spec 28（ADR-0043）：D 板块薪资对比必须引用带来源标注的市场数据；估算不得当作事实
-  let salaryContext = "";
-  let salaryDataSource = "";
-  try {
-    const { lookupBenchmark, detectLevelBand } = await import("@/lib/server/salary-benchmarks-store");
-    const { familyForRole } = await import("@/lib/server/question-bank");
-    const city = input.targetCity || guessCityFromJD(input.jdText);
-    const family = familyForRole(input.userProfile?.targetRoles?.[0]?.name || input.targetCompany || "");
-    const levelBand = detectLevelBand(input.jdText);
-    const benchmark = await lookupBenchmark(city || undefined, family, levelBand);
-    if (benchmark) {
-      salaryDataSource = benchmark.sourceLabel;
-      const band = benchmark.p50 !== null
-        ? `${benchmark.p25 ?? "?"} - ${benchmark.p75 ?? "?"} 元/月（中位 ${benchmark.p50}）`
-        : "无数据";
-      // Spec 30 / WP4：seed 超 9 个月 → isStale → 只谈量级；引用纪律句保留（拼接非替换，S4）
-      const staleInstruction = benchmark.isStale
-        ? "⚠ 此数据已过时效，仅作方向参考：不得给出具体谈判数字，只讨论量级区间。"
-        : "D 板块薪酬对比必须引用上述来源标注；不得将估算值表述为事实；无匹配数据时明确写「静态参考/数据不足」。";
-      salaryContext = [
-        `市场薪资参考（来源标注：${benchmark.sourceLabel}）：`,
-        `城市 ${benchmark.city}，岗位族 ${benchmark.family}${benchmark.levelBand ? `，层级 ${benchmark.levelBand}` : ""}：${band} ${benchmark.unit}。`,
-        "D 板块薪酬对比必须引用上述来源标注；不得将估算值表述为事实；无匹配数据时明确写「静态参考/数据不足」。",
-        staleInstruction,
-      ].join("\n");
-    }
-  } catch { /* 薪资参考不可用不阻塞评估 */ }
-  const content = await completion.complete({
-    systemPrompt: buildSystemPrompt(language, input.riskContext, input.matchResume !== false, salaryContext),
+  const salaryEvidence = await loadJDSalaryEvidence(input.jdText, { city: input.targetCity, role: input.userProfile?.targetRoles?.[0]?.name, language });
+  const salaryContext = salaryEvidence.text;
+  const salaryDataSource = salaryEvidence.sourceLabel;
+  const normalize = (content: string) => {
+    const report = normalizeEvaluation(parseCompletion(content), input.targetCompany, input.matchResume !== false);
+    report.blocks.d = salaryContext;
+    report.scores.d = 0;
+    report.overallScore = computeEvaluationOverallScore(Object.fromEntries(
+      Object.entries(report.scores).filter(([key]) => key !== "g").map(([key, score]) => [key, { score: Number(score) }]),
+    ));
+    return report;
+  };
+  const request = {
+    systemPrompt: `${buildSystemPrompt(language, input.riskContext, input.matchResume !== false, salaryContext)}\n\n${JD_FACTUALITY_INSTRUCTION}`,
     userContent: buildUserContent(input, language),
     signal: input.signal,
-  });
-  const parsed = parseCompletion(content);
-  const result = normalizeEvaluation(parsed, input.targetCompany, input.matchResume !== false);
+  };
+  const result = await completeEvidenceBoundEvaluation(async (feedback) => normalize(await completion.complete({ ...request,
+    userContent: [request.userContent, feedback].filter(Boolean).join("\n\n"),
+  })), input.matchResume === false ? undefined : input.cvText || "");
   if (salaryDataSource) {
     result.salaryDataSource = salaryDataSource;
     // 落库：来源标注写进 D 板块正文尾注（持久化的是 blocks 文本，单独字段会丢）
@@ -134,13 +125,11 @@ export async function evaluateJobDescription(
       result.blocks.f = `${result.blocks.f || ""}\n\n### 题库命中的针对性练习题\n${questionLines.join("\n")}`.trim();
     }
   } catch { /* 题库不可用不阻塞评估（F 板块保持 LLM 原文） */ }
+  if (input.matchResume !== false && input.cvSource && input.cvText?.trim()) {
+    result.blocks.b = `${result.blocks.b || ""}\n\n[材料来源，未经独立核实] 本人简历 ${input.cvSource.versionId} · ${input.cvSource.contentHash}`;
+  }
+  result.fullMarkdown = JSON.stringify({ ...result, fullMarkdown: undefined });
   return result;
-}
-
-/** 从 JD 文本猜城市（仅用于选择基准条目；猜不出则用全国/北京兜底由 store 处理）。 */
-function guessCityFromJD(jdText: string): string | undefined {
-  const cities = ["北京", "上海", "深圳", "广州", "杭州", "成都", "武汉", "南京", "苏州", "西安", "长沙", "天津", "重庆", "郑州", "东莞", "青岛", "沈阳", "宁波", "昆明"];
-  return cities.find((city) => (jdText || "").includes(city));
 }
 
 function createDefaultCompletionAdapter(): JDEvaluationCompletionAdapter {
@@ -231,7 +220,9 @@ function buildUserContent(input: JDEvaluationInput, language: "zh" | "en"): stri
     ? language === "en" ? `User-confirmed company: ${input.targetCompany.trim()}` : `用户确认的目标公司：${input.targetCompany.trim()}`
     : "";
   const instruction = language === "en" ? "Evaluate this job description:" : "请评估以下职位描述：";
-  return [profileText, resumeText, companyText, `${instruction}\n\n${input.jdText}`].filter(Boolean).join("\n\n");
+  const memoryText = input.matchResume !== false && input.memoryContext?.trim()
+    ? `背景记忆（可能过时，只作偏好线索，不能覆盖指定简历事实）：\n${input.memoryContext.trim()}` : "";
+  return [profileText, resumeText, memoryText, companyText, `${instruction}\n\n${input.jdText}`].filter(Boolean).join("\n\n");
 }
 
 function parseCompletion(content: string): Record<string, unknown> {

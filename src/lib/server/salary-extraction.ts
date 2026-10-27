@@ -27,20 +27,22 @@ const MAX_MIN_RATIO = 8;
 /** 命中点附近必须出现薪资语境词，否则视为非薪资数字 */
 const SALARY_CONTEXT_RE = /薪资|月薪|年薪|待遇|薪水|报酬|底薪|salary|薪|元|RMB/i;
 
-const K_RE = /(\d+(?:\.\d+)?)\s*[-~—至]\s*(\d+(?:\.\d+)?)\s*[kK千]/g;
-const WAN_RE = /(\d+(?:\.\d+)?)\s*[-~—至]\s*(\d+(?:\.\d+)?)\s*万/g;
-const YUAN_MONTH_RE = /(\d{4,6})\s*[-~—至]\s*(\d{4,6})\s*元?\s*[\/每]?\s*月/g;
+const K_RE = /(\d+(?:\.\d+)?)\s*[-~—–至]\s*(\d+(?:\.\d+)?)\s*[kK千]/g;
+const WAN_RE = /(\d+(?:\.\d+)?)\s*[-~—–至]\s*(\d+(?:\.\d+)?)\s*万/g;
+const YUAN_MONTH_RE = /(\d{4,6})\s*[-~—–至]\s*(\d{4,6})\s*元?\s*[\/每]?\s*月/g;
 const SINGLE_K_RE = /(\d+(?:\.\d+)?)\s*[kK千](?:\s*[\/每]?\s*月)?/g;
 const BONUS_RE = /(?<!\d)(\d{1,2})薪(?!\d)/;
 const NEGOTIABLE_RE = /薪资面议|面议|薪资open|待遇面谈/;
 
 function hasSalaryContext(text: string, index: number, length: number): boolean {
   const windowStart = Math.max(0, index - 12);
-  const windowEnd = Math.min(text.length, index + length + 4);
+  const windowEnd = Math.min(text.length, index + length + 14);
   const window = text.slice(windowStart, windowEnd);
+  if (/USD|EUR|GBP|HKD|JPY|AUD|SGD|美元|美金|欧元|英镑|港币|港元|日元|澳元|新币|新元|[$€£]/i.test(window)) return false;
+  if (/年薪|年收入|per\s*year|annual|\/\s*year/i.test(window) && /[kK千]/.test(text.slice(index, index + length))) return false;
   // 右侧紧邻性能/规模单位（QPS/TPS/star…）= 技术数字，即使左侧有薪资词也拒绝
   if (/\b(QPS|TPS|RPS|FPS|QPS|star|并发|吞吐)\b/i.test(window)) return false;
-  return SALARY_CONTEXT_RE.test(window);
+  return SALARY_CONTEXT_RE.test(text.slice(windowStart, index + length + 4));
 }
 
 function plausible(minMonthly: number, maxMonthly: number): boolean {

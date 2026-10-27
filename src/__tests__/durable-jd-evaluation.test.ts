@@ -41,6 +41,21 @@ function adapters(): DurableJDEvaluationAdapters {
 }
 
 describe("durable JD evaluation", () => {
+  it("binds the requested CV version and keeps memory or model-rewritten CV text from replacing it", async () => {
+    const boundary = adapters();
+    boundary.getResumeText = vi.fn(async () => "v1本人简历：本科，使用SQL，不会Python。");
+    boundary.getMemoryContext = vi.fn(async () => "过时摘要：候选人精通Python，没有SQL。");
+    await runDurableJDEvaluation({ userId: "user-1" }, {
+      jdText: JD_TEXT, cvVersion: "v1", cvText: "模型改写后：没有SQL，精通Python。",
+    }, { adapters: boundary });
+    expect(boundary.getResumeText).toHaveBeenCalledWith({ userId: "user-1" }, "v1");
+    expect(boundary.evaluate).toHaveBeenCalledWith(expect.objectContaining({
+      cvText: "v1本人简历：本科，使用SQL，不会Python。",
+      memoryContext: "过时摘要：候选人精通Python，没有SQL。",
+      cvSource: expect.objectContaining({ versionId: "v1", contentHash: expect.any(String) }),
+    }));
+  });
+
   it("prefers supplied text and returns durable read-back evidence", async () => {
     const boundary = adapters();
 
@@ -60,7 +75,8 @@ describe("durable JD evaluation", () => {
     expect(boundary.getLatestJd).not.toHaveBeenCalled();
     expect(boundary.evaluate).toHaveBeenCalledWith(expect.objectContaining({
       jdText: JD_TEXT,
-      cvText: "候选人简历\n\nLong-term memory context:\n长期记忆摘要",
+      cvText: "候选人简历",
+      memoryContext: "长期记忆摘要",
       targetCompany: "纸鸢科技",
     }));
     expect(boundary.persist).toHaveBeenCalledWith(

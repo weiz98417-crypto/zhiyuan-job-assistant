@@ -96,7 +96,7 @@ describe("基线: 聚合岗位族归组 + general 级联（eng review S1-10 收�
   it("静态回落取中位档 P6（不是首条 P5）且 AI 族带溢价", () => {
     const p6 = findStaticBenchmark("北京", "AI/大模型", "P6");
     expect(p6?.levelBand).toBe("P6");
-    expect(p6?.p50).toBe(Math.round(38 * 1.15));
+    expect(p6?.p50).toBe(43700);
     const anyBeijing = findStaticBenchmark("北京");
     expect(anyBeijing?.levelBand).toBe("P6"); // 无档位请求 → 中位档，不是 P5
   });

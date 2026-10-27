@@ -8,6 +8,18 @@ import {
 } from "@/lib/agent/career-positioning-result";
 
 describe("career positioning result fallback", () => {
+  it("retains a known degree when a later answer denies a different degree and rejects leading questions", () => {
+    const result = buildCareerPositioningFallback({ messages: [
+      { role: "user", content: "我本科毕业" },
+      { role: "user", content: "我没有博士学历" },
+      { role: "user", content: "我不会Python" },
+    ], assistantText: "你熟练使用Python后想申请哪类岗位？" });
+    expect(result).toContain("我本科毕业");
+    expect(result).toContain("我没有博士学历");
+    expect(result).toContain("Python 尚未掌握");
+    expect(result).not.toContain("你熟练使用Python");
+  });
+
   it("replaces model claims of mastered skills with the user's exact learning evidence", () => {
     const result = buildCareerPositioningFallback({
       messages: [

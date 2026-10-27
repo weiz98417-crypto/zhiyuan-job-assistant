@@ -301,6 +301,14 @@ function collectUserPositioningEvidence(messages: PositioningMessage[]): Map<str
       sourceQuote,
       sourceTurnId: message.itemId,
     });
+    const previousQuestion = messages[index - 1];
+    if (/^(?:本科|专科|硕士|博士|高中|中专)[。.!！\s]*$/.test(sourceQuote)
+      && previousQuestion?.role === "assistant" && /(?:学历|教育经历).{0,12}(?:什么|哪|吗|？|\?)/.test(previousQuestion.content)) {
+      const degree = sourceQuote.replace(/[。.!！\s]/g, "");
+      record(`education:${degree}`, `学历：${degree}`);
+      facts.get(`education:${degree}`)!.contextQuote = previousQuestion.content;
+      return;
+    }
     if (/^\d+$/.test(sourceQuote)) {
       const question = messages[index - 1];
       if (question?.role === "assistant" && /(?:目标用户|买单方|服务对象|目标场景)/.test(question.content)) {
@@ -323,6 +331,15 @@ function collectUserPositioningEvidence(messages: PositioningMessage[]): Map<str
       if (/^(?:但|不过|而)?(?:我(?:其实|实际|现在|本人)|本人(?:其实|实际|现在))/.test(statement)) nonPersonalScope = false;
       if (nonPersonalScope) continue;
       const isAspirational = /(?:希望|计划|打算|准备|未来|将来|想(?:学|用|掌握|精通|会|做|经营)|如果|假如)/.test(statement);
+      if (!isAspirational && /(?:我|本人|我的学历|学历)[^，。]{0,12}(?:本科|专科|硕士|博士|高中|中专)/.test(statement)) {
+        for (const degree of statement.match(/本科|专科|硕士|博士|高中|中专/g) || []) record(`education:${degree}`, statement);
+      }
+      if (!isAspirational && /(?:我|本人).{0,16}(?:协助|参与|配合|主导|负责)/.test(statement)) {
+        record("contribution:personal", statement);
+      }
+      if (!isAspirational && /(?:我们团队|团队).{0,20}(?:从|提高|提升|降低|降到|减少|完成|实现)/.test(statement)) {
+        record("contribution:team", `团队成果（不能归为个人主导）：${statement}`);
+      }
       for (const skill of ["React", "SQL", "Python"]) {
         if (!new RegExp(skill, "i").test(statement)) continue;
         if (new RegExp(`(?:不(?:是|算)?精通|没(?:有)?精通|并非精通|谈不上精通)[^，。]{0,8}${skill}|${skill}[^，。]{0,8}(?:不精通|不算精通)`, "i").test(statement)) {
@@ -370,10 +387,19 @@ export function buildCareerPositioningFallback(params: {
   ) {
     return buildCareerPositioningOpeningQuestion();
   }
-  const modelClaimsPersonalFacts = /(?:你|您的|你的|个人|核心优势|职业定位|定位结论|候选方向).{0,30}(?:精通|熟练|掌握|擅长|拥有|具备|经验|能力|优势|胜任|适合|工程师|经理)|(?:核心优势|定位结论|定位假设|目标方向)\s*[：:]/.test(params.assistantText || "");
+  const guidance = params.toolResult?.name === "mine_profile" && params.toolResult.success !== false
+    ? params.toolResult.data as { done?: boolean; prompt?: string } | undefined : undefined;
+  if (guidance?.done === false && guidance.prompt?.trim() && !shouldForceCareerPositioningClose(params.messages)) return guidance.prompt;
+  const text = (params.assistantText || "").trim();
+  const modelClaimsPersonalFacts = Boolean(text);
   if (!modelClaimsPersonalFacts && !shouldForceCareerPositioningClose(params.messages) && !isGenericCareerPositioningCompletion(params.assistantText || "")) return null;
   const artifact = buildCareerPositioningArtifact(params.messages);
-  if (!artifact && modelClaimsPersonalFacts) return "当前个人经历证据不足，不能确认能力、职级或行业经验。请补充本人真实经历，并区分已掌握、正在学习和计划；示例和第三方材料不计入个人事实。";
+  if (!artifact && modelClaimsPersonalFacts) return [
+    "当前个人经历证据不足，不能确认能力、职级或行业经验。",
+    renderPositioningFacts([...collectUserPositioningEvidence(params.messages).values()]),
+    "**下一步**：[建议] 请补充一段本人真实项目，说明个人承担的工作、团队成果及可核对的材料；示例和第三方材料不计入个人事实。",
+    renderPositioningSources([...collectUserPositioningEvidence(params.messages).values()]),
+  ].join("\n\n");
   if (!artifact && !isDoneToolResult(params.toolResult)) return null;
   if (!artifact) return null;
 
@@ -382,7 +408,9 @@ export function buildCareerPositioningFallback(params: {
     "",
     `**定位假设**：${artifact.positioningSummary}`,
     "",
-    `**核心优势**：${artifact.evidence.join(" ")}`,
+    `**核心优势**：${artifact.evidence.length ? "[推断] 以下自述可作为优势线索，能力深度仍需项目验证。" : "[未知] 暂无足够本人经历证据，不能确认核心优势。"}`,
+    "",
+    renderPositioningFacts(artifact.sourceEvidence),
     "",
     `**目标场景**：${artifact.targetScenario}`,
     "",
@@ -392,11 +420,35 @@ export function buildCareerPositioningFallback(params: {
     "",
     "这些方向需要你确认并用真实材料验证，个人事实以用户原始陈述为准；未经批准不写入求职画像。",
     "",
-    "**来源证据**",
-    ...artifact.sourceEvidence.flatMap((item) => [
-      `- ${item.evidenceId} · 用户陈述${item.sourceTurnId ? ` · ${item.sourceTurnId}` : ""} · ${item.claim}`,
-      `  > ${compact(item.sourceQuote)}`,
-      ...(item.contextQuote ? [`  > 选项上下文：${compact(item.contextQuote)}`] : []),
-    ]),
+    renderPositioningSources(artifact.sourceEvidence),
   ].join("\n");
+}
+
+function renderPositioningFacts(evidence: CareerPositioningEvidence[]): string {
+  const unknowns = [
+    ...(!evidence.some((item) => item.topic.startsWith("education:") && !/没有|不是|无|未/.test(item.claim)) ? ["学历层次与教育经历待用户补充"] : ["其他教育经历未提供，未记载不代表现实不存在"]),
+    ...(!evidence.some((item) => item.topic === "contribution:personal") ? ["个人贡献范围和团队成果归属待核对"] : []),
+    "技能深度、职级与可验证项目材料待核对",
+    "市场薪资缺少本轮可核验的来源、日期、岗位族和币种周期，暂不给出精确市场数字",
+  ];
+  return [
+    "**已知信息**",
+    ...(evidence.length ? evidence.map((item) => `- [用户陈述 ${item.evidenceId}] ${item.claim}`) : ["- [未知] 尚无足够可归属于本人的事实陈述。"]),
+    "",
+    "**未知与待核对**",
+    ...unknowns.map((item) => `- [未知] ${item}。`),
+    "",
+    "已核事实需有独立材料核对；当前用户陈述不等于已核事实。推断只作为待验证方向，示例不作为个人证据。",
+  ].join("\n");
+}
+
+function renderPositioningSources(evidence: CareerPositioningEvidence[]): string {
+  return evidence.length ? [
+    "**来源证据**",
+    ...evidence.flatMap((item) => [
+        `- ${item.evidenceId} · 用户陈述${item.sourceTurnId ? ` · ${item.sourceTurnId}` : ""} · ${item.claim}`,
+        `  > ${compact(item.sourceQuote)}`,
+        ...(item.contextQuote ? [`  > 选项上下文：${compact(item.contextQuote)}`] : []),
+    ]),
+  ].join("\n") : "";
 }

@@ -127,9 +127,12 @@ describe("Spec 28: 静态 seed 合一与标注", () => {
     const ai = findStaticBenchmark("北京", "AI/大模型", "P6");
     const base = findStaticBenchmark("北京", "互联网/电商", "P6");
     const hardware = findStaticBenchmark("北京", "硬件/芯片", "P6");
-    expect(ai!.p50).toBe(Math.round(38 * 1.15));
-    expect(base!.p50).toBe(38);
-    expect(hardware!.p50).toBe(Math.round(38 * 1.1));
+    expect(ai!.p50).toBe(43700);
+    expect(base!.p50).toBe(38000);
+    expect(hardware!.p50).toBe(41800);
+    expect(findStaticBenchmark("杭州", "互联网/电商", "P6")).toMatchObject({
+      p25: 24000, p50: 33000, p75: 42000, unit: "CNY/month",
+    });
   });
 
   it("每条静态条目带来源标注；asOf 超 9 个月 → 自动降级「方向参考」（WP4）", () => {

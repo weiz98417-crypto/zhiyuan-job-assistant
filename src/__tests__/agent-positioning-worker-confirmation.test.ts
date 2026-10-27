@@ -19,6 +19,44 @@ vi.mock("@/lib/ai/model-gateway", async (original) => ({ ...(await original<Reco
 afterEach(() => { vi.restoreAllMocks(); governed.mockReset(); model.mockReset(); });
 
 describe("positioning confirmation through the Worker", () => {
+  it("replaces unsupported free-text conclusions with sourced education and contribution boundaries", async () => {
+    const principal = { userId: "positioning-facts-owner" };
+    const runtime = new DurableAgentRunService(new InMemoryAgentRunStore());
+    let transcript: ExecutionConversationMessage[] = [
+      { role: "user", itemId: "education", content: "我本科毕业。我朋友是博士。" },
+      { role: "user", itemId: "contribution", content: "我只协助数据清洗，团队把处理时间从5天降到2天。我还在学React，不会Python。" },
+    ];
+    const source = "根据这些材料给我结论";
+    const created = await runtime.createRun(principal, { requestId: "positioning-facts", conversationId: 89,
+      taskType: "career_positioning_guidance", agentId: "profile", input: { content: source },
+      contract: buildContractForTask("career_positioning_guidance", source) });
+    vi.spyOn(intentEnvelope, "resolveIntentEnvelope").mockResolvedValue({ kind: "resolved", source: "fast_path",
+      envelope: { primaryTask: "career_positioning_guidance", confidence: "high", referencedMaterials: [], audit: [],
+        constraints: { writePolicy: "allowed", noProfileWrite: false, noResumeWrite: false, noReferenceResumeWrite: false } } });
+    vi.spyOn(contextDirectives, "buildServerRunContextDirectives").mockResolvedValue({ interviewContext: "", rebindContext: "",
+      guidedDirective: "", interviewState: undefined, interviewRebindAction: null, activeGuidedSession: null, positioningScene: null });
+    const worker = new AgentWorker({ workerId: "positioning-facts-worker", runtime,
+      engine: new DurableOrchestratorExecutionEngine({ runtime, loadConversation: async () => transcript,
+        saveConversation: async (_principal, _conversation, messages) => { transcript = messages; },
+        orchestrate: async function* (input) {
+          yield* fixtureToolReceipt(input, { type: "tool_result", name: "mine_profile", success: true, data: { stage: 3, done: false } });
+          yield { type: "text", content: "没有硕博学历。学历层次尚未提供。建议把协助改写为独立负责整个项目。" };
+        },
+      }) });
+    const completed = await worker.runOnce();
+    expect(completed, JSON.stringify((await runtime.getLatestCheckpoint(principal, created.run.id))?.context.recovery))
+      .toMatchObject({ id: created.run.id, status: "succeeded" });
+    const reply = transcript.findLast((message) => message.role === "assistant")?.content || "";
+    expect(reply).toContain("本科");
+    expect(reply).toContain("只协助数据清洗");
+    expect(reply).toContain("团队把处理时间从5天降到2天");
+    expect(reply).toContain("React 正在学习");
+    expect(reply).toContain("Python 尚未掌握");
+    expect(reply).toContain("[未知]");
+    expect(reply).toContain("来源证据");
+    expect(reply).not.toMatch(/没有硕博学历|学历层次尚未提供|独立负责整个项目/);
+  });
+
   it.each([false, true])("keeps the same Run and respects forbidden writes=%s while completing a displayed evidence-bound conclusion", async (forbidden) => {
     const principal = { userId: "worker-positioning-owner" };
     const runtime = new DurableAgentRunService(new InMemoryAgentRunStore());

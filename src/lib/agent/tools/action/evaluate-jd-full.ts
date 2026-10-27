@@ -12,6 +12,7 @@ interface EvalJDFullParams {
   jd_text?: string;
   jd_url?: string;
   cv_text?: string;
+  cv_version?: string;
   match_resume?: boolean;
   target_company?: string;
   images?: string[];
@@ -164,6 +165,7 @@ async function legacyHandler(params: Record<string, unknown>): Promise<ToolResul
       jdText,
       jdUrl: jd_url || "",
       cvText: cvTextWithMemory,
+      cvVersion: (params as EvalJDFullParams).cv_version,
       matchResume: match_resume,
       targetCompany,
       images: imagesForStream,
@@ -200,7 +202,7 @@ async function handler(
     const result = await runDurableJDEvaluation(context.principal, {
       jdText: input.jd_text || "",
       jdUrl: input.jd_url || "",
-      cvText: input.cv_text || "",
+      cvVersion: input.cv_version,
       matchResume: input.match_resume,
       targetCompany: input.target_company || "",
       images: Array.isArray(input.images) ? input.images : [],
@@ -289,6 +291,7 @@ export const evaluateJDFull: ToolDefinition = {
     jd_text: { type: "string", required: false, description: "JD 完整文本，至少 50 字符" },
     jd_url: { type: "string", required: false, description: "JD 链接 URL，工具会自动抓取内容" },
     cv_text: { type: "string", required: false, description: "用户简历文本。用户要求结合简历时，先用 read_file(path='我的简历') 读取后传入。" },
+    cv_version: { type: "string", required: false, description: "用户指定的本人简历版本，如 v1；服务端按当前账号读取原始段落，不使用模型改写的简历文本替代。未指定时读取当前版本。" },
     match_resume: { type: "boolean", required: false, description: "是否匹配用户简历。用户明确说不要匹配简历时传 false；此参数由服务端任务契约强制覆盖。" },
     target_company: { type: "string", required: false, description: "用户在对话中补充的目标公司名。即使 JD 正文没有公司名，也要传入，例如'字节跳动'。" },
     jd_id: { type: "number", required: false, description: "来源 JD 库 ID。由已保存 JD 的评估 handoff 传入，用于把关联岗位卡从 evaluating 回写为 evaluated。" },

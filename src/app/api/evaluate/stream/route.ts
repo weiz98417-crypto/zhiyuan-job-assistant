@@ -10,6 +10,9 @@ import { computeEvaluationOverallScore, extractEvaluationBlockScore } from "@/li
 import { getDeepSeekApiKey, DEEPSEEK_API_URL, DEEPSEEK_VISION_MODEL } from "@/lib/deepseek-provider";
 import { buildOCRImageCandidates, normalizeImageDataUri } from "@/lib/server-image-variants";
 import { assertReadableJDPage } from "@/lib/server/jd-page-validation";
+import { loadJDResumeEvidence } from "@/lib/server/jd-resume-evidence";
+import { loadJDSalaryEvidence } from "@/lib/server/jd-salary-evidence";
+import { completeEvidenceBoundEvaluation, JDEvaluationFactualityError, JD_FACTUALITY_INSTRUCTION } from "@/lib/server/jd-evaluation-factuality";
 
 import { llmRetry, LLMError } from "@/lib/llm-retry";
 
@@ -29,7 +32,7 @@ const OCR_SYSTEM_PROMPT = `你是一个专业的招聘 JD 图片识别助手。�
 
 /* ── Types ── */
 
-interface EvalInput { jdText?: string; jdUrl?: string; images?: string[]; cvText?: string; targetCompany?: string; allowWebSearch?: boolean; language?: "zh" | "en"; memoryContext?: string; }
+interface EvalInput { jdText?: string; jdUrl?: string; images?: string[]; cvText?: string; cvVersion?: string; targetCompany?: string; allowWebSearch?: boolean; language?: "zh" | "en"; memoryContext?: string; }
 interface BlockResult { content: string; score: number; }
 interface RiskSignal { signal: string; excerpt?: string; severity: string; source?: string; }
 interface EvalState {
@@ -110,7 +113,6 @@ function blockRules(evalMd: string, blockKey: string): string {
 async function streamLLM(
   systemPrompt: string,
   userMessage: string,
-  controller: ReadableStreamDefaultController<Uint8Array>,
   signal?: AbortSignal,
   blockKey?: string,
 ): Promise<string> {
@@ -128,6 +130,7 @@ async function streamLLM(
     stream: true,
     retries: 1,
     fallbackModel: "deepseek-flash",
+    signal,
   });
 
   if (!res.ok) {
@@ -140,9 +143,6 @@ async function streamLLM(
   if (!isStreaming) {
     const json = await res.json();
     const content = json?.choices?.[0]?.message?.content || "";
-    if (content && blockKey) {
-      emit(controller, { type: "block_chunk", block: blockKey, content });
-    }
     return content;
   }
 
@@ -167,9 +167,6 @@ async function streamLLM(
           const content = parsed.choices?.[0]?.delta?.content;
           if (content) {
             fullText += content;
-            if (blockKey) {
-              emit(controller, { type: "block_chunk", block: blockKey, content });
-            }
           }
         } catch { /* skip malformed SSE lines */ }
       }
@@ -488,27 +485,9 @@ export async function POST(request: Request) {
         if (signal?.aborted) { controller.close(); return; }
 
         /* ── Fetch CV data for block B/E/F matching ── */
-        let cvTextEffective = cvText || "";
-        if (!cvTextEffective) {
-          try {
-            const origin = request.headers.get("origin") || "http://localhost:3000";
-            const cookie = request.headers.get("cookie") || "";
-            const cvRes = await fetch(`${origin}/api/cv/data`, { headers: cookie ? { cookie } : undefined, signal }).catch(() => null);
-            if (cvRes?.ok) {
-              const cvJson = await cvRes.json();
-              const cv = cvJson?.data;
-              if (cv?.versions && cv?.activeVersion) {
-                const sections = cv.versions[cv.activeVersion]?.sections;
-                if (Array.isArray(sections)) {
-                  cvTextEffective = sections
-                    .filter((s: { content: string }) => s.content?.trim())
-                    .map((s: { title: string; content: string }) => `【${s.title}】\n${s.content}`)
-                    .join("\n\n");
-                }
-              }
-            }
-          } catch { /* non-blocking */ }
-        }
+        const resumeEvidence = await loadJDResumeEvidence({ userId: user.userId }, body.cvVersion);
+        const cvTextEffective = resumeEvidence.text || (!body.cvVersion ? cvText || "" : "");
+        const salaryEvidence = await loadJDSalaryEvidence(state.jdText, { role: state.role || state.archetype, language });
 
         /* ── Blocks A-G ── */
         const blockKeys = ["a", "b", "c", "d", "e", "f", "g"] as const;
@@ -531,7 +510,7 @@ export async function POST(request: Request) {
           },
           b: {
             sys: `你是AI求职评估引擎。当前日期: ${todayCN} (${today})。只生成「B板块·简历匹配」，不要涉及其他板块。逐条对照JD要求与候选人简历，标注匹配/缺口/应对策略。${cvTextEffective ? '简历已提供，请精确匹配并引用简历行号。' : '无简历，请列出JD要求并标注"待提供简历"。'}Archetype策略: ${state.archetype === 'AI产品经理' ? '优先PRD、产品规划、数据驱动决策的证据' : state.archetype === 'AI运营' ? '优先增长指标、AI工具应用、A/B测试' : '优先相关领域经验'}。用中文markdown表格输出。最后一行必须输出：**评分：X/5**，按JD要求与简历证据的匹配度评分；没有简历时输出 **评分：0/5**。`,
-            user: `${cvTextEffective ? `候选人简历:\n${cvTextEffective.slice(0, 6000)}\n\n` : ""}JD:\n${state.jdText.slice(0, 4000)}\n\n${archBrief}`,
+            user: `${cvTextEffective ? `候选人简历:\n${cvTextEffective}\n\n` : ""}JD:\n${state.jdText.slice(0, 4000)}\n\n${archBrief}`,
           },
           c: {
             sys: `你是AI求职评估引擎。当前日期: ${todayCN} (${today})。只生成「C板块·职级与策略」，不要涉及其他板块。分析JD职级要求，对照中国互联网职级体系(P6/P7/P8等)，给出"卖senior不撒谎"方案和被downlevel应对策略。用中文markdown输出。最后一行必须输出：**评分：X/5**，按职级匹配度与可执行竞争策略评分；不要因为JD未明示职级就自动给低分。`,
@@ -543,11 +522,11 @@ export async function POST(request: Request) {
           },
           e: {
             sys: `你是AI求职评估引擎。当前日期: ${todayCN} (${today})。只生成「E板块·定制化方案」，不要涉及其他板块。给出简历5项具体修改建议(修改前→修改后→原因)，格式为markdown表格。用中文输出。最后一行必须输出：**评分：X/5**，按方案的具体性、可执行性、与JD的贴合度评分；不要因为建议里提到"缺口/补充/未明确"就给低分。`,
-            user: `JD:\n${state.jdText.slice(0, 4000)}\n\n${archBrief}${cvTextEffective ? `\n候选人简历:\n${cvTextEffective.slice(0, 3000)}` : ""}`,
+            user: `JD:\n${state.jdText.slice(0, 4000)}\n\n${archBrief}${cvTextEffective ? `\n候选人简历:\n${cvTextEffective}` : ""}`,
           },
           f: {
             sys: `你是AI求职评估引擎。当前日期: ${todayCN} (${today})。只生成「F板块·面试准备」，不要涉及其他板块。生成6-10个STAR+R面试故事(情境-任务-行动-结果-反思)，和红线问题应对话术。用中文markdown表格输出。${state.archetype}对应策略: 强调该岗位相关的项目经验和量化成果。最后一行必须输出：**评分：X/5**，按面试准备材料的完整度、针对性、可复用性评分；不要因为包含红线问题或风险话术就给低分。`,
-            user: `JD:\n${state.jdText.slice(0, 4000)}\n\n${archBrief}${cvTextEffective ? `\n候选人简历:\n${cvTextEffective.slice(0, 3000)}` : ""}`,
+            user: `JD:\n${state.jdText.slice(0, 4000)}\n\n${archBrief}${cvTextEffective ? `\n候选人简历:\n${cvTextEffective}` : ""}`,
           },
           g: {
             sys: `你是AI求职评估引擎。当前日期: ${todayCN} (${today})。只生成「G板块·职位合法性」，不要涉及其他板块。分析JD是否为真实活跃职位，检测: 薪资是否合理、JD是否有技术细节、是否重复发布、中国平台特有风险(培训公司/猎头收集简历)。给出: 高可信度/谨慎推进/疑似虚假 + 理由。用中文输出。注意：G板块只做真实性定性判断，不参与A-F总分。`,
@@ -574,7 +553,13 @@ export async function POST(request: Request) {
                 if (abs) { state.searchInfo = abs; emit(controller, { type: "search_result", count: 1, summary: abs.slice(0, 300) }); }
               }
             } catch { /* ok */ }
-            bp.sys = `你是AI求职评估引擎。当前日期: ${todayCN} (${today})。只生成「D板块·薪资与市场」，不要涉及其他板块。分析薪资竞争力（税前月薪、五险一金、年终奖、加班情况）。${state.searchInfo ? `参考数据: ${state.searchInfo}` : '无公开数据，基于行业估算并标注。'}用中文markdown表格输出。`;
+          }
+          if (bk === "d") {
+            state.blocks.d = { content: salaryEvidence.text, score: 0 };
+            emit(controller, { type: "block_chunk", block: bk, content: salaryEvidence.text });
+            emit(controller, { type: "block_done", block: bk });
+            emit(controller, { type: "score", block: bk, score: 0 });
+            continue;
           }
 
           // Block F: inject story bank（Spec 25 经注册表条目读取，frontmatter 已剥离）
@@ -619,12 +604,18 @@ export async function POST(request: Request) {
           }
 
           try {
-            const content = await streamLLM(bp.sys, bp.user, controller, signal, bk);
+            const checked = await completeEvidenceBoundEvaluation(async (feedback) => ({ blocks: {
+              [bk]: await streamLLM(`${bp.sys}\n\n${JD_FACTUALITY_INSTRUCTION}`, [bp.user, feedback].filter(Boolean).join("\n\n"), signal, bk),
+            } }), cvTextEffective);
+            const content = checked.blocks[bk] + (bk === "b" && resumeEvidence.text
+              ? `\n\n[材料来源，未经独立核实] 本人简历 ${resumeEvidence.versionId} · ${resumeEvidence.contentHash}` : "");
             const score = extractEvaluationBlockScore(content, bk);
             state.blocks[bk] = { content, score };
+            emit(controller, { type: "block_chunk", block: bk, content });
             emit(controller, { type: "block_done", block: bk });
             emit(controller, { type: "score", block: bk, score });
           } catch (err) {
+            if (err instanceof JDEvaluationFactualityError) throw err;
             const errMsg = err instanceof Error ? err.message : "unknown";
             emit(controller, { type: "error", block: bk, message: `${errMsg}` });
             state.blocks[bk] = { content: `*生成失败*`, score: 0 };

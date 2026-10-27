@@ -25,7 +25,7 @@ describe("score scale boundaries", () => {
     expect(result.overallScore).toBe(3.9);
     expect(JSON.parse(result.fullMarkdown)).toMatchObject({
       overallScore: 3.9,
-      scores: { a: 4, b: 3, c: 4, d: 4, e: 4, f: 5 },
+      scores: { a: 4, b: 3, c: 4, d: 0, e: 4, f: 5 },
     });
   });
 

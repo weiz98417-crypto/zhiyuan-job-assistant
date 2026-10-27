@@ -1,15 +1,20 @@
 import { NextResponse } from "next/server";
+import { getCurrentUser } from "@/lib/auth";
+import { loadJDResumeEvidence } from "@/lib/server/jd-resume-evidence";
 import {
   evaluateJobDescription,
   type JDEvaluationUserProfile,
 } from "@/lib/server/jd-evaluation-service";
 
 export async function POST(request: Request) {
+  const user = await getCurrentUser().catch(() => null);
+  if (!user) return NextResponse.json({ success: false, error: "Unauthorized" }, { status: 401 });
   try {
     const body = await request.json() as {
       jdText?: string;
       language?: "zh" | "en";
       cvText?: string;
+      cvVersion?: string;
       userProfile?: JDEvaluationUserProfile;
       targetCompany?: string;
     };
@@ -19,10 +24,12 @@ export async function POST(request: Request) {
         { status: 400 },
       );
     }
+    const source = await loadJDResumeEvidence({ userId: user.userId }, body.cvVersion);
     const result = await evaluateJobDescription({
       jdText: body.jdText,
       language: body.language,
-      cvText: body.cvText,
+      cvText: source.text || (!body.cvVersion ? body.cvText : ""),
+      cvSource: source.text ? { versionId: source.versionId, contentHash: source.contentHash } : undefined,
       userProfile: body.userProfile,
       targetCompany: body.targetCompany,
       signal: request.signal,
