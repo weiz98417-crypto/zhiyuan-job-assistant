@@ -328,13 +328,20 @@ export function constrainTaskContract(contract: AgentTaskContract, constraints: 
     noProfileWrite: previous?.noProfileWrite === true || constraints.noProfileWrite,
     noResumeWrite: previous?.noResumeWrite === true || constraints.noResumeWrite,
     noReferenceResumeWrite: previous?.noReferenceResumeWrite === true || constraints.noReferenceResumeWrite,
+    ...((previous?.approvalAllWrites || constraints.approvalAllWrites) ? { approvalAllWrites: true } : {}),
+    ...((previous?.approvalWriteDomains?.length || constraints.approvalWriteDomains?.length)
+      ? { approvalWriteDomains: [...new Set([...(previous?.approvalWriteDomains || []), ...(constraints.approvalWriteDomains || [])])] } : {}),
+    ...((previous?.forbiddenWriteDomains?.length || constraints.forbiddenWriteDomains?.length)
+      ? { forbiddenWriteDomains: [...new Set([...(previous?.forbiddenWriteDomains || []), ...(constraints.forbiddenWriteDomains || [])])] } : {}),
   };
   if (!previous && combined.writePolicy === "allowed"
-    && !combined.noProfileWrite && !combined.noResumeWrite && !combined.noReferenceResumeWrite && !contract.writeScope) return contract;
+    && !combined.noProfileWrite && !combined.noResumeWrite && !combined.noReferenceResumeWrite
+    && !combined.approvalAllWrites && !combined.approvalWriteDomains?.length && !combined.forbiddenWriteDomains?.length && !contract.writeScope) return contract;
   const boundedContract: AgentTaskContract = {
     ...contract,
     routing: { ...contract.routing, intentConstraints: combined },
   };
+  if (combined.approvalAllWrites || combined.approvalWriteDomains?.length) boundedContract.requiresUserApproval = true;
   if (contract.taskType === "offer_evaluation" && combined.writePolicy === "forbidden"
     && (contract.routing?.completionMode === "read_only_facts" || requestsReadOnlyOfferFacts(intentText))) {
     boundedContract.requiresUserApproval = false;

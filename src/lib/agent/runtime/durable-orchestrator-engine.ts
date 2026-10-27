@@ -152,7 +152,7 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
     });
     const storedCompletion = readStoredModelCompletion(input.checkpoint?.context.modelCompletion);
     const recoveryAlreadyDecided = Object.keys(asRecord(input.checkpoint?.context.recovery)).length > 0;
-    const resolvedGate = durableMaterial.gates.some((gate) => gate.status === "approved" || gate.status === "denied");
+    const resolvedGate = durableMaterial.gates.some((gate) => gate.status === "approved" || gate.status === "denied" || gate.status === "expired");
     const latestApprovedGate = storedCompletion?.outcome === "waiting_user" && pendingInputs.length === 0
       ? [...durableMaterial.gates].reverse().find((gate) => (
           gate.status === "approved"

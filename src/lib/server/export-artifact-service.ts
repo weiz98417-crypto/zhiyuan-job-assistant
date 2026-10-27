@@ -3,6 +3,7 @@ import { mkdir, readFile, rename, writeFile } from "fs/promises";
 import path from "path";
 import type { ExecutionPrincipal } from "@/lib/agent/runtime/durable-agent-run";
 import { markdownToSafeHtml } from "@/lib/server-markdown";
+import { assertAgentWriteAllowed } from "@/lib/server/agent-write-authorization";
 
 export type ExportArtifactFormat = "md" | "html" | "txt" | "pdf";
 
@@ -99,6 +100,7 @@ async function persistExportArtifact(
   },
   options: { rootDir?: string },
 ): Promise<ExportArtifactRecord> {
+  await assertAgentWriteAllowed("file", "file", principal.userId);
   const artifactId = randomUUID();
   const rootDir = artifactRoot(options.rootDir);
   await mkdir(rootDir, { recursive: true });

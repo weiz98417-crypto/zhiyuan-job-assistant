@@ -5,8 +5,11 @@ import { agentReadAccesses, withAgentReadScope } from "@/lib/server/agent-read-s
 import type { DurableAgentRunService } from "./durable-agent-run";
 import { resolveRunReadPolicy } from "./run-read-policy";
 import { hashToolInput } from "./tool-attempt-identity";
+import type { ToolExecutionContext } from "@/lib/agent/tools/types";
+import type { ToolAttemptStore } from "./governed-tool-attempt";
 
-export function createBackgroundToolHandlers(registry: ToolRegistry, runtime: DurableAgentRunService): Record<string, AgentBackgroundJobHandler> {
+export function createBackgroundToolHandlers(registry: ToolRegistry, runtime: DurableAgentRunService,
+  attempts?: ToolAttemptStore): Record<string, AgentBackgroundJobHandler> {
   return Object.fromEntries(
     registry.getAll()
       .filter((tool) => tool.capability?.workerExecution === "background")
@@ -17,6 +20,14 @@ export function createBackgroundToolHandlers(registry: ToolRegistry, runtime: Du
           : [tool.name];
         const run = await runtime.getRun({ userId: job.userId }, job.runId);
         if (!run) throw new Error("后台任务缺少所属 Run，不能确认资料读取权限");
+        if (job.toolAttemptId && attempts) {
+          if (!run.ownerId || !Number.isFinite(run.fencingToken)) throw new Error("后台任务所属 Run 没有当前 Worker 归属");
+          await attempts.markAttemptRunning(job.toolAttemptId, {
+            workerId: run.ownerId,
+            fencingToken: run.fencingToken,
+            effectState: tool.capability?.reconciliation === "none" ? "not_executed" : "unknown",
+          });
+        }
         const current = (await resolveRunReadPolicy(runtime, run)).scope;
         const scope = intersectContextReadScopes(job.handle.contextReadScope as ContextReadScope | undefined || unrestrictedContextReadScope(), current);
         return withAgentReadScope(job.userId, scope, async () => {
@@ -28,6 +39,10 @@ export function createBackgroundToolHandlers(registry: ToolRegistry, runtime: Du
             requestId: typeof job.handle.requestId === "string" ? job.handle.requestId : job.id,
             captureRequestId: typeof job.handle.captureRequestId === "string" ? job.handle.captureRequestId : undefined,
             contextReadScope: scope,
+            workerId: run.ownerId || undefined,
+            fencingToken: run.fencingToken,
+            taskContract: run.contract as ToolExecutionContext["taskContract"],
+            writeAuthorization: job.handle.writeAuthorization as ToolExecutionContext["writeAuthorization"],
           });
           return { toolResult: { ...toolResult, contextReadScope: scope,
             ...(job.toolAttemptId ? { binding: { attemptId: job.toolAttemptId, runId: job.runId,

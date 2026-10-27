@@ -49,8 +49,9 @@ export interface ToolExecutionContext {
   captureRequestId?: string;
   workerId?: string;
   fencingToken?: number;
-  taskContract?: { resumeEditMode?: "draft_only" | "propose" | "apply" };
+  taskContract?: Partial<import("@/lib/agent/task-contract").AgentTaskContract>;
   contextReadScope?: ContextReadScope;
+  writeAuthorization?: import("@/lib/server/agent-write-authorization").ToolWriteAuthorization;
 }
 
 export interface ToolReconciliationOutcome {

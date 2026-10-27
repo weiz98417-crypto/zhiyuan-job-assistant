@@ -9,6 +9,7 @@ import {
 } from "@/lib/memory/postgres-memory";
 import { admitMemory } from "@/lib/memory/admission";
 import { isFivePointScore } from "@/lib/score-scale";
+import { AgentWriteAuthorizationError, assertAgentWriteAllowed } from "@/lib/server/agent-write-authorization";
 
 type JsonLike = string | number | boolean | null | undefined | JsonLike[] | { [key: string]: JsonLike };
 
@@ -65,6 +66,9 @@ export async function persistJDEvaluation(
   principal: ExecutionPrincipal,
   input: PersistJDEvaluationInput,
 ): Promise<PersistJDEvaluationResult> {
+  await assertAgentWriteAllowed("application", "application", principal.userId);
+  await assertAgentWriteAllowed("report", "report", principal.userId);
+  if (input.jdText?.trim().length && input.jdText.trim().length >= 50) await assertAgentWriteAllowed("report", "jd", principal.userId);
   if (!input.company.trim() || !input.role.trim()) throw new Error("缺少公司或岗位信息");
   if (!isFivePointScore(input.overallScore)) throw new Error("JD 评分必须在 0–5 分之间");
   const normalized: NormalizedPersistenceInput = {
@@ -95,6 +99,12 @@ async function recordEvaluationMemoryBestEffort(
 ): Promise<void> {
   if (getDatabaseDriver() !== "postgres" || !isPostgresConfigured()) return;
   try {
+    try {
+      await assertAgentWriteAllowed("memory_candidate", "memory", input.userId);
+    } catch (error) {
+      if (error instanceof AgentWriteAuthorizationError) return;
+      throw error;
+    }
     if (input.jdText && input.jdText.trim().length >= 50) {
       await indexMemorySourceBestEffort({
         userId: input.userId,

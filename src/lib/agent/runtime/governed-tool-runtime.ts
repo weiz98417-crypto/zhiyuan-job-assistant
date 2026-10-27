@@ -14,6 +14,8 @@ import { PostgresAgentBackgroundJobStore } from "@/lib/agent/runtime/postgres-ba
 import { getDurableAgentRuntime } from "@/lib/agent/runtime/runtime-factory";
 import { hashToolInput } from "@/lib/agent/runtime/tool-attempt-identity";
 import { freezeResumeEditProposalForUser } from "@/lib/server/resume-edit-proposal-service";
+import type { AgentTaskContract } from "@/lib/agent/task-contract";
+import { requiresUserWriteApproval } from "@/lib/agent/tool-governance";
 
 let executor: GovernedToolAttemptExecutor | null = null;
 
@@ -42,12 +44,29 @@ export interface GovernedRuntimeToolInput {
   captureRequestId?: string;
   policyDenial?: ToolResult;
   signal?: AbortSignal;
-  taskContract?: { resumeEditMode?: "draft_only" | "propose" | "apply" };
+  taskContract?: Partial<AgentTaskContract>;
   contextReadScope?: ContextReadScope;
 }
 
 export async function executeGovernedRuntimeTool(input: GovernedRuntimeToolInput): Promise<GovernedToolAttemptOutcome> {
   const requestedArgsHash = hashToolInput(input.args);
+  if (!input.policyDenial && input.allowlist.includes(input.toolName) && input.toolName === "evaluate_jd_full"
+    && requiresUserWriteApproval(input.toolName, input.args, input.taskContract)) {
+    try {
+      const { freezeJDEvaluationForApproval } = await import("@/lib/server/durable-jd-evaluation");
+      const args = input.args;
+      const frozen = await freezeJDEvaluationForApproval(input.principal, { jdText: String(args.jd_text || ""),
+        jdUrl: String(args.jd_url || ""), images: Array.isArray(args.images) ? args.images as string[] : undefined,
+        cvText: String(args.cv_text || ""), cvVersion: typeof args.cv_version === "string" ? args.cv_version : undefined,
+        matchResume: typeof args.match_resume === "boolean" ? args.match_resume : undefined,
+        targetCompany: typeof args.target_company === "string" ? args.target_company : undefined }, input.signal);
+      input = { ...input, args: { ...args, jd_text: frozen.jdText, target_company: frozen.targetCompany,
+        match_resume: frozen.matchResume, cv_text: frozen.cvText, cv_version: frozen.cvVersion } };
+    } catch (error) {
+      input = { ...input, policyDenial: { success: false, data: null, error: error instanceof Error ? error.message : "审批前材料冻结失败",
+        errorCategory: "need_user_input", recoverable: false } };
+    }
+  }
   if (!input.policyDenial && input.allowlist.includes(input.toolName) && input.toolName === "apply_resume_edit_proposal"
     && contextToolAllowed(intersectContextReadScopes(currentAgentReadScope(), input.contextReadScope || unrestrictedContextReadScope()), input.toolName, input.args)) {
     try {

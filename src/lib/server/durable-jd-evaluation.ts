@@ -70,6 +70,15 @@ export class DurableJDEvaluationInputError extends Error {
   }
 }
 
+export async function freezeJDEvaluationForApproval(principal: ExecutionPrincipal, input: DurableJDEvaluationInput,
+  signal?: AbortSignal): Promise<DurableJDEvaluationInput> {
+  const resolved = await resolveJDInput(principal, input, defaultAdapters, signal);
+  const matchResume = input.matchResume ?? await defaultAdapters.getResumeMatchingPreference?.(principal, resolved.jdText) ?? true;
+  const resume = matchResume ? await loadJDResumeEvidence(principal, input.cvVersion) : null;
+  return { ...input, jdText: resolved.jdText, targetCompany: resolved.company, matchResume,
+    cvText: resume?.text || input.cvText, cvVersion: resume?.versionId || input.cvVersion };
+}
+
 export async function runDurableJDEvaluation(
   principal: ExecutionPrincipal,
   input: DurableJDEvaluationInput,

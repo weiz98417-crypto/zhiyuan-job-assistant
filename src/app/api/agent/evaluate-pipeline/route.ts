@@ -3,13 +3,16 @@ import { getCurrentUser } from "@/lib/auth";
 import { getDataRepositories } from "@/lib/data-repositories";
 import type { AppRow, ReportRow } from "@/lib/server-db";
 import { isFivePointScore } from "@/lib/score-scale";
+import { AgentWriteAuthorizationError, assertInteractiveWriteRequest } from "@/lib/server/agent-write-authorization";
 
 export async function POST(request: Request) {
   try {
     let user;
     try { user = await getCurrentUser(); } catch { return NextResponse.json({ success: false, error: "Unauthorized" }, { status: 401 }); }
 
-    const { jd_text, jd_url } = await request.json() as { jd_text?: string; jd_url?: string };
+    const body = await request.json() as Record<string, unknown>;
+    assertInteractiveWriteRequest(body);
+    const { jd_text, jd_url } = body as { jd_text?: string; jd_url?: string };
     let jdText = jd_text || "";
 
     const encoder = new TextEncoder();
@@ -150,6 +153,7 @@ export async function POST(request: Request) {
       headers: { "Content-Type": "text/event-stream", "Cache-Control": "no-cache" },
     });
   } catch (err) {
+    if (err instanceof AgentWriteAuthorizationError) return NextResponse.json({ success: false, error: err.message }, { status: 403 });
     return NextResponse.json({ success: false, error: String(err) }, { status: 500 });
   }
 }

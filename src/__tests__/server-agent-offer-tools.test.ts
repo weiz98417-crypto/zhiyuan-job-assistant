@@ -58,7 +58,7 @@ describe("server Offer tools", () => {
     expect(boundaries.evaluateOfferForAgent).toHaveBeenCalledWith(
       context.principal,
       expect.objectContaining({ company: "示例科技", role: "产品经理" }),
-      { signal: context.signal },
+      { signal: context.signal, context },
     );
     expect(globalThis.fetch).not.toHaveBeenCalled();
   });

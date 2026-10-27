@@ -3,6 +3,7 @@ import { evaluateOfferSnapshot, formatOfferCashSummary, normalizeOfferSnapshot, 
 import { normalizeOfferBonusUnit, nullableOfferBoolean, nullableOfferNumber, parseOfferBonus, offerEmploymentFromText, offerEquityType, offerSocialInsuranceFromText } from "@/lib/offer-conditions";
 import {
   evaluateOfferForAgent,
+  reconcileOfferEvaluationForAgent,
   OfferAgentInputError,
   type OfferAgentEvaluationInput,
 } from "@/lib/server/offer-agent-service";
@@ -455,7 +456,7 @@ async function handler(
     const report = await evaluateOfferForAgent(
       context.principal,
       params as OfferAgentEvaluationInput,
-      { signal: context.signal },
+      { signal: context.signal, context },
     );
     return {
       success: true,
@@ -525,5 +526,14 @@ export const evaluateOffer: ToolDefinition = {
   category: "action",
   toolCtxCap: 900,
   handler,
+  async reconcile(params, context) {
+    const report = await reconcileOfferEvaluationForAgent(context.principal, params);
+    if (!report) return { state: "unknown", summary: "尚不能证明Offer与报告均已提交；保留未知状态，禁止重复写入。" };
+    return { state: "verified", summary: "已读回核验现有Offer与报告，无需重复写入。", result: {
+      success: true, data: report, errorCategory: "ok", llmSummary: `Offer评估报告已读回核验，报告编号：${report.id}。`,
+      uiPayload: { type: "offer_evaluation", reportId: report.id, offerId: report.offerId, company: report.company,
+        role: report.role, overallScore: report.overallScore, verdict: report.verdict, readBackVerified: true },
+    } };
+  },
   formatResult,
 };

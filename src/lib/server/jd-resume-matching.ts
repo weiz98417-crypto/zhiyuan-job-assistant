@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { getDatabaseDriver, withPostgresClient } from "@/lib/postgres";
 import { getDb } from "@/lib/server-db";
+import { assertAgentWriteAllowed } from "@/lib/server/agent-write-authorization";
 
 export function jdResumeMatchingSourceHash(jdText: string): string {
   const normalized = jdText.replace(/\s+/g, " ").trim();
@@ -28,6 +29,7 @@ export async function getJDResumeMatchingPreference(userId: string, jdText: stri
 }
 
 export async function setJDResumeMatchingPreference(userId: string, jdText: string, matchResume: boolean): Promise<void> {
+  await assertAgentWriteAllowed("profile", "profile", userId);
   const sourceHash = jdResumeMatchingSourceHash(jdText);
   if (!sourceHash) return;
   if (getDatabaseDriver() === "postgres") {

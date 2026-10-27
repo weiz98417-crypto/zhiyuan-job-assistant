@@ -8,6 +8,7 @@ import { enforceReadBackSuccessGate } from "./readback-verification";
 import { getLegacyToolGovernanceCompatibility, getToolGovernance } from "@/lib/agent/tool-governance";
 import { deriveToolCapability, hasCompleteToolCapability } from "./tool-capability";
 import { withAgentCaptureContext } from "@/lib/server/agent-capture-scope";
+import { AgentWriteAuthorizationError, withAgentToolWriteScope, type ToolWriteRuntime } from "@/lib/server/agent-write-authorization";
 import { assertAgentSourceRead, currentAgentReadScope, withAgentReadScope } from "@/lib/server/agent-read-scope";
 import { contextToolAllowed, contextToolSources, intersectContextReadScopes, isRestrictedContextReadScope, unrestrictedContextReadScope } from "@/lib/agent/context-read-scope";
 import {
@@ -22,6 +23,7 @@ export class ToolRegistry {
 
   constructor(
     private readonly scheduler: RuntimeResourceScheduler = sharedRuntimeResourceScheduler,
+    private readonly writeRuntime?: ToolWriteRuntime,
   ) {}
 
   register(tool: ToolDefinition): void {
@@ -159,6 +161,7 @@ export class ToolRegistry {
       };
     }
     const controller = new AbortController();
+    let handlerDispatched = false;
     const forwardAbort = () => controller.abort(context?.signal?.reason);
     if (context?.signal?.aborted) forwardAbort();
     else context?.signal?.addEventListener("abort", forwardAbort, { once: true });
@@ -167,14 +170,15 @@ export class ToolRegistry {
     }, tool.capability.deadlineMs);
     try {
       const result = await this.scheduler.run(toolResource(tool), async () => {
-        const execute = () => tool.handler(
-          params,
-          context ? { ...context, signal: controller.signal } : context,
-        );
+        const execute = () => {
+          handlerDispatched = true;
+          return tool.handler(params, context ? { ...context, signal: controller.signal } : context);
+        };
         const scoped = context?.contextReadScope
           ? () => withAgentReadScope(context.principal.userId, context.contextReadScope!, execute)
           : execute;
-        const execution = context ? withAgentCaptureContext(context, scoped) : scoped();
+        const execution = context ? withAgentToolWriteScope(context, name, params,
+          () => withAgentCaptureContext(context, scoped), this.writeRuntime) : scoped();
         const aborted = new Promise<never>((_resolve, reject) => {
           controller.signal.addEventListener("abort", () => {
             reject(controller.signal.reason instanceof Error
@@ -186,6 +190,9 @@ export class ToolRegistry {
       }, controller.signal);
       return enforceReadBackSuccessGate(name, result);
     } catch (err) {
+      if (err instanceof AgentWriteAuthorizationError) return { success: false, data: null, error: err.message,
+        errorCategory: handlerDispatched ? "transient" : "policy_denied", recoverable: handlerDispatched,
+        rawData: { dispatchState: handlerDispatched ? "unknown" : "not_dispatched" } };
       return {
         success: false,
         data: null,

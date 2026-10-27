@@ -8,6 +8,8 @@ import type { ToolExecutionContext } from "@/lib/agent/tools/types";
 import { stableResumeHash } from "@/lib/resume/document";
 import type { ResumeTextImportInput } from "@/lib/server/resume-import-service";
 import type { SaveReferenceResumeInput } from "@/lib/server/reference-resume-service";
+import { withAgentToolWriteScope } from "@/lib/server/agent-write-authorization";
+import { requiresUserWriteApproval } from "@/lib/agent/tool-governance";
 
 export type ResumeMaterialWriteAuthorization =
   | { entryPoint: "cv_page" }
@@ -99,7 +101,9 @@ async function readRunMaterialBinding(
   const subject = toolName === "import_resume" ? "self" : "third_party";
   if (args.subject !== undefined && args.subject !== subject) throw denied("材料主体与用途不匹配");
   const scope = createToolGateScope(toolName, args, "high");
-  if (requireApproval && !await runtime.isGateApproved(principal, run.id, scope)) throw denied("缺少当前材料与参数的精确批准");
+  if (requireApproval && requiresUserWriteApproval(toolName, args, contract)) {
+    await withAgentToolWriteScope(context, toolName, args, async () => undefined);
+  } else if (requireApproval && !await runtime.isGateApproved(principal, run.id, scope)) throw denied("缺少当前材料与参数的精确批准");
   const checkpoint = await runtime.getLatestCheckpoint(principal, run.id);
   if (!checkpoint || checkpoint.userId !== principal.userId) throw denied("缺少当前材料检查点");
   const attachment = record(checkpoint.context.attachmentMaterial);

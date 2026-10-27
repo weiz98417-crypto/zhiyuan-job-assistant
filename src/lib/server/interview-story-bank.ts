@@ -9,6 +9,7 @@ import { createHash } from "node:crypto";
 import type { ExecutionPrincipal } from "@/lib/agent/runtime/durable-agent-run";
 import { admitMemory } from "@/lib/memory/admission";
 import { getDatabaseDriver, isPostgresConfigured } from "@/lib/postgres";
+import { AgentWriteAuthorizationError, assertAgentWriteAllowed } from "@/lib/server/agent-write-authorization";
 
 export interface StoryCandidateInput {
   question: string;
@@ -39,6 +40,12 @@ export async function recordStoryCandidates(
 ): Promise<StoryCandidateResult[]> {
   if (getDatabaseDriver() !== "postgres" || !isPostgresConfigured()) {
     return answers.map(() => ({ recorded: false, reason: "postgres_unavailable" }));
+  }
+  try {
+    await assertAgentWriteAllowed("memory_candidate", "memory", principal.userId);
+  } catch (error) {
+    if (error instanceof AgentWriteAuthorizationError) return answers.map(() => ({ recorded: false, reason: "memory_write_forbidden" }));
+    throw error;
   }
   const results: StoryCandidateResult[] = [];
   for (const answer of answers) {

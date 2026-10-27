@@ -14,6 +14,7 @@ import type { PoolClient } from "pg";
 import type { ExecutionPrincipal } from "@/lib/agent/runtime/durable-agent-run";
 import { getDataRepositories } from "@/lib/data-repositories";
 import { getPostgresPool, withPostgresClient } from "@/lib/postgres";
+import { assertAgentWriteAllowed } from "@/lib/server/agent-write-authorization";
 import { assertMemoryExtractionGateOpen, assertMemoryGateOpen, assertMemoryWriteGateOpen } from "@/lib/memory/runtime-gates";
 import { memoryFactSuppressionSql, memorySourcePresenceSql } from "@/lib/memory/erasure-sql";
 
@@ -108,6 +109,7 @@ export async function recordEpisode(
   input: { sourceType: string; sourceId: string; content: Record<string, unknown> },
   client?: PoolClient,
 ): Promise<number> {
+  await assertAgentWriteAllowed("memory_candidate", "memory", principal.userId);
   assertPrincipal(principal);
   await assertGate("extract", client);
   if (!input.sourceType?.trim() || !input.sourceId?.trim()) {
@@ -226,6 +228,7 @@ export async function writeFactOperations(
   operations: FactOperation[],
   options: { episodeId?: number; agentId?: string; runId?: string; client?: PoolClient } | number = {},
 ): Promise<RecordedFact[]> {
+  await assertAgentWriteAllowed("memory_candidate", "memory", principal.userId);
   assertPrincipal(principal);
   const normalized = typeof options === "number" ? { episodeId: options } : options;
   await assertGate("write", normalized.client);

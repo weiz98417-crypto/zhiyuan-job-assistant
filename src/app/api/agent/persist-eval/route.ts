@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/auth";
+import { AgentWriteAuthorizationError, assertInteractiveWriteRequest } from "@/lib/server/agent-write-authorization";
 import {
   persistJDEvaluation,
   PersistJDEvaluationVerificationError,
@@ -20,6 +21,7 @@ export async function POST(request: Request) {
       jdText?: string;
       reportNum?: number;
     };
+    assertInteractiveWriteRequest(body);
     if (!body.company || !body.role) {
       return NextResponse.json({ success: false, error: "缺少公司或岗位信息" }, { status: 400 });
     }
@@ -37,6 +39,7 @@ export async function POST(request: Request) {
     });
     return NextResponse.json({ success: true, ...result });
   } catch (error) {
+    if (error instanceof AgentWriteAuthorizationError) return NextResponse.json({ success: false, error: error.message }, { status: 403 });
     if (error instanceof Error && (error.message === "Not authenticated" || error.message === "Invalid or expired token")) {
       return NextResponse.json({ success: false, error: "Unauthorized" }, { status: 401 });
     }

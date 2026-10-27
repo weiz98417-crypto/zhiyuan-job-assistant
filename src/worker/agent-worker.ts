@@ -11,6 +11,7 @@ import { RunEvidenceObserver } from "@/lib/agent/runtime/run-evidence-observer";
 import { AgentBackgroundJobService } from "@/lib/agent/runtime/agent-background-job";
 import { AgentBackgroundJobWorker } from "@/lib/agent/runtime/agent-background-job-worker";
 import { PostgresAgentBackgroundJobStore } from "@/lib/agent/runtime/postgres-background-job-store";
+import { PostgresToolAttemptStore } from "@/lib/agent/runtime/postgres-tool-attempt-store";
 import { AgentRuntimeMaintenanceService } from "@/lib/agent/runtime/runtime-maintenance";
 import registry from "@/lib/agent/tools";
 import { createBackgroundToolHandlers } from "@/lib/agent/runtime/background-tool-handlers";
@@ -46,7 +47,7 @@ const worker = new AgentWorker({
 const backgroundWorker = new AgentBackgroundJobWorker({
   workerId: `background:${workerId}`,
   jobs: new AgentBackgroundJobService(new PostgresAgentBackgroundJobStore()),
-  handlers: createBackgroundToolHandlers(registry, runtime),
+  handlers: createBackgroundToolHandlers(registry, runtime, new PostgresToolAttemptStore()),
   deadlineMs: positiveInteger(process.env.AGENT_BACKGROUND_JOB_DEADLINE_MS, 5 * 60_000),
 });
 const shutdown = new AbortController();

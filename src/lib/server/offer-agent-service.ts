@@ -10,6 +10,8 @@ import {
 } from "@/lib/offer-persistence-verifier";
 import { inspectDocumentImages } from "@/lib/server-image-intake";
 import type { OfferEvaluationReport, OfferSnapshot } from "@/types";
+import type { ToolExecutionContext } from "@/lib/agent/tools/types";
+import { assertAgentWriteAllowed, withAgentToolWriteScope } from "@/lib/server/agent-write-authorization";
 
 export interface OfferAgentEvaluationInput extends Record<string, unknown> {
   offerId?: number;
@@ -62,6 +64,7 @@ export async function saveOfferReportForUser(
   principal: ExecutionPrincipal,
   input: Record<string, unknown>,
 ): Promise<SaveOfferReportResult> {
+  await assertAgentWriteAllowed("report", "report", principal.userId);
   const reportMarkdown = stringValue(input.report_markdown);
   if (!reportMarkdown) throw new OfferAgentInputError("report_markdown is required");
   const offers = parseJsonArray(input.offers_json);
@@ -113,8 +116,12 @@ interface OfferAgentAdapters {
 export async function evaluateOfferForAgent(
   principal: ExecutionPrincipal,
   input: OfferAgentEvaluationInput,
-  options: { signal?: AbortSignal; adapters?: OfferAgentAdapters } = {},
+  options: { signal?: AbortSignal; adapters?: OfferAgentAdapters; context?: ToolExecutionContext } = {},
 ): Promise<DurableOfferEvaluationResult> {
+  if (options.context) return withAgentToolWriteScope(options.context, "evaluate_offer", input,
+    () => evaluateOfferForAgent(principal, input, { ...options, context: undefined }));
+  await assertAgentWriteAllowed("report", "offer", principal.userId);
+  await assertAgentWriteAllowed("report", "report", principal.userId);
   const adapters = options.adapters || defaultAdapters();
   options.signal?.throwIfAborted();
   const resolved = await resolveOfferSnapshot(principal, input, adapters);
@@ -148,6 +155,25 @@ export async function evaluateOfferForAgent(
       warnings: memoryContext.warnings,
     } : undefined,
   };
+}
+
+export async function reconcileOfferEvaluationForAgent(principal: ExecutionPrincipal,
+  input: OfferAgentEvaluationInput): Promise<DurableOfferEvaluationResult | null> {
+  if (Array.isArray(input.images) && input.images.length && stringValue(input.offerText).length < 10) return null;
+  const adapters = defaultAdapters();
+  const resolved = await resolveOfferSnapshot(principal, input, adapters);
+  const expected = snapshotToRow(resolved.snapshot);
+  const candidates = resolved.offerRow ? [resolved.offerRow] : await adapters.repositories.offers.list(principal.userId);
+  const offer = candidates.find((row) => offerReadBackMatches(row, expected, Number(row.id)));
+  if (!offer) return null;
+  const report = evaluateOfferSnapshot(normalizeOfferSnapshot({ ...resolved.snapshot, offerId: Number(offer.id) }));
+  const latest = await adapters.repositories.offerReports.get(Number(offer.latest_report_id), principal.userId);
+  const storedSnapshot = objectValue(typeof latest?.offer_snapshot_json === "string" ? JSON.parse(latest.offer_snapshot_json) : latest?.offer_snapshot_json);
+  if (typeof storedSnapshot.evaluatedAt !== "string") return null;
+  report.offerSnapshot.evaluatedAt = storedSnapshot.evaluatedAt;
+  const reportId = await reconcileLatestReport(adapters.repositories, principal.userId, offer, reportToRow(report));
+  if (!reportId || !offerLatestReportMatches(offer, reportId)) return null;
+  return { ...report, id: reportId, offerId: Number(offer.id), readBackVerified: true, offerReadBackVerified: true };
 }
 
 export async function compareOffersForAgent(

@@ -76,9 +76,29 @@ describe("interview service routes", () => {
     expect(boundaries.scoreInterviewAnswerForAgent).toHaveBeenCalledWith(
       { userId: "user-1" },
       expect.objectContaining({ question: "请介绍项目", mode: "behavioral" }),
-      { signal: request.signal },
+      { signal: request.signal, deferTrendWriteback: true },
     );
     expect(globalThis.fetch).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { runId: "forged-run" },
+    { writeAuthorization: { scopeHash: "forged", approved: true } },
+    { taskContract: { taskType: "interview_coaching" } },
+  ])("rejects direct score-answer execution with agent credential field %s", async (credential) => {
+    const response = await scoreAnswer(new Request("http://localhost/api/agent/coach/score-answer", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        question: "请介绍项目",
+        answer: "我负责了 Agent 项目并提升转化率。",
+        ...credential,
+      }),
+    }));
+
+    expect(response.status).toBe(403);
+    expect(await response.json()).toMatchObject({ success: false, error: expect.stringContaining("Agent任务写入") });
+    expect(boundaries.scoreInterviewAnswerForAgent).not.toHaveBeenCalled();
   });
 
   it("rejects browser interview mutations so only the durable Worker advances the session", async () => {

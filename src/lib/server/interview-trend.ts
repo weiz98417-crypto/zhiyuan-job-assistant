@@ -10,6 +10,7 @@ import { createHash } from "node:crypto";
 import { getDatabaseDriver, isPostgresConfigured, getPostgresPool } from "@/lib/postgres";
 import { admitMemory } from "@/lib/memory/admission";
 import { verifiedInterviewWeakBand } from "@/lib/server/interview-evidence";
+import { AgentWriteAuthorizationError, assertAgentWriteAllowed } from "@/lib/server/agent-write-authorization";
 
 export const TREND_SESSION_THRESHOLD = 3;
 export const WEAK_BAND: 0 | 1 = 1;
@@ -42,6 +43,7 @@ export async function recordWeaknessEvent(
 ): Promise<{ recorded: boolean; trendEmitted: boolean; trendCandidateId?: number; reason?: string }> {
   if (!Number.isInteger(input.band) || input.band < 0 || input.band > WEAK_BAND
     || !["structure", "specificity", "highlight", "timing"].includes(input.dimension)) return { recorded: false, trendEmitted: false };
+  await assertAgentWriteAllowed("interview_session", "session", input.userId);
   if (getDatabaseDriver() !== "postgres" || !isPostgresConfigured()) {
     return { recorded: false, trendEmitted: false, reason: "postgres_unavailable" };
   }
@@ -82,6 +84,12 @@ export async function recordWeaknessEvent(
   // canonicalText 不含场次计数，保证 admission 按 canonical_text 去重时同一趋势只产生一条候选；
   // 场次数放 object，随最新事件更新。
   const wid = weaknessId(input.userId, input.dimension, topic);
+  try {
+    await assertAgentWriteAllowed("memory_candidate", "memory", input.userId);
+  } catch (error) {
+    if (error instanceof AgentWriteAuthorizationError) return { recorded: true, trendEmitted: false, reason: "memory_write_forbidden" };
+    throw error;
+  }
   const result = await admitMemory({
     userId: input.userId,
     agentId: "interview",

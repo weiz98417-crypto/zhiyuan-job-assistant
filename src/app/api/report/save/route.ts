@@ -5,6 +5,7 @@ import { getCurrentUser } from "@/lib/auth";
 import { getDataRepositories } from "@/lib/data-repositories";
 import { trackApplication } from "@/lib/application-workflow";
 import { isFivePointScore } from "@/lib/score-scale";
+import { AgentWriteAuthorizationError, assertInteractiveWriteRequest } from "@/lib/server/agent-write-authorization";
 
 interface SaveRequest {
   company: string;
@@ -28,6 +29,7 @@ function slugify(s: string): string {
 export async function POST(request: Request) {
   try {
     const body = (await request.json()) as SaveRequest;
+    assertInteractiveWriteRequest(body as unknown as Record<string, unknown>);
     const user = await getCurrentUser();
     const repos = getDataRepositories();
     const { company, role, overallScore, archetype, legitimacy, blocks, jdText, keywords = [], actions } = body;
@@ -91,6 +93,7 @@ export async function POST(request: Request) {
       data: { reportNum, jdSaved: actions.saveJD, trackerUpdated: Boolean(trackerResult?.success), tracker: trackerResult?.data },
     });
   } catch (error: unknown) {
+    if (error instanceof AgentWriteAuthorizationError) return NextResponse.json({ success: false, error: error.message }, { status: 403 });
     const message = error instanceof Error ? error.message : "未知错误";
     return NextResponse.json({ success: false, error: `保存失败: ${message}` }, { status: 500 });
   }

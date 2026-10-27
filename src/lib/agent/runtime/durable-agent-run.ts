@@ -683,7 +683,8 @@ export class InMemoryAgentRunStore implements AgentRunStore {
     run.ownerId = null;
     run.leaseExpiresAt = null;
     const existingGate = [...this.gatesById.values()].find((gate) => gate.runId === run.id && gate.scopeHash === command.scopeHash && gate.status === "pending");
-    const gate: AgentRunGate = existingGate || {
+    if (existingGate && Date.parse(String(existingGate.request.expiresAt || "")) <= Date.now()) existingGate.status = "expired";
+    const gate: AgentRunGate = existingGate?.status === "pending" ? existingGate : {
       id: randomUUID(),
       runId: run.id,
       userId: run.userId,
@@ -714,6 +715,16 @@ export class InMemoryAgentRunStore implements AgentRunStore {
   ): Promise<AgentRunGate> {
     const gate = this.gatesById.get(gateId);
     if (!gate || gate.userId !== principal.userId) throw new Error("Run Gate not found");
+    if (gate.status === "pending" && Date.parse(String(gate.request.expiresAt || "")) <= Date.now()) {
+      gate.status = "expired";
+      const run = this.runsById.get(gate.runId)!;
+      if (run.status === "waiting_user") {
+        run.status = transitionAgentRun(run.status, "queued");
+        run.snapshotVersion += 1;
+        this.appendEvent(run, "run.gate_expired", { gateId: gate.id, scopeHash: gate.scopeHash });
+      }
+      return this.cloneGate(gate);
+    }
     const requestKey = `${principal.userId}:${requestId}`;
     if (this.commandRequests.has(requestKey) || gate.status !== "pending") return this.cloneGate(gate);
     this.commandRequests.add(requestKey);
@@ -745,6 +756,7 @@ export class InMemoryAgentRunStore implements AgentRunStore {
       && gate.userId === principal.userId
       && gate.scopeHash === scopeHash
       && gate.status === "approved"
+      && !(Date.parse(String(gate.request.expiresAt || "")) <= Date.now())
     ));
   }
 

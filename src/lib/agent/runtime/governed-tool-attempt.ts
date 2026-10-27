@@ -8,6 +8,7 @@ import type {
 } from "@/lib/agent/tools/types";
 import type {
   AgentRunGate,
+  AgentRunSnapshot,
   ExecutionPrincipal,
   OpenAgentRunGateCommand,
 } from "@/lib/agent/runtime/durable-agent-run";
@@ -15,6 +16,9 @@ import { contextToolAllowed, contextToolSources, intersectContextReadScopes, isR
 import { assertAgentSourceRead, currentAgentReadScope, withAgentReadScope } from "@/lib/server/agent-read-scope";
 import type { AgentRuntimeObservation, ToolEffectState } from "@/lib/agent/runtime/observation";
 import { createToolGateScope } from "@/lib/agent/runtime/run-gate";
+import { requiresUserWriteApproval } from "@/lib/agent/tool-governance";
+import type { AgentTaskContract } from "@/lib/agent/task-contract";
+import { toolWriteSourceBinding, type ToolWriteRuntime } from "@/lib/server/agent-write-authorization";
 import type {
   AgentBackgroundJobService,
   AgentBackgroundJobSnapshot,
@@ -79,6 +83,11 @@ export interface ToolAttemptStore {
   ): Promise<ToolAttemptRecord[]>;
 }
 
+export type ToolAttemptRunOwnershipResolver = (
+  runId: string,
+  userId: string,
+) => AgentRunSnapshot | null | Promise<AgentRunSnapshot | null>;
+
 export interface ExecuteGovernedToolAttemptInput {
   principal: ExecutionPrincipal;
   runId: string;
@@ -93,7 +102,7 @@ export interface ExecuteGovernedToolAttemptInput {
   captureRequestId?: string;
   policyDenial?: ToolResult;
   signal?: AbortSignal;
-  taskContract?: { resumeEditMode?: "draft_only" | "propose" | "apply" };
+  taskContract?: Partial<AgentTaskContract>;
   contextReadScope?: ContextReadScope;
 }
 
@@ -104,6 +113,9 @@ export interface GovernedToolAttemptOutcome {
 }
 
 export interface ToolRunGateRuntime {
+  getRun?: ToolWriteRuntime["getRun"];
+  getLatestCheckpoint?: ToolWriteRuntime["getLatestCheckpoint"];
+  listContextInputs?: ToolWriteRuntime["listContextInputs"];
   openGate(command: OpenAgentRunGateCommand): Promise<AgentRunGate>;
   isGateApproved(
     principal: ExecutionPrincipal,
@@ -202,13 +214,17 @@ export class GovernedToolAttemptExecutor {
       return { attempt, runDirective: input.policyDenial?.errorCategory === "need_user_input" ? "wait_user" : "continue", observation };
     }
 
+    const userApprovalRequired = requiresUserWriteApproval(input.toolName, input.args, input.taskContract);
+    const gateBinding = userApprovalRequired && this.gates?.getLatestCheckpoint && this.gates?.getRun
+      ? { ...await toolWriteSourceBinding(this.gates as ToolWriteRuntime, input, input.taskContract, input.args), idempotencyKey, attemptId: begun.attempt.id }
+      : undefined;
     const gateRequired = Boolean(
       this.gates
-      && tool?.governance?.requiresUserConfirmation
-      && requiresExactRunGate(input.toolName, input.args),
+      && (userApprovalRequired
+        || tool?.governance?.requiresUserConfirmation && requiresExactRunGate(input.toolName, input.args)),
     );
     const gateScopeHash = gateRequired
-      ? createToolGateScope(input.toolName, input.args, tool?.capability?.risk || "high")
+      ? createToolGateScope(input.toolName, input.args, tool?.capability?.risk || "high", gateBinding)
       : "";
     const gateApproved = gateRequired
       ? await this.gates!.isGateApproved(input.principal, input.runId, gateScopeHash)
@@ -244,10 +260,13 @@ export class GovernedToolAttemptExecutor {
       });
       return { attempt, runDirective: "continue", observation };
     }
+    const gateExpired = typeof begun.attempt.result?.uiPayload?.request === "object"
+      && Date.parse(String((begun.attempt.result.uiPayload.request as Record<string, unknown>).expiresAt || "")) <= Date.now();
+    const gateScopeChanged = gateRequired && begun.attempt.result?.uiPayload?.scopeHash !== gateScopeHash;
     if (
       begun.replayed
       && ["succeeded", "denied", "failed", "waiting_user", "cancelled"].includes(begun.attempt.status)
-      && !(begun.attempt.status === "waiting_user" && gateApproved)
+      && !(begun.attempt.status === "waiting_user" && (gateApproved || gateExpired || gateScopeChanged))
     ) {
       if (begun.attempt.result?.success) for (const source of contextToolSources(input.toolName, input.args)) {
         if (priorScope.allowedSources.includes(source)) assertAgentSourceRead(source, "governed-tool:" + input.toolName, input.principal.userId, true);
@@ -278,6 +297,8 @@ export class GovernedToolAttemptExecutor {
           toolName: input.toolName,
           args: input.args,
           userVisibleName: tool?.governance?.userVisibleNameZh || input.toolName,
+          ...(gateBinding ? { binding: gateBinding, attemptId: begun.attempt.id, idempotencyKey,
+            expiresAt: new Date(Date.now() + 24 * 60 * 60_000).toISOString() } : {}),
         },
       });
       const result: ToolResult = {
@@ -346,8 +367,12 @@ export class GovernedToolAttemptExecutor {
       };
     }
 
+    const writeAuthorization = gateRequired && gateApproved ? {
+      scopeHash: gateScopeHash, toolName: input.toolName, argsHash, attemptId: begun.attempt.id,
+      idempotencyKey, binding: gateBinding, risk: tool?.capability?.risk || "high",
+    } : undefined;
     if (tool?.capability?.workerExecution === "background") {
-      return this.executeBackground(input, begun.attempt);
+      return this.executeBackground(input, begun.attempt, writeAuthorization);
     }
 
     if (
@@ -377,6 +402,7 @@ export class GovernedToolAttemptExecutor {
       fencingToken: input.fencingToken,
       taskContract: input.taskContract,
       contextReadScope: input.contextReadScope,
+      writeAuthorization,
     });
     const result = await bindToolResult({ ...executedResult,
       contextReadScope: input.contextReadScope || unrestrictedContextReadScope() }, begun.attempt, input.requestedArgsHash);
@@ -487,6 +513,7 @@ export class GovernedToolAttemptExecutor {
   private async executeBackground(
     input: ExecuteGovernedToolAttemptInput,
     attempt: ToolAttemptRecord,
+    writeAuthorization?: import("@/lib/server/agent-write-authorization").ToolWriteAuthorization,
   ): Promise<GovernedToolAttemptOutcome> {
     if (!this.backgroundJobs) {
       const observation = backgroundObservation(input.toolName, attempt.id, "后台作业运行时未配置");
@@ -501,9 +528,7 @@ export class GovernedToolAttemptExecutor {
       return { attempt: failed, runDirective: "recover", observation };
     }
 
-    const running = attempt.status === "running"
-      ? attempt
-      : await this.store.markAttemptRunning(attempt.id, {
+    const running = await this.store.markAttemptRunning(attempt.id, {
           workerId: input.workerId,
           fencingToken: input.fencingToken,
           effectState: "not_dispatched",
@@ -521,6 +546,7 @@ export class GovernedToolAttemptExecutor {
         captureRequestId: input.captureRequestId,
         contextReadScope: input.contextReadScope,
         requestedArgsHash: input.requestedArgsHash,
+        writeAuthorization,
       },
     });
 
@@ -607,7 +633,10 @@ export class InMemoryToolAttemptStore implements ToolAttemptStore {
   private readonly attemptsByKey = new Map<string, ToolAttemptRecord>();
   private readonly sequenceByRun = new Map<string, number>();
 
+  constructor(private readonly resolveRunOwnership?: ToolAttemptRunOwnershipResolver) {}
+
   async beginAttempt(input: BeginToolAttemptInput): Promise<{ attempt: ToolAttemptRecord; replayed: boolean }> {
+    await this.assertRunOwnership(input.runId, input.principal.userId, input.workerId, input.fencingToken);
     const key = `${input.runId}:${input.idempotencyKey}`;
     const existing = this.attemptsByKey.get(key);
     if (existing) {
@@ -654,6 +683,7 @@ export class InMemoryToolAttemptStore implements ToolAttemptStore {
   ): Promise<ToolAttemptRecord> {
     const attempt = this.attemptsById.get(attemptId);
     if (!attempt) throw new Error("Tool Attempt not found");
+    await this.assertRunOwnership(attempt.runId, attempt.userId, patch.workerId, patch.fencingToken, attempt);
     Object.assign(attempt, patch, { updatedAt: new Date().toISOString() });
     return cloneAttempt(attempt);
   }
@@ -664,6 +694,7 @@ export class InMemoryToolAttemptStore implements ToolAttemptStore {
   ): Promise<ToolAttemptRecord> {
     const attempt = this.attemptsById.get(attemptId);
     if (!attempt) throw new Error("Tool Attempt not found");
+    await this.assertRunOwnership(attempt.runId, attempt.userId, input.workerId, input.fencingToken, attempt);
     attempt.status = "running";
     attempt.effectState = input.effectState;
     attempt.workerId = input.workerId;
@@ -685,6 +716,22 @@ export class InMemoryToolAttemptStore implements ToolAttemptStore {
       .filter((attempt) => ["running", "reconciling"].includes(attempt.status) && attempt.effectState === "unknown")
       .sort((left, right) => left.sequence - right.sequence)
       .map(cloneAttempt);
+  }
+
+  private async assertRunOwnership(
+    runId: string,
+    userId: string,
+    workerId: string,
+    fencingToken: number,
+    attempt?: ToolAttemptRecord,
+  ): Promise<void> {
+    if (!this.resolveRunOwnership) return;
+    const run = await this.resolveRunOwnership(runId, userId);
+    const ownsRun = run?.ownerId === workerId && run.fencingToken === fencingToken;
+    const ownsWaitingAttempt = run?.status === "waiting_user"
+      && attempt?.workerId === workerId
+      && attempt.fencingToken === fencingToken;
+    if (!ownsRun && !ownsWaitingAttempt) throw new Error("Stale Tool Attempt owner");
   }
 }
 

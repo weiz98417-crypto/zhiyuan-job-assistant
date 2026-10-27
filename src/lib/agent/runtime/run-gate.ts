@@ -4,9 +4,10 @@ export function createToolGateScope(
   toolName: string,
   args: Record<string, unknown>,
   risk: string,
+  binding?: Record<string, unknown>,
 ): string {
   return createHash("sha256")
-    .update(stableStringify({ toolName, args, risk }))
+    .update(stableStringify({ toolName, args, risk, ...(binding ? { binding } : {}) }))
     .digest("hex");
 }
 

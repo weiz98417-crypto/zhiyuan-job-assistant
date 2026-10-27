@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/auth";
 import { CvWriteConflictError } from "@/lib/data-repositories";
 import { DocumentExtractionError } from "@/lib/server/document-extraction";
+import { AgentWriteAuthorizationError, assertInteractiveWriteRequest } from "@/lib/server/agent-write-authorization";
 import {
   importResumeDocumentForAgent,
   importResumeTextForAgent,
@@ -15,6 +16,7 @@ export async function POST(request: Request) {
     const contentType = request.headers.get("content-type") || "";
     if (contentType.includes("multipart/form-data")) {
       const formData = await request.formData();
+      assertInteractiveWriteRequest(Object.fromEntries(formData.entries()));
       const file = formData.get("file");
       if (!(file instanceof File)) throw new ResumeImportInputError("未上传文件");
       const data = await importResumeDocumentForAgent(principal, {
@@ -26,6 +28,7 @@ export async function POST(request: Request) {
     }
     if (contentType.includes("application/json")) {
       const body = await request.json().catch(() => ({})) as Record<string, unknown>;
+      assertInteractiveWriteRequest(body);
       const originalImages = Array.isArray(body.originalImages)
         ? body.originalImages.filter((image): image is string => typeof image === "string" && image.startsWith("data:image/"))
         : [];
@@ -38,6 +41,7 @@ export async function POST(request: Request) {
     }
     throw new ResumeImportInputError("请上传文件或粘贴简历文本");
   } catch (error) {
+    if (error instanceof AgentWriteAuthorizationError) return NextResponse.json({ success: false, error: error.message }, { status: 403 });
     if (error instanceof CvWriteConflictError) {
       return NextResponse.json({ success: false, code: "base_version_conflict", error: "简历在导入期间已更新，请刷新后重新导入。" }, { status: 409 });
     }

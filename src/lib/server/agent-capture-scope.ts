@@ -2,6 +2,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { getDatabaseDriver, isPostgresConfigured, withPostgresClient } from "@/lib/postgres";
 import { resolveProfileSignalCapturePolicy, type ProfileCaptureDomain } from "@/lib/agent/profile-signal-capture-policy";
 import { acquireProfileCaptureScope } from "@/lib/server/profile-capture-lifecycle";
+import { AgentWriteAuthorizationError, assertAgentWriteAllowed } from "@/lib/server/agent-write-authorization";
 
 interface CaptureExecution {
   userId: string;
@@ -32,6 +33,9 @@ export async function withAgentCaptureContext<T>(input: { principal: { userId: s
 
 export async function withAgentPersonalWrite<T>(userId: string, domain: ProfileCaptureDomain,
   operation: (scope?: Record<string, unknown>) => Promise<T>, denied: () => T, evidenceText?: string): Promise<T> {
+  try { await assertAgentWriteAllowed(domain === "memory_index" || domain === "memory_candidate" ? "memory_candidate" : "profile",
+    domain === "memory_index" || domain === "memory_candidate" ? "memory" : "profile", userId); }
+  catch (error) { if (error instanceof AgentWriteAuthorizationError) return denied(); throw error; }
   const execution = executions.getStore();
   if (!execution) return operation();
   if (execution.userId !== userId || execution.conversationId === null || !execution.requestId) return denied();

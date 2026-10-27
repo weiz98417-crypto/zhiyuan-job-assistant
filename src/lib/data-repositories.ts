@@ -48,6 +48,7 @@ import { canonicalResumeSectionsJson, invalidateResumeIntegrityEvidence, nextVer
 import type { CVData } from "@/types";
 import { stableContentHash } from "@/lib/agent/verified-action";
 import { sanitizeAuditMetadata } from "@/lib/security/audit-metadata";
+import { guardAgentRepositoryWrites } from "@/lib/server/agent-write-repositories";
 
 type AnyRow = Record<string, unknown>;
 
@@ -523,7 +524,7 @@ async function insertPostgresAuthSecurityEvent(
 
 export function getDataRepositories(): DataRepositories {
   const driver = getDatabaseDriver();
-  return driver === "postgres" ? createPostgresRepositories() : createSqliteRepositories();
+  return guardAgentRepositoryWrites(driver === "postgres" ? createPostgresRepositories() : createSqliteRepositories());
 }
 
 let selectedDatabaseReady: { driver: DatabaseDriver; promise: Promise<void> } | null = null;

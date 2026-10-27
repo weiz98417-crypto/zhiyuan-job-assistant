@@ -588,6 +588,7 @@ export class PostgresAgentRunStore implements AgentRunStore {
           throw new Error("Stale Agent Run owner");
         }
         const next = transitionAgentRun(current.status, "waiting_user");
+        await client.query("UPDATE agent_run_gates SET status='expired' WHERE run_id=$1 AND status='pending' AND (request_json->>'expiresAt')::timestamptz <= now()", [current.id]);
         const existing = await client.query("SELECT * FROM agent_run_gates WHERE run_id=$1 AND scope_hash=$2 AND status='pending' ORDER BY created_at DESC LIMIT 1", [current.id, command.scopeHash]);
         const gateId = existing.rows[0]?.id || randomUUID();
         const inserted = existing.rows.length ? existing : await client.query(`
@@ -642,6 +643,19 @@ export class PostgresAgentRunStore implements AgentRunStore {
           FOR UPDATE OF gate, run
         `, [gateId, principal.userId]);
         if (!selected.rows[0]) throw new Error("Run Gate not found");
+        if (selected.rows[0].status === "pending" && Date.parse(String(selected.rows[0].request_json?.expiresAt || "")) <= Date.now()) {
+          const expired = await client.query("UPDATE agent_run_gates SET status='expired' WHERE id=$1 RETURNING *", [gateId]);
+          if (selected.rows[0].run_status === "waiting_user") {
+            const updated = await client.query(`UPDATE agent_runs SET status='queued',wake_at=now(),snapshot_version=snapshot_version+1,
+              event_sequence=event_sequence+1,updated_at=now() WHERE id=$1 RETURNING *`, [selected.rows[0].run_id]);
+            const run = normalizeRun(updated.rows[0]);
+            await insertEventAndOutbox(client, { runId: run.id, userId: run.userId, sequence: run.eventCursor,
+              type: "run.gate_expired", payload: { gateId, scopeHash: selected.rows[0].scope_hash } });
+            await client.query("SELECT pg_notify('agent_run_available',$1)", [run.id]);
+          }
+          await client.query("COMMIT");
+          return normalizeGate(expired.rows[0]);
+        }
         const duplicate = await client.query(
           "SELECT 1 FROM agent_run_inputs WHERE user_id = $1 AND request_id = $2",
           [principal.userId, requestId],
@@ -699,6 +713,7 @@ export class PostgresAgentRunStore implements AgentRunStore {
       SELECT 1
       FROM agent_run_gates
       WHERE run_id = $1 AND user_id = $2 AND scope_hash = $3 AND status = 'approved'
+        AND (request_json->>'expiresAt' IS NULL OR (request_json->>'expiresAt')::timestamptz > now())
       LIMIT 1
     `, [runId, principal.userId, scopeHash])).rows[0]));
   }

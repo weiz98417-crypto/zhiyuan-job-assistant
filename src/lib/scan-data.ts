@@ -1,6 +1,7 @@
 import { randomUUID } from "crypto";
 import { getDatabaseDriver, withPostgresClient } from "./postgres";
 import { getDb } from "./server-db";
+import { assertAgentWriteAllowed } from "./server/agent-write-authorization";
 import {
   cancelActiveScan,
   cancelScan,
@@ -45,6 +46,7 @@ export async function createScanEntryForUser(
   titleFilter?: { positive?: string[]; negative?: string[] },
   scanOptions?: { location?: string; maxResults?: number },
 ) {
+  await assertAgentWriteAllowed("job_search", "scan", userId);
   if (getDatabaseDriver() !== "postgres") {
     return createScanEntry(getDb(), userId, companies as never, companyFilter, titleFilter, scanOptions);
   }
@@ -103,6 +105,7 @@ export async function getScanJobForUser(jobId: number, userId: string) {
 }
 
 export async function markScanJobViewedForUser(jobId: number, userId: string, updates: { snippet?: string; error?: string }) {
+  await assertAgentWriteAllowed("job_search", "scan", userId);
   if (getDatabaseDriver() !== "postgres") {
     getDb().prepare("UPDATE scan_jobs SET status = 'viewed', jd_snippet = COALESCE(?, jd_snippet), last_error = ?, last_interaction_at = datetime('now') WHERE id = ? AND user_id = ?")
       .run(updates.snippet ?? null, updates.error || "", jobId, userId);
@@ -116,6 +119,7 @@ export async function markScanJobViewedForUser(jobId: number, userId: string, up
 }
 
 export async function updateScanJobErrorForUser(jobId: number, userId: string, error: string) {
+  await assertAgentWriteAllowed("job_search", "scan", userId);
   if (getDatabaseDriver() !== "postgres") {
     getDb().prepare("UPDATE scan_jobs SET last_error = ?, last_interaction_at = datetime('now') WHERE id = ? AND user_id = ?").run(error, jobId, userId);
     return;
@@ -128,6 +132,7 @@ export async function updateScanJobErrorForUser(jobId: number, userId: string, e
 }
 
 export async function attachJdToScanJobForUser(jobId: number, userId: string, jdId: number, status: string) {
+  await assertAgentWriteAllowed("job_search", "scan", userId);
   if (getDatabaseDriver() !== "postgres") {
     getDb().prepare("UPDATE scan_jobs SET jd_id = ?, status = ?, last_error = '', last_interaction_at = datetime('now') WHERE id = ? AND user_id = ?")
       .run(jdId, status, jobId, userId);
@@ -141,6 +146,7 @@ export async function attachJdToScanJobForUser(jobId: number, userId: string, jd
 }
 
 export async function markScanJobsEvaluatedForJdForUser(jdId: number, userId: string) {
+  await assertAgentWriteAllowed("job_search", "scan", userId);
   if (!Number.isInteger(jdId) || jdId <= 0) return { updated: 0 };
 
   if (getDatabaseDriver() !== "postgres") {
@@ -270,6 +276,7 @@ export async function getActiveScanForUser(userId: string) {
 }
 
 export async function updateScanJobStatusForUser(jobId: number, userId: string, newStatus: string) {
+  await assertAgentWriteAllowed("job_search", "scan", userId);
   if (getDatabaseDriver() !== "postgres") return updateJobStatus(getDb(), jobId, userId, newStatus);
 
   const validStatuses = ["new", "viewed", "saved", "evaluating", "evaluated", "dismissed"];
@@ -284,6 +291,7 @@ export async function updateScanJobStatusForUser(jobId: number, userId: string, 
 }
 
 export async function cancelScanForUser(scanId: string | null, userId: string) {
+  await assertAgentWriteAllowed("job_search", "scan", userId);
   if (getDatabaseDriver() !== "postgres") {
     return scanId ? cancelScan(getDb(), scanId, userId) : cancelActiveScan(getDb(), userId);
   }

@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/auth";
 import { getDataRepositories } from "@/lib/data-repositories";
 import { offerReadBackMatches } from "@/lib/offer-persistence-verifier";
+import { AgentWriteAuthorizationError, assertInteractiveWriteRequest } from "@/lib/server/agent-write-authorization";
 
 export async function GET() {
   try {
@@ -20,6 +21,7 @@ export async function POST(request: Request) {
   try {
     const user = await getCurrentUser();
     const body = await request.json();
+    assertInteractiveWriteRequest(body);
     const { company, role } = body;
 
     if (!company || !role) {
@@ -43,6 +45,6 @@ export async function POST(request: Request) {
     if (err instanceof Error && err.message === "Not authenticated") {
       return NextResponse.json({ success: false, error: "Unauthorized" }, { status: 401 });
     }
-    return NextResponse.json({ success: false, error: String(err) }, { status: 500 });
+    return NextResponse.json({ success: false, error: String(err) }, { status: err instanceof AgentWriteAuthorizationError ? 403 : 500 });
   }
 }

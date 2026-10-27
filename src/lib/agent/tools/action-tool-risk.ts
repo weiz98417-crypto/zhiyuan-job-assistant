@@ -94,8 +94,8 @@ export const ACTION_TOOL_RISK_AUDIT: ActionToolRiskRecord[] = [
   {
     toolName: "evaluate_jd_full",
     risk: "high-risk-write",
-    targets: ["jd", "report", "profile"],
-    summary: "Runs full OCR/JD evaluation pipeline and persists report/JD artifacts.",
+    targets: ["jd", "report", "profile", "memory", "application", "scan"],
+    summary: "Runs JD evaluation and persists report, JD, evaluated application, and linked discovery status; optional profile/memory/scan writes remain separately constrained.",
     requiresVerifiedWrite: true,
   },
   {
@@ -213,8 +213,8 @@ export const ACTION_TOOL_RISK_AUDIT: ActionToolRiskRecord[] = [
   {
     toolName: "score_interview_answer",
     risk: "read-only",
-    targets: [],
-    summary: "Scores an interview answer; optional candidate memory writeback is best-effort and self-verifying.",
+    targets: ["session", "memory"],
+    summary: "Scores an interview answer; verified session weakness events and thresholded memory candidates are separately guarded.",
     requiresVerifiedWrite: false,
   },
   {

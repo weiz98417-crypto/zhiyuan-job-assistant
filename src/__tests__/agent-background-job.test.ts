@@ -178,4 +178,66 @@ describe("durable Agent background jobs", () => {
       },
     });
   });
+
+  it("rebinds the Tool Attempt when a replacement Worker takes over a queued job", async () => {
+    const runtime = new DurableAgentRunService(new InMemoryAgentRunStore());
+    const { run } = await runtime.createRun({ userId: "takeover-owner" }, { requestId: "takeover", conversationId: null,
+      agentId: "general", taskType: "general_chat", input: { content: "导出" } });
+    const jobs = new AgentBackgroundJobService(new InMemoryAgentBackgroundJobStore());
+    const attempts = new InMemoryToolAttemptStore();
+    const seenWorkers: string[] = [];
+    const registry = new ToolRegistry(undefined, runtime);
+    registry.register({
+      name: "export_file",
+      description: "Export a file",
+      category: "action",
+      parameters: {},
+      capability: {
+        risk: "medium", deadlineClass: "background", deadlineMs: 2_000,
+        cancellation: "after_dispatch_reconcile", idempotency: "request_key",
+        reconciliation: "read_back", verification: "read_back",
+        backgroundCapable: true, workerExecution: "background",
+      },
+      handler: async (_args, context) => {
+        seenWorkers.push(context?.workerId || "missing");
+        return { success: true, data: { filename: "takeover.txt", readBackVerified: true } };
+      },
+      formatResult: (result) => JSON.stringify(result.data),
+    });
+    registry.seal();
+    const executor = new GovernedToolAttemptExecutor(registry, attempts, jobs);
+    const first = await runtime.claimNextRun({ workerId: "run-worker-a" });
+    const abort = new AbortController();
+    const firstExecution = executor.execute({
+      principal: { userId: "takeover-owner" }, runId: run.id, workerId: "run-worker-a",
+      fencingToken: first!.fencingToken, toolName: "export_file", args: { content: "resume" },
+      allowlist: ["export_file"], signal: abort.signal,
+    });
+    let job: Awaited<ReturnType<typeof jobs.getJob>> = null;
+    for (let poll = 0; poll < 20 && !job; poll += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      const attempt = (await attempts.listRunAttempts(run.id))[0];
+      if (attempt) job = await jobs.getJob({ userId: "takeover-owner" }, `tool-${attempt.id}`);
+    }
+    expect(job).toMatchObject({ status: "queued" });
+    abort.abort();
+    await firstExecution;
+
+    const replacement = await runtime.claimNextRun({ workerId: "run-worker-b", now: new Date(Date.now() + 31_000) });
+    expect(replacement).toMatchObject({ id: run.id, ownerId: "run-worker-b" });
+    const backgroundWorker = new AgentBackgroundJobWorker({
+      workerId: "background:run-worker-b",
+      jobs,
+      handlers: createBackgroundToolHandlers(registry, runtime, attempts),
+    });
+    await backgroundWorker.runOnce();
+
+    const resumed = await executor.execute({
+      principal: { userId: "takeover-owner" }, runId: run.id, workerId: "run-worker-b",
+      fencingToken: replacement!.fencingToken, toolName: "export_file", args: { content: "resume" },
+      allowlist: ["export_file"],
+    });
+    expect(resumed.attempt).toMatchObject({ status: "succeeded", workerId: "run-worker-b", fencingToken: replacement!.fencingToken });
+    expect(seenWorkers).toEqual(["run-worker-b"]);
+  });
 });

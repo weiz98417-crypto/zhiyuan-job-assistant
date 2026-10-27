@@ -559,7 +559,7 @@ export const TOOL_GOVERNANCE_REGISTRY: Record<string, ToolGovernance> = {
     userVisibleNameZh: "保存优秀简历",
   }),
   save_resume_section: meta({
-    writeDomain: "resume",
+    writeDomain: "resume_proposal",
     name: "save_resume_section",
     effect: "high_risk_write",
     allowedTaskTypes: ["resume_edit"],
@@ -590,7 +590,7 @@ export const TOOL_GOVERNANCE_REGISTRY: Record<string, ToolGovernance> = {
     documentTypes: ["session", "memory"],
     requiresUserConfirmation: false,
     requiresReadBack: false,
-    successContract: "Score answer against active session; optional memory writeback must not block score delivery.",
+    successContract: "Score answer against active session without durable user-data writes.",
     userVisibleNameZh: "面试回答评分",
   }),
   search_applications: meta({
@@ -819,6 +819,17 @@ export function resolveToolEffectForCall(toolName: string, params: Record<string
   return getToolGovernance(toolName)?.effect || riskToEffect(toolName);
 }
 
+export function requiresUserWriteApproval(toolName: string, params: Record<string, unknown>, contract?: Partial<AgentTaskContract> | null): boolean {
+  const effect = resolveToolEffectForCall(toolName, params);
+  if (!["write", "high_risk_write", "export", "admin"].includes(effect)) return false;
+  const constraints = contract?.routing?.intentConstraints;
+  const domain = getToolGovernance(toolName)?.writeDomain;
+  const targetDomains: Partial<Record<string, TaskWriteDomain>> = { offer: "report", report: "report", profile: "profile",
+    memory: "memory_candidate", application: "application", session: "interview_session", scan: "job_search", file: "file" };
+  const domains = [domain, ...(getActionToolRisk(toolName)?.targets || []).map((target) => targetDomains[target])];
+  return constraints?.approvalAllWrites === true || domains.some((entry) => entry && constraints?.approvalWriteDomains?.includes(entry));
+}
+
 function riskToEffect(toolName: string): ToolEffect {
   const risk = getActionToolRisk(toolName);
   if (!risk) return "read";
@@ -851,10 +862,14 @@ export function evaluateToolGovernance(input: {
 
   const constraints = contract?.routing?.intentConstraints;
   const hasWriteEffect = effect === "write" || effect === "high_risk_write" || effect === "export" || effect === "admin";
+  const primaryDomain = governance?.writeDomain;
   const forbiddenDomain = hasWriteEffect && (
-    governance?.writeDomain === "profile" && constraints?.noProfileWrite
-    || governance?.writeDomain === "resume" && constraints?.noResumeWrite
-    || governance?.writeDomain === "reference_resume" && constraints?.noReferenceResumeWrite
+    primaryDomain !== undefined && constraints?.forbiddenWriteDomains?.includes(primaryDomain) === true
+    || primaryDomain === "profile" && constraints?.noProfileWrite
+    || primaryDomain === "resume" && constraints?.noResumeWrite
+    || primaryDomain === "reference_resume" && constraints?.noReferenceResumeWrite
+    || primaryDomain === undefined && mutationDomains(input.toolName, governance).length > 0
+      && mutationDomains(input.toolName, governance).every((candidate) => constraints?.forbiddenWriteDomains?.includes(candidate))
   );
   if ((constraints?.writePolicy === "forbidden" && hasWriteEffect) || forbiddenDomain) {
     return {
@@ -962,6 +977,15 @@ export function evaluateToolGovernance(input: {
   }
 
   return { allowed: true, effect, contractPolicy: policy, governance };
+}
+
+function mutationDomains(toolName: string, governance?: ToolGovernance): TaskWriteDomain[] {
+  const targetDomains: Partial<Record<string, TaskWriteDomain>> = { offer: "report", report: "report", profile: "profile",
+    memory: "memory_candidate", application: "application", session: "interview_session", scan: "job_search", file: "file", jd: "report", cv: "resume" };
+  const cvDomain: TaskWriteDomain = ["create_resume_edit_proposal", "discard_resume_edit_proposal", "save_resume_section"].includes(toolName)
+    ? "resume_proposal" : "resume";
+  return [...new Set([governance?.writeDomain, ...(getActionToolRisk(toolName)?.targets || []).map((target) => target === "cv" ? cvDomain : targetDomains[target])]
+    .filter((value): value is TaskWriteDomain => Boolean(value)))];
 }
 
 export function enforceToolGovernance(input: {

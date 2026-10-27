@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/auth";
 import { scoreInterviewAnswerForAgent } from "@/lib/server/interview-analysis-service";
+import { AgentWriteAuthorizationError, assertInteractiveWriteRequest } from "@/lib/server/agent-write-authorization";
 import type { CoachMode } from "@/types";
 
 export async function POST(request: Request) {
@@ -12,6 +13,7 @@ export async function POST(request: Request) {
       mode?: CoachMode;
       context?: string;
     };
+    assertInteractiveWriteRequest(body);
     if (!body.question?.trim() || !body.answer?.trim()) {
       return NextResponse.json(
         { success: false, error: "请提供 question（面试题）和 answer（回答文本）" },
@@ -26,7 +28,7 @@ export async function POST(request: Request) {
         mode: body.mode,
         context: body.context,
       },
-      { signal: request.signal },
+      { signal: request.signal, deferTrendWriteback: true },
     );
     return NextResponse.json({
       success: true,
@@ -38,6 +40,9 @@ export async function POST(request: Request) {
       },
     });
   } catch (error) {
+    if (error instanceof AgentWriteAuthorizationError) {
+      return NextResponse.json({ success: false, error: error.message }, { status: 403 });
+    }
     const message = error instanceof Error ? error.message : "未知错误";
     const status = /auth|登录|token/i.test(message) ? 401 : 500;
     return NextResponse.json({ success: false, error: `评分失败: ${message}` }, { status });
