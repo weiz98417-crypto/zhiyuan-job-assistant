@@ -1,4 +1,5 @@
 import type { OfferEvaluationReport, OfferSnapshot } from "@/types";
+import { formatOfferCashSummary } from "@/lib/offer-evaluation";
 import { getAgentReadService } from "@/lib/agent/runtime/agent-read-service";
 import type { ToolDefinition, ToolExecutionContext, ToolResult } from "../types";
 
@@ -81,7 +82,7 @@ async function handler(params: Record<string, unknown>, context?: ToolExecutionC
     success: true,
     data: report,
     errorCategory: "ok",
-    llmSummary: `已读取 Offer 报告 #${report.id}：${report.summary || `${report.company} ${report.role}，评分 ${report.overallScore}/5`}。红旗：${report.redFlags?.slice(0, 3).join("；") || "暂无"}。缺失信息：${report.missingInfo?.slice(0, 3).join("；") || "暂无"}。`,
+    llmSummary: `已读取 Offer 报告 #${report.id}：${report.summary || `${report.company} ${report.role}，评分 ${report.overallScore}/5`}。${snapshot.monthlySalary !== undefined ? formatOfferCashSummary(snapshot as OfferSnapshot) : "现金资料不足"}。红旗：${report.redFlags?.slice(0, 3).join("；") || "暂无"}。缺失信息：${report.missingInfo?.slice(0, 3).join("；") || "暂无"}。`,
     uiPayload: {
       type: "offer_report",
       reportId: report.id,

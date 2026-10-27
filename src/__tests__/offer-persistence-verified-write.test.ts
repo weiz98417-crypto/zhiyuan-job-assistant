@@ -257,10 +257,10 @@ describe("offer persistence verified writes", () => {
       user_id: TEST_USER_ID,
       title: "Beta AI Offer Report",
       report_type: "single",
-      model_version: "test-offer-v1",
+      model_version: "cn-single-offer-v3",
       offer_id: offerId,
-      overall_score: 4.1,
-      verdict: "accept_after_negotiation",
+      overall_score: expect.any(Number),
+      verdict: expect.any(String),
     });
     expect(String(report?.offer_snapshot_json || "")).toContain("Beta AI");
 

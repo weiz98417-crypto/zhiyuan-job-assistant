@@ -1,4 +1,4 @@
-import { nullableOfferBoolean } from "@/lib/offer-conditions";
+import { normalizeOfferBonusUnit, nullableOfferBoolean } from "@/lib/offer-conditions";
 
 type AnyRow = Record<string, unknown>;
 
@@ -58,6 +58,10 @@ export function offerReadBackMatches(row: AnyRow | undefined, input: AnyRow, exp
     monthly_salary: normalizeMonthlySalaryK(input.monthly_salary),
     months_per_year: numberValue(input.months_per_year, 12),
     annual_bonus: input.annual_bonus ?? null,
+    annual_bonus_unit: normalizeOfferBonusUnit(input.annual_bonus_unit),
+    annual_bonus_included_in_salary: nullableOfferBoolean(input.annual_bonus_included_in_salary) === true,
+    social_insurance_base_type: input.social_insurance_base_type ?? "unknown",
+    social_insurance_base_k: input.social_insurance_base_k ?? null,
     has_social_insurance: nullableOfferBoolean(input.has_social_insurance),
     housing_fund_rate: input.housing_fund_rate ?? null,
     options: input.options ?? null,
@@ -86,6 +90,10 @@ export function offerReadBackMatches(row: AnyRow | undefined, input: AnyRow, exp
     numberValue(row.monthly_salary) === expected.monthly_salary &&
     numberValue(row.months_per_year) === expected.months_per_year &&
     nullableNumberMatches(row.annual_bonus, expected.annual_bonus) &&
+    (row.annual_bonus_unit ?? "unknown") === expected.annual_bonus_unit &&
+    (nullableOfferBoolean(row.annual_bonus_included_in_salary) === true) === expected.annual_bonus_included_in_salary &&
+    (row.social_insurance_base_type ?? "unknown") === expected.social_insurance_base_type &&
+    nullableNumberMatches(row.social_insurance_base_k, expected.social_insurance_base_k) &&
     nullableOfferBoolean(row.has_social_insurance) === expected.has_social_insurance &&
     nullableNumberMatches(row.housing_fund_rate, expected.housing_fund_rate) &&
     textValue(row.options) === textValue(expected.options) &&

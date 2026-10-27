@@ -139,6 +139,8 @@ export interface Offer {
   monthlySalary: number;
   monthsPerYear: number;
   annualBonus?: number | null;
+  annualBonusUnit?: "months" | "cny" | "unknown";
+  annualBonusIncludedInSalary?: boolean;
   hasSocialInsurance: boolean | null;
   socialInsuranceBaseType?: OfferSocialInsuranceBaseType;
   socialInsuranceBaseK?: number;
@@ -194,6 +196,8 @@ export interface OfferSnapshot {
   monthlySalary: number;
   monthsPerYear: number;
   annualBonus?: number | null;
+  annualBonusUnit?: "months" | "cny" | "unknown";
+  annualBonusIncludedInSalary?: boolean;
   hasSocialInsurance: boolean | null;
   socialInsuranceBaseType?: OfferSocialInsuranceBaseType;
   socialInsuranceBaseK?: number;
@@ -246,6 +250,9 @@ export interface OfferEvaluationReport {
   hrQuestions: string[];
   modules: OfferEvaluationModule[];
   takeHomeEstimate?: {
+    city?: string;
+    policyVersion?: string;
+    policyVerified?: boolean;
     monthlyNetMin: number;
     monthlyNetMax: number;
     annualNetMin: number;

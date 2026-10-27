@@ -2,7 +2,7 @@ import type { PoolClient } from "pg";
 import { randomUUID } from "node:crypto";
 import { cvWriteToken } from "@/lib/resume/cv-snapshot";
 import { getDb } from "@/lib/server-db";
-import { nullableOfferBoolean, nullableOfferNumber } from "@/lib/offer-conditions";
+import { normalizeOfferBonusUnit, nullableOfferBoolean, nullableOfferNumber } from "@/lib/offer-conditions";
 import {
   bootstrapPostgresSchema,
   getDatabaseDriver,
@@ -3108,7 +3108,7 @@ function createSqliteOfferRepository(): DataRepositories["offers"] {
           UPDATE offers SET monthly_salary=?, months_per_year=?, annual_bonus=?, has_social_insurance=?, housing_fund_rate=?,
             options=?, probation_months=?, start_date=?, other_benefits=?, location=?, level=?, employment_form=?, employer_name=?,
             contract_months=?, overtime_policy=?, bonus_guarantee=?, equity_type=?, equity_vesting=?, commute_minutes=?,
-            city_cost_level=?, job_nature=?, benefits_json=?, application_id=?, updated_at=datetime('now') WHERE id=?
+            city_cost_level=?, job_nature=?, benefits_json=?, application_id=?, annual_bonus_unit=?, social_insurance_base_type=?, social_insurance_base_k=?, annual_bonus_included_in_salary=?, updated_at=datetime('now') WHERE id=?
         `).run(...values, existing.id);
         return { id: existing.id, updated: true };
       }
@@ -3116,8 +3116,8 @@ function createSqliteOfferRepository(): DataRepositories["offers"] {
         INSERT INTO offers (user_id, company, role, monthly_salary, months_per_year, annual_bonus, has_social_insurance,
           housing_fund_rate, options, probation_months, start_date, other_benefits, location, level, employment_form,
           employer_name, contract_months, overtime_policy, bonus_guarantee, equity_type, equity_vesting, commute_minutes,
-          city_cost_level, job_nature, benefits_json, application_id)
-        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+          city_cost_level, job_nature, benefits_json, application_id, annual_bonus_unit, social_insurance_base_type, social_insurance_base_k, annual_bonus_included_in_salary)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
       `).run(userId, input.company, input.role, ...values);
       return { id: Number(result.lastInsertRowid), created: true };
     },
@@ -3131,7 +3131,7 @@ function createSqliteOfferRepository(): DataRepositories["offers"] {
         UPDATE offers SET company=?, role=?, monthly_salary=?, months_per_year=?, annual_bonus=?, has_social_insurance=?, housing_fund_rate=?,
           options=?, probation_months=?, start_date=?, other_benefits=?, location=?, level=?, employment_form=?, employer_name=?,
           contract_months=?, overtime_policy=?, bonus_guarantee=?, equity_type=?, equity_vesting=?, commute_minutes=?,
-          city_cost_level=?, job_nature=?, benefits_json=?, application_id=?, updated_at=datetime('now') WHERE id=? AND user_id=?
+          city_cost_level=?, job_nature=?, benefits_json=?, application_id=?, annual_bonus_unit=?, social_insurance_base_type=?, social_insurance_base_k=?, annual_bonus_included_in_salary=?, updated_at=datetime('now') WHERE id=? AND user_id=?
       `).run(next.company, next.role, ...values, id, userId);
       return this.get(id, userId);
     },
@@ -3168,8 +3168,9 @@ function createPostgresOfferRepository(): DataRepositories["offers"] {
             UPDATE offers SET monthly_salary=$1, months_per_year=$2, annual_bonus=$3, has_social_insurance=$4, housing_fund_rate=$5,
               options=$6, probation_months=$7, start_date=$8, other_benefits=$9, location=$10, level=$11, employment_form=$12,
               employer_name=$13, contract_months=$14, overtime_policy=$15, bonus_guarantee=$16, equity_type=$17, equity_vesting=$18,
-              commute_minutes=$19, city_cost_level=$20, job_nature=$21, benefits_json=$22::jsonb, application_id=$23, updated_at=now()
-            WHERE id=$24 AND user_id=$25
+              commute_minutes=$19, city_cost_level=$20, job_nature=$21, benefits_json=$22::jsonb, application_id=$23, annual_bonus_unit=$24,
+              social_insurance_base_type=$25, social_insurance_base_k=$26, annual_bonus_included_in_salary=$27, updated_at=now()
+            WHERE id=$28 AND user_id=$29
           `, [...values, existing.id, userId]);
           return { id: Number(existing.id), updated: true };
         }
@@ -3177,8 +3178,8 @@ function createPostgresOfferRepository(): DataRepositories["offers"] {
           INSERT INTO offers (user_id, company, role, monthly_salary, months_per_year, annual_bonus, has_social_insurance,
             housing_fund_rate, options, probation_months, start_date, other_benefits, location, level, employment_form,
             employer_name, contract_months, overtime_policy, bonus_guarantee, equity_type, equity_vesting, commute_minutes,
-            city_cost_level, job_nature, benefits_json, application_id)
-          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25::jsonb,$26)
+            city_cost_level, job_nature, benefits_json, application_id, annual_bonus_unit, social_insurance_base_type, social_insurance_base_k, annual_bonus_included_in_salary)
+          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25::jsonb,$26,$27,$28,$29,$30)
           RETURNING id
         `, [userId, input.company, input.role, ...values]);
         return { id: Number(result.rows[0].id), created: true };
@@ -3195,8 +3196,9 @@ function createPostgresOfferRepository(): DataRepositories["offers"] {
           UPDATE offers SET company=$1, role=$2, monthly_salary=$3, months_per_year=$4, annual_bonus=$5, has_social_insurance=$6, housing_fund_rate=$7,
             options=$8, probation_months=$9, start_date=$10, other_benefits=$11, location=$12, level=$13, employment_form=$14,
             employer_name=$15, contract_months=$16, overtime_policy=$17, bonus_guarantee=$18, equity_type=$19, equity_vesting=$20,
-            commute_minutes=$21, city_cost_level=$22, job_nature=$23, benefits_json=$24::jsonb, application_id=$25, updated_at=now()
-          WHERE id=$26 AND user_id=$27
+            commute_minutes=$21, city_cost_level=$22, job_nature=$23, benefits_json=$24::jsonb, application_id=$25, annual_bonus_unit=$26,
+            social_insurance_base_type=$27, social_insurance_base_k=$28, annual_bonus_included_in_salary=$29, updated_at=now()
+          WHERE id=$30 AND user_id=$31
           RETURNING *
         `, [next.company, next.role, ...values, id, userId]);
         return one<AnyRow>(result);
@@ -3314,6 +3316,10 @@ function offerValues(input: AnyRow, monthlySalaryK: number) {
     input.job_nature ?? null,
     jsonString(input.benefits ?? input.benefits_json, {}),
     input.application_id ?? null,
+    normalizeOfferBonusUnit(input.annual_bonus_unit),
+    input.social_insurance_base_type ?? "unknown",
+    nullableOfferNumber(input.social_insurance_base_k),
+    nullableOfferBoolean(input.annual_bonus_included_in_salary) === true ? 1 : 0,
   ];
 }
 

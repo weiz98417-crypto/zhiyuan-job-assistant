@@ -321,6 +321,10 @@ export function getDb(): Database.Database {
 
     const offerCols = _db.prepare("PRAGMA table_info(offers)").all() as { name: string }[];
     const offerMigrations = [
+      ["annual_bonus_unit", "ALTER TABLE offers ADD COLUMN annual_bonus_unit TEXT NOT NULL DEFAULT 'unknown'"],
+      ["annual_bonus_included_in_salary", "ALTER TABLE offers ADD COLUMN annual_bonus_included_in_salary INTEGER NOT NULL DEFAULT 0"],
+      ["social_insurance_base_type", "ALTER TABLE offers ADD COLUMN social_insurance_base_type TEXT NOT NULL DEFAULT 'unknown'"],
+      ["social_insurance_base_k", "ALTER TABLE offers ADD COLUMN social_insurance_base_k REAL"],
       ["employment_form", "ALTER TABLE offers ADD COLUMN employment_form TEXT NOT NULL DEFAULT 'unknown'"],
       ["employer_name", "ALTER TABLE offers ADD COLUMN employer_name TEXT"],
       ["contract_months", "ALTER TABLE offers ADD COLUMN contract_months INTEGER"],

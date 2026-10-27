@@ -98,6 +98,10 @@ function normalizeStructured(type: ImageDocumentType, payload: ParsedPayload): R
       monthlySalary: structured.monthlySalary ?? "",
       monthsPerYear: structured.monthsPerYear ?? "",
       annualBonus: structured.annualBonus ?? "",
+      annualBonusUnit: structured.annualBonusUnit ?? "unknown",
+      annualBonusIncludedInSalary: structured.annualBonusIncludedInSalary === true,
+      socialInsuranceBaseType: structured.socialInsuranceBaseType ?? "unknown",
+      socialInsuranceBaseK: structured.socialInsuranceBaseK ?? "",
       hasSocialInsurance: structured.hasSocialInsurance ?? "",
       housingFundRate: structured.housingFundRate ?? "",
       probationMonths: structured.probationMonths ?? "",
@@ -221,7 +225,8 @@ async function inspectCandidate(
 
 structured 字段按类型填写：
 - JD: company, role, location, salary, skills, body, isJD
-- Offer: company, role, location, monthlySalary, monthsPerYear, annualBonus, hasSocialInsurance, housingFundRate, probationMonths, otherBenefits, options, employmentForm, employerName, contractMonths, overtimePolicy, bonusGuarantee, equityType, equityVesting, commuteMinutes, cityCostLevel, jobNature, offerText
+- Offer: company, role, location, monthlySalary, monthsPerYear, annualBonus, annualBonusUnit, hasSocialInsurance, socialInsuranceBaseType, socialInsuranceBaseK, housingFundRate, probationMonths, otherBenefits, options, employmentForm, employerName, contractMonths, overtimePolicy, bonusGuarantee, equityType, equityVesting, commuteMinutes, cityCostLevel, jobNature, offerText
+- Offer annualBonus 必须携带 annualBonusUnit：months=月数，cny=人民币元，unknown=未确认单位。12薪不等于无年终奖；明确无股票则 equityType=none，未知为unknown；未说明用工形式为unknown，不得默认direct_hire。发薪月数已包含的奖金携带 annualBonusIncludedInSalary=true，保留原值但不重复计入。
 - Resume: summary, experience, projects, skills, education, resumeText
 - Chat screenshot: summary, transcriptText
 

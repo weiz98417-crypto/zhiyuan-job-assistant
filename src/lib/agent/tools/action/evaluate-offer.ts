@@ -1,6 +1,6 @@
 import type { OfferEvaluationReport, OfferSnapshot } from "@/types";
-import { evaluateOfferSnapshot, normalizeOfferSnapshot } from "@/lib/offer-evaluation";
-import { nullableOfferBoolean, nullableOfferNumber, offerBonusGuaranteeFromText, offerSocialInsuranceFromText } from "@/lib/offer-conditions";
+import { evaluateOfferSnapshot, formatOfferCashSummary, normalizeOfferSnapshot, renderOfferReportMarkdown as reportToMarkdown } from "@/lib/offer-evaluation";
+import { normalizeOfferBonusUnit, nullableOfferBoolean, nullableOfferNumber, parseOfferBonus, offerEmploymentFromText, offerEquityType, offerSocialInsuranceFromText } from "@/lib/offer-conditions";
 import {
   evaluateOfferForAgent,
   OfferAgentInputError,
@@ -48,7 +48,6 @@ function parseOfferText(text: string, params: Record<string, unknown>): OfferSna
   const salaryMatch = text.match(/(\d+(?:\.\d+)?)\s*[kK]\s*(?:\*|x|×)?\s*(1[2-6])?/);
   const salaryWanMatch = text.match(/月薪\s*(\d+(?:\.\d+)?)\s*万/);
   const monthsMatch = text.match(/(1[2-6])\s*(?:薪|个月)/);
-  const bonusMatch = text.match(/年终(?:奖)?\s*(\d+(?:\.\d+)?)\s*(?:个月|月)/);
   const fundMatch = text.match(/公积金\s*(\d{1,2})\s*%/);
   const probationMatch = text.match(/试用期\s*(\d)\s*(?:个月|月)/);
   const socialBaseType =
@@ -65,7 +64,7 @@ function parseOfferText(text: string, params: Record<string, unknown>): OfferSna
     location: String(params.location || text.match(/(?:地点|城市|base)[:：]\s*([^\n，,]+)/i)?.[1] || "").trim(),
     monthlySalary: numberParam(params.monthlySalary, salaryMatch ? Number(salaryMatch[1]) : salaryWanMatch ? Number(salaryWanMatch[1]) * 10 : 0),
     monthsPerYear: numberParam(params.monthsPerYear, salaryMatch?.[2] ? Number(salaryMatch[2]) : monthsMatch ? Number(monthsMatch[1]) : 12),
-    annualBonus: nullableOfferNumber(params.annualBonus ?? bonusMatch?.[1]),
+    ...parseOfferBonus(text, params),
     hasSocialInsurance: offerSocialInsuranceFromText(text, params.hasSocialInsurance),
     socialInsuranceBaseType: socialBaseType,
     socialInsuranceBaseK: numberParam(params.socialInsuranceBaseK, 0) || undefined,
@@ -73,11 +72,11 @@ function parseOfferText(text: string, params: Record<string, unknown>): OfferSna
     probationMonths: nullableOfferNumber(params.probationMonths ?? probationMatch?.[1]),
     otherBenefits: String(params.otherBenefits || text).slice(0, 1000),
     options: String(params.options || text.match(/(?:期权|RSU|股票)[:：]?\s*([^\n]+)/i)?.[1] || "").trim(),
-    employmentForm: (params.employmentForm as OfferSnapshot["employmentForm"]) || (/外包/.test(text) ? "outsourcing" : /派遣/.test(text) ? "dispatch" : "unknown"),
+    employmentForm: offerEmploymentFromText(text),
+    equityType: offerEquityType(text, params.equityType),
     employerName: String(params.employerName || "").trim(),
     contractMonths: numberParam(params.contractMonths, 0) || undefined,
     overtimePolicy: (params.overtimePolicy as OfferSnapshot["overtimePolicy"]) || (/大小周|996|高强度/.test(text) ? "intense" : "unknown"),
-    bonusGuarantee: (params.bonusGuarantee as OfferSnapshot["bonusGuarantee"]) || offerBonusGuaranteeFromText(text),
     cityCostLevel: (params.cityCostLevel as OfferSnapshot["cityCostLevel"]) || "unknown",
     jobNature: String(params.jobNature || "").trim(),
   };
@@ -139,30 +138,6 @@ async function extractOfferFromImages(images: string[]): Promise<{
   return { offerText: bodies.join("\n\n---\n\n"), structured, errors };
 }
 
-function reportToMarkdown(report: OfferEvaluationReport): string {
-  const lines = [
-    `# ${report.company} Offer 评估报告`,
-    "",
-    `综合评分：${report.overallScore}/5`,
-    `结论：${report.summary}`,
-    "",
-    "## 模块评分",
-    "| 模块 | 分数 | 置信度 | 说明 |",
-    "|---|---:|---:|---|",
-    ...report.modules.map((m) => `| ${m.label} | ${m.score}/5 | ${Math.round(m.confidence * 100)}% | ${m.notes} |`),
-    "",
-    "## 主要风险",
-    ...(report.redFlags.length ? report.redFlags.map((r) => `- ${r}`) : ["- 暂无明显红旗"]),
-    "",
-    "## 缺失信息",
-    ...(report.missingInfo.length ? report.missingInfo.map((r) => `- ${r}`) : ["- 暂无"]),
-    "",
-    "## 谈判杠杆",
-    ...(report.negotiationLevers.length ? report.negotiationLevers.map((r) => `- ${r}`) : ["- 暂无明确杠杆"]),
-  ];
-  return lines.join("\n");
-}
-
 async function loadOfferById(offerId: number): Promise<OfferSnapshot | null> {
   const res = await fetch(apiPath(`/api/offers/${offerId}`));
   if (!res.ok) return null;
@@ -178,6 +153,10 @@ async function loadOfferById(offerId: number): Promise<OfferSnapshot | null> {
     monthlySalary: numberParam(row.monthly_salary),
     monthsPerYear: numberParam(row.months_per_year, 12),
     annualBonus: nullableOfferNumber(row.annual_bonus),
+    annualBonusUnit: normalizeOfferBonusUnit(row.annual_bonus_unit),
+    annualBonusIncludedInSalary: nullableOfferBoolean(row.annual_bonus_included_in_salary) === true,
+    socialInsuranceBaseType: (row.social_insurance_base_type || "unknown") as OfferSnapshot["socialInsuranceBaseType"],
+    socialInsuranceBaseK: numberParam(row.social_insurance_base_k, 0) || undefined,
     hasSocialInsurance: nullableOfferBoolean(row.has_social_insurance),
     housingFundRate: nullableOfferNumber(row.housing_fund_rate),
     probationMonths: nullableOfferNumber(row.probation_months),
@@ -211,6 +190,10 @@ async function saveOffer(snapshot: OfferSnapshot): Promise<{ id: number; readBac
       monthly_salary: snapshot.monthlySalary || 0,
       months_per_year: snapshot.monthsPerYear || 12,
       annual_bonus: snapshot.annualBonus,
+      annual_bonus_unit: snapshot.annualBonusUnit,
+      annual_bonus_included_in_salary: snapshot.annualBonusIncludedInSalary === true,
+      social_insurance_base_type: snapshot.socialInsuranceBaseType,
+      social_insurance_base_k: snapshot.socialInsuranceBaseK ?? null,
       has_social_insurance: snapshot.hasSocialInsurance,
       housing_fund_rate: snapshot.housingFundRate,
       options: snapshot.options || null,
@@ -319,6 +302,8 @@ async function legacyHandler(params: Record<string, unknown>): Promise<ToolResul
       monthlySalary: numberParam(enrichedParams.monthlySalary, 0),
       monthsPerYear: numberParam(enrichedParams.monthsPerYear, 12),
       annualBonus: nullableOfferNumber(enrichedParams.annualBonus),
+      annualBonusUnit: normalizeOfferBonusUnit(enrichedParams.annualBonusUnit),
+      annualBonusIncludedInSalary: enrichedParams.annualBonusIncludedInSalary === true,
       hasSocialInsurance: nullableOfferBoolean(enrichedParams.hasSocialInsurance),
       socialInsuranceBaseType: (enrichedParams.socialInsuranceBaseType as OfferSnapshot["socialInsuranceBaseType"]) || "unknown",
       socialInsuranceBaseK: numberParam(enrichedParams.socialInsuranceBaseK, 0) || undefined,
@@ -432,7 +417,7 @@ async function legacyHandler(params: Record<string, unknown>): Promise<ToolResul
     success: true,
     data: withId,
     errorCategory: "ok",
-    llmSummary: `Offer 评估完成：${report.company} - ${report.role}，${report.summary}。报告编号：${reportId || "未保存"}。缺失信息：${report.missingInfo.slice(0, 3).join("、") || "暂无"}。`,
+    llmSummary: `Offer 评估完成：${report.company} - ${report.role}，${report.summary}。${formatOfferCashSummary(report.offerSnapshot)}。报告编号：${reportId || "未保存"}。缺失信息：${report.missingInfo.slice(0, 3).join("、") || "暂无"}。`,
     uiPayload: {
       type: "offer_evaluation",
       reportId,
@@ -459,7 +444,13 @@ async function handler(
   params: Record<string, unknown>,
   context?: ToolExecutionContext,
 ): Promise<ToolResult> {
-  if (!context) return legacyHandler(params);
+  if (!context) {
+    try { return await legacyHandler(params); }
+    catch (error) {
+      if (!(error instanceof OfferAgentInputError)) throw error;
+      return { success: false, data: null, error: error.message, errorCategory: "need_user_input", recoverable: false };
+    }
+  }
   try {
     const report = await evaluateOfferForAgent(
       context.principal,
@@ -470,7 +461,7 @@ async function handler(
       success: true,
       data: report,
       errorCategory: "ok",
-      llmSummary: `Offer 评估完成：${report.company} - ${report.role}，${report.summary}。报告编号：${report.id}。缺失信息：${report.missingInfo.slice(0, 3).join("、") || "暂无"}。`,
+      llmSummary: `Offer 评估完成：${report.company} - ${report.role}，${report.summary}。${report.offerSnapshot ? formatOfferCashSummary(report.offerSnapshot) : ""}。报告编号：${report.id}。缺失信息：${report.missingInfo.slice(0, 3).join("、") || "暂无"}。`,
       uiPayload: {
         type: "offer_evaluation",
         reportId: report.id,
@@ -518,7 +509,9 @@ export const evaluateOffer: ToolDefinition = {
     location: { type: "string", required: false, description: "城市或办公地点。" },
     monthlySalary: { type: "number", required: false, description: "税前月薪，单位 K。" },
     monthsPerYear: { type: "number", required: false, description: "发薪月数，如 12/13/14。" },
-    annualBonus: { type: "number", required: false, description: "年终奖月数。" },
+    annualBonus: { type: "number", required: false, description: "额外奖金数值；必须配 annualBonusUnit。已包含在发薪月数中的奖金不重复添加；未知不填，明确无才填0。" },
+    annualBonusUnit: { type: "string", required: false, description: "months=额外薪资月数；cny=人民币固定金额（元）；unknown=单位未确认，禁止自行猜测。" },
+    annualBonusIncludedInSalary: { type: "boolean", required: false, description: "原文明示奖金已包含在发薪月数中时为true，保留奖金条件但不重复计入。" },
     hasSocialInsurance: { type: "boolean", required: false, description: "是否缴纳五险一金。" },
     housingFundRate: { type: "number", required: false, description: "公积金个人缴存比例百分数。" },
     socialInsuranceBaseType: { type: "string", required: false, description: "full_salary/minimum_base/unknown，用于判断社保公积金缴纳基数风险。" },

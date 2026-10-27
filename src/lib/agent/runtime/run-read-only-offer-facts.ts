@@ -1,5 +1,5 @@
 import { createHash } from "crypto";
-import { offerBonusGuaranteeFromText, offerSocialInsuranceFromText } from "@/lib/offer-conditions";
+import { offerBonusGuaranteeFromText, parseOfferBonus, offerSocialInsuranceFromText } from "@/lib/offer-conditions";
 import type { AgentRunSnapshot } from "@/lib/agent/runtime/durable-agent-run";
 import type { ExecutionConversationMessage } from "@/lib/agent/runtime/execution-session-service";
 import type { RunAttachmentMaterial } from "@/lib/agent/runtime/run-attachment-material";
@@ -17,7 +17,8 @@ export interface ReadOnlyOfferFacts {
     salaryCurrency: "CNY" | "USD" | null;
     salaryMonths: number | null;
     bonusMonths: number | null;
-    bonusGuarantee: "guaranteed" | "uncertain" | "unknown";
+    bonusAmountCny: number | null;
+    bonusGuarantee: "guaranteed" | "uncertain" | "none" | "unknown";
     socialInsurance: boolean | null;
     providentFundRate: number | null;
     probationMonths: number | null;
@@ -61,11 +62,13 @@ export function projectReadOnlyOfferFacts(input: {
     ? null : lastNumber(salaryMonthsQuote, /(\d+(?:\.\d+)?)\s*薪/g);
   const bonusQuote = lastFieldQuote(sourceQuote, /年终|奖金/);
   const bonusMonths = lastNumber(bonusQuote, /(?:年终奖|奖金)\s*[：:]?\s*(\d+(?:\.\d+)?)\s*(?:个)?月/g);
+  const parsedBonus = fieldIsUnconfirmed(bonusQuote) ? null : parseOfferBonus(bonusQuote, {});
+  const bonusAmountCny = parsedBonus?.annualBonusUnit === "cny" ? parsedBonus.annualBonus : null;
   const providentFundRate = lastNumber(lastFieldQuote(sourceQuote, /公积金/), /公积金\s*[：:]?\s*(\d+(?:\.\d+)?)\s*%/g);
   const probationMonths = lastNumber(lastFieldQuote(sourceQuote, /试用期/), /试用期\s*[：:]?\s*(\d+(?:\.\d+)?)\s*(?:个)?月/g);
   const socialQuote = lastFieldQuote(sourceQuote, /社保|五险/);
   const socialInsurance = fieldIsUnconfirmed(socialQuote) ? null : offerSocialInsuranceFromText(socialQuote, undefined);
-  if (sourceKind !== "offer_attachment" && [monthlySalary, salaryMonths, bonusMonths, providentFundRate, probationMonths, socialInsurance].every((value) => value === null)) {
+  if (sourceKind !== "offer_attachment" && [monthlySalary, salaryMonths, bonusMonths, bonusAmountCny, providentFundRate, probationMonths, socialInsurance].every((value) => value === null)) {
     return null;
   }
   const sourceHash = createHash("sha256").update(sourceQuote).digest("hex");
@@ -82,6 +85,7 @@ export function projectReadOnlyOfferFacts(input: {
       salaryCurrency,
       salaryMonths,
       bonusMonths,
+      bonusAmountCny,
       bonusGuarantee: fieldIsUnconfirmed(bonusQuote) ? "unknown" : offerBonusGuaranteeFromText(bonusQuote),
       socialInsurance,
       providentFundRate,
@@ -98,7 +102,7 @@ export function renderReadOnlyOfferFacts(material: ReadOnlyOfferFacts): string {
     "这份 Offer 的原文事实：",
     "- 月薪：" + (facts.monthlySalary === null ? "未明确" : facts.monthlySalary + (facts.salaryCurrency === "CNY" ? "元" : facts.salaryCurrency === "USD" ? "美元" : "（币种未明确）")),
     "- 薪资月数：" + (facts.salaryMonths === null ? "未明确" : facts.salaryMonths + "薪"),
-    "- 奖金：" + (facts.bonusMonths === null ? "未明确" : facts.bonusMonths + "个月；" + bonusLabel),
+    "- 奖金：" + (facts.bonusGuarantee === "none" ? "明确无额外奖金" : facts.bonusAmountCny !== null && facts.bonusAmountCny !== undefined ? facts.bonusAmountCny + "元；" + bonusLabel : facts.bonusMonths === null ? "未明确" : facts.bonusMonths + "个月；" + bonusLabel),
     "- 社保：" + (facts.socialInsurance === null ? "未明确" : facts.socialInsurance ? "提供" : "不提供"),
     "- 公积金：" + (facts.providentFundRate === null ? "未明确" : facts.providentFundRate + "%"),
     "- 试用期：" + (facts.probationMonths === null ? "未明确" : facts.probationMonths + "个月"),

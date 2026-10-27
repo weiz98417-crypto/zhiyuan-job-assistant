@@ -820,6 +820,10 @@ CREATE TABLE IF NOT EXISTS offers (
   monthly_salary DOUBLE PRECISION NOT NULL DEFAULT 0,
   months_per_year INTEGER NOT NULL DEFAULT 12,
   annual_bonus DOUBLE PRECISION,
+  annual_bonus_unit TEXT NOT NULL DEFAULT 'unknown',
+  annual_bonus_included_in_salary INTEGER NOT NULL DEFAULT 0,
+  social_insurance_base_type TEXT NOT NULL DEFAULT 'unknown',
+  social_insurance_base_k DOUBLE PRECISION,
   has_social_insurance INTEGER,
   housing_fund_rate INTEGER,
   options TEXT,
@@ -847,6 +851,10 @@ CREATE TABLE IF NOT EXISTS offers (
 );
 
 ALTER TABLE offers ALTER COLUMN annual_bonus DROP DEFAULT;
+ALTER TABLE offers ADD COLUMN IF NOT EXISTS annual_bonus_unit TEXT NOT NULL DEFAULT 'unknown';
+ALTER TABLE offers ADD COLUMN IF NOT EXISTS annual_bonus_included_in_salary INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE offers ADD COLUMN IF NOT EXISTS social_insurance_base_type TEXT NOT NULL DEFAULT 'unknown';
+ALTER TABLE offers ADD COLUMN IF NOT EXISTS social_insurance_base_k DOUBLE PRECISION;
 ALTER TABLE offers ALTER COLUMN has_social_insurance DROP NOT NULL;
 ALTER TABLE offers ALTER COLUMN has_social_insurance DROP DEFAULT;
 ALTER TABLE offers ALTER COLUMN housing_fund_rate DROP NOT NULL;

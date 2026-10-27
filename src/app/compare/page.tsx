@@ -6,8 +6,8 @@ import { HandwritingTitle, PaperCard, ScoreBadge, WarmButton } from "@/component
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/overlay";
 import { createSession } from "@/lib/agent/sessions";
 import { formatFivePointScore } from "@/lib/score-scale";
-import { calculateOfferCash } from "@/lib/offer-evaluation";
-import { nullableOfferBoolean, nullableOfferNumber } from "@/lib/offer-conditions";
+import { calculateOfferCash, calculateOfferMonthlyCashK, formatOfferComparison } from "@/lib/offer-evaluation";
+import { formatOfferBonus, normalizeOfferBonusUnit, nullableOfferBoolean, nullableOfferNumber } from "@/lib/offer-conditions";
 import type { Offer, OfferEvaluationModule, OfferEvaluationReport, OfferVerdict } from "@/types";
 
 type OfferReportRow = {
@@ -79,6 +79,10 @@ function rowToOffer(row: Record<string, unknown>): Offer {
     monthlySalary: normalizeMonthlySalaryK(row.monthly_salary),
     monthsPerYear: Number(row.months_per_year || 12),
     annualBonus: nullableOfferNumber(row.annual_bonus),
+    annualBonusUnit: normalizeOfferBonusUnit(row.annual_bonus_unit),
+    annualBonusIncludedInSalary: nullableOfferBoolean(row.annual_bonus_included_in_salary) === true,
+    socialInsuranceBaseType: (row.social_insurance_base_type || "unknown") as Offer["socialInsuranceBaseType"],
+    socialInsuranceBaseK: row.social_insurance_base_k ? Number(row.social_insurance_base_k) : undefined,
     hasSocialInsurance: nullableOfferBoolean(row.has_social_insurance),
     housingFundRate: nullableOfferNumber(row.housing_fund_rate),
     probationMonths: nullableOfferNumber(row.probation_months),
@@ -135,6 +139,10 @@ function syntheticOfferFromReport(report: OfferReportRow): Offer | null {
     monthlySalary: normalizeMonthlySalaryK(snapshot.monthlySalary),
     monthsPerYear: Number(snapshot.monthsPerYear || 12),
     annualBonus: nullableOfferNumber(snapshot.annualBonus),
+    annualBonusUnit: normalizeOfferBonusUnit(snapshot.annualBonusUnit),
+    annualBonusIncludedInSalary: snapshot.annualBonusIncludedInSalary === true,
+    socialInsuranceBaseType: (snapshot.socialInsuranceBaseType || "unknown") as Offer["socialInsuranceBaseType"],
+    socialInsuranceBaseK: snapshot.socialInsuranceBaseK ? Number(snapshot.socialInsuranceBaseK) : undefined,
     hasSocialInsurance: nullableOfferBoolean(snapshot.hasSocialInsurance),
     housingFundRate: nullableOfferNumber(snapshot.housingFundRate),
     probationMonths: nullableOfferNumber(snapshot.probationMonths),
@@ -199,6 +207,8 @@ function offerForComparison(offer: Offer, reports: OfferReportRow[]): Offer {
     monthlySalary: normalizeMonthlySalaryK(snapshot.monthlySalary) || offer.monthlySalary,
     monthsPerYear: Number(snapshot.monthsPerYear || offer.monthsPerYear || 12),
     annualBonus: Object.hasOwn(snapshot, "annualBonus") ? nullableOfferNumber(snapshot.annualBonus) : offer.annualBonus,
+    annualBonusUnit: Object.hasOwn(snapshot, "annualBonus") ? normalizeOfferBonusUnit(snapshot.annualBonusUnit) : offer.annualBonusUnit,
+    annualBonusIncludedInSalary: Object.hasOwn(snapshot, "annualBonus") ? snapshot.annualBonusIncludedInSalary === true : offer.annualBonusIncludedInSalary,
     hasSocialInsurance: Object.hasOwn(snapshot, "hasSocialInsurance") ? nullableOfferBoolean(snapshot.hasSocialInsurance) : offer.hasSocialInsurance,
     housingFundRate: Object.hasOwn(snapshot, "housingFundRate") ? nullableOfferNumber(snapshot.housingFundRate) : offer.housingFundRate,
     probationMonths: Object.hasOwn(snapshot, "probationMonths") ? nullableOfferNumber(snapshot.probationMonths) : offer.probationMonths,
@@ -240,13 +250,15 @@ export default function ComparePage() {
     monthlySalary: "",
     monthsPerYear: "12",
     annualBonus: "",
+    annualBonusUnit: "months",
+    annualBonusIncludedInSalary: false,
     location: "",
     otherBenefits: "",
   });
 
   const resetForm = () => {
     setEditingOfferId(null);
-    setForm({ company: "", role: "", monthlySalary: "", monthsPerYear: "12", annualBonus: "", location: "", otherBenefits: "" });
+    setForm({ company: "", role: "", monthlySalary: "", monthsPerYear: "12", annualBonus: "", annualBonusUnit: "months", annualBonusIncludedInSalary: false, location: "", otherBenefits: "" });
   };
 
   async function loadData() {
@@ -357,6 +369,8 @@ export default function ComparePage() {
       monthlySalary: offer.monthlySalary ? String(offer.monthlySalary) : "",
       monthsPerYear: String(offer.monthsPerYear || 12),
       annualBonus: offer.annualBonus === null || offer.annualBonus === undefined ? "" : String(offer.annualBonus),
+      annualBonusUnit: offer.annualBonusUnit || "unknown",
+      annualBonusIncludedInSalary: offer.annualBonusIncludedInSalary === true,
       location: offer.location || "",
       otherBenefits: offer.otherBenefits || "",
     });
@@ -410,6 +424,8 @@ export default function ComparePage() {
         monthly_salary: Number(form.monthlySalary || 0),
         months_per_year: Number(form.monthsPerYear || 12),
         annual_bonus: nullableOfferNumber(form.annualBonus),
+        annual_bonus_unit: form.annualBonusUnit,
+        annual_bonus_included_in_salary: form.annualBonusIncludedInSalary,
         location: form.location.trim(),
         other_benefits: form.otherBenefits.trim(),
       }),
@@ -525,6 +541,16 @@ export default function ComparePage() {
               </tbody>
             </table>
           </div>
+          {selectedForCompare.slice(1).map(offer => {
+            const first = selectedForCompare[0];
+            const firstReport = reportForOffer(first, reports);
+            const otherReport = reportForOffer(offer, reports);
+            return <p key={offer.id} className="text-sm text-[var(--color-text-soft)]">{formatOfferComparison(
+              offerForComparison(first, reports), offerForComparison(offer, reports),
+              parseJson(firstReport?.take_home_json, undefined), parseJson(otherReport?.take_home_json, undefined),
+            )}</p>;
+          })}
+          <p className="text-xs text-[var(--color-muted)]">到手差额来自各报告的估算区间及其假设，不代表已确认收入；城市和政策口径需另行核对。</p>
         </PaperCard>
       ) : (
         <div className="grid gap-4 xl:grid-cols-[0.95fr_1.35fr]">
@@ -650,8 +676,9 @@ export default function ComparePage() {
                       <div>级别：{selectedOffer.level || "未录入"}</div>
                       <div>税前月薪：{formatMoney(selectedOffer.monthlySalary)}</div>
                       <div>发薪月数：{selectedOffer.monthsPerYear || 12}</div>
-                      <div>年终奖：{selectedOffer.annualBonus === null || selectedOffer.annualBonus === undefined ? "未明确" : `${selectedOffer.annualBonus} 个月`}</div>
+                      <div>年终奖：{formatOfferBonus(selectedOffer)}{selectedOffer.annualBonusIncludedInSalary ? "（已含发薪月数，不重复计入）" : ""}</div>
                       <div>确定年现金：{totalAnnualComp(selectedOffer)}K</div>
+                      <div>确定现金月均：{calculateOfferMonthlyCashK(selectedOffer)}K</div>
                       <div>非保证奖金：{calculateOfferCash(selectedOffer).variableBonusK === null ? "未明确" : `${calculateOfferCash(selectedOffer).variableBonusK}K`}</div>
                       <div>社保：{selectedOffer.hasSocialInsurance === null ? "未明确" : selectedOffer.hasSocialInsurance ? "有" : "无"}</div>
                       <div>公积金：{selectedOffer.housingFundRate === null ? "未明确" : `${selectedOffer.housingFundRate}%`}</div>
@@ -661,7 +688,7 @@ export default function ComparePage() {
                       <div>合同月数：{selectedOffer.contractMonths || "未录入"}</div>
                       <div>加班情况：{selectedOffer.overtimePolicy || "unknown"}</div>
                       <div>保底：{selectedOffer.bonusGuarantee || "unknown"}</div>
-                      <div>期权：{selectedOffer.options || "未录入"}</div>
+                      <div>期权：{selectedOffer.equityType === "none" ? "明确无股权" : selectedOffer.options || "未明确"}</div>
                       <div>其他福利：{selectedOffer.otherBenefits || "未录入"}</div>
                     </div>
                   </PaperCard>
@@ -789,10 +816,22 @@ export default function ComparePage() {
                   <input type="number" value={form.monthsPerYear} onChange={(e) => setForm({ ...form, monthsPerYear: e.target.value })} className="w-full rounded-[var(--radius-sm)] border border-[var(--color-border)] bg-[var(--color-bg)] px-3 py-2" />
                 </label>
                 <label className="space-y-1 text-sm">
-                  <span className="text-[var(--color-text-soft)]">年终月数</span>
+                  <span className="text-[var(--color-text-soft)]">额外奖金（发薪月数之外）</span>
                   <input type="number" value={form.annualBonus} onChange={(e) => setForm({ ...form, annualBonus: e.target.value })} className="w-full rounded-[var(--radius-sm)] border border-[var(--color-border)] bg-[var(--color-bg)] px-3 py-2" />
                 </label>
+                <label className="space-y-1 text-sm">
+                  <span className="text-[var(--color-text-soft)]">奖金单位</span>
+                  <select value={form.annualBonusUnit} onChange={event => setForm({ ...form, annualBonusUnit: event.target.value })} className="w-full rounded-[var(--radius-sm)] border border-[var(--color-border)] bg-[var(--color-bg)] px-3 py-2">
+                    <option value="months">个月工资</option>
+                    <option value="cny">人民币元</option>
+                    <option value="unknown">待核对</option>
+                  </select>
+                </label>
               </div>
+              <label className="flex items-center gap-2 text-sm text-[var(--color-text-soft)]">
+                <input type="checkbox" checked={form.annualBonusIncludedInSalary} onChange={event => setForm({ ...form, annualBonusIncludedInSalary: event.target.checked })} />
+                奖金已包含在发薪月数内
+              </label>
               <label className="block space-y-1 text-sm">
                 <span className="text-[var(--color-text-soft)]">城市</span>
                 <input value={form.location} onChange={(e) => setForm({ ...form, location: e.target.value })} className="w-full rounded-[var(--radius-sm)] border border-[var(--color-border)] bg-[var(--color-bg)] px-3 py-2" />

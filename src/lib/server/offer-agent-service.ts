@@ -1,8 +1,8 @@
 import type { ExecutionPrincipal } from "@/lib/agent/runtime/durable-agent-run";
 import { assembleAgentMemoryContext } from "@/lib/agent/memory-context";
 import { getDataRepositories, type DataRepositories } from "@/lib/data-repositories";
-import { evaluateOfferSnapshot, normalizeOfferSnapshot } from "@/lib/offer-evaluation";
-import { nullableOfferBoolean, nullableOfferNumber, offerBonusGuaranteeFromText, offerSocialInsuranceFromText } from "@/lib/offer-conditions";
+import { evaluateOfferSnapshot, normalizeOfferSnapshot, renderOfferReportMarkdown as reportToMarkdown } from "@/lib/offer-evaluation";
+import { normalizeOfferBonusUnit, nullableOfferBoolean, nullableOfferNumber, parseOfferBonus, offerEmploymentFromText, offerEquityType, offerSocialInsuranceFromText, OfferTermsInputError as OfferAgentInputError } from "@/lib/offer-conditions";
 import {
   offerLatestReportMatches,
   offerReadBackMatches,
@@ -56,12 +56,7 @@ export interface DurableOfferEvaluationResult extends OfferEvaluationReport {
   };
 }
 
-export class OfferAgentInputError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = "OfferAgentInputError";
-  }
-}
+export { OfferAgentInputError };
 
 export async function saveOfferReportForUser(
   principal: ExecutionPrincipal,
@@ -71,33 +66,33 @@ export async function saveOfferReportForUser(
   if (!reportMarkdown) throw new OfferAgentInputError("report_markdown is required");
   const offers = parseJsonArray(input.offers_json);
   const snapshot = objectValue(input.offer_snapshot || (offers.length === 1 ? offers[0] : {}));
-  const evaluated = stringValue(snapshot.company) && stringValue(snapshot.role)
+  const repositories = getDataRepositories();
+  const linkedOfferId = numberValue(input.offer_id ?? snapshot.offerId);
+  const linkedOffer = linkedOfferId > 0 ? await repositories.offers.get(linkedOfferId, principal.userId) : undefined;
+  if (linkedOfferId > 0 && !linkedOffer) throw new OfferAgentInputError("未找到当前用户的 Offer");
+  const evaluated = linkedOffer ? evaluateOfferSnapshot(rowToSnapshot(linkedOffer)) : stringValue(snapshot.company) && stringValue(snapshot.role)
     ? evaluateOfferSnapshot(snapshot as unknown as OfferSnapshot)
     : null;
   const reportInput = {
     title: stringValue(input.title) || (evaluated ? `${evaluated.company} Offer 评估报告` : "Offer report"),
     report_type: stringValue(input.report_type) || (offers.length > 1 ? "comparison" : "single"),
-    model_version: stringValue(input.model_version) || evaluated?.modelVersion || "",
-    offer_id: input.offer_id ?? evaluated?.offerId ?? null,
-    overall_score: input.overall_score ?? evaluated?.overallScore ?? 0,
-    verdict: input.verdict ?? evaluated?.verdict ?? "",
-    summary: input.summary ?? evaluated?.summary ?? "",
-    offer_snapshot_json: snapshot,
-    modules_json: input.modules_json ?? evaluated?.modules ?? [],
-    red_flags_json: input.red_flags_json ?? evaluated?.redFlags ?? [],
-    missing_info_json: input.missing_info_json ?? evaluated?.missingInfo ?? [],
-    negotiation_levers_json: input.negotiation_levers_json ?? evaluated?.negotiationLevers ?? [],
-    hr_questions_json: input.hr_questions_json ?? evaluated?.hrQuestions ?? [],
-    assumptions_json: input.assumptions_json ?? evaluated?.assumptions ?? [],
-    take_home_json: input.take_home_json ?? evaluated?.takeHomeEstimate ?? {},
-    offers_json: offers,
-    report_markdown: reportMarkdown,
-    num_offers: offers.length,
+    model_version: evaluated?.modelVersion || stringValue(input.model_version) || "",
+    offer_id: linkedOfferId || evaluated?.offerId || null,
+    overall_score: evaluated?.overallScore ?? input.overall_score ?? 0,
+    verdict: evaluated?.verdict ?? input.verdict ?? "",
+    summary: evaluated?.summary ?? input.summary ?? "",
+    offer_snapshot_json: evaluated?.offerSnapshot ?? snapshot,
+    modules_json: evaluated?.modules ?? input.modules_json ?? [],
+    red_flags_json: evaluated?.redFlags ?? input.red_flags_json ?? [],
+    missing_info_json: evaluated?.missingInfo ?? input.missing_info_json ?? [],
+    negotiation_levers_json: evaluated?.negotiationLevers ?? input.negotiation_levers_json ?? [],
+    hr_questions_json: evaluated?.hrQuestions ?? input.hr_questions_json ?? [],
+    assumptions_json: evaluated?.assumptions ?? input.assumptions_json ?? [],
+    take_home_json: evaluated?.takeHomeEstimate ?? input.take_home_json ?? {},
+    offers_json: evaluated ? [evaluated.offerSnapshot] : offers,
+    report_markdown: evaluated ? reportToMarkdown(evaluated) : reportMarkdown,
+    num_offers: evaluated ? 1 : offers.length,
   };
-  const repositories = getDataRepositories();
-  const linkedOffer = reportInput.offer_id
-    ? await repositories.offers.get(Number(reportInput.offer_id), principal.userId)
-    : undefined;
   return persistOfferReportInput(principal, reportInput, repositories, linkedOffer);
 }
 
@@ -309,7 +304,6 @@ function parseOfferText(text: string, params: Record<string, unknown>): OfferSna
   const salaryMatch = text.match(/(\d+(?:\.\d+)?)\s*[kK]\s*(?:\*|x|×)?\s*(1[2-6])?/);
   const salaryWanMatch = text.match(/月薪\s*(\d+(?:\.\d+)?)\s*万/);
   const monthsMatch = text.match(/(1[2-6])\s*(?:薪|个月)/);
-  const bonusMatch = text.match(/年终(?:奖)?\s*(\d+(?:\.\d+)?)\s*(?:个月|月)/);
   const fundMatch = text.match(/公积金\s*(\d{1,2})\s*%/);
   const probationMatch = text.match(/试用期\s*(\d)\s*(?:个月|月)/);
   return normalizeOfferSnapshot({
@@ -319,15 +313,15 @@ function parseOfferText(text: string, params: Record<string, unknown>): OfferSna
     location: stringValue(params.location) || text.match(/(?:地点|城市|base)[:：]\s*([^\n，,]+)/i)?.[1]?.trim() || "",
     monthlySalary: numberValue(params.monthlySalary, salaryMatch ? Number(salaryMatch[1]) : salaryWanMatch ? Number(salaryWanMatch[1]) * 10 : 0),
     monthsPerYear: numberValue(params.monthsPerYear, salaryMatch?.[2] ? Number(salaryMatch[2]) : monthsMatch ? Number(monthsMatch[1]) : 12),
-    annualBonus: nullableOfferNumber(params.annualBonus ?? bonusMatch?.[1]),
+    ...parseOfferBonus(text, params),
     hasSocialInsurance: offerSocialInsuranceFromText(text, params.hasSocialInsurance),
     housingFundRate: nullableOfferNumber(params.housingFundRate ?? fundMatch?.[1]),
     probationMonths: nullableOfferNumber(params.probationMonths ?? probationMatch?.[1]),
     otherBenefits: stringValue(params.otherBenefits) || text.slice(0, 1000),
     options: stringValue(params.options) || text.match(/(?:期权|RSU|股票)[:：]?\s*([^\n]+)/i)?.[1]?.trim() || "",
-    employmentForm: enumValue(params.employmentForm, ["direct_hire", "dispatch", "outsourcing", "intern", "contractor", "unknown"], /外包/.test(text) ? "outsourcing" : /派遣/.test(text) ? "dispatch" : "unknown") as OfferSnapshot["employmentForm"],
+    employmentForm: offerEmploymentFromText(text),
+    equityType: offerEquityType(text, params.equityType),
     overtimePolicy: enumValue(params.overtimePolicy, ["none", "occasional", "common", "intense", "unknown"], /大小周|996|高强度/.test(text) ? "intense" : "unknown") as OfferSnapshot["overtimePolicy"],
-    bonusGuarantee: enumValue(params.bonusGuarantee, ["guaranteed", "partial", "uncertain", "none", "unknown"], offerBonusGuaranteeFromText(text)) as OfferSnapshot["bonusGuarantee"],
   });
 }
 
@@ -340,6 +334,8 @@ function paramsToSnapshot(params: Record<string, unknown>): OfferSnapshot {
     monthlySalary: numberValue(params.monthlySalary),
     monthsPerYear: numberValue(params.monthsPerYear, 12),
     annualBonus: nullableOfferNumber(params.annualBonus),
+    annualBonusUnit: normalizeOfferBonusUnit(params.annualBonusUnit),
+    annualBonusIncludedInSalary: params.annualBonusIncludedInSalary === true,
     hasSocialInsurance: nullableOfferBoolean(params.hasSocialInsurance),
     socialInsuranceBaseType: enumValue(params.socialInsuranceBaseType, ["full_salary", "minimum_base", "unknown"], "unknown") as OfferSnapshot["socialInsuranceBaseType"],
     socialInsuranceBaseK: optionalNumber(params.socialInsuranceBaseK),
@@ -371,6 +367,10 @@ function rowToSnapshot(row: Record<string, unknown>): OfferSnapshot {
     monthlySalary: numberValue(row.monthly_salary),
     monthsPerYear: numberValue(row.months_per_year, 12),
     annualBonus: nullableOfferNumber(row.annual_bonus),
+    annualBonusUnit: normalizeOfferBonusUnit(row.annual_bonus_unit),
+    annualBonusIncludedInSalary: nullableOfferBoolean(row.annual_bonus_included_in_salary) === true,
+    socialInsuranceBaseType: (row.social_insurance_base_type || "unknown") as OfferSnapshot["socialInsuranceBaseType"],
+    socialInsuranceBaseK: optionalNumber(row.social_insurance_base_k),
     hasSocialInsurance: nullableOfferBoolean(row.has_social_insurance),
     housingFundRate: nullableOfferNumber(row.housing_fund_rate),
     probationMonths: nullableOfferNumber(row.probation_months),
@@ -398,6 +398,10 @@ function snapshotToRow(snapshot: OfferSnapshot): Record<string, unknown> {
     monthly_salary: snapshot.monthlySalary,
     months_per_year: snapshot.monthsPerYear,
     annual_bonus: snapshot.annualBonus,
+    annual_bonus_unit: snapshot.annualBonusUnit,
+    annual_bonus_included_in_salary: snapshot.annualBonusIncludedInSalary === true,
+    social_insurance_base_type: snapshot.socialInsuranceBaseType,
+    social_insurance_base_k: snapshot.socialInsuranceBaseK ?? null,
     has_social_insurance: snapshot.hasSocialInsurance,
     housing_fund_rate: snapshot.housingFundRate,
     options: snapshot.options || null,
@@ -442,21 +446,6 @@ function reportToRow(report: OfferEvaluationReport): Record<string, unknown> {
     report_markdown: reportToMarkdown(report),
     num_offers: 1,
   };
-}
-
-function reportToMarkdown(report: OfferEvaluationReport): string {
-  return [
-    `# ${report.company} Offer 评估报告`,
-    "",
-    `综合评分：${report.overallScore}/5`,
-    `结论：${report.summary}`,
-    "",
-    "## 主要风险",
-    ...(report.redFlags.length ? report.redFlags.map((value) => `- ${value}`) : ["- 暂无明显红旗"]),
-    "",
-    "## 缺失信息",
-    ...(report.missingInfo.length ? report.missingInfo.map((value) => `- ${value}`) : ["- 暂无"]),
-  ].join("\n");
 }
 
 function hasOfferFields(value: Record<string, unknown>): boolean {

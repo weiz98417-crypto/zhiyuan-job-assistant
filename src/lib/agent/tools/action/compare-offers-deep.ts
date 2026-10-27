@@ -1,6 +1,6 @@
 import type { OfferEvaluationReport, OfferSnapshot } from "@/types";
-import { evaluateOfferSnapshot, normalizeOfferSnapshot } from "@/lib/offer-evaluation";
-import { nullableOfferBoolean, nullableOfferNumber } from "@/lib/offer-conditions";
+import { evaluateOfferSnapshot, formatOfferComparison, normalizeOfferSnapshot } from "@/lib/offer-evaluation";
+import { normalizeOfferBonusUnit, nullableOfferBoolean, nullableOfferNumber } from "@/lib/offer-conditions";
 import {
   compareOffersForAgent,
   OfferAgentInputError,
@@ -8,7 +8,7 @@ import {
 } from "@/lib/server/offer-agent-service";
 import type { ToolDefinition, ToolExecutionContext, ToolResult } from "../types";
 
-interface OfferData {
+interface OfferData extends Partial<OfferSnapshot> {
   company: string;
   role: string;
   salary?: string;
@@ -20,6 +20,7 @@ interface OfferData {
   monthlySalary?: number;
   monthsPerYear?: number;
   annualBonus?: number | null;
+  annualBonusUnit?: OfferSnapshot["annualBonusUnit"];
   hasSocialInsurance?: boolean | null;
   housingFundRate?: number | null;
   probationMonths?: number | null;
@@ -45,6 +46,10 @@ function rowToSnapshot(row: Record<string, unknown>): OfferSnapshot {
     monthlySalary: numberParam(row.monthly_salary),
     monthsPerYear: numberParam(row.months_per_year, 12),
     annualBonus: nullableOfferNumber(row.annual_bonus),
+    annualBonusUnit: normalizeOfferBonusUnit(row.annual_bonus_unit),
+    annualBonusIncludedInSalary: nullableOfferBoolean(row.annual_bonus_included_in_salary) === true,
+    socialInsuranceBaseType: (row.social_insurance_base_type || "unknown") as OfferSnapshot["socialInsuranceBaseType"],
+    socialInsuranceBaseK: numberParam(row.social_insurance_base_k, 0) || undefined,
     hasSocialInsurance: nullableOfferBoolean(row.has_social_insurance),
     housingFundRate: nullableOfferNumber(row.housing_fund_rate),
     probationMonths: nullableOfferNumber(row.probation_months),
@@ -60,6 +65,7 @@ function rowToSnapshot(row: Record<string, unknown>): OfferSnapshot {
 
 function offerToSnapshot(o: OfferData): OfferSnapshot {
   return normalizeOfferSnapshot({
+    ...o,
     company: o.company || "未知公司",
     role: o.role || "未知岗位",
     location: o.location || "",
@@ -67,6 +73,7 @@ function offerToSnapshot(o: OfferData): OfferSnapshot {
     monthlySalary: o.monthlySalary || 0,
     monthsPerYear: o.monthsPerYear || 12,
     annualBonus: nullableOfferNumber(o.annualBonus),
+    annualBonusUnit: normalizeOfferBonusUnit(o.annualBonusUnit),
     hasSocialInsurance: nullableOfferBoolean(o.hasSocialInsurance),
     housingFundRate: nullableOfferNumber(o.housingFundRate),
     probationMonths: nullableOfferNumber(o.probationMonths),
@@ -101,7 +108,7 @@ async function handler(
         success: true,
         data: { reports, ranking },
         errorCategory: "ok",
-        llmSummary: `Offer 对比完成：${ranking.map((report, index) => `${index + 1}. ${report.company} ${report.overallScore}/5`).join("；")}。请只给用户摘要和取舍逻辑，不要输出完整报告。`,
+        llmSummary: comparisonSummary(reports, ranking),
         uiPayload: {
           type: "offer_comparison",
           offers: reports.map((report) => ({
@@ -151,7 +158,7 @@ async function handler(
     success: true,
     data: { reports, ranking },
     errorCategory: "ok",
-    llmSummary: `Offer 对比完成：${ranking.map((r, i) => `${i + 1}. ${r.company} ${r.overallScore}/5`).join("；")}。请只给用户摘要和取舍逻辑，不要输出完整报告。`,
+    llmSummary: comparisonSummary(reports, ranking),
     uiPayload: {
       type: "offer_comparison",
       offers: reports.map((r) => ({
@@ -166,6 +173,12 @@ async function handler(
     },
     rawData: { reports, ranking },
   };
+}
+
+function comparisonSummary(reports: OfferEvaluationReport[], ranking: OfferEvaluationReport[]): string {
+  const first = reports[0];
+  const differences = first?.offerSnapshot ? reports.slice(1).filter(report => report.offerSnapshot).map(report => formatOfferComparison(first.offerSnapshot, report.offerSnapshot, first.takeHomeEstimate, report.takeHomeEstimate)) : [];
+  return `Offer 对比完成：${ranking.map((report, index) => `${index + 1}. ${report.company} ${report.overallScore}/5`).join("；")}。${differences.join("；")}。到手差额仅为估算区间及其假设下的结果；直接引用工具数值。请只给用户摘要和取舍逻辑，不要输出完整报告。`;
 }
 
 function formatResult(result: ToolResult): string {

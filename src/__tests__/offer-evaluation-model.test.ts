@@ -12,6 +12,7 @@ const completeOffer: OfferSnapshot = {
   monthlySalary: 32,
   monthsPerYear: 14,
   annualBonus: 2,
+  annualBonusUnit: "months",
   hasSocialInsurance: true,
   socialInsuranceBaseType: "full_salary",
   housingFundRate: 12,

@@ -9,6 +9,27 @@ import type { ExecutionConversationMessage } from "@/lib/agent/runtime/execution
 afterEach(() => vi.restoreAllMocks());
 
 describe("read-only Offer facts completion", () => {
+  it("renders a fixed bonus as CNY in the no-write Worker completion path", async () => {
+    const runtime = new DurableAgentRunService(new InMemoryAgentRunStore());
+    const principal = { userId: "fixed-bonus-owner" };
+    const source = "只整理 Offer 事实，不要保存报告：月薪20K，13薪，额外保证奖金10000元。";
+    const created = await runtime.createRun(principal, { requestId: "fixed-bonus", conversationId: 59,
+      taskType: "offer_evaluation", agentId: "offer", input: { content: source } });
+    vi.spyOn(intentEnvelope, "resolveIntentEnvelope").mockResolvedValue({
+      kind: "resolved", source: "llm", envelope: { primaryTask: "offer_evaluation", confidence: "high", referencedMaterials: [], audit: [],
+        constraints: { writePolicy: "forbidden", noProfileWrite: false, noResumeWrite: false, noReferenceResumeWrite: false } },
+    });
+    let transcript: ExecutionConversationMessage[] = [];
+    const model = vi.fn(async function* () { throw new Error("Read-only factual completion must not call model"); });
+    const worker = new AgentWorker({ workerId: "fixed-bonus-worker", runtime,
+      engine: new DurableOrchestratorExecutionEngine({ runtime, orchestrate: model, loadConversation: async () => transcript,
+        saveConversation: async (_principal, _conversation, messages) => { transcript = messages; } }) });
+    expect(await worker.runOnce()).toMatchObject({ id: created.run.id, status: "succeeded" });
+    expect(transcript.findLast(message => message.role === "assistant")?.content).toContain("奖金：10000元；保证发放");
+    expect(model).not.toHaveBeenCalled();
+    expect((await runtime.listEvents(principal, created.run.id, 0)).some(event => event.type.startsWith("tool."))).toBe(false);
+  });
+
   it("completes only the requested factual projection with source evidence and no write or model call", async () => {
     const source = "仅整理这份 Offer 的事实，不要保存报告：甲公司，前端工程师，月薪20K，14薪，年终奖2个月但不保证发放，公积金0%，试用期0个月。";
     const admission = admitAgentRun({ conversationId: 53, input: { content: source } });

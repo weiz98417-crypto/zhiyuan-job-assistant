@@ -6,9 +6,9 @@ import type {
   OfferSnapshot,
   OfferVerdict,
 } from "@/types";
-import { nullableOfferBoolean, nullableOfferNumber } from "@/lib/offer-conditions";
+import { formatOfferBonus, normalizeOfferBonusUnit, nullableOfferBoolean, nullableOfferNumber, offerEquityType } from "@/lib/offer-conditions";
 
-export const OFFER_MODEL_VERSION = "cn-single-offer-v2";
+export const OFFER_MODEL_VERSION = "cn-single-offer-v3";
 
 const MODULE_WEIGHTS: Record<string, number> = {
   completeness: 8,
@@ -60,12 +60,17 @@ function estimateNetIncome(offer: OfferSnapshot): OfferEvaluationReport["takeHom
   const netMonthly = Math.max(0, monthlyGross - monthlyDeduction);
   const netAnnual = Math.max(0, annualGross - monthlyDeduction * 12);
   return {
-    monthlyNetMin: Math.round(netMonthly * 0.92 / 1000) / 1,
-    monthlyNetMax: Math.round(netMonthly * 0.98 / 1000) / 1,
-    annualNetMin: Math.round(netAnnual * 0.92 / 1000) / 1,
-    annualNetMax: Math.round(netAnnual * 0.98 / 1000) / 1,
+    monthlyNetMin: Math.round(netMonthly * 0.92) / 1000,
+    monthlyNetMax: Math.round(netMonthly * 0.98) / 1000,
+    annualNetMin: Math.round(netAnnual * 0.92) / 1000,
+    annualNetMax: Math.round(netAnnual * 0.98) / 1000,
+    city: offer.location || "未明确",
+    policyVersion: "generic-cn-estimate-v1-unverified",
+    policyVerified: false,
     assumptions: [
       "按税前月薪估算到手",
+      `城市：${offer.location || "未明确"}；估算规则 generic-cn-estimate-v1-unverified，未核验当地政策版本，不代表实际个税计算`,
+      "扣除社保公积金后按 92%–98% 系数粗估；未逐档计算累进个税、奖金计税及当地上下限",
       offer.hasSocialInsurance === null ? "假设缴纳社保，个人费率 10.5%；录用材料未确认" : offer.hasSocialInsurance ? "社保个人费率按 10.5% 估算" : "按明确不缴社保计算",
       offer.housingFundRate === null ? "假设公积金个人比例 7%；录用材料未确认" : `按已提供公积金比例 ${offer.housingFundRate}% 计算`,
       offer.socialInsuranceBaseK ? `按提供的缴纳基数 ${offer.socialInsuranceBaseK}K 估算` : "假设缴纳基数等于税前月薪；当地上下限未计入",
@@ -86,6 +91,8 @@ function baseSnapshot(input: Offer | OfferSnapshot): OfferSnapshot {
     monthlySalary: normalizeMonthlySalaryK(maybeOffer.monthlySalary),
     monthsPerYear: toNumber(maybeOffer.monthsPerYear, 12) || 12,
     annualBonus: nullableOfferNumber(maybeOffer.annualBonus),
+    annualBonusUnit: normalizeOfferBonusUnit(maybeOffer.annualBonusUnit),
+    annualBonusIncludedInSalary: maybeOffer.annualBonusIncludedInSalary === true,
     hasSocialInsurance: nullableOfferBoolean(maybeOffer.hasSocialInsurance),
     socialInsuranceBaseType: maybeOffer.socialInsuranceBaseType || "unknown",
     socialInsuranceBaseK: toNumber(maybeOffer.socialInsuranceBaseK, 0) || undefined,
@@ -99,7 +106,7 @@ function baseSnapshot(input: Offer | OfferSnapshot): OfferSnapshot {
     contractMonths: toNumber(maybeOffer.contractMonths, 0) || undefined,
     overtimePolicy: maybeOffer.overtimePolicy || "unknown",
     bonusGuarantee: maybeOffer.bonusGuarantee || "unknown",
-    equityType: normalizeText(maybeOffer.equityType),
+    equityType: offerEquityType(normalizeText(maybeOffer.options), maybeOffer.equityType),
     equityVesting: normalizeText(maybeOffer.equityVesting),
     commuteMinutes: toNumber(maybeOffer.commuteMinutes, 0) || undefined,
     cityCostLevel: maybeOffer.cityCostLevel || "unknown",
@@ -152,9 +159,9 @@ function cashModule(snapshot: OfferSnapshot): OfferEvaluationModule {
     score: clampScore(score),
     weight: MODULE_WEIGHTS.cash,
     confidence: 0.9,
-    evidence: [`税前月薪 ${snapshot.monthlySalary}K`, `${snapshot.monthsPerYear} 薪`, `确定年现金 ${cash.guaranteedAnnualK}K`, snapshot.annualBonus === null ? "年终奖未明确" : snapshot.bonusGuarantee === "guaranteed" ? `保证奖金 ${snapshot.annualBonus} 个月` : `非保证奖金 ${snapshot.annualBonus} 个月（${cash.variableBonusK}K），不计确定现金`],
+    evidence: [`税前月薪 ${snapshot.monthlySalary}K`, `${snapshot.monthsPerYear} 薪`, `确定年现金 ${cash.guaranteedAnnualK}K`, `确定现金月均 ${calculateOfferMonthlyCashK(snapshot)}K`, snapshot.annualBonus === null ? "年终奖未明确" : snapshot.bonusGuarantee === "guaranteed" ? `保证奖金 ${formatOfferBonus(snapshot)}` : `非保证奖金 ${formatOfferBonus(snapshot)}（${cash.variableBonusK === null ? "金额待核对" : `${cash.variableBonusK}K`}），不计确定现金`, ...(snapshot.annualBonusIncludedInSalary ? ["奖金已含发薪月数，不重复计入"] : [])],
     risks: snapshot.annualBonus ? [] : ["总包高度依赖基础月薪"],
-    missingInfo: [],
+    missingInfo: snapshot.annualBonus && snapshot.annualBonusUnit === "unknown" ? ["奖金金额单位"] : [],
     notes: "按确定税前现金判断即时回报，非保证奖金分列",
   };
 }
@@ -276,7 +283,8 @@ function workloadModule(snapshot: OfferSnapshot): OfferEvaluationModule {
 }
 
 function bonusEquityModule(snapshot: OfferSnapshot): OfferEvaluationModule {
-  const equityHasValue = !!snapshot.options || !!snapshot.equityType;
+  const equityAbsent = snapshot.equityType === "none";
+  const equityHasValue = !equityAbsent && ((!!snapshot.options && !/^(?:unknown|未知|未明确|待确认|未提供)$/i.test(snapshot.options.trim())) || (!!snapshot.equityType && snapshot.equityType !== "unknown"));
   let score = snapshot.bonusGuarantee === "guaranteed" ? 4.5 : snapshot.bonusGuarantee === "partial" ? 3.7 : 3.0;
   if (equityHasValue) score += 0.3;
   if (snapshot.bonusGuarantee === "none") score -= 0.7;
@@ -289,11 +297,12 @@ function bonusEquityModule(snapshot: OfferSnapshot): OfferEvaluationModule {
     score: clampScore(score),
     weight: MODULE_WEIGHTS.bonus_equity,
     confidence: 0.7,
-    evidence: [snapshot.bonusGuarantee || "unknown", snapshot.options || snapshot.equityType || "无股权信息"],
+    evidence: [snapshot.bonusGuarantee || "unknown", equityAbsent ? "明确无股权" : snapshot.options || (snapshot.equityType === "unknown" ? "股权条件未明确" : snapshot.equityType) || "股权条件未明确"],
     risks,
     missingInfo: [
       ...(snapshot.bonusGuarantee === "unknown" ? ["奖金兑现规则"] : []),
       ...(equityHasValue && !snapshot.equityVesting ? ["股权归属/行权安排"] : []),
+      ...(!equityHasValue && !equityAbsent ? ["股权条件"] : []),
     ],
     notes: "关注口头承诺是否可落地",
   };
@@ -362,16 +371,61 @@ export function normalizeOfferSnapshot(input: Offer | OfferSnapshot): OfferSnaps
   return baseSnapshot(input);
 }
 
-export function calculateOfferCash(offer: Pick<OfferSnapshot, "monthlySalary" | "monthsPerYear" | "annualBonus" | "bonusGuarantee">): {
+export function calculateOfferCash(offer: Pick<OfferSnapshot, "monthlySalary" | "monthsPerYear" | "annualBonus" | "annualBonusUnit" | "annualBonusIncludedInSalary" | "bonusGuarantee">): {
   guaranteedAnnualK: number;
   variableBonusK: number | null;
 } {
   const bonus = nullableOfferNumber(offer.annualBonus);
-  const bonusCash = bonus === null ? null : offer.monthlySalary * bonus;
+  const bonusCash = bonus === 0 ? 0 : bonus === null || bonus < 0 ? null
+    : offer.annualBonusUnit === "cny" ? bonus / 1000
+      : offer.annualBonusUnit === "months" ? offer.monthlySalary * bonus : null;
+  const baseAnnualK = offer.monthlySalary * offer.monthsPerYear;
+  const includedBonusK = offer.annualBonusIncludedInSalary === true ? bonusCash ?? 0 : 0;
   return {
-    guaranteedAnnualK: offer.monthlySalary * offer.monthsPerYear + (offer.bonusGuarantee === "guaranteed" ? bonusCash ?? 0 : 0),
+    guaranteedAnnualK: baseAnnualK - includedBonusK + (offer.bonusGuarantee === "guaranteed" ? bonusCash ?? 0 : 0),
     variableBonusK: bonusCash === null ? null : offer.bonusGuarantee === "guaranteed" ? 0 : bonusCash,
   };
+}
+
+export function formatOfferCashSummary(offer: OfferSnapshot | Offer): string {
+  const cash = calculateOfferCash(offer);
+  return `确定年现金 ${cash.guaranteedAnnualK}K，确定现金月均 ${calculateOfferMonthlyCashK(offer)}K；非保证奖金 ${cash.variableBonusK === null ? "未明确" : `${cash.variableBonusK}K`}${offer.annualBonusIncludedInSalary ? "；奖金已含发薪月数，不重复计入" : ""}`;
+}
+
+export function calculateOfferMonthlyCashK(offer: OfferSnapshot | Offer): number {
+  return Math.round(calculateOfferCash(offer).guaranteedAnnualK / 12 * 1000) / 1000;
+}
+
+export function formatOfferComparison(
+  left: Offer | OfferSnapshot,
+  right: Offer | OfferSnapshot,
+  leftEstimate?: OfferEvaluationReport["takeHomeEstimate"],
+  rightEstimate?: OfferEvaluationReport["takeHomeEstimate"],
+): string {
+  const annualDifference = Math.round((calculateOfferCash(left).guaranteedAnnualK - calculateOfferCash(right).guaranteedAnnualK) * 100000) / 100;
+  const figures = [leftEstimate?.monthlyNetMin, leftEstimate?.monthlyNetMax, rightEstimate?.monthlyNetMin, rightEstimate?.monthlyNetMax];
+  const netDifference = figures.every(value => typeof value === "number" && Number.isFinite(value))
+    ? `${Math.round((leftEstimate!.monthlyNetMin - rightEstimate!.monthlyNetMax) * 1000)}–${Math.round((leftEstimate!.monthlyNetMax - rightEstimate!.monthlyNetMin) * 1000)} 元`
+    : "资料不足";
+  return `${left.company} − ${right.company}：确定年现金差额 ${annualDifference} 元；月到手估算差额 ${netDifference}`;
+}
+
+export function renderOfferReportMarkdown(report: OfferEvaluationReport): string {
+  return [
+    `# ${report.company} Offer 评估报告`, "",
+    `综合评分：${report.overallScore}/5`, `结论：${report.summary}`, "",
+    "## 模块评分",
+    ...report.modules.flatMap(module => [`### ${module.label} ${module.score}/5`, module.notes, ...module.evidence.map(value => `- ${value}`)]), "",
+    "## 主要风险", ...(report.redFlags.length ? report.redFlags.map(value => `- ${value}`) : ["- 暂无明显红旗"]), "",
+    "## 缺失信息", ...(report.missingInfo.length ? report.missingInfo.map(value => `- ${value}`) : ["- 暂无"]), "",
+    "## 谈判杠杆", ...report.negotiationLevers.map(value => `- ${value}`), "",
+    "## 税后估算与计算假设",
+    ...(report.takeHomeEstimate ? [
+      `月到手约 ${report.takeHomeEstimate.monthlyNetMin}–${report.takeHomeEstimate.monthlyNetMax}K；确定现金年到手约 ${report.takeHomeEstimate.annualNetMin}–${report.takeHomeEstimate.annualNetMax}K`,
+      ...report.takeHomeEstimate.assumptions.map(value => `- ${value}`),
+    ] : []),
+    ...report.assumptions.map(value => `- ${value}`),
+  ].join("\n");
 }
 
 export function evaluateOfferSnapshot(input: Offer | OfferSnapshot): OfferEvaluationReport {
