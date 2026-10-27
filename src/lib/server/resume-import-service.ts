@@ -21,6 +21,7 @@ import {
 import { getDeepSeekApiKey, DEEPSEEK_API_URL, DEEPSEEK_VISION_MODEL } from "@/lib/deepseek-provider";
 import type { CVData } from "@/types";
 import { stableContentHash } from "@/lib/agent/verified-action";
+import { cvWriteToken } from "@/lib/resume/cv-snapshot";
 import { authorizeResumeMaterialWrite, matchesResumeMaterialSourceBinding, type ResumeMaterialWriteAuthorization, type ResumeMaterialSourceBinding } from "@/lib/server/resume-material-authorization";
 
 const MAX_FILE_SIZE = 10 * 1024 * 1024;
@@ -160,23 +161,29 @@ export async function reconcileResumeTextImportForAgent(
 ): Promise<ResumeImportResult | null> {
   const rawText = normalizeSourceText(input.text);
   const binding = await authorizeResumeMaterialWrite(principal, { toolName: "import_resume", input }, options.authorization);
-  return readImportedResume(principal, rawText, binding);
+  return readImportedResume(principal, rawText, binding, {
+    originalBase64: input.originalImages?.length ? JSON.stringify(input.originalImages) : "",
+  });
 }
 
 async function readImportedResume(
   principal: ExecutionPrincipal,
   rawText: string,
   binding?: ResumeMaterialSourceBinding | null,
+  source?: { originalBase64: string },
 ): Promise<ResumeImportResult | null> {
   const repositories = getDataRepositories();
   const sourceHash = stableResumeHash(rawText);
   for (const document of await repositories.resumeDocuments.list(principal.userId)) {
+    if (["proposal", "manual"].includes(document.source_type)) continue;
     const artifact = await repositories.resumeDocuments.getArtifact(document.id, principal.userId);
     if (!artifact || artifact.source_hash !== sourceHash && normalizeSourceText(artifact.raw_text) !== rawText) continue;
+    if (source && artifact.original_base64 !== source.originalBase64) continue;
     const [cvRow, chunks] = await Promise.all([
       repositories.cv.get(principal.userId), repositories.resumeDocuments.listChunks(document.id, principal.userId),
     ]);
     const cvData = parseCvData(cvRow?.data_json);
+    cvData.writeToken = cvWriteToken(cvData, cvRow?.write_revision);
     const version = cvData.versions[document.version_id];
     const storedBinding = (parseModelJson(artifact.extraction_json) as { sourceBinding?: ResumeMaterialSourceBinding }).sourceBinding;
     if (binding && (storedBinding?.runId !== binding.runId || storedBinding.approvalScopeHash !== binding.approvalScopeHash)) continue;
@@ -220,7 +227,7 @@ async function importParsedResume(
   signal?.throwIfAborted();
   const repositories = getDataRepositories();
   const rawText = normalizeSourceText(input.rawText);
-  const existing = await readImportedResume(principal, rawText, input.sourceBinding);
+  const existing = await readImportedResume(principal, rawText, input.sourceBinding, input);
   if (existing) return { ...existing, extraction: input.extraction };
 
   const providedSections = input.sections ? normalizeResumeSections(input.sections) : null;
@@ -235,16 +242,19 @@ async function importParsedResume(
   });
   const cvRow = await repositories.cv.get(principal.userId);
   const originalCv = parseCvData(cvRow?.data_json);
+  originalCv.writeToken = cvWriteToken(originalCv, cvRow?.write_revision);
   const intake = createResumeIntake({
     userId: principal.userId,
     existingCvData: originalCv,
+    reservedVersionIds: (await repositories.resumeDocuments.list(principal.userId)).map((document) => document.version_id),
     sections: parsed.sections,
     rawText,
     sourceType: input.sourceType,
     filename: input.filename,
     mimeType: input.mimeType,
     originalBase64: input.originalBase64,
-    extraction: input.sourceBinding ? { ...input.extraction, sourceBinding: input.sourceBinding } : input.extraction,
+    extraction: { ...input.extraction, ...(input.sourceBinding ? { sourceBinding: input.sourceBinding } : {}),
+      ...(input.originalBase64 ? { originalPayloadHash: stableResumeHash(input.originalBase64) } : {}) },
     chunks: parsed.chunks,
     integrity,
   });
@@ -265,6 +275,7 @@ async function importParsedResume(
     repositories.cv.get(principal.userId),
   ]);
   const cvData = parseCvData(cvReadBack?.data_json);
+  cvData.writeToken = cvWriteToken(cvData, cvReadBack?.write_revision);
   if (
     !documentReadBack
     || artifactReadBack?.source_hash !== integrity.sourceHash
@@ -274,16 +285,17 @@ async function importParsedResume(
   ) {
     throw new Error("简历摄取完成后读回校验失败");
   }
-  let verifiedData = await readImportedResume(principal, rawText, input.sourceBinding);
+  let verifiedData = await readImportedResume(principal, rawText, input.sourceBinding, input);
   if (!verifiedData) throw new Error("简历摄取完成后缺少可核验产物");
   if (shouldActivate) {
     signal?.throwIfAborted();
     await verifyAuthorization?.();
-    await repositories.cv.upsertIfCurrent(principal.userId, { ...cvData, activeVersion: document.version_id }, {
+    await repositories.cv.upsertIfCurrent(principal.userId, { ...intake.cvData, activeVersion: document.version_id }, {
       activeVersion: originalCv.activeVersion,
       baseHash: stableContentHash(originalCv.versions[originalCv.activeVersion] || null),
+      writeToken: document.writeToken,
     });
-    verifiedData = await readImportedResume(principal, rawText, input.sourceBinding);
+    verifiedData = await readImportedResume(principal, rawText, input.sourceBinding, input);
     if (!verifiedData || verifiedData.persisted.status !== "active") throw new Error("简历激活后读回校验失败");
   }
   return {
@@ -342,7 +354,7 @@ async function parseResumeImage(dataUri: string, signal?: AbortSignal): Promise<
           role: "user",
           content: [
             { type: "image_url", image_url: { url: dataUri } },
-            { type: "text", text: "阅读这份简历图片，按 summary、experience、projects、skills、education 原样归类，缺失字段返回空字符串，只输出 JSON。" },
+            { type: "text", text: "阅读这份简历图片，按 personal、summary、experience、projects、skills、education 原样归类。personal完整保留可见的姓名、电话、邮箱和所在地；所有关键实体、日期和数字原样保留。缺失字段返回空字符串，只输出 JSON。" },
           ],
         }],
         max_tokens: 8000,
@@ -361,8 +373,13 @@ async function parseResumeImage(dataUri: string, signal?: AbortSignal): Promise<
 
 export function parseModelResumeSections(parsed: Record<string, unknown>): ResumeSections {
   const work = splitModelExperience(parsed.experience ?? parsed.work_experience);
+  const personal = [formatField(parsed.personal ?? parsed.personal_info), formatField(parsed.summary)];
+  for (const key of ["name", "full_name", "姓名", "phone", "phone_number", "email", "location"]) {
+    const value = formatField(parsed[key]);
+    if (value && !personal.some((text) => text.includes(value))) personal.push(value);
+  }
   return normalizeResumeSections({
-    summary: [formatField(parsed.personal ?? parsed.personal_info), formatField(parsed.summary)].filter(Boolean).join("\n\n"),
+    summary: personal.filter(Boolean).join("\n\n"),
     experience: work.experience,
     projects: [formatField(parsed.projects ?? parsed.project_experience), work.projects].filter(Boolean).join("\n\n"),
     skills: formatField(parsed.skills),
@@ -420,7 +437,7 @@ function parseModelJson(value: string): Record<string, unknown> {
 function parseCvData(value: unknown): CVData {
   const parsed = parseObject(value);
   const versions = parseObject(parsed.versions) as CVData["versions"];
-  return { activeVersion: String(parsed.activeVersion || "v1"), versions };
+  return { ...parsed, activeVersion: String(parsed.activeVersion || ""), versions };
 }
 
 function sectionsFromDocument(value: unknown): ResumeSections {

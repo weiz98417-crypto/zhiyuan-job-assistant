@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "crypto";
 import type { CVData, CVSection } from "@/types";
 import { cleanText, mergeSectionText, normalizeComparable, splitEmbeddedProjects } from "@/lib/resume/sectioning";
+import { cvWriteToken } from "@/lib/resume/cv-snapshot";
 
 export const RESUME_SECTION_ORDER = ["summary", "experience", "projects", "education", "skills"] as const;
 export type ResumeSectionId = (typeof RESUME_SECTION_ORDER)[number];
@@ -96,6 +97,7 @@ export interface ResumeDraftRecord {
 }
 
 export interface ResumeIntakeInput {
+  expectedCvToken: string;
   document: ResumeDocumentRecord;
   artifact: ResumeSourceArtifactRecord;
   chunks: ResumeChunkRecord[];
@@ -245,6 +247,7 @@ export function buildResumeIntegrityEvidence(
 export function createResumeIntake(input: {
   userId: string;
   existingCvData: CVData;
+  reservedVersionIds?: string[];
   sections: ResumeSections;
   rawText: string;
   sourceType: string;
@@ -259,7 +262,7 @@ export function createResumeIntake(input: {
   const now = new Date().toISOString();
   const documentId = `resume_${randomUUID()}`;
   const artifactId = `source_${randomUUID()}`;
-  const versionId = nextVersionId(input.existingCvData);
+  const versionId = nextVersionId(input.existingCvData, input.reservedVersionIds);
   const activate = input.integrity.status === "valid";
   const version = {
     id: versionId,
@@ -307,7 +310,7 @@ export function createResumeIntake(input: {
     sections_json: JSON.stringify(resumeSectionsToCvSections(chunk.sections)),
     content_hash: stableResumeHash(chunk.text),
   }));
-  return { document, artifact, chunks: chunkRecords, cvData, activate };
+  return { document, artifact, chunks: chunkRecords, cvData, activate, expectedCvToken: input.existingCvData.writeToken || cvWriteToken(input.existingCvData) };
 }
 
 export function resumeDocumentProjectionFromCvData(value: unknown): ResumeDocumentProjection | null {
@@ -347,8 +350,9 @@ export function invalidateResumeIntegrityEvidence(
   });
 }
 
-function nextVersionId(cvData: CVData): string {
-  const max = Object.keys(cvData.versions || {})
+export function nextVersionId(cvData: Pick<CVData, "versions">, reservedVersionIds: string[] = []): string {
+  const max = [...Object.keys(cvData.versions || {}), ...reservedVersionIds]
+    .filter((key) => /^v\d+$/.test(key))
     .map((key) => Number(key.replace(/^v/, "")))
     .filter(Number.isFinite)
     .reduce((current, value) => Math.max(current, value), 0);

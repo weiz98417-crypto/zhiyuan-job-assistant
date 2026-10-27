@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useRef, useCallback, useMemo } from "react";
+import { useEffect, useState, useRef, useCallback } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   FileText,
@@ -34,7 +34,7 @@ import {
   PaperCard,
 } from "@/components/design";
 import { AlertDialog, AlertDialogContent, AlertDialogTitle, AlertDialogDescription } from "@/components/ui/overlay";
-import { captureOwnerDatabase } from "@/lib/db";
+import { loadCvTargetReports } from "@/lib/cv-report-options";
 import { ownerLocalStorage } from "@/lib/browser-owner";
 import {
   loadCVData,
@@ -56,7 +56,7 @@ import OptimizePanel from "./optimize-panel";
 import VersionDiff from "./version-diff";
 import ReferenceViewer from "./reference-viewer";
 import { ROLE_DIRECTION_OPTIONS } from "@/types";
-import type { Application, EvaluationReport, CVSection, RoleDirection } from "@/types";
+import type { EvaluationReport, CVSection, RoleDirection } from "@/types";
 
 interface AIKnowledge {
   label: string;
@@ -144,7 +144,6 @@ function referenceStatusClass(value?: string): string {
 }
 
 export default function CVPage() {
-  const db = useMemo(() => captureOwnerDatabase(), []);
   const [sections, setSections] = useState<CVSection[]>([]);
   const [savedHash, setSavedHash] = useState("");
   const [cvData, setCVData] = useState(() => createDefaultCVData());
@@ -161,7 +160,6 @@ export default function CVPage() {
     previewHash: string;
   } | null>(null);
 
-  const [applications, setApplications] = useState<Application[]>([]);
   const [reports, setReports] = useState<EvaluationReport[]>([]);
   const [selectedJDId, setSelectedJDId] = useState<number | null>(null);
   const [selectedReport, setSelectedReport] = useState<EvaluationReport | null>(null);
@@ -407,12 +405,13 @@ export default function CVPage() {
 
   useEffect(() => {
     async function load() {
-      const [apps, reps, serverCV] = await Promise.all([
-        db.applications.toArray(),
-        db.reports.toArray(),
+      const [reps, serverCV] = await Promise.all([
+        loadCvTargetReports().catch((error: unknown) => {
+          setCvImportError(error instanceof Error ? error.message : "目标报告加载失败");
+          return [];
+        }),
         loadCVDataFromServer(),
       ]);
-      setApplications(apps);
       setReports(reps);
       if (serverCV) {
         setCVData(serverCV);
@@ -600,8 +599,11 @@ export default function CVPage() {
     let jdText = "";
     if (jdKeywords.length === 0) {
       try {
-        const jdFromDb = await db.jds.where("reportId").equals(report.reportNum).first();
-        jdText = jdFromDb?.body || "";
+        const response = await fetch("/api/data/jds", { cache: "no-store" });
+        const result = await response.json();
+        if (response.ok && result.success && Array.isArray(result.data)) {
+          jdText = result.data.find((jd: { reportId?: number }) => jd.reportId === report.reportNum)?.body || "";
+        }
       } catch { /* ignore */ }
     }
 

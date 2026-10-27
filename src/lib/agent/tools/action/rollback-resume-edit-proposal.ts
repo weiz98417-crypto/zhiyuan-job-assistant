@@ -76,7 +76,7 @@ async function handler(
         targetType: "cv",
         targetId: proposalId,
         targetField: data.sectionId,
-        versionId: data.baseVersion,
+        versionId: data.rollbackVersion || data.baseVersion,
         data,
         expectedContent: data.restoredContent,
         readBackContent: data.restoredContent,

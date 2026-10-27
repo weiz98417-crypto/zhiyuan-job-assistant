@@ -1,4 +1,6 @@
 import type { PoolClient } from "pg";
+import { randomUUID } from "node:crypto";
+import { cvWriteToken } from "@/lib/resume/cv-snapshot";
 import { getDb } from "@/lib/server-db";
 import { nullableOfferBoolean, nullableOfferNumber } from "@/lib/offer-conditions";
 import {
@@ -42,15 +44,22 @@ import type {
   ResumeIntakeInput,
   ResumeSourceArtifactRecord,
 } from "@/lib/resume/document";
-import { invalidateResumeIntegrityEvidence, resumeDocumentProjectionFromCvData } from "@/lib/resume/document";
+import { canonicalResumeSectionsJson, invalidateResumeIntegrityEvidence, nextVersionId, resumeDocumentProjectionFromCvData, stableResumeHash } from "@/lib/resume/document";
+import type { CVData } from "@/types";
 import { stableContentHash } from "@/lib/agent/verified-action";
 import { sanitizeAuditMetadata } from "@/lib/security/audit-metadata";
 
 type AnyRow = Record<string, unknown>;
 
+interface CvDataRecord {
+  data_json: string;
+  write_revision: string;
+}
+
 export interface CvWriteExpectation {
   activeVersion: string;
   baseHash: string;
+  writeToken?: string;
 }
 
 export class CvWriteConflictError extends Error {
@@ -291,12 +300,13 @@ export interface DataRepositories {
     }): Promise<boolean>;
   };
   cv: {
-    get(userId: string): Promise<{ data_json: string } | undefined>;
+    get(userId: string): Promise<CvDataRecord | undefined>;
+    getSnapshot(userId: string): Promise<{ cv: CvDataRecord | undefined; activeDocument: ResumeDocumentRecord | undefined; reservedVersionIds: string[] }>;
     upsert(userId: string, data: unknown): Promise<void>;
     upsertIfCurrent(userId: string, data: unknown, expectation: CvWriteExpectation): Promise<void>;
   };
   resumeDocuments: {
-    createIntake(input: ResumeIntakeInput, userId: string): Promise<ResumeDocumentRecord>;
+    createIntake(input: ResumeIntakeInput, userId: string): Promise<ResumeDocumentRecord & { writeToken: string }>;
     getActive(userId: string): Promise<ResumeDocumentRecord | undefined>;
     get(id: string, userId: string): Promise<ResumeDocumentRecord | undefined>;
     list(userId: string): Promise<ResumeDocumentRecord[]>;
@@ -807,27 +817,39 @@ function createSqliteRepositories(): DataRepositories {
     },
     passwordRecoveryRequests: createSqlitePasswordRecoveryRepository(),
     cv: {
+      async getSnapshot(userId) {
+        const db = getDb();
+        return db.transaction(() => ({
+          cv: db.prepare("SELECT data_json, write_revision FROM cv_data WHERE user_id = ?").get(userId) as CvDataRecord | undefined,
+          activeDocument: db.prepare("SELECT * FROM resume_documents WHERE user_id = ? AND status = 'active' ORDER BY activated_at DESC, created_at DESC LIMIT 1").get(userId) as ResumeDocumentRecord | undefined,
+          reservedVersionIds: (db.prepare("SELECT version_id FROM resume_documents WHERE user_id = ?").all(userId) as { version_id: string }[]).map((document) => document.version_id),
+        }))();
+      },
       async get(userId) {
-        return getDb().prepare("SELECT data_json FROM cv_data WHERE user_id = ?").get(userId) as { data_json: string } | undefined;
+        return getDb().prepare("SELECT data_json, write_revision FROM cv_data WHERE user_id = ?").get(userId) as CvDataRecord | undefined;
       },
       async upsert(userId, data) {
+        data = prepareCvWrite(data);
         const dataJson = JSON.stringify(data || {});
         const db = getDb();
         db.transaction(() => {
           const existing = db.prepare("SELECT id FROM cv_data WHERE user_id = ?").get(userId);
-          if (existing) db.prepare("UPDATE cv_data SET data_json = ?, updated_at = datetime('now') WHERE user_id = ?").run(dataJson, userId);
-          else db.prepare("INSERT INTO cv_data (user_id, data_json, updated_at) VALUES (?, ?, datetime('now'))").run(userId, dataJson);
+          if (existing) db.prepare("UPDATE cv_data SET data_json = ?, write_revision = ?, updated_at = datetime('now') WHERE user_id = ?").run(dataJson, randomUUID(), userId);
+          else db.prepare("INSERT INTO cv_data (user_id, data_json, write_revision, updated_at) VALUES (?, ?, ?, datetime('now'))").run(userId, dataJson, randomUUID());
           syncSqliteResumeDocumentProjection(db, userId, data);
         })();
       },
       async upsertIfCurrent(userId, data, expectation) {
+        data = prepareCvWrite(data);
         const dataJson = JSON.stringify(data || {});
         const db = getDb();
         db.transaction(() => {
-          const current = db.prepare("SELECT data_json FROM cv_data WHERE user_id = ?").get(userId) as { data_json?: string } | undefined;
-          assertCvWriteExpectation(current?.data_json, expectation);
-          if (current) db.prepare("UPDATE cv_data SET data_json = ?, updated_at = datetime('now') WHERE user_id = ?").run(dataJson, userId);
-          else db.prepare("INSERT INTO cv_data (user_id, data_json, updated_at) VALUES (?, ?, datetime('now'))").run(userId, dataJson);
+          const current = db.prepare("SELECT data_json, write_revision FROM cv_data WHERE user_id = ?").get(userId) as CvDataRecord | undefined;
+          assertCvWriteExpectation(current?.data_json, expectation, current?.write_revision);
+          const reserved = (db.prepare("SELECT version_id FROM resume_documents WHERE user_id = ?").all(userId) as { version_id: string }[]).map((document) => document.version_id);
+          assertCvVersionIdsAvailable(data, current, reserved);
+          if (current) db.prepare("UPDATE cv_data SET data_json = ?, write_revision = ?, updated_at = datetime('now') WHERE user_id = ?").run(dataJson, randomUUID(), userId);
+          else db.prepare("INSERT INTO cv_data (user_id, data_json, write_revision, updated_at) VALUES (?, ?, ?, datetime('now'))").run(userId, dataJson, randomUUID());
           syncSqliteResumeDocumentProjection(db, userId, data);
         })();
       },
@@ -1541,18 +1563,37 @@ function createPostgresPasswordRecoveryRepository(): DataRepositories['passwordR
 
 function createPostgresCvRepository(): DataRepositories["cv"] {
   return {
+    async getSnapshot(userId) {
+      return withPostgresClient(async (client) => {
+        const result = await client.query(`
+          SELECT c.data_json, c.write_revision,
+            ARRAY(SELECT version_id FROM resume_documents WHERE user_id = $1) AS reserved_version_ids,
+            (SELECT row_to_json(d) FROM resume_documents d WHERE d.user_id = $1 AND d.status = 'active'
+              ORDER BY d.activated_at DESC NULLS LAST, d.created_at DESC LIMIT 1) AS active_document
+          FROM (SELECT $1::text AS user_id) owner LEFT JOIN cv_data c ON c.user_id = owner.user_id
+        `, [userId]);
+        const row = result.rows[0];
+        return {
+          cv: row?.data_json == null ? undefined : normalizeRow({ data_json: row.data_json, write_revision: row.write_revision }) as unknown as CvDataRecord,
+          activeDocument: row?.active_document ? normalizeRow(row.active_document) as unknown as ResumeDocumentRecord : undefined,
+          reservedVersionIds: row?.reserved_version_ids || [],
+        };
+      });
+    },
     async get(userId) {
-      return withPostgresClient(async (client) => one<{ data_json: string }>(await client.query("SELECT data_json FROM cv_data WHERE user_id = $1", [userId])));
+      return withPostgresClient(async (client) => one<CvDataRecord>(await client.query("SELECT data_json, write_revision FROM cv_data WHERE user_id = $1", [userId])));
     },
     async upsert(userId, data) {
+      data = prepareCvWrite(data);
       await withPostgresClient(async (client) => {
         await client.query("BEGIN");
         try {
+          await client.query("SELECT id FROM users WHERE id = $1 FOR UPDATE", [userId]);
           await client.query(`
-            INSERT INTO cv_data (user_id, data_json, updated_at)
-            VALUES ($1, $2::jsonb, now())
-            ON CONFLICT (user_id) DO UPDATE SET data_json = EXCLUDED.data_json, updated_at = now()
-          `, [userId, JSON.stringify(data || {})]);
+            INSERT INTO cv_data (user_id, data_json, write_revision, updated_at)
+            VALUES ($1, $2::jsonb, $3, now())
+            ON CONFLICT (user_id) DO UPDATE SET data_json = EXCLUDED.data_json, write_revision = EXCLUDED.write_revision, updated_at = now()
+          `, [userId, JSON.stringify(data || {}), randomUUID()]);
           await syncPostgresResumeDocumentProjection(client, userId, data);
           await client.query("COMMIT");
         } catch (error) {
@@ -1562,19 +1603,23 @@ function createPostgresCvRepository(): DataRepositories["cv"] {
       });
     },
     async upsertIfCurrent(userId, data, expectation) {
+      data = prepareCvWrite(data);
       await withPostgresClient(async (client) => {
         await client.query("BEGIN");
         try {
-          const current = one<{ data_json: unknown }>(await client.query(
-            "SELECT data_json FROM cv_data WHERE user_id = $1 FOR UPDATE",
+          await client.query("SELECT id FROM users WHERE id = $1 FOR UPDATE", [userId]);
+          const current = one<CvDataRecord>(await client.query(
+            "SELECT data_json, write_revision FROM cv_data WHERE user_id = $1 FOR UPDATE",
             [userId],
           ));
-          assertCvWriteExpectation(current?.data_json, expectation);
+          assertCvWriteExpectation(current?.data_json, expectation, current?.write_revision);
+          const reserved = (await client.query<{ version_id: string }>("SELECT version_id FROM resume_documents WHERE user_id = $1", [userId])).rows.map((document) => document.version_id);
+          assertCvVersionIdsAvailable(data, current, reserved);
           await client.query(`
-            INSERT INTO cv_data (user_id, data_json, updated_at)
-            VALUES ($1, $2::jsonb, now())
-            ON CONFLICT (user_id) DO UPDATE SET data_json = EXCLUDED.data_json, updated_at = now()
-          `, [userId, JSON.stringify(data || {})]);
+            INSERT INTO cv_data (user_id, data_json, write_revision, updated_at)
+            VALUES ($1, $2::jsonb, $3, now())
+            ON CONFLICT (user_id) DO UPDATE SET data_json = EXCLUDED.data_json, write_revision = EXCLUDED.write_revision, updated_at = now()
+          `, [userId, JSON.stringify(data || {}), randomUUID()]);
           await syncPostgresResumeDocumentProjection(client, userId, data);
           await client.query("COMMIT");
         } catch (error) {
@@ -1591,6 +1636,8 @@ function createSqliteResumeDocumentRepository(): DataRepositories["resumeDocumen
     async createIntake(input, userId) {
       const db = getDb();
       const transaction = db.transaction(() => {
+        const current = db.prepare("SELECT data_json, write_revision FROM cv_data WHERE user_id = ?").get(userId) as CvDataRecord | undefined;
+        assertCvWriteExpectation(current?.data_json, { activeVersion: "", baseHash: "", writeToken: input.expectedCvToken }, current?.write_revision);
         if (input.activate) {
           db.prepare(`
             UPDATE resume_documents
@@ -1652,11 +1699,13 @@ function createSqliteResumeDocumentRepository(): DataRepositories["resumeDocumen
             chunk.content_hash,
           );
         }
-        const dataJson = JSON.stringify(input.cvData);
+        const dataJson = JSON.stringify(prepareCvWrite(input.cvData));
         const existing = db.prepare("SELECT id FROM cv_data WHERE user_id = ?").get(userId);
-        if (existing) db.prepare("UPDATE cv_data SET data_json = ?, updated_at = datetime('now') WHERE user_id = ?").run(dataJson, userId);
-        else db.prepare("INSERT INTO cv_data (user_id, data_json, updated_at) VALUES (?, ?, datetime('now'))").run(userId, dataJson);
-        return db.prepare("SELECT * FROM resume_documents WHERE id = ? AND user_id = ?").get(input.document.id, userId) as ResumeDocumentRecord;
+        const writeRevision = randomUUID();
+        if (existing) db.prepare("UPDATE cv_data SET data_json = ?, write_revision = ?, updated_at = datetime('now') WHERE user_id = ?").run(dataJson, writeRevision, userId);
+        else db.prepare("INSERT INTO cv_data (user_id, data_json, write_revision, updated_at) VALUES (?, ?, ?, datetime('now'))").run(userId, dataJson, writeRevision);
+        const document = db.prepare("SELECT * FROM resume_documents WHERE id = ? AND user_id = ?").get(input.document.id, userId) as ResumeDocumentRecord;
+        return { ...document, writeToken: cvWriteToken(dataJson, writeRevision) };
       });
       return transaction();
     },
@@ -1690,6 +1739,9 @@ function createPostgresResumeDocumentRepository(): DataRepositories["resumeDocum
       return withPostgresClient(async (client) => {
         await client.query("BEGIN");
         try {
+          await client.query("SELECT id FROM users WHERE id = $1 FOR UPDATE", [userId]);
+          const current = one<CvDataRecord>(await client.query("SELECT data_json, write_revision FROM cv_data WHERE user_id = $1 FOR UPDATE", [userId]));
+          assertCvWriteExpectation(current?.data_json, { activeVersion: "", baseHash: "", writeToken: input.expectedCvToken }, current?.write_revision);
           if (input.activate) {
             await client.query(`
               UPDATE resume_documents SET status = 'archived', updated_at = now()
@@ -1750,14 +1802,15 @@ function createPostgresResumeDocumentRepository(): DataRepositories["resumeDocum
               chunk.content_hash,
             ]);
           }
+          const writeRevision = randomUUID();
           await client.query(`
-            INSERT INTO cv_data (user_id, data_json, updated_at)
-            VALUES ($1, $2::jsonb, now())
-            ON CONFLICT (user_id) DO UPDATE SET data_json = EXCLUDED.data_json, updated_at = now()
-          `, [userId, JSON.stringify(input.cvData)]);
+            INSERT INTO cv_data (user_id, data_json, write_revision, updated_at)
+            VALUES ($1, $2::jsonb, $3, now())
+            ON CONFLICT (user_id) DO UPDATE SET data_json = EXCLUDED.data_json, write_revision = EXCLUDED.write_revision, updated_at = now()
+          `, [userId, JSON.stringify(prepareCvWrite(input.cvData)), writeRevision]);
           await client.query("COMMIT");
           if (!document) throw new Error("Resume document insert did not return a row");
-          return document;
+          return { ...document, writeToken: cvWriteToken(prepareCvWrite(input.cvData), writeRevision) };
         } catch (error) {
           await client.query("ROLLBACK");
           throw error;
@@ -1957,13 +2010,22 @@ function createSqliteResumeEditProposalRepository(): DataRepositories["resumeEdi
         if (!proposal) throw new ResumeEditProposalApplyError("proposal_not_found", "Resume edit proposal was not found.");
 
         const cvRow = db.prepare("SELECT data_json FROM cv_data WHERE user_id = ?").get(userId) as { data_json?: string } | undefined;
-        const applied = applyResumeEditProposalToCvData(proposal, parseCvDataJson(cvRow?.data_json), expected);
+        const original = parseCvDataJson(cvRow?.data_json);
+        const applied = applyResumeEditProposalToCvData(proposal, original, expected);
+        const reserved = (db.prepare("SELECT version_id FROM resume_documents WHERE user_id = ?").all(userId) as { version_id: string }[]).map((document) => document.version_id);
+        const revision = createProposalRevision(original, applied.cvData, reserved, proposal.id);
+        applied.cvData = revision.cvData;
+        applied.appliedVersion = revision.versionId;
+        applied.appliedHash = stableContentHash((revision.cvData.versions as Record<string, unknown>)[revision.versionId]);
+        persistSqliteProposalDocument(db, userId, proposal.base_version, revision, proposal.id);
 
-        const result = db.prepare("UPDATE cv_data SET data_json = ?, updated_at = datetime('now') WHERE user_id = ?").run(JSON.stringify(applied.cvData), userId);
+        const writeRevision = randomUUID();
+        const result = db.prepare("UPDATE cv_data SET data_json = ?, write_revision = ?, updated_at = datetime('now') WHERE user_id = ?").run(JSON.stringify(applied.cvData), writeRevision, userId);
         if (result.changes === 0) throw new ResumeEditProposalApplyError("cv_missing", "CV data row was not found.");
         syncSqliteResumeDocumentProjection(db, userId, applied.cvData);
 
-        db.prepare("UPDATE resume_edit_proposals SET status = 'applied', updated_at = datetime('now') WHERE id = ? AND user_id = ?").run(id, userId);
+        db.prepare("UPDATE resume_edit_proposals SET status = 'applied', applied_version = ?, applied_cv_token = ?, updated_at = datetime('now') WHERE id = ? AND user_id = ?")
+          .run(revision.versionId, cvWriteToken(revision.cvData, writeRevision), id, userId);
         const updatedProposal = db.prepare("SELECT * FROM resume_edit_proposals WHERE id = ? AND user_id = ?").get(id, userId) as ResumeEditProposalRecord | undefined;
         return { ...applied, proposal: updatedProposal || { ...proposal, status: "applied" as const } };
       });
@@ -1987,14 +2049,20 @@ function createSqliteResumeEditProposalRepository(): DataRepositories["resumeEdi
         const proposal = db.prepare("SELECT * FROM resume_edit_proposals WHERE id = ? AND user_id = ?").get(id, userId) as ResumeEditProposalRecord | undefined;
         if (!proposal) throw new ResumeEditProposalApplyError("proposal_not_found", "Resume edit proposal was not found.");
 
-        const cvRow = db.prepare("SELECT data_json FROM cv_data WHERE user_id = ?").get(userId) as { data_json?: string } | undefined;
-        const rollback = rollbackResumeEditProposalInCvData(proposal, parseCvDataJson(cvRow?.data_json));
+        const cvRow = db.prepare("SELECT data_json, write_revision FROM cv_data WHERE user_id = ?").get(userId) as CvDataRecord | undefined;
+        const original = parseCvDataJson(cvRow?.data_json);
+        const rollback = rollbackResumeEditProposalInCvData(proposal, original, cvRow?.write_revision);
+        const reserved = (db.prepare("SELECT version_id FROM resume_documents WHERE user_id = ?").all(userId) as { version_id: string }[]).map((document) => document.version_id);
+        const revision = createProposalRevision(original, rollback.cvData, reserved, proposal.id);
+        rollback.cvData = revision.cvData;
+        rollback.rollbackVersion = revision.versionId;
+        persistSqliteProposalDocument(db, userId, String(original.activeVersion), revision, proposal.id);
 
-        const result = db.prepare("UPDATE cv_data SET data_json = ?, updated_at = datetime('now') WHERE user_id = ?").run(JSON.stringify(rollback.cvData), userId);
+        const result = db.prepare("UPDATE cv_data SET data_json = ?, write_revision = ?, updated_at = datetime('now') WHERE user_id = ?").run(JSON.stringify(rollback.cvData), randomUUID(), userId);
         if (result.changes === 0) throw new ResumeEditProposalApplyError("cv_missing", "CV data row was not found.");
         syncSqliteResumeDocumentProjection(db, userId, rollback.cvData);
 
-        db.prepare("UPDATE resume_edit_proposals SET status = 'rolled_back', updated_at = datetime('now') WHERE id = ? AND user_id = ?").run(id, userId);
+        db.prepare("UPDATE resume_edit_proposals SET status = 'rolled_back', rollback_version = ?, updated_at = datetime('now') WHERE id = ? AND user_id = ?").run(revision.versionId, id, userId);
         const updated = db.prepare("SELECT * FROM resume_edit_proposals WHERE id = ? AND user_id = ?").get(id, userId) as ResumeEditProposalRecord | undefined;
         return { ...rollback, proposal: updated || { ...proposal, status: "rolled_back" as const } };
       });
@@ -2054,6 +2122,7 @@ function createPostgresResumeEditProposalRepository(): DataRepositories["resumeE
       return withPostgresClient(async (client) => {
         await client.query("BEGIN");
         try {
+          await client.query("SELECT id FROM users WHERE id = $1 FOR UPDATE", [userId]);
           const proposal = one<ResumeEditProposalRecord>(await client.query(
             "SELECT * FROM resume_edit_proposals WHERE id = $1 AND user_id = $2 FOR UPDATE",
             [id, userId],
@@ -2064,18 +2133,26 @@ function createPostgresResumeEditProposalRepository(): DataRepositories["resumeE
             "SELECT data_json FROM cv_data WHERE user_id = $1 FOR UPDATE",
             [userId],
           ));
-          const applied = applyResumeEditProposalToCvData(proposal, parseCvDataJson(cvRow?.data_json), expected);
+          const original = parseCvDataJson(cvRow?.data_json);
+          const applied = applyResumeEditProposalToCvData(proposal, original, expected);
+          const reserved = (await client.query<{ version_id: string }>("SELECT version_id FROM resume_documents WHERE user_id = $1", [userId])).rows.map((document) => document.version_id);
+          const revision = createProposalRevision(original, applied.cvData, reserved, proposal.id);
+          applied.cvData = revision.cvData;
+          applied.appliedVersion = revision.versionId;
+          applied.appliedHash = stableContentHash((revision.cvData.versions as Record<string, unknown>)[revision.versionId]);
+          await persistPostgresProposalDocument(client, userId, proposal.base_version, revision, proposal.id);
 
+          const writeRevision = randomUUID();
           const writeResult = await client.query(
-            "UPDATE cv_data SET data_json = $1::jsonb, updated_at = now() WHERE user_id = $2",
-            [JSON.stringify(applied.cvData), userId],
+            "UPDATE cv_data SET data_json = $1::jsonb, write_revision = $3, updated_at = now() WHERE user_id = $2",
+            [JSON.stringify(applied.cvData), userId, writeRevision],
           );
           if (!writeResult.rowCount) throw new ResumeEditProposalApplyError("cv_missing", "CV data row was not found.");
           await syncPostgresResumeDocumentProjection(client, userId, applied.cvData);
 
           const updateResult = await client.query(
-            "UPDATE resume_edit_proposals SET status = 'applied', updated_at = now() WHERE id = $1 AND user_id = $2 RETURNING *",
-            [id, userId],
+            "UPDATE resume_edit_proposals SET status = 'applied', applied_version = $3, applied_cv_token = $4, updated_at = now() WHERE id = $1 AND user_id = $2 RETURNING *",
+            [id, userId, revision.versionId, cvWriteToken(revision.cvData, writeRevision)],
           );
           await client.query("COMMIT");
           return { ...applied, proposal: normalizeRow(updateResult.rows[0]) as unknown as ResumeEditProposalRecord };
@@ -2111,28 +2188,35 @@ function createPostgresResumeEditProposalRepository(): DataRepositories["resumeE
       return withPostgresClient(async (client) => {
         await client.query("BEGIN");
         try {
+          await client.query("SELECT id FROM users WHERE id = $1 FOR UPDATE", [userId]);
           const proposal = one<ResumeEditProposalRecord>(await client.query(
             "SELECT * FROM resume_edit_proposals WHERE id = $1 AND user_id = $2 FOR UPDATE",
             [id, userId],
           ));
           if (!proposal) throw new ResumeEditProposalApplyError("proposal_not_found", "Resume edit proposal was not found.");
 
-          const cvRow = one<{ data_json: string }>(await client.query(
-            "SELECT data_json FROM cv_data WHERE user_id = $1 FOR UPDATE",
+          const cvRow = one<CvDataRecord>(await client.query(
+            "SELECT data_json, write_revision FROM cv_data WHERE user_id = $1 FOR UPDATE",
             [userId],
           ));
-          const rollback = rollbackResumeEditProposalInCvData(proposal, parseCvDataJson(cvRow?.data_json));
+          const original = parseCvDataJson(cvRow?.data_json);
+          const rollback = rollbackResumeEditProposalInCvData(proposal, original, cvRow?.write_revision);
+          const reserved = (await client.query<{ version_id: string }>("SELECT version_id FROM resume_documents WHERE user_id = $1", [userId])).rows.map((document) => document.version_id);
+          const revision = createProposalRevision(original, rollback.cvData, reserved, proposal.id);
+          rollback.cvData = revision.cvData;
+          rollback.rollbackVersion = revision.versionId;
+          await persistPostgresProposalDocument(client, userId, String(original.activeVersion), revision, proposal.id);
 
           const writeResult = await client.query(
-            "UPDATE cv_data SET data_json = $1::jsonb, updated_at = now() WHERE user_id = $2",
-            [JSON.stringify(rollback.cvData), userId],
+            "UPDATE cv_data SET data_json = $1::jsonb, write_revision = $3, updated_at = now() WHERE user_id = $2",
+            [JSON.stringify(rollback.cvData), userId, randomUUID()],
           );
           if (!writeResult.rowCount) throw new ResumeEditProposalApplyError("cv_missing", "CV data row was not found.");
           await syncPostgresResumeDocumentProjection(client, userId, rollback.cvData);
 
           const updateResult = await client.query(
-            "UPDATE resume_edit_proposals SET status = 'rolled_back', updated_at = now() WHERE id = $1 AND user_id = $2 RETURNING *",
-            [id, userId],
+            "UPDATE resume_edit_proposals SET status = 'rolled_back', rollback_version = $3, updated_at = now() WHERE id = $1 AND user_id = $2 RETURNING *",
+            [id, userId, revision.versionId],
           );
           await client.query("COMMIT");
           return { ...rollback, proposal: normalizeRow(updateResult.rows[0]) as unknown as ResumeEditProposalRecord };
@@ -3370,7 +3454,83 @@ function pgIdent(value: string): string {
   return `"${value.replace(/"/g, '""')}"`;
 }
 
-function assertCvWriteExpectation(currentValue: unknown, expectation: CvWriteExpectation): void {
+function createProposalRevision(original: Record<string, unknown>, changed: Record<string, unknown>, reserved: string[], proposalId: string) {
+  const previous = original as unknown as CVData;
+  const versionId = nextVersionId(previous, reserved);
+  const documentId = `resume_${randomUUID()}`;
+  const changedVersion = (changed.versions as CVData["versions"])[String(changed.activeVersion)];
+  const version = { ...changedVersion, id: versionId, label: `${changedVersion.label || "简历"} · 修改`,
+    createdAt: new Date().toISOString(), source: "optimized" as const, documentId, integrityStatus: "needs_review" as const, proposalId };
+  const cvData = prepareCvWrite({ ...original, activeVersion: versionId, versions: { ...previous.versions, [versionId]: version } });
+  const sectionsJson = canonicalResumeSectionsJson(version.sections);
+  return { cvData, versionId, documentId, label: version.label, sectionsJson, contentHash: stableResumeHash(sectionsJson) };
+}
+
+type DerivedResumeDocument = Pick<ReturnType<typeof createProposalRevision>, "versionId" | "documentId" | "label" | "sectionsJson" | "contentHash">;
+
+function proposalDocumentSource(parent: ResumeDocumentRecord | undefined, artifact: ResumeSourceArtifactRecord | undefined,
+  revision: DerivedResumeDocument, proposalId: string) {
+  const artifactId = `source_${randomUUID()}`;
+  const lineage = { parentDocumentId: parent?.id || null, proposalId };
+  const extraction = { ...parseCvDataJson(artifact?.extraction_json), lineage };
+  const integrity = parent ? invalidateResumeIntegrityEvidence(parent.integrity_json, parent.content_hash, revision.contentHash)
+    : JSON.stringify({ status: "needs_review", warnings: ["由历史简历投影派生，原始摄取证据不足。"], lineage });
+  return { artifactId, extraction, integrity };
+}
+
+function persistSqliteProposalDocument(db: ReturnType<typeof getDb>, userId: string, parentVersion: string,
+  revision: DerivedResumeDocument, proposalId: string): void {
+  const parent = db.prepare("SELECT * FROM resume_documents WHERE user_id = ? AND version_id = ?").get(userId, parentVersion) as ResumeDocumentRecord | undefined;
+  const artifact = parent ? db.prepare("SELECT * FROM resume_source_artifacts WHERE user_id = ? AND document_id = ?").get(userId, parent.id) as ResumeSourceArtifactRecord | undefined : undefined;
+  const source = proposalDocumentSource(parent, artifact, revision, proposalId);
+  db.prepare(`INSERT INTO resume_documents (id,user_id,version_id,label,status,source_type,source_artifact_id,content_hash,sections_json,integrity_json)
+    VALUES (?,?,?,?,'pending',?,?,?,?,?)`).run(revision.documentId, userId, revision.versionId, revision.label, proposalId ? "proposal" : "manual", source.artifactId, revision.contentHash, revision.sectionsJson, source.integrity);
+  db.prepare(`INSERT INTO resume_source_artifacts (id,user_id,document_id,source_type,filename,mime_type,raw_text,original_base64,extraction_json,source_hash)
+    VALUES (?,?,?,?,?,?,?,?,?,?)`).run(source.artifactId, userId, revision.documentId, artifact?.source_type || "legacy_snapshot", artifact?.filename || "", artifact?.mime_type || "text/plain",
+    artifact?.raw_text || "", artifact?.original_base64 || "", JSON.stringify(source.extraction), artifact?.source_hash || "");
+  if (parent) db.prepare(`INSERT INTO resume_chunks (id,user_id,document_id,chunk_index,start_offset,end_offset,content,sections_json,content_hash)
+    SELECT ? || chunk_index,user_id,?,chunk_index,start_offset,end_offset,content,sections_json,content_hash FROM resume_chunks WHERE user_id = ? AND document_id = ?`)
+    .run(`chunk_${randomUUID()}_`, revision.documentId, userId, parent.id);
+}
+
+async function persistPostgresProposalDocument(client: PoolClient, userId: string, parentVersion: string,
+  revision: DerivedResumeDocument, proposalId: string): Promise<void> {
+  const parent = one<ResumeDocumentRecord>(await client.query("SELECT * FROM resume_documents WHERE user_id = $1 AND version_id = $2", [userId, parentVersion]));
+  const artifact = parent ? one<ResumeSourceArtifactRecord>(await client.query("SELECT * FROM resume_source_artifacts WHERE user_id = $1 AND document_id = $2", [userId, parent.id])) : undefined;
+  const source = proposalDocumentSource(parent, artifact, revision, proposalId);
+  await client.query(`INSERT INTO resume_documents (id,user_id,version_id,label,status,source_type,source_artifact_id,content_hash,sections_json,integrity_json)
+    VALUES ($1,$2,$3,$4,'pending',$5,$6,$7,$8::jsonb,$9::jsonb)`, [revision.documentId, userId, revision.versionId, revision.label, proposalId ? "proposal" : "manual", source.artifactId, revision.contentHash, revision.sectionsJson, source.integrity]);
+  await client.query(`INSERT INTO resume_source_artifacts (id,user_id,document_id,source_type,filename,mime_type,raw_text,original_base64,extraction_json,source_hash)
+    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb,$10)`, [source.artifactId, userId, revision.documentId, artifact?.source_type || "legacy_snapshot", artifact?.filename || "", artifact?.mime_type || "text/plain",
+    artifact?.raw_text || "", artifact?.original_base64 || "", JSON.stringify(source.extraction), artifact?.source_hash || ""]);
+  if (parent) await client.query(`INSERT INTO resume_chunks (id,user_id,document_id,chunk_index,start_offset,end_offset,content,sections_json,content_hash)
+    SELECT $1 || chunk_index,user_id,$2,chunk_index,start_offset,end_offset,content,sections_json,content_hash FROM resume_chunks WHERE user_id = $3 AND document_id = $4`,
+    [`chunk_${randomUUID()}_`, revision.documentId, userId, parent.id]);
+}
+
+function prepareCvWrite(value: unknown): Record<string, unknown> {
+  const data = parseCvDataJson(value);
+  return { activeVersion: data.activeVersion || "", versions: data.versions || {} };
+}
+
+function assertCvVersionIdsAvailable(value: unknown, current: CvDataRecord | undefined, reserved: string[]): void {
+  const data = parseCvDataJson(value);
+  const previous = parseCvDataJson(current?.data_json);
+  const versions = parseCvDataJson(data.versions);
+  const previousVersions = parseCvDataJson(previous.versions);
+  if (Object.keys(versions).some((versionId) => !Object.hasOwn(previousVersions, versionId) && reserved.includes(versionId))) {
+    throw new CvWriteConflictError(String(previous.activeVersion || ""), cvWriteToken(previous, current?.write_revision));
+  }
+}
+
+function assertCvWriteExpectation(currentValue: unknown, expectation: CvWriteExpectation, writeRevision = ""): void {
+  if (expectation.writeToken) {
+    if (expectation.writeToken !== cvWriteToken(currentValue, writeRevision)) {
+      const current = parseCvDataJson(currentValue);
+      throw new CvWriteConflictError(String(current.activeVersion || ""), cvWriteToken(current, writeRevision));
+    }
+    return;
+  }
   if (!currentValue) return;
   let current: Record<string, unknown> = {};
   try {
@@ -3389,10 +3549,21 @@ function assertCvWriteExpectation(currentValue: unknown, expectation: CvWriteExp
 
 function syncSqliteResumeDocumentProjection(db: ReturnType<typeof getDb>, userId: string, cvData: unknown): void {
   const projection = resumeDocumentProjectionFromCvData(cvData);
-  if (!projection) return;
-  const target = db.prepare("SELECT id, content_hash, integrity_json FROM resume_documents WHERE user_id = ? AND version_id = ?")
+  if (!projection) {
+    db.prepare("UPDATE resume_documents SET status = 'archived' WHERE user_id = ? AND status = 'active'").run(userId);
+    return;
+  }
+  let target = db.prepare("SELECT id, content_hash, integrity_json FROM resume_documents WHERE user_id = ? AND version_id = ?")
     .get(userId, projection.versionId) as { id: string; content_hash: string; integrity_json: string } | undefined;
-  if (!target) return;
+  const data = cvData as CVData;
+  const version = data.versions[projection.versionId];
+  if (!target) {
+    const parent = db.prepare("SELECT version_id FROM resume_documents WHERE user_id = ? AND status = 'active'").get(userId) as { version_id: string } | undefined;
+    if (!parent && !version.id) return;
+    persistSqliteProposalDocument(db, userId, parent?.version_id || "", { ...projection, documentId: `resume_${randomUUID()}`, label: version.label || "简历" }, "");
+    target = db.prepare("SELECT id, content_hash, integrity_json FROM resume_documents WHERE user_id = ? AND version_id = ?")
+      .get(userId, projection.versionId) as { id: string; content_hash: string; integrity_json: string };
+  }
   const integrityJson = target.content_hash === projection.contentHash
     ? target.integrity_json
     : invalidateResumeIntegrityEvidence(target.integrity_json, target.content_hash, projection.contentHash);
@@ -3402,21 +3573,32 @@ function syncSqliteResumeDocumentProjection(db: ReturnType<typeof getDb>, userId
   `).run(userId, projection.versionId);
   db.prepare(`
     UPDATE resume_documents
-    SET status = 'active', sections_json = ?, content_hash = ?, integrity_json = ?,
+    SET status = 'active', sections_json = ?, content_hash = ?, integrity_json = ?, label = ?,
         activated_at = COALESCE(activated_at, datetime('now')), updated_at = datetime('now')
     WHERE user_id = ? AND version_id = ?
-  `).run(projection.sectionsJson, projection.contentHash, integrityJson, userId, projection.versionId);
+  `).run(projection.sectionsJson, projection.contentHash, integrityJson, version.label || "简历", userId, projection.versionId);
 }
 
 async function syncPostgresResumeDocumentProjection(client: PoolClient, userId: string, cvData: unknown): Promise<void> {
   const projection = resumeDocumentProjectionFromCvData(cvData);
-  if (!projection) return;
-  const target = await client.query<{ id: string; content_hash: string; integrity_json: unknown }>(
+  if (!projection) {
+    await client.query("UPDATE resume_documents SET status = 'archived' WHERE user_id = $1 AND status = 'active'", [userId]);
+    return;
+  }
+  let targetRow = one<{ id: string; content_hash: string; integrity_json: unknown }>(await client.query(
     "SELECT id, content_hash, integrity_json FROM resume_documents WHERE user_id = $1 AND version_id = $2",
     [userId, projection.versionId],
-  );
-  if (!target.rowCount) return;
-  const targetRow = target.rows[0];
+  ));
+  const data = cvData as CVData;
+  const version = data.versions[projection.versionId];
+  if (!targetRow) {
+    const parent = one<{ version_id: string }>(await client.query("SELECT version_id FROM resume_documents WHERE user_id = $1 AND status = 'active'", [userId]));
+    if (!parent && !version.id) return;
+    await persistPostgresProposalDocument(client, userId, parent?.version_id || "", { ...projection, documentId: `resume_${randomUUID()}`, label: version.label || "简历" }, "");
+    targetRow = one<{ id: string; content_hash: string; integrity_json: unknown }>(await client.query(
+      "SELECT id, content_hash, integrity_json FROM resume_documents WHERE user_id = $1 AND version_id = $2", [userId, projection.versionId],
+    ))!;
+  }
   const integrityJson = targetRow.content_hash === projection.contentHash
     ? jsonString(targetRow.integrity_json, {})
     : invalidateResumeIntegrityEvidence(targetRow.integrity_json, targetRow.content_hash, projection.contentHash);
@@ -3426,8 +3608,8 @@ async function syncPostgresResumeDocumentProjection(client: PoolClient, userId: 
   `, [userId, projection.versionId]);
   await client.query(`
     UPDATE resume_documents
-    SET status = 'active', sections_json = $1::jsonb, content_hash = $2, integrity_json = $3::jsonb,
+    SET status = 'active', sections_json = $1::jsonb, content_hash = $2, integrity_json = $3::jsonb, label = $6,
         activated_at = COALESCE(activated_at, now()), updated_at = now()
     WHERE user_id = $4 AND version_id = $5
-  `, [projection.sectionsJson, projection.contentHash, integrityJson, userId, projection.versionId]);
+  `, [projection.sectionsJson, projection.contentHash, integrityJson, userId, projection.versionId, version.label || "简历"]);
 }

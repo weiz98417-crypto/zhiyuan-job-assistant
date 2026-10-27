@@ -2,6 +2,23 @@ import { describe, expect, it, vi } from "vitest";
 import { AgentReadService } from "@/lib/agent/runtime/agent-read-service";
 
 describe("Agent read application service", () => {
+  it("uses one canonical snapshot for the write token and active document", async () => {
+    const getCv = vi.fn(async () => { throw new Error("independent CV read is unsafe"); });
+    const getActiveResumeDocument = vi.fn(async () => { throw new Error("independent document read is unsafe"); });
+    const getResumeSnapshot = vi.fn(async () => ({
+      cv: { data_json: JSON.stringify({ activeVersion: "v2", versions: { v2: { sections: [{ id: "summary", content: "新版本" }] } } }), write_revision: "new-write" },
+      activeDocument: { id: "resume-v2", version_id: "v2", label: "新版本", status: "active", sections_json: JSON.stringify([{ id: "summary", content: "新版本" }]), content_hash: "v2-hash", integrity_json: "{}" },
+    }));
+    const service = new AgentReadService({ listApplications: async () => [], getCv, getActiveResumeDocument, getResumeSnapshot });
+    const data = await service.getCurrentResume({ userId: "owner" });
+    expect(data.activeVersion).toBe("v2");
+    expect(data.resumeDocument).toMatchObject({ id: "resume-v2" });
+    expect(data.writeToken).toMatch(/^fnv1a32:/);
+    expect(getResumeSnapshot).toHaveBeenCalledWith("owner");
+    expect(getCv).not.toHaveBeenCalled();
+    expect(getActiveResumeDocument).not.toHaveBeenCalled();
+  });
+
   it("scopes application reads to the execution principal and derives pipeline statistics", async () => {
     const listApplications = vi.fn(async () => [
       { num: 1, date: "2026-08-23", company: "甲公司", role: "产品经理", status: "applied", score: 4, pdf_generated: 0, report_path: "", notes: "" },

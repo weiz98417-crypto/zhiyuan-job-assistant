@@ -1,6 +1,7 @@
 import type { CVSection, CVData } from "@/types";
 import { stableContentHash } from "@/lib/agent/verified-action";
 import { ownerLocalStorage } from "@/lib/browser-owner";
+import { cvWriteToken } from "@/lib/resume/cv-snapshot";
 
 const STORAGE_KEY = "zhiyuan-cv";
 
@@ -55,7 +56,7 @@ export function normalizeCVData(data: unknown): CVData {
     return data as CVData;
   }
 
-  return createDefaultCVData();
+  return { ...createDefaultCVData(), ...(data && typeof data === "object" && "writeToken" in data ? { writeToken: String(data.writeToken) } : {}) };
 }
 
 export function loadCVData(): CVData {
@@ -104,6 +105,7 @@ export async function saveCVData(data: CVData, baseData?: CVData): Promise<CVDat
       data,
       expectedActiveVersion: baseVersion || undefined,
       expectedBaseHash: baseHash || undefined,
+      expectedWriteToken: baseData?.writeToken || cvWriteToken(baseData),
     }),
   });
   const result = await response.json().catch(() => ({}));
@@ -126,8 +128,9 @@ export async function createVersion(label: string): Promise<CVData> {
   const baseData = loadCVData();
   const data = cloneCVData(baseData);
   const active = baseData.versions[baseData.activeVersion];
-  const ids = Object.keys(data.versions)
-    .map((k) => parseInt(k.replace("v", ""), 10))
+  const ids = [...Object.keys(data.versions), ...(baseData.reservedVersionIds || [])]
+    .filter((key) => /^v\d+$/.test(key))
+    .map((key) => Number(key.slice(1)))
     .filter((n) => !isNaN(n));
   const nextId = `v${(ids.length > 0 ? Math.max(...ids) : 0) + 1}`;
 

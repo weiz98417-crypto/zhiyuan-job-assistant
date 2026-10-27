@@ -37,7 +37,8 @@ describe("CV import sectioning", () => {
     vi.doMock("@/lib/auth", () => ({
       getCurrentUser: async () => ({ userId: "import-user", username: "import-user", role: "member", tokenVersion: 0 }),
     }));
-    vi.doMock("@/lib/data-repositories", () => ({
+    vi.doMock("@/lib/data-repositories", async (importOriginal) => ({
+      ...await importOriginal<typeof import("@/lib/data-repositories")>(),
       getDataRepositories: () => ({
         cv: {
           get: async () => persistedCvData ? { data_json: JSON.stringify(persistedCvData) } : undefined,
@@ -103,7 +104,7 @@ describe("CV import sectioning", () => {
 
   it("rejects unauthenticated intake instead of returning parse-only success", async () => {
     vi.doMock("@/lib/auth", () => ({ getCurrentUser: async () => { throw new Error("Not authenticated"); } }));
-    vi.doMock("@/lib/data-repositories", () => ({ getDataRepositories: vi.fn() }));
+    vi.doMock("@/lib/data-repositories", async (importOriginal) => ({ ...await importOriginal<typeof import("@/lib/data-repositories")>(), getDataRepositories: vi.fn() }));
     const { POST } = await import("@/app/api/cv/import/route");
 
     const response = await POST(new Request("http://localhost/api/cv/import", {
@@ -124,7 +125,8 @@ describe("CV import sectioning", () => {
     vi.doMock("@/lib/auth", () => ({
       getCurrentUser: async () => ({ userId: "image-import-user", username: "image-user", role: "member", tokenVersion: 0 }),
     }));
-    vi.doMock("@/lib/data-repositories", () => ({
+    vi.doMock("@/lib/data-repositories", async (importOriginal) => ({
+      ...await importOriginal<typeof import("@/lib/data-repositories")>(),
       getDataRepositories: () => ({
         cv: { get: async () => persistedCvData ? { data_json: JSON.stringify(persistedCvData) } : undefined },
         resumeDocuments: {

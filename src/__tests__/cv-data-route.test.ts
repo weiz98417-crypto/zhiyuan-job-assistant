@@ -15,6 +15,19 @@ afterEach(() => {
 });
 
 describe("CV data canonical projection", () => {
+  it("rejects a missing complete snapshot before any CV write", async () => {
+    const actual = await vi.importActual<typeof import("@/lib/data-repositories")>("@/lib/data-repositories");
+    const upsertIfCurrent = vi.fn();
+    vi.doMock("@/lib/auth", () => ({ getCurrentUser: async () => TEST_USER }));
+    vi.doMock("@/lib/data-repositories", () => ({ ...actual, getDataRepositories: () => ({ cv: { upsertIfCurrent } }) }));
+    const route = await import("@/app/api/cv/data/route");
+    const response = await route.PUT(new Request("http://localhost/api/cv/data", { method: "PUT", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ data: { activeVersion: "v1", versions: {} }, expectedActiveVersion: "v1", expectedBaseHash: "old-active-only" }) }));
+    expect(response.status).toBe(409);
+    expect((await response.json()).code).toBe("base_version_conflict");
+    expect(upsertIfCurrent).not.toHaveBeenCalled();
+  });
+
   it("overlays cv_data from the active canonical document and exposes source chunks on demand", async () => {
     const sourceText = `${"完整原文经历。".repeat(1200)}TAIL-CANONICAL-SOURCE`;
     vi.doMock("@/lib/auth", () => ({ getCurrentUser: async () => TEST_USER }));
@@ -99,6 +112,7 @@ describe("CV data canonical projection", () => {
         data: { activeVersion: "v7", versions: {} },
         expectedActiveVersion: "v7",
         expectedBaseHash: "fnv1a32:older",
+        expectedWriteToken: "fnv1a32:full-snapshot",
       }),
     }));
     const body = await response.json();

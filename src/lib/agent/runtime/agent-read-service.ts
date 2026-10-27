@@ -11,13 +11,19 @@ import { redactReferenceResumeText } from "@/lib/reference-resume-vector";
 import { sanitizeDealBreakers } from "@/lib/profile-skill-quality";
 import { isGarbledText } from "@/lib/agent/loop/text-quality";
 import { assertAgentSourceRead } from "@/lib/server/agent-read-scope";
+import { cvWriteToken } from "@/lib/resume/cv-snapshot";
 
 const ALLOWED_PROJECT_FILE_EXTENSIONS = new Set([".md", ".yml", ".yaml", ".json", ".txt"]);
 const MAX_PROJECT_FILE_CHARS = 2000;
 
 export interface AgentReadServiceAdapter {
   listApplications(filters: ApplicationListFilters, userId: string): Promise<AppRow[]>;
-  getCv?(userId: string): Promise<{ data_json: string } | undefined>;
+  getCv?(userId: string): Promise<{ data_json: string; write_revision?: string } | undefined>;
+  getResumeSnapshot?(userId: string): Promise<{
+    cv: { data_json: string; write_revision?: string } | undefined;
+    activeDocument: AgentResumeDocumentRow | undefined;
+    reservedVersionIds?: string[];
+  }>;
   getActiveResumeDocument?(userId: string): Promise<AgentResumeDocumentRow | undefined>;
   getResumeArtifact?(documentId: string, userId: string): Promise<AgentResumeArtifactRow | undefined>;
   listResumeChunks?(documentId: string, userId: string): Promise<AgentResumeChunkRow[]>;
@@ -141,16 +147,16 @@ export class AgentReadService {
     options: { includeSource?: boolean } = {},
   ): Promise<Record<string, unknown>> {
     assertAgentSourceRead("cv", "AgentReadService.getCurrentResume", principal.userId);
-    const getCv = requireAdapter(this.adapter.getCv, "getCv");
-    const getActiveResumeDocument = requireAdapter(
-      this.adapter.getActiveResumeDocument,
-      "getActiveResumeDocument",
-    );
-    const [row, activeDocument] = await Promise.all([
-      getCv(principal.userId),
-      getActiveResumeDocument(principal.userId),
-    ]);
+    const snapshot: { cv: { data_json: string; write_revision?: string } | undefined; activeDocument: AgentResumeDocumentRow | undefined; reservedVersionIds?: string[] } = this.adapter.getResumeSnapshot
+      ? await this.adapter.getResumeSnapshot(principal.userId)
+      : {
+          cv: await requireAdapter(this.adapter.getCv, "getCv")(principal.userId),
+          activeDocument: await requireAdapter(this.adapter.getActiveResumeDocument, "getActiveResumeDocument")(principal.userId),
+        };
+    const { cv: row, activeDocument } = snapshot;
     const data = row?.data_json ? parseObject(row.data_json) : {};
+    data.writeToken = cvWriteToken(data, row?.write_revision);
+    if (snapshot.reservedVersionIds) data.reservedVersionIds = snapshot.reservedVersionIds;
     if (!activeDocument) return data;
 
     const versions = parseObject(data.versions);
@@ -348,6 +354,7 @@ export function getAgentReadService(): AgentReadService {
   return new AgentReadService({
     listApplications: (filters, userId) => repositories.applications.list(filters, userId),
     getCv: (userId) => repositories.cv.get(userId),
+    getResumeSnapshot: repositories.cv.getSnapshot ? (userId) => repositories.cv.getSnapshot(userId) : undefined,
     getActiveResumeDocument: (userId) => repositories.resumeDocuments.getActive(userId),
     getResumeArtifact: (documentId, userId) => repositories.resumeDocuments.getArtifact(documentId, userId),
     listResumeChunks: (documentId, userId) => repositories.resumeDocuments.listChunks(documentId, userId),

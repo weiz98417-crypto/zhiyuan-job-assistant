@@ -28,6 +28,14 @@ export function getDb(): Database.Database {
     _db.pragma("foreign_keys = ON");
     const schema = fs.readFileSync(SCHEMA_PATH, "utf-8");
     _db.exec(schema);
+    const cvColumns = _db.prepare("PRAGMA table_info(cv_data)").all() as { name: string }[];
+    if (!cvColumns.some((column) => column.name === "write_revision")) {
+      _db.exec("ALTER TABLE cv_data ADD COLUMN write_revision TEXT NOT NULL DEFAULT ''");
+    }
+    const proposalColumns = _db.prepare("PRAGMA table_info(resume_edit_proposals)").all() as { name: string }[];
+    for (const column of ["applied_version", "applied_cv_token", "rollback_version"]) {
+      if (!proposalColumns.some((existing) => existing.name === column)) _db.exec(`ALTER TABLE resume_edit_proposals ADD COLUMN ${column} TEXT NOT NULL DEFAULT ''`);
+    }
 
     const userColumns = _db.prepare("PRAGMA table_info(users)").all() as { name: string }[];
     const userSecurityMigrations = [

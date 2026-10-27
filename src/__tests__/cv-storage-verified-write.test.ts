@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { saveCVData } from "@/lib/cv-storage";
+import { createVersion, saveCVData } from "@/lib/cv-storage";
 import { stableContentHash } from "@/lib/agent/verified-action";
 import type { CVData } from "@/types";
 import { setBrowserOwner } from "@/lib/browser-owner";
@@ -10,6 +10,24 @@ afterEach(() => {
 });
 
 describe("CV browser persistence", () => {
+  it("reserves archived version IDs when creating a manual version", async () => {
+    const values = new Map<string, string>();
+    vi.stubGlobal("localStorage", {
+      get length() { return values.size; }, key: (index: number) => Array.from(values.keys())[index] ?? null,
+      getItem: (key: string) => values.get(key) ?? null, setItem: (key: string, value: string) => values.set(key, value), removeItem: (key: string) => values.delete(key),
+    });
+    setBrowserOwner("manual-version-owner");
+    const base: CVData = { activeVersion: "v1", versions: { v1: { id: "v1", label: "初版", source: "manual", createdAt: "2026-10-26", sections: [] } }, writeToken: "server-token", reservedVersionIds: ["v1", "v7"] };
+    const { ownerLocalStorage } = await import("@/lib/browser-owner");
+    ownerLocalStorage().setItem("zhiyuan-cv", JSON.stringify(base));
+    const fetchMock = vi.fn(async () => Response.json({ success: true, data: base }));
+    vi.stubGlobal("fetch", fetchMock);
+    await createVersion("定向版");
+    const request = JSON.parse(String((fetchMock.mock.calls[0] as unknown as [string, RequestInit])[1].body));
+    expect(request.data.activeVersion).toBe("v8");
+    expect(request.expectedWriteToken).toBe("server-token");
+  });
+
   it("sends a base snapshot and caches only the server read-back", async () => {
     const baseData: CVData = {
       activeVersion: "v3",

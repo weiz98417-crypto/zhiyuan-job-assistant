@@ -175,7 +175,7 @@ export async function applyResumeEditProposalForUser(
   const existing = await repositories.resumeEditProposals.get(proposalId, principal.userId);
   if (existing?.status === "applied") {
     const cvRow = await repositories.cv.get(principal.userId);
-    const readBackContent = findSectionContent(parseCvDataJson(cvRow?.data_json), existing.section_id);
+    const readBackContent = findSectionContent(parseCvDataJson(cvRow?.data_json), existing.section_id, existing.applied_version);
     if (readBackContent !== existing.proposed_content) {
       throw new ResumeProposalServiceError("verification_failed", "CV read-back did not match applied proposal content.");
     }
@@ -185,6 +185,7 @@ export async function applyResumeEditProposalForUser(
       baseVersion: existing.base_version,
       baseHash: existing.base_hash,
       appliedHash: existing.proposed_hash,
+      appliedVersion: existing.applied_version || undefined,
       previousContent: existing.original_content,
       appliedContent: existing.proposed_content,
       readBackVerified: true as const,
@@ -192,7 +193,7 @@ export async function applyResumeEditProposalForUser(
   }
   const applied = await repositories.resumeEditProposals.apply(proposalId, principal.userId, expected);
   const cvRow = await repositories.cv.get(principal.userId);
-  const readBackContent = findSectionContent(parseCvDataJson(cvRow?.data_json), applied.sectionId);
+  const readBackContent = findSectionContent(parseCvDataJson(cvRow?.data_json), applied.sectionId, applied.appliedVersion);
   if (readBackContent !== applied.appliedContent) {
     throw new ResumeProposalServiceError("verification_failed", "CV read-back did not match applied proposal content.");
   }
@@ -209,6 +210,7 @@ export async function applyResumeEditProposalForUser(
     baseVersion: applied.baseVersion,
     baseHash: applied.baseHash,
     appliedHash: applied.appliedHash,
+    appliedVersion: applied.appliedVersion,
     previousContent: applied.previousContent,
     appliedContent: applied.appliedContent,
     readBackVerified: true as const,
@@ -243,7 +245,7 @@ export async function rollbackResumeEditProposalForUser(
   const existing = await repositories.resumeEditProposals.get(proposalId, principal.userId);
   if (existing?.status === "rolled_back") {
     const cvRow = await repositories.cv.get(principal.userId);
-    const readBackContent = findSectionContent(parseCvDataJson(cvRow?.data_json), existing.section_id);
+    const readBackContent = findSectionContent(parseCvDataJson(cvRow?.data_json), existing.section_id, existing.rollback_version);
     if (readBackContent !== existing.original_content) {
       throw new ResumeProposalServiceError("verification_failed", "CV rollback read-back did not match restored content.");
     }
@@ -252,6 +254,7 @@ export async function rollbackResumeEditProposalForUser(
       sectionId: existing.section_id,
       baseVersion: existing.base_version,
       rollbackHash: existing.base_hash,
+      rollbackVersion: existing.rollback_version || undefined,
       restoredContent: existing.original_content,
       replacedContent: existing.proposed_content,
       readBackVerified: true as const,
@@ -259,7 +262,7 @@ export async function rollbackResumeEditProposalForUser(
   }
   const rollback = await repositories.resumeEditProposals.rollback(proposalId, principal.userId);
   const cvRow = await repositories.cv.get(principal.userId);
-  const readBackContent = findSectionContent(parseCvDataJson(cvRow?.data_json), rollback.sectionId);
+  const readBackContent = findSectionContent(parseCvDataJson(cvRow?.data_json), rollback.sectionId, rollback.rollbackVersion);
   if (readBackContent !== rollback.restoredContent) {
     throw new ResumeProposalServiceError("verification_failed", "CV rollback read-back did not match restored content.");
   }
@@ -268,6 +271,7 @@ export async function rollbackResumeEditProposalForUser(
     sectionId: rollback.sectionId,
     baseVersion: rollback.baseVersion,
     rollbackHash: rollback.rollbackHash,
+    rollbackVersion: rollback.rollbackVersion,
     restoredContent: rollback.restoredContent,
     replacedContent: rollback.replacedContent,
     readBackVerified: true as const,
@@ -304,7 +308,8 @@ export async function reconcileResumeEditProposalForUser(
   const expectedContent = expectedStatus === "applied"
     ? proposal.proposed_content
     : proposal.original_content;
-  const readBackContent = findSectionContent(parseCvDataJson(cvRow?.data_json), proposal.section_id);
+  const readBackContent = findSectionContent(parseCvDataJson(cvRow?.data_json), proposal.section_id,
+    expectedStatus === "applied" ? proposal.applied_version : proposal.rollback_version);
   if (readBackContent !== expectedContent) {
     return {
       state: "unknown",
@@ -333,7 +338,11 @@ function getActiveVersion(cvData: Record<string, unknown>): {
   return id && Array.isArray(versions[id]?.sections) ? { id, version: versions[id] } : null;
 }
 
-function findSectionContent(cvData: Record<string, unknown>, sectionId: string): string {
+function findSectionContent(cvData: Record<string, unknown>, sectionId: string, versionId?: string): string {
+  if (versionId) {
+    const versions = cvData.versions as Record<string, { sections?: Array<{ id?: string; content?: string }> }> | undefined;
+    return versions?.[versionId]?.sections?.find((item) => item.id === sectionId)?.content || "";
+  }
   const active = getActiveVersion(cvData);
   return active?.version.sections?.find((item) => item.id === sectionId)?.content || "";
 }

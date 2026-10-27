@@ -246,6 +246,9 @@ CREATE TABLE IF NOT EXISTS resume_edit_proposals (
   original_content TEXT NOT NULL DEFAULT '',
   proposed_content TEXT NOT NULL DEFAULT '',
   proposed_hash TEXT NOT NULL DEFAULT '',
+  applied_version TEXT NOT NULL DEFAULT '',
+  applied_cv_token TEXT NOT NULL DEFAULT '',
+  rollback_version TEXT NOT NULL DEFAULT '',
   reason TEXT NOT NULL DEFAULT '',
   risk_flags_json TEXT NOT NULL DEFAULT '[]',
   status TEXT NOT NULL DEFAULT 'pending',
@@ -288,6 +291,7 @@ CREATE INDEX IF NOT EXISTS idx_sessions_updated ON sessions(updated_at);
 CREATE TABLE IF NOT EXISTS cv_data (
   id INTEGER PRIMARY KEY DEFAULT 1,
   data_json TEXT NOT NULL DEFAULT '{}',
+  write_revision TEXT NOT NULL DEFAULT '',
   updated_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 

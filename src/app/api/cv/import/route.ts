@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/auth";
+import { CvWriteConflictError } from "@/lib/data-repositories";
 import { DocumentExtractionError } from "@/lib/server/document-extraction";
 import {
   importResumeDocumentForAgent,
@@ -37,6 +38,9 @@ export async function POST(request: Request) {
     }
     throw new ResumeImportInputError("请上传文件或粘贴简历文本");
   } catch (error) {
+    if (error instanceof CvWriteConflictError) {
+      return NextResponse.json({ success: false, code: "base_version_conflict", error: "简历在导入期间已更新，请刷新后重新导入。" }, { status: 409 });
+    }
     if (error instanceof Error && (error.message === "Not authenticated" || error.message === "Invalid or expired token")) {
       return NextResponse.json({ success: false, error: "未登录或登录已失效，请重新登录后导入" }, { status: 401 });
     }

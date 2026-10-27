@@ -343,6 +343,8 @@ export interface CVersion {
 export interface CVData {
   activeVersion: string;
   versions: Record<string, CVersion>;
+  writeToken?: string;
+  reservedVersionIds?: string[];
 }
 
 export interface EvaluateRequest {

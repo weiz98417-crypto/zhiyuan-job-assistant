@@ -27,18 +27,17 @@ export async function PUT(request: Request) {
     const data = body?.data && typeof body.data === "object" ? body.data : body;
     const expectedActiveVersion = typeof body?.expectedActiveVersion === "string" ? body.expectedActiveVersion : "";
     const expectedBaseHash = typeof body?.expectedBaseHash === "string" ? body.expectedBaseHash : "";
+    const expectedWriteToken = typeof body?.expectedWriteToken === "string" ? body.expectedWriteToken : "";
     const repositories = getDataRepositories();
-    if (expectedActiveVersion && expectedBaseHash) {
-      await repositories.cv.upsertIfCurrent(user.userId, data, {
-        activeVersion: expectedActiveVersion,
-        baseHash: expectedBaseHash,
-      });
-    } else {
-      await repositories.cv.upsert(user.userId, data);
+    if (!expectedWriteToken) {
+      return NextResponse.json({ success: false, code: "base_version_conflict", error: "缺少完整简历快照，请刷新页面后重试。" }, { status: 409 });
     }
+    await repositories.cv.upsertIfCurrent(user.userId, data, {
+      activeVersion: expectedActiveVersion, baseHash: expectedBaseHash, writeToken: expectedWriteToken,
+    });
     const readBack = await repositories.cv.get(user.userId);
     if (!readBack?.data_json) throw new Error("CV 写入后读回失败");
-    return NextResponse.json({ success: true, data: JSON.parse(readBack.data_json) });
+    return NextResponse.json({ success: true, data: await getAgentReadService().getCurrentResume({ userId: user.userId }) });
   } catch (err) {
     if (err instanceof CvWriteConflictError) {
       return NextResponse.json({

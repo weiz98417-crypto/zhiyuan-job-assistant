@@ -1,5 +1,6 @@
 import { stableContentHash } from "@/lib/agent/verified-action";
 import type { ResumeSectionId } from "@/lib/agent/resume-save-guard";
+import { cvWriteToken } from "@/lib/resume/cv-snapshot";
 
 export type ResumeEditProposalStatus = "pending" | "applied" | "discarded" | "stale" | "rolled_back";
 
@@ -20,6 +21,9 @@ export interface ResumeEditProposalRecord {
   original_content: string;
   proposed_content: string;
   proposed_hash: string;
+  applied_version?: string;
+  applied_cv_token?: string;
+  rollback_version?: string;
   reason: string;
   risk_flags_json: string;
   status: ResumeEditProposalStatus;
@@ -46,6 +50,8 @@ export interface ResumeEditProposalDTO {
   originalContent: string;
   proposedContent: string;
   proposedHash: string;
+  appliedVersion?: string;
+  rollbackVersion?: string;
   reason: string;
   riskFlags: string[];
   status: ResumeEditProposalStatus;
@@ -62,6 +68,7 @@ export interface ResumeEditProposalApplyResult {
   baseVersion: string;
   baseHash: string;
   appliedHash: string;
+  appliedVersion?: string;
   previousContent: string;
   appliedContent: string;
 }
@@ -72,6 +79,7 @@ export interface ResumeEditProposalRollbackResult {
   sectionId: ResumeSectionId;
   baseVersion: string;
   rollbackHash: string;
+  rollbackVersion?: string;
   restoredContent: string;
   replacedContent: string;
 }
@@ -127,6 +135,8 @@ export function resumeEditProposalToDTO(row: ResumeEditProposalRecord): ResumeEd
     originalContent: row.original_content,
     proposedContent: row.proposed_content,
     proposedHash: row.proposed_hash,
+    appliedVersion: row.applied_version || undefined,
+    rollbackVersion: row.rollback_version || undefined,
     reason: row.reason,
     riskFlags,
     status: row.status,
@@ -221,6 +231,7 @@ export function applyResumeEditProposalToCvData(
 export function rollbackResumeEditProposalInCvData(
   proposal: ResumeEditProposalRecord,
   inputCvData: Record<string, unknown>,
+  writeRevision = "",
 ): ResumeEditProposalRollbackResult {
   if (proposal.status !== "applied") {
     throw new ResumeEditProposalApplyError("proposal_not_applied", "Resume edit proposal is not applied.");
@@ -236,7 +247,8 @@ export function rollbackResumeEditProposalInCvData(
     throw new ResumeEditProposalApplyError("cv_missing", "CV data is empty or malformed.");
   }
 
-  if (proposal.base_version && proposal.base_version !== activeVersion) {
+  if ((proposal.applied_version || proposal.base_version) !== activeVersion
+    || proposal.applied_cv_token && cvWriteToken(inputCvData, writeRevision) !== proposal.applied_cv_token) {
     throw new ResumeEditProposalApplyError("base_version_conflict", "CV version changed after the proposal was applied.");
   }
 

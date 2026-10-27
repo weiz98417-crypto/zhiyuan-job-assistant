@@ -82,7 +82,7 @@ async function handler(
         targetId: proposalId,
         targetField: data.sectionId,
         baseHash: data.baseHash,
-        versionId: data.baseVersion,
+        versionId: data.appliedVersion || data.baseVersion,
         data,
         expectedContent: data.appliedContent,
         readBackContent: data.appliedContent,
