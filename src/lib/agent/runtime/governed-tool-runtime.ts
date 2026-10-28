@@ -16,6 +16,7 @@ import { hashToolInput } from "@/lib/agent/runtime/tool-attempt-identity";
 import { freezeResumeEditProposalForUser } from "@/lib/server/resume-edit-proposal-service";
 import type { AgentTaskContract } from "@/lib/agent/task-contract";
 import { requiresUserWriteApproval } from "@/lib/agent/tool-governance";
+import { resolveJobDiscoveryToolInput } from "@/lib/server/job-discovery-confirmation";
 
 let executor: GovernedToolAttemptExecutor | null = null;
 
@@ -50,6 +51,16 @@ export interface GovernedRuntimeToolInput {
 
 export async function executeGovernedRuntimeTool(input: GovernedRuntimeToolInput): Promise<GovernedToolAttemptOutcome> {
   const requestedArgsHash = hashToolInput(input.args);
+  if (!input.policyDenial && input.toolName === "scan_portals" && input.allowlist.includes(input.toolName)
+    && !/换一批|再来一批|下一批|换几个|换一组/.test(String(input.args.query || ""))) {
+    try {
+      input = { ...input, captureRequestId: input.captureRequestId || input.requestId,
+        args: await resolveJobDiscoveryToolInput(input.args, { ...input }) };
+    } catch (error) {
+      input = { ...input, policyDenial: { success: false, data: null, error: error instanceof Error ? error.message : "岗位条件核对失败",
+        errorCategory: "need_user_input", recoverable: false } };
+    }
+  }
   if (!input.policyDenial && input.allowlist.includes(input.toolName) && input.toolName === "evaluate_jd_full"
     && requiresUserWriteApproval(input.toolName, input.args, input.taskContract)) {
     try {

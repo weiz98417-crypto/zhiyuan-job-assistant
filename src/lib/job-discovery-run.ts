@@ -2,49 +2,21 @@ import { spawn } from "child_process";
 import path from "path";
 import { createScanEntryForUser, getScanStatusForUser } from "@/lib/scan-data";
 import { loadPortals } from "../../lib/scan/orchestrator.mjs";
-
-export interface JobDiscoveryRunInput {
-  companies?: string[];
-  titleKeywords?: string[] | string;
-  titleKeyword?: string;
-  excludeKeywords?: string[] | string;
-  excludeKeyword?: string;
-  query?: string;
-  location?: string;
-  maxResults?: number;
-}
+import { normalizeJobDiscoveryCriteria, jobDiscoveryCriteriaError, type JobDiscoveryRunInput } from "@/lib/job-discovery-criteria";
+import { jobDiscoveryCriteriaHash } from "@/lib/server/job-discovery-confirmation";
+export { normalizeJobDiscoveryCriteria, type JobDiscoveryRunInput } from "@/lib/job-discovery-criteria";
 
 let workerStartedAt = 0;
 
-export function normalizeJobDiscoveryCriteria(input: JobDiscoveryRunInput) {
-  const explicitTitleKeywords = normalizeKeywordList(input.titleKeywords)
-    .concat(normalizeKeywordList(input.titleKeyword));
-  const titlePositive = explicitTitleKeywords.length > 0
-    ? explicitTitleKeywords
-    : normalizeKeywordList(input.query);
-  const titleNegative = normalizeKeywordList(input.excludeKeywords).concat(normalizeKeywordList(input.excludeKeyword));
-  const location = (input.location || "").trim();
-  const maxResults = clampMaxResults(input.maxResults);
-  const companies = Array.isArray(input.companies)
-    ? input.companies.map((company) => String(company).trim()).filter(Boolean)
-    : undefined;
-
-  return {
-    companies,
-    titlePositive: Array.from(new Set(titlePositive)),
-    titleNegative: Array.from(new Set(titleNegative)),
-    location,
-    maxResults,
-  };
-}
-
 export async function startJobDiscoveryRunForUser(userId: string, input: JobDiscoveryRunInput) {
   const criteria = normalizeJobDiscoveryCriteria(input);
-  if (criteria.titlePositive.length === 0) {
+  const criteriaHash = jobDiscoveryCriteriaHash(criteria);
+  const validationError = jobDiscoveryCriteriaError(criteria);
+  if (validationError || input.criteriaHash && input.criteriaHash !== criteriaHash) {
     return {
       success: false as const,
-      error: "missing_title_keywords",
-      message: "请先确认岗位关键词，再开始岗位发现。",
+      error: criteria.titlePositive.length === 0 ? "missing_title_keywords" : "invalid_criteria",
+      message: validationError || "岗位发现条件已改变，请重新确认。",
       criteria,
     };
   }
@@ -53,9 +25,9 @@ export async function startJobDiscoveryRunForUser(userId: string, input: JobDisc
   const result = await createScanEntryForUser(
     userId,
     companies,
-    criteria.companies,
+    criteria.companies ?? undefined,
     { positive: criteria.titlePositive, negative: criteria.titleNegative },
-    { location: criteria.location, maxResults: criteria.maxResults },
+    { location: criteria.location, maxResults: criteria.maxResults ?? 50, criteria, criteriaHash },
   );
 
   if (!result.conflict) kickScanWorker();
@@ -78,18 +50,6 @@ export async function startJobDiscoveryRunForUser(userId: string, input: JobDisc
     criteria,
     readBack,
   };
-}
-
-function normalizeKeywordList(value: unknown) {
-  if (Array.isArray(value)) return value.map((item) => String(item).trim()).filter(Boolean);
-  if (typeof value !== "string") return [];
-  return value.split(/[,，\s]+/).map((item) => item.trim()).filter(Boolean);
-}
-
-function clampMaxResults(value: unknown) {
-  const parsed = Number(value ?? 50);
-  if (!Number.isFinite(parsed)) return 50;
-  return Math.min(Math.max(Math.floor(parsed), 1), 200);
 }
 
 function kickScanWorker() {

@@ -241,6 +241,12 @@ export function getDb(): Database.Database {
     `);
 
     const scanQueueCols = _db.prepare("PRAGMA table_info(scan_queue)").all() as { name: string }[];
+    if (!scanQueueCols.some((column) => column.name === "criteria_json")) {
+      _db.exec("ALTER TABLE scan_queue ADD COLUMN criteria_json TEXT");
+    }
+    if (!scanQueueCols.some((column) => column.name === "criteria_hash")) {
+      _db.exec("ALTER TABLE scan_queue ADD COLUMN criteria_hash TEXT");
+    }
     if (!scanQueueCols.some((c) => c.name === "title_positive_json")) {
       _db.exec("ALTER TABLE scan_queue ADD COLUMN title_positive_json TEXT DEFAULT '[]'");
     }

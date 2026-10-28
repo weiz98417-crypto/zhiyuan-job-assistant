@@ -811,6 +811,7 @@ export function listToolNamesForTask(taskType: ToolTaskType): string[] {
 }
 
 export function resolveToolEffectForCall(toolName: string, params: Record<string, unknown>): ToolEffect {
+  if (toolName === "scan_portals" && params.confirmed !== true && params.userConfirmed !== true) return "guide";
   if (toolName === "mine_profile") {
     const action = typeof params.action === "string" ? params.action : "start";
     if (action === "start" || action === "stage_prompt") return "guide";

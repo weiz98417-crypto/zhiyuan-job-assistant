@@ -128,6 +128,7 @@ function inferJobDiscoveryParams(text: string): Record<string, unknown> {
   const countMatch = text.match(/(\d{1,3})\s*(?:个|条|份|家|职位|岗位)/i);
   const titleMatch = text.match(/(?:AI|AIGC|Agent|大模型|数据|增长|商业|用户|平台|B端|C端)?\s*(?:产品|运营|开发|测试|算法|销售|市场|设计)?\s*(?:经理|负责人|工程师)/i);
   return {
+    query: text,
     ...(titleMatch?.[0]?.trim() ? { titleKeywords: [titleMatch[0].trim()] } : { query: text }),
     ...(location ? { location } : {}),
     ...(countMatch ? { maxResults: Number(countMatch[1]) } : {}),

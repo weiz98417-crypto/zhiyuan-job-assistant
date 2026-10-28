@@ -25,6 +25,7 @@ import { buildOfferAgentHandoffUrl } from "@/lib/agent/offer-handoff";
 import { countAnsweredInterviewRounds } from "@/lib/agent/interview-session-state";
 import { formatFivePointScore } from "@/lib/score-scale";
 import { parseJsonValue } from "@/lib/report-normalize";
+import { formatJobDiscoverySalary, type JobDiscoverySalary } from "@/lib/job-discovery-criteria";
 
 export interface EvalBlockProgress {
   block: string;
@@ -1268,15 +1269,18 @@ export function JobDiscoveryConfirmationCard({
   const criteria = payloadRecord(payload.criteria);
   const keywords = Array.isArray(criteria.titlePositive) ? criteria.titlePositive.map(textValue).filter(Boolean) : [];
   const excludes = Array.isArray(criteria.titleNegative) ? criteria.titleNegative.map(textValue).filter(Boolean) : [];
-  const location = textValue(criteria.location) || "全国";
-  const maxResults = numberValue(criteria.maxResults, 50);
+  const location = textValue(criteria.location) || "未指定";
+  const maxResults = criteria.maxResults === null || criteria.maxResults === undefined ? "未指定（运行保护上限 50）" : numberValue(criteria.maxResults);
+  const companies = Array.isArray(criteria.companies) ? criteria.companies.map(textValue).join("、") || "空范围，请修改" : "未指定";
+  const salary = formatJobDiscoverySalary(criteria.salary as JobDiscoverySalary | null);
+  const criteriaHash = textValue(payload.criteriaHash);
+  const sourceText = textValue(criteria.requestText);
   const profileDerived = Array.isArray(payload.profileDerived)
     ? payload.profileDerived.filter((item): item is Record<string, unknown> => typeof item === "object" && item !== null)
     : [];
 
   const start = () => {
-    const keywordText = keywords.length ? keywords.join("、") : textValue(criteria.query) || "岗位机会";
-    return onSend(`确认开始岗位发现：岗位关键词 ${keywordText}，地点 ${location}，数量上限 ${maxResults}`);
+    return onSend(`确认开始岗位发现 [条件凭据:${criteriaHash}]`);
   };
 
   return (
@@ -1298,14 +1302,24 @@ export function JobDiscoveryConfirmationCard({
               <div className="text-[11px] text-[var(--color-muted)]">地点 / 上限</div>
               <div className="mt-1 text-[var(--color-text)]">{location} / {maxResults}</div>
             </div>
+            <div className="rounded-[var(--radius-sm)] border border-[var(--color-divider)] bg-[var(--color-bg)] px-3 py-2">
+              <div className="text-[11px] text-[var(--color-muted)]">公司范围</div>
+              <div className="mt-1 text-[var(--color-text)]">{companies}</div>
+            </div>
+            <div className="rounded-[var(--radius-sm)] border border-[var(--color-divider)] bg-[var(--color-bg)] px-3 py-2">
+              <div className="text-[11px] text-[var(--color-muted)]">薪资条件</div>
+              <div className="mt-1 text-[var(--color-text)]">{salary}</div>
+            </div>
           </div>
           {excludes.length > 0 && <div className="text-xs text-[var(--color-muted)]">排除：{excludes.join("、")}</div>}
+          {sourceText && <div className="whitespace-pre-wrap text-xs text-[var(--color-muted)]">原始要求：{sourceText}</div>}
+          <div className="text-xs text-[var(--color-muted)]">薪资和工作制度以岗位原文为准；缺少信息的机会需另行核实。修改条件后须重新确认。</div>
           {profileDerived.length > 0 && (
             <div className="rounded-[var(--radius-sm)] border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
               这些条件来自你的求职画像：{profileDerived.map((item) => `${textValue(item.label || item.field)}${item.value ? `=${textValue(item.value)}` : ""}`).join("、")}
             </div>
           )}
-          <button type="button" onClick={start}
+          <button type="button" onClick={start} disabled={!criteriaHash || keywords.length === 0}
             className="inline-flex items-center gap-1.5 rounded-[var(--radius-sm)] bg-[var(--color-primary)] px-3 py-1.5 text-xs font-medium text-white transition-opacity hover:opacity-90">
             <Check size={13} />
             开始岗位发现

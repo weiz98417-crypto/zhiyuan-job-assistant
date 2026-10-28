@@ -1,15 +1,6 @@
 import type { ToolDefinition, ToolExecutionContext, ToolResult } from "@/lib/agent/tools/types";
-
-interface JobDiscoveryRunInput {
-  companies?: string[];
-  titleKeywords?: string[] | string;
-  titleKeyword?: string;
-  excludeKeywords?: string[] | string;
-  excludeKeyword?: string;
-  query?: string;
-  location?: string;
-  maxResults?: number;
-}
+import { normalizeJobDiscoveryCriteria, jobDiscoveryInputFromCriteria, type JobDiscoveryRunInput } from "@/lib/job-discovery-criteria";
+import { jobDiscoveryCriteriaHash, resolveJobDiscoveryToolInput } from "@/lib/server/job-discovery-confirmation";
 
 type ScanPortalsParams = JobDiscoveryRunInput & {
   confirmed?: boolean;
@@ -40,11 +31,16 @@ export const scanPortals: ToolDefinition<ScanPortalsParams> = {
     excludeKeywords: { type: "array", required: false, description: "排除关键词列表，例如 实习、外包、销售。" },
     location: { type: "string", required: false, description: "城市或地点偏好。" },
     maxResults: { type: "number", required: false, description: "本轮最多发现的岗位机会数量。" },
+    companies: { type: "array", required: false, description: "用户明确限定的公司集合；未指定时不填，空集合不能开始扫描。" },
+    salary: { type: "object", required: false, description: "薪资 min/max（原币种基本单位）、currency、period（月 month/年 year）；未知字段为 null，不补默认。" },
+    criteriaHash: { type: "string", required: false, description: "用户确认卡的条件凭据，确认时原样传回。" },
     confirmed: { type: "boolean", required: false, description: "用户是否已经确认开始岗位发现。" },
   },
   async handler(params, context?: ToolExecutionContext) {
-    const criteria = normalizeJobDiscoveryCriteria(params);
-    const confirmed = params.confirmed === true || params.userConfirmed === true;
+    const resolved = await resolveJobDiscoveryToolInput(params, context);
+    const criteria = normalizeJobDiscoveryCriteria(resolved);
+    const criteriaHash = jobDiscoveryCriteriaHash(criteria);
+    const confirmed = resolved.confirmed === true;
     const changeBatch = /换一批|再来一批|下一批|换几个|换一组/i.test(String(params.query || ""));
     const profileDerived = normalizeProfileDerived(params.profileDerived);
 
@@ -77,23 +73,24 @@ export const scanPortals: ToolDefinition<ScanPortalsParams> = {
     if (!confirmed) {
       return {
         success: true,
-        data: { needsConfirmation: true, criteria },
+        data: { needsConfirmation: true, criteria, criteriaHash },
         errorCategory: "ok",
         llmSummary: "岗位发现需要用户先确认条件；不要创建 scan_queue，也不要声称已经开始扫描。",
         uiPayload: {
           type: "job_discovery_confirmation",
           criteria,
+          criteriaHash,
           profileDerived,
           primaryAction: { id: "start_job_discovery", label: "开始岗位发现" },
         },
-        rawData: { criteria, createdScan: false, profileDerived },
+        rawData: { criteria, criteriaHash, createdScan: false, profileDerived },
       };
     }
 
     try {
       if (context?.principal.userId) {
         const { startJobDiscoveryRunForUser } = await import("@/lib/job-discovery-run");
-        const run = await startJobDiscoveryRunForUser(context.principal.userId, params);
+        const run = await startJobDiscoveryRunForUser(context.principal.userId, { ...jobDiscoveryInputFromCriteria(criteria), criteriaHash });
         if (!run.success) throw new Error(run.message);
         const readBack = run.readBack;
         return {
@@ -116,7 +113,8 @@ export const scanPortals: ToolDefinition<ScanPortalsParams> = {
             companiesTotal: readBack.companiesTotal,
             jobsFound: readBack.jobsFound,
             jobsNew: readBack.jobsNew,
-            criteria,
+            criteria: readBack.criteria ?? null,
+            criteriaHash: readBack.criteriaHash ?? null,
             recoveredExistingScan: run.conflict,
             readBackVerified: true,
             readBackEvidence: {
@@ -125,13 +123,14 @@ export const scanPortals: ToolDefinition<ScanPortalsParams> = {
               createdAt: readBack.createdAt,
             },
           },
-          rawData: { scanId: run.scanId, criteria, readBack, readBackVerified: true },
+          rawData: { scanId: run.scanId, criteria: readBack.criteria ?? null, criteriaHash: readBack.criteriaHash ?? null,
+            readBack, readBackVerified: true },
         };
       }
       const createResponse = await fetch("/api/scan", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(params),
+        body: JSON.stringify({ ...jobDiscoveryInputFromCriteria(criteria), criteriaHash, confirmed: true }),
       });
       const created = await createResponse.json().catch(() => ({}));
       const scanId = createResponse.status === 409 ? created.existingScanId : created.scanId;
@@ -165,7 +164,8 @@ export const scanPortals: ToolDefinition<ScanPortalsParams> = {
           companiesTotal: readBack.companiesTotal,
           jobsFound: readBack.jobsFound,
           jobsNew: readBack.jobsNew,
-          criteria,
+          criteria: readBack.criteria ?? null,
+          criteriaHash: readBack.criteriaHash ?? null,
           recoveredExistingScan: createResponse.status === 409,
           readBackVerified: true,
           readBackEvidence: {
@@ -174,7 +174,7 @@ export const scanPortals: ToolDefinition<ScanPortalsParams> = {
             createdAt: readBack.createdAt,
           },
         },
-        rawData: { scanId, criteria, readBack, readBackVerified: true },
+        rawData: { scanId, criteria: readBack.criteria ?? null, criteriaHash: readBack.criteriaHash ?? null, readBack, readBackVerified: true },
       };
     } catch (error) {
       const message = error instanceof Error ? error.message : "岗位发现扫描创建失败";
@@ -199,40 +199,6 @@ export const scanPortals: ToolDefinition<ScanPortalsParams> = {
     return result.llmSummary || JSON.stringify(result.data).slice(0, 500);
   },
 };
-
-function normalizeJobDiscoveryCriteria(input: JobDiscoveryRunInput) {
-  const explicitTitleKeywords = normalizeKeywordList(input.titleKeywords)
-    .concat(normalizeKeywordList(input.titleKeyword));
-  const titlePositive = explicitTitleKeywords.length > 0
-    ? explicitTitleKeywords
-    : normalizeKeywordList(input.query);
-  const titleNegative = normalizeKeywordList(input.excludeKeywords).concat(normalizeKeywordList(input.excludeKeyword));
-  const location = (input.location || "").trim();
-  const maxResults = clampMaxResults(input.maxResults);
-  const companies = Array.isArray(input.companies)
-    ? input.companies.map((company) => String(company).trim()).filter(Boolean)
-    : undefined;
-
-  return {
-    companies,
-    titlePositive: Array.from(new Set(titlePositive)),
-    titleNegative: Array.from(new Set(titleNegative)),
-    location,
-    maxResults,
-  };
-}
-
-function normalizeKeywordList(value: unknown) {
-  if (Array.isArray(value)) return value.map((item) => String(item).trim()).filter(Boolean);
-  if (typeof value !== "string") return [];
-  return value.split(/[,，\s]+/).map((item) => item.trim()).filter(Boolean);
-}
-
-function clampMaxResults(value: unknown) {
-  const parsed = Number(value ?? 50);
-  if (!Number.isFinite(parsed)) return 50;
-  return Math.min(Math.max(Math.floor(parsed), 1), 200);
-}
 
 function normalizeProfileDerived(value: unknown) {
   if (!Array.isArray(value)) return [];

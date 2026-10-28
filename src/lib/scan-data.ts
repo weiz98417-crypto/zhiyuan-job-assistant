@@ -2,6 +2,7 @@ import { randomUUID } from "crypto";
 import { getDatabaseDriver, withPostgresClient } from "./postgres";
 import { getDb } from "./server-db";
 import { assertAgentWriteAllowed } from "./server/agent-write-authorization";
+import type { JobDiscoveryCriteria } from "./job-discovery-criteria";
 import {
   cancelActiveScan,
   cancelScan,
@@ -44,7 +45,7 @@ export async function createScanEntryForUser(
   companies: ScanCompany[],
   companyFilter?: string[],
   titleFilter?: { positive?: string[]; negative?: string[] },
-  scanOptions?: { location?: string; maxResults?: number },
+  scanOptions?: { location?: string; maxResults?: number; criteria?: JobDiscoveryCriteria; criteriaHash?: string },
 ) {
   await assertAgentWriteAllowed("job_search", "scan", userId);
   if (getDatabaseDriver() !== "postgres") {
@@ -66,9 +67,10 @@ export async function createScanEntryForUser(
     const maxResults = Math.min(Math.max(Number(scanOptions?.maxResults || 50), 1), 200);
     await client.query(`
       INSERT INTO scan_queue
-        (id, user_id, status, title_positive_json, title_negative_json, location_filter, max_results, companies_total, companies_done, jobs_found, jobs_new, error_log)
-      VALUES ($1, $2, 'pending', $3::jsonb, $4::jsonb, $5, $6, $7, 0, 0, 0, '[]'::jsonb)
-    `, [scanId, userId, JSON.stringify(positive), JSON.stringify(negative), location, maxResults, filtered.length]);
+        (id, user_id, status, title_positive_json, title_negative_json, location_filter, max_results, companies_total, companies_done, jobs_found, jobs_new, error_log, criteria_json, criteria_hash)
+      VALUES ($1, $2, 'pending', $3::jsonb, $4::jsonb, $5, $6, $7, 0, 0, 0, '[]'::jsonb, $8::jsonb, $9)
+    `, [scanId, userId, JSON.stringify(positive), JSON.stringify(negative), location, maxResults, filtered.length,
+      JSON.stringify(scanOptions?.criteria ?? null), scanOptions?.criteriaHash ?? null]);
 
     return { scanId, conflict: false, companiesTotal: filtered.length };
   });
@@ -391,6 +393,8 @@ function formatScanStatus(scan: AnyRow, companies: AnyRow[], sourceRuns: ScanSou
     },
     locationFilter: scan.location_filter || "",
     maxResults: Number(scan.max_results || 50),
+    criteria: scan.criteria_json ? typeof scan.criteria_json === "string" ? JSON.parse(scan.criteria_json) : scan.criteria_json : null,
+    criteriaHash: scan.criteria_hash ?? null,
     createdAt: normalizeDate(scan.created_at),
   };
 }

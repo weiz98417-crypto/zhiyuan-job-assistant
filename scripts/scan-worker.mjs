@@ -26,6 +26,7 @@ import { getAdapter } from '../lib/scan/adapters/router.mjs';
 import { loadPortals, loadTitleFilter, applyTitleFilter, applyLocationFilter, applyDomesticLocationGuard, makeDedupKey } from '../lib/scan/orchestrator.mjs';
 import { scanJobBoards } from '../lib/scan/job-board-fallback.mjs';
 import { classifyJobMatch } from '../lib/scan/query-expansion.mjs';
+import { readScanCriteriaSnapshot } from '../lib/scan/criteria-snapshot.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PROJECT_ROOT = path.resolve(__dirname, '..');
@@ -275,7 +276,7 @@ function createSqliteScanStore() {
       return (result.changes || 0) > 0;
     },
     async getScanConfig(scanId) {
-      return db.prepare('SELECT title_positive_json, title_negative_json, location_filter, max_results FROM scan_queue WHERE id = ?').get(scanId) || {};
+      return db.prepare('SELECT * FROM scan_queue WHERE id = ?').get(scanId) || {};
     },
     async getScanUserId(scanId) {
       const row = db.prepare('SELECT user_id FROM scan_queue WHERE id = ?').get(scanId);
@@ -416,7 +417,7 @@ function createPostgresScanStore() {
     },
     async getScanConfig(scanId) {
       await ready;
-      const result = await pool.query('SELECT title_positive_json, title_negative_json, location_filter, max_results FROM scan_queue WHERE id = $1 LIMIT 1', [scanId]);
+      const result = await pool.query('SELECT * FROM scan_queue WHERE id = $1 LIMIT 1', [scanId]);
       return result.rows[0] || {};
     },
     async getScanUserId(scanId) {
@@ -592,20 +593,24 @@ async function executeScan(scanId) {
   }
 
   const scanConfig = await store.getScanConfig(scanId);
+  const criteria = readScanCriteriaSnapshot(scanConfig);
   const fallbackTitleFilter = await loadTitleFilter(PROJECT_ROOT);
   const titleFilter = {
-    positive: parseJsonArray(scanConfig.title_positive_json),
-    negative: parseJsonArray(scanConfig.title_negative_json),
+    positive: criteria ? criteria.titlePositive : parseJsonArray(scanConfig.title_positive_json),
+    negative: criteria ? criteria.titleNegative : parseJsonArray(scanConfig.title_negative_json),
   };
-  if (titleFilter.positive.length === 0) titleFilter.positive = fallbackTitleFilter.positive;
-  if (titleFilter.negative.length === 0) titleFilter.negative = fallbackTitleFilter.negative;
+  if (!criteria && titleFilter.positive.length === 0) titleFilter.positive = fallbackTitleFilter.positive;
+  if (!criteria && titleFilter.negative.length === 0) titleFilter.negative = fallbackTitleFilter.negative;
 
   const scanScope = {
-    location: scanConfig.location_filter || '',
-    maxResults: Math.min(Math.max(Number(scanConfig.max_results || 50), 1), 200),
+    location: criteria ? criteria.location : scanConfig.location_filter || '',
+    maxResults: criteria ? criteria.maxResults ?? 50 : Math.min(Math.max(Number(scanConfig.max_results || 50), 1), 200),
+    criteria,
+    criteriaHash: scanConfig.criteria_hash || null,
   };
   const companies = withHangzhouSeeds(await loadPortals(PROJECT_ROOT), scanScope);
-  const filtered = COMPANY_FILTER ? companies.filter((c) => c.name === COMPANY_FILTER) : companies;
+  const authorized = criteria?.companies ? companies.filter((company) => criteria.companies.includes(company.name)) : companies;
+  const filtered = COMPANY_FILTER ? authorized.filter((company) => company.name === COMPANY_FILTER) : authorized;
   await store.updateCompaniesTotal(scanId, filtered.length);
 
   log(`total: ${filtered.length} companies (filter: +${titleFilter.positive.join(',') || 'none'} / -${titleFilter.negative.join(',') || 'none'}; location: ${scanScope.location || 'any'}; max: ${scanScope.maxResults})`);

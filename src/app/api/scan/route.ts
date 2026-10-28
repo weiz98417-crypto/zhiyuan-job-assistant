@@ -15,7 +15,7 @@ export async function POST(request: NextRequest) {
     }
 
     const run = await startJobDiscoveryRunForUser(userId, body);
-    if (!run.success && run.error === "missing_title_keywords") {
+    if (!run.success && ["missing_title_keywords", "invalid_criteria"].includes(run.error)) {
       return NextResponse.json(
         { error: run.error, message: run.message },
         { status: 400 },
