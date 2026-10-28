@@ -3,10 +3,11 @@ import { getDatabaseDriver, withPostgresClient } from "./postgres";
 import { getDb } from "./server-db";
 import { assertAgentWriteAllowed } from "./server/agent-write-authorization";
 import type { JobDiscoveryCriteria } from "./job-discovery-criteria";
+import { createCompanyScope } from "../../lib/scan/company-scope.mjs";
+import { hashScanCriteriaSnapshot } from "../../lib/scan/criteria-snapshot.mjs";
 import {
   cancelActiveScan,
   cancelScan,
-  createScanEntry,
   getActiveScan,
   getScanHistory,
   getScanJobs,
@@ -49,30 +50,41 @@ export async function createScanEntryForUser(
 ) {
   await assertAgentWriteAllowed("job_search", "scan", userId);
   if (getDatabaseDriver() !== "postgres") {
-    return createScanEntry(getDb(), userId, companies as never, companyFilter, titleFilter, scanOptions);
+    throw new Error("岗位发现扫描要求 DB_DRIVER=postgres，请配置 PostgreSQL 后重试。");
   }
 
   return withPostgresClient(async (client) => {
-    const existing = await client.query(
-      "SELECT id FROM scan_queue WHERE user_id = $1 AND status IN ('pending','running') LIMIT 1",
-      [userId],
-    );
-    if (existing.rowCount) return { scanId: existing.rows[0].id, conflict: true };
+    await client.query("BEGIN");
+    try {
+      await client.query("SELECT id FROM users WHERE id = $1 FOR UPDATE", [userId]);
+      const existing = await client.query(
+        "SELECT id FROM scan_queue WHERE user_id = $1 AND status IN ('pending','running') LIMIT 1",
+        [userId],
+      );
+      if (existing.rowCount) {
+        await client.query("COMMIT");
+        return { scanId: existing.rows[0].id, conflict: true };
+      }
 
-    const filtered = companyFilter ? companies.filter((company) => companyFilter.includes(company.name)) : companies;
-    const scanId = randomUUID();
-    const positive = titleFilter?.positive || [];
-    const negative = titleFilter?.negative || [];
-    const location = (scanOptions?.location || "").trim();
-    const maxResults = Math.min(Math.max(Number(scanOptions?.maxResults || 50), 1), 200);
-    await client.query(`
-      INSERT INTO scan_queue
-        (id, user_id, status, title_positive_json, title_negative_json, location_filter, max_results, companies_total, companies_done, jobs_found, jobs_new, error_log, criteria_json, criteria_hash)
-      VALUES ($1, $2, 'pending', $3::jsonb, $4::jsonb, $5, $6, $7, 0, 0, 0, '[]'::jsonb, $8::jsonb, $9)
-    `, [scanId, userId, JSON.stringify(positive), JSON.stringify(negative), location, maxResults, filtered.length,
-      JSON.stringify(scanOptions?.criteria ?? null), scanOptions?.criteriaHash ?? null]);
+      const scope = createCompanyScope(companies, companyFilter);
+      const scanId = randomUUID();
+      const positive = titleFilter?.positive || [];
+      const negative = titleFilter?.negative || [];
+      const location = (scanOptions?.location || "").trim();
+      const maxResults = Math.min(Math.max(Number(scanOptions?.maxResults || 50), 1), 200);
+      await client.query(`
+        INSERT INTO scan_queue
+          (id, user_id, status, title_positive_json, title_negative_json, location_filter, max_results, companies_total, companies_done, jobs_found, jobs_new, error_log, criteria_json, criteria_hash, company_scope_json, company_scope_hash)
+        VALUES ($1, $2, 'pending', $3::jsonb, $4::jsonb, $5, $6, $7, 0, 0, 0, '[]'::jsonb, $8::jsonb, $9, $10::jsonb, $11)
+      `, [scanId, userId, JSON.stringify(positive), JSON.stringify(negative), location, maxResults, scope.companies.length,
+        JSON.stringify(scanOptions?.criteria ?? null), scanOptions?.criteriaHash ?? null, JSON.stringify(scope), hashScanCriteriaSnapshot(scope)]);
 
-    return { scanId, conflict: false, companiesTotal: filtered.length };
+      await client.query("COMMIT");
+      return { scanId, conflict: false, companiesTotal: scope.companies.length };
+    } catch (error) {
+      await client.query("ROLLBACK");
+      throw error;
+    }
   });
 }
 
@@ -300,18 +312,22 @@ export async function cancelScanForUser(scanId: string | null, userId: string) {
 
   const errorLog = JSON.stringify([{ company: "scan", error: "user canceled scan", level: "INFO" }]);
   return withPostgresClient(async (client) => {
-    const result = scanId
-      ? await client.query(
-        `UPDATE scan_queue SET status = 'canceled', error_log = $1::jsonb, updated_at = now()
-         WHERE id = $2 AND user_id = $3 AND status IN ('pending','running')`,
-        [errorLog, scanId, userId],
-      )
-      : await client.query(
-        `UPDATE scan_queue SET status = 'canceled', error_log = $1::jsonb, updated_at = now()
-         WHERE user_id = $2 AND status IN ('pending','running')`,
-        [errorLog, userId],
-      );
-    return { success: Boolean(result.rowCount) };
+    await client.query("BEGIN");
+    try {
+      const active = await client.query(`SELECT id FROM scan_queue
+        WHERE user_id = $1 AND ($2::text IS NULL OR id = $2) AND status IN ('pending','running') ORDER BY id FOR UPDATE`, [userId, scanId]);
+      const ids = active.rows.map((row) => String(row.id));
+      const result = await client.query(`UPDATE scan_queue AS scan SET status = 'canceled',
+        error_log = COALESCE(error_log, '[]'::jsonb) || $1::jsonb, updated_at = now(),
+        jobs_found = (SELECT count(*) FROM scan_jobs WHERE scan_id = scan.id AND user_id = $2),
+        jobs_new = (SELECT count(*) FROM scan_jobs WHERE scan_id = scan.id AND user_id = $2)
+        WHERE id = ANY($3::text[]) AND user_id = $2 AND status IN ('pending','running')`, [errorLog, userId, ids]);
+      await client.query("COMMIT");
+      return { success: Boolean(result.rowCount) };
+    } catch (error) {
+      await client.query("ROLLBACK");
+      throw error;
+    }
   });
 }
 
@@ -324,7 +340,8 @@ export async function getScanHistoryForUser(userId: string, opts: { page?: numbe
   return withPostgresClient(async (client) => {
     const total = await client.query("SELECT COUNT(*) AS count FROM scan_queue WHERE user_id = $1", [userId]);
     const scans = await client.query(`
-        SELECT sq.id, sq.created_at, sq.companies_done, sq.jobs_found, sq.jobs_new, sq.error_log,
+        SELECT sq.id, sq.created_at, sq.status, sq.companies_total, sq.company_scope_json, sq.company_scope_hash,
+               sq.companies_done, sq.jobs_found, sq.jobs_new, sq.error_log,
                sq.title_positive_json, sq.title_negative_json, sq.location_filter, sq.max_results,
                (SELECT COUNT(*) FROM scan_jobs WHERE scan_id = sq.id)::int AS total_jobs
         FROM scan_queue sq WHERE sq.user_id = $1
@@ -353,7 +370,7 @@ function formatScanStatus(scan: AnyRow, companies: AnyRow[], sourceRuns: ScanSou
     inserted: Number(run.inserted || 0),
     deduped: Number(run.deduped || 0),
     error: run.error || run.blocked_reason || null,
-    level: run.status === "blocked" ? "WARN" : run.status === "failed" ? "ERROR" : run.status === "empty" ? "INFO" : null,
+    level: run.status === "blocked" ? "WARN" : run.status === "failed" ? "ERROR" : ["empty", "skipped"].includes(run.status || "") ? "INFO" : null,
     metrics: typeof run.metrics_json === "string" ? parseObject(run.metrics_json) : run.metrics_json || {},
   }));
   const companyStatus = sourceStatus.length ? sourceStatus : companies.map((company) => {
@@ -379,9 +396,12 @@ function formatScanStatus(scan: AnyRow, companies: AnyRow[], sourceRuns: ScanSou
     }
   }
 
+  const requiresReconfirmation = scan.status === "failed"
+    && companyStatus.some((company) => String(company.error || "").includes("重新确认"));
   return {
     scanId: scan.id,
     status: scan.status,
+    requiresReconfirmation,
     companiesDone: Number(scan.companies_done || 0),
     companiesTotal: Number(scan.companies_total || 0),
     jobsFound: Number(scan.jobs_found || 0),
@@ -395,6 +415,8 @@ function formatScanStatus(scan: AnyRow, companies: AnyRow[], sourceRuns: ScanSou
     maxResults: Number(scan.max_results || 50),
     criteria: scan.criteria_json ? typeof scan.criteria_json === "string" ? JSON.parse(scan.criteria_json) : scan.criteria_json : null,
     criteriaHash: scan.criteria_hash ?? null,
+    companyScope: parseObject(scan.company_scope_json),
+    companyScopeHash: scan.company_scope_hash ?? null,
     createdAt: normalizeDate(scan.created_at),
   };
 }
@@ -403,6 +425,12 @@ function formatHistoryScan(scan: AnyRow) {
   const issues = parseArray<ScanIssue>(scan.error_log);
   return {
     scanId: scan.id,
+    status: scan.status,
+    requiresReconfirmation: scan.status === "failed"
+      && issues.some((issue) => String(issue.error || "").includes("重新确认")),
+    companiesTotal: Number(scan.companies_total || 0),
+    companyScope: parseObject(scan.company_scope_json),
+    companyScopeHash: scan.company_scope_hash ?? null,
     createdAt: normalizeDate(scan.created_at),
     companiesDone: Number(scan.companies_done || 0),
     jobsFound: Number(scan.jobs_found || 0),

@@ -102,7 +102,7 @@ flowchart LR
 | Main model | DeepSeek `deepseek-flash` for text, evaluation, and image recognition. |
 | Voice | Xiaomi MiMo `mimo-v2.5-asr` / `mimo-v2.5-tts`; default voice 白桦. |
 | Authoritative storage | PostgreSQL with pgvector; Redis for authentication rate limits/security. |
-| Compatibility storage | SQLite fallback/archive and migration source; browser IndexedDB for selected local data. |
+| Historical storage | Legacy SQLite compatibility/migration code remains; PostgreSQL is the production database. Browser IndexedDB holds selected local data. |
 | Memory | PostgreSQL fact/evidence stores, Mastra session memory, optional OpenAI-compatible embeddings. |
 | Import and export | pdf-parse, Mammoth, optional MinerU, Playwright Chromium, shared PDF/export services. |
 | Validation | Vitest, TypeScript, deterministic Agent/capability evals, Promptfoo, optional live/visual checks. |
@@ -117,7 +117,7 @@ flowchart LR
 - A DeepSeek API key for AI features; a MiMo key only if voice is needed.
 - Playwright Chromium for PDF rendering and browser-based discovery; optional MinerU for scanned documents.
 
-SQLite supports compatibility/local data paths but does not replace PostgreSQL for the current durable Agent. Starting only `npm run dev` is insufficient for Agent task execution.
+The durable Agent and discovery scanning require PostgreSQL. The scan Worker rejects missing PostgreSQL configuration instead of opening a local database. Starting only `npm run dev` is insufficient for Agent task execution.
 
 ### 1. Install and configure
 

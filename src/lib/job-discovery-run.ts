@@ -4,9 +4,8 @@ import { createScanEntryForUser, getScanStatusForUser } from "@/lib/scan-data";
 import { loadPortals } from "../../lib/scan/orchestrator.mjs";
 import { normalizeJobDiscoveryCriteria, jobDiscoveryCriteriaError, type JobDiscoveryRunInput } from "@/lib/job-discovery-criteria";
 import { jobDiscoveryCriteriaHash } from "@/lib/server/job-discovery-confirmation";
+import { ScanCompanyScopeError } from "../../lib/scan/company-scope.mjs";
 export { normalizeJobDiscoveryCriteria, type JobDiscoveryRunInput } from "@/lib/job-discovery-criteria";
-
-let workerStartedAt = 0;
 
 export async function startJobDiscoveryRunForUser(userId: string, input: JobDiscoveryRunInput) {
   const criteria = normalizeJobDiscoveryCriteria(input);
@@ -28,7 +27,13 @@ export async function startJobDiscoveryRunForUser(userId: string, input: JobDisc
     criteria.companies ?? undefined,
     { positive: criteria.titlePositive, negative: criteria.titleNegative },
     { location: criteria.location, maxResults: criteria.maxResults ?? 50, criteria, criteriaHash },
-  );
+  ).catch((error: unknown) => {
+    if (error instanceof ScanCompanyScopeError) return { invalidScope: true as const, message: error.message };
+    throw error;
+  });
+  if ("invalidScope" in result) {
+    return { success: false as const, error: "invalid_criteria", message: result.message, criteria };
+  }
 
   if (!result.conflict) kickScanWorker();
   const readBack = await getScanStatusForUser(result.scanId, userId);
@@ -53,10 +58,6 @@ export async function startJobDiscoveryRunForUser(userId: string, input: JobDisc
 }
 
 function kickScanWorker() {
-  const now = Date.now();
-  if (now - workerStartedAt < 3000) return;
-  workerStartedAt = now;
-
   const child = spawn(
     process.execPath,
     [path.join(process.cwd(), "scripts", "scan-worker.mjs"), "--once"],

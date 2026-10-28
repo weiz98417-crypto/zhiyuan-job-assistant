@@ -1355,6 +1355,7 @@ export function JobDiscoveryRunCard({
   const active = (status === "pending" || status === "running") && Boolean(scanId);
   const finished = status === "done";
   const unknownState = status === JOB_DISCOVERY_UNKNOWN_STATUS;
+  const requiresReconfirmation = snapshot.requiresReconfirmation === true;
 
   useEffect(() => {
     setSnapshot(payload);
@@ -1434,6 +1435,7 @@ export function JobDiscoveryRunCard({
               <div className="text-xs text-[var(--color-muted)]">正在加载岗位卡片...</div>
             )}
             {pollError && <div className="text-xs text-amber-600">{pollError}</div>}
+            {requiresReconfirmation && <div className="rounded-[var(--radius-sm)] border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">任务缺少可信的公司范围，请重新确认后重试。</div>}
             <a href={scanId ? `/discover?scanId=${encodeURIComponent(scanId)}` : "/discover"}
               className="inline-flex items-center gap-1 text-xs text-[var(--color-primary)] hover:underline">
               去岗位发现查看全部
@@ -1472,13 +1474,16 @@ export function JobDiscoveryZeroResultStrategyCard({
     : [];
   const location = textValue(snapshot.locationFilter) || "不限城市";
   const blockedSources = companies
-    .filter((company) => textValue(company.level) === "WARN" || textValue(company.status) === "error")
+    .filter((company) => ["WARN", "ERROR"].includes(textValue(company.level)) || ["error", "failed", "blocked"].includes(textValue(company.status)))
     .map((company) => textValue(company.name))
     .filter(Boolean);
-  const sourceSummary = "公司官网、BOSS直聘、智联招聘、猎聘、前程无忧、国内搜索索引";
+  const sourceSummary = [...new Set(companies
+    .filter((company) => company.status !== "skipped" && company.attempted !== 0
+      && !["zero_result_strategy", "worker", "scan"].includes(textValue(company.name)))
+    .map((company) => textValue(company.name)).filter(Boolean))].join("、") || "暂无可核实的来源执行记录";
   const reason = textValue(strategyIssue?.error)
     .replace(/^zero_result_strategy:\s*/, "")
-    || `本次已尝试 ${sourceSummary}，但没有拿到可展示岗位。`;
+    || "本次没有交付可展示岗位，请查看已记录的来源执行状态。";
 
   const retryPrompts = [
     `把地点放宽到杭州、上海和国内远程，继续找 ${positives[0] || "AI 产品经理"} 岗位`,

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { JobDiscoveryConfirmationCard, JobDiscoveryRunCard } from "@/components/agent/AgentDomainCards";
+import { JobDiscoveryConfirmationCard, JobDiscoveryRunCard, JobDiscoveryZeroResultStrategyCard } from "@/components/agent/AgentDomainCards";
 
 const onSend = async () => {};
 
@@ -11,6 +11,16 @@ afterEach(() => {
 });
 
 describe("Spec 20: JobDiscoveryRunCard render fallbacks", () => {
+  it("reports only sources actually attempted and does not claim skipped companies or unexecuted platforms were searched", () => {
+    render(<JobDiscoveryZeroResultStrategyCard snapshot={{ companies: [
+      { name: "授权公司", status: "empty", attempted: 1 },
+      { name: "未执行公司", status: "skipped", attempted: 0 },
+      { name: "zero_result_strategy", level: "INFO", error: "没有新增岗位，请核对条件后重试。" },
+    ] }} onSend={onSend} />);
+    expect(screen.getByText("授权公司")).toBeTruthy();
+    expect(screen.queryByText("未执行公司")).toBeNull();
+    expect(screen.queryByText(/公司官网、BOSS直聘、智联招聘/)).toBeNull();
+  });
   it("displays every discovery condition after reload and confirms the exact snapshot", async () => {
     const send = vi.fn(async () => {});
     const payload = JSON.parse(JSON.stringify({ criteriaHash: "a".repeat(64), criteria: {
@@ -38,6 +48,11 @@ describe("Spec 20: JobDiscoveryRunCard render fallbacks", () => {
     render(<JobDiscoveryRunCard payload={{ type: "job_discovery_run", status: "pending" }} onSend={onSend} />);
     expect(screen.queryByText("岗位发现运行中")).toBeNull();
     expect(screen.getByText("岗位发现状态未知")).toBeTruthy();
+  });
+
+  it("explains that a legacy scope must be reconfirmed", () => {
+    render(<JobDiscoveryRunCard payload={{ type: "job_discovery_run", scanId: "legacy", status: "failed", requiresReconfirmation: true }} onSend={onSend} />);
+    expect(screen.getByText("任务缺少可信的公司范围，请重新确认后重试。")).toBeTruthy();
   });
 
   it("renders the unknown state without a spinner", () => {

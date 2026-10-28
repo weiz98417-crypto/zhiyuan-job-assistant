@@ -71,6 +71,7 @@ interface ScanStatus {
   titleFilter?: { positive: string[]; negative: string[] };
   locationFilter?: string;
   maxResults?: number;
+  requiresReconfirmation?: boolean;
 }
 
 interface ScanHistoryEntry {
@@ -372,7 +373,7 @@ export default function DiscoverPage() {
 
   const visibleJobs = showDismissed ? jobs : jobs.filter(j => !dismissedIds.has(j.id));
   const weakDuplicateHintCounts = getWeakDuplicateHintCounts(visibleJobs);
-  const errorCompanies = scanStatus?.companies?.filter(c => c.status === "error") || [];
+  const errorCompanies = scanStatus?.companies?.filter(company => ["error", "failed", "blocked"].includes(company.status)) || [];
   const emptyCompanies = scanStatus?.companies?.filter(c => c.status === "empty") || [];
   const hasErrors = errorCompanies.length > 0;
   const allFailed = scanStatus?.status === "failed"
@@ -767,7 +768,7 @@ export default function DiscoverPage() {
                   <div className="flex items-start justify-between gap-3">
                     <div className="min-w-0">
                       <p className="text-sm font-medium text-[var(--color-text)] truncate">{source.name}</p>
-                      <p className="text-xs text-[var(--color-muted)]">{source.sourceType || "source"} · {source.status}</p>
+                      <p className="text-xs text-[var(--color-muted)]">{source.sourceType || "source"} · {source.status === "skipped" ? "未执行" : source.status}</p>
                     </div>
                     <span className={`text-xs px-2 py-0.5 rounded-full ${
                       source.status === "done" ? "bg-emerald-50 text-emerald-700 border border-emerald-100" :
@@ -775,7 +776,7 @@ export default function DiscoverPage() {
                       source.status === "failed" ? "bg-red-50 text-red-700 border border-red-100" :
                       "bg-[var(--color-bg)] text-[var(--color-muted)] border border-[var(--color-border)]"
                     }`}>
-                      {source.status}
+                      {source.status === "skipped" ? "未执行" : source.status}
                     </span>
                   </div>
                   <div className="mt-2 grid grid-cols-4 gap-1 text-center text-xs">
