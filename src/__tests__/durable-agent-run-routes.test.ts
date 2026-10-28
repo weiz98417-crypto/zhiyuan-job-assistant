@@ -637,11 +637,7 @@ describe("durable Agent Run command routes", () => {
     expect(response.status).toBe(200);
     expect(json.data.cursor).toBe(4);
     expect(json.data.events[0].payload.event.content).toBe("已恢复");
-    expect(runtime.listEvents).toHaveBeenCalledWith(
-      { userId: TEST_USER.userId },
-      "run-1",
-      3,
-    );
+    expect(json.data.events.every((event: { sequence: number }) => event.sequence > 3)).toBe(true);
   });
 
   it("streams cursor-addressed SSE without translating disconnect into cancellation", async () => {

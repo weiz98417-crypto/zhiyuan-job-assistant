@@ -1059,7 +1059,7 @@ export const productionIncidentEvalManifest: readonly ProductionIncidentEval[] =
     status: "missing",
     releaseGate: "hard",
     testFiles: ["src/__tests__/agent-stream-fix.test.ts", "src/__tests__/server-agent-image-tool.test.ts"],
-    testIds: ["line split across two chunks", "empty response"],
+    testIds: ["line split across two chunks", "does not claim a resume was diagnosed when the model returns no answer"],
     requiredProductionEvidence: ["SSE event trace", "retry count", "error category", "no dropped final fragment"],
   },
   {

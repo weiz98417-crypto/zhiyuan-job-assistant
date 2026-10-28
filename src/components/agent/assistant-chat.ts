@@ -14,6 +14,7 @@ import {
   type AgentEventType,
 } from "@/lib/agent/events/dialect";
 import { getAgentDisplayName } from "@/lib/agent/client-metadata";
+import { projectAgentMessages } from "@/lib/agent/surface-projection";
 
 export type AgentPhase =
   | "understanding"
@@ -83,7 +84,7 @@ export function convertTranscript(
   items: readonly AgentTranscriptItem[],
   options: { isRunning?: boolean; idPrefix?: string } = {},
 ): ThreadMessageLike[] {
-  const visible = items.filter((item) => {
+  const visible = items.flatMap((item): AgentTranscriptItem[] => isProcessEvent(item) ? [item] : projectAgentMessages([item])).filter((item) => {
     if (isProcessEvent(item)) return true;
     if (item.role === "assistant" && !item.content.trim()) return false;
     if (item.role === "tool" && item.toolName === "evaluate_jd_full") return false;

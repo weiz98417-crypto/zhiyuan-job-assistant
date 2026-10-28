@@ -1,7 +1,66 @@
 import {
   projectToolResultForUser,
   sanitizeSafeReasoningSummary,
+  projectAgentMessages,
 } from "@/lib/agent/surface-projection";
+import { safeAssistantText } from "@/lib/agent/assistant-text-projection";
+import type { AgentRunEvent, DurableAgentRunService, ExecutionPrincipal } from "@/lib/agent/runtime/durable-agent-run";
+
+export { safeAssistantText } from "@/lib/agent/assistant-text-projection";
+
+export async function readUserRunEventBatch(
+  runtime: Pick<DurableAgentRunService, "listEvents">,
+  principal: ExecutionPrincipal,
+  runId: string,
+  afterCursor: number,
+): Promise<AgentRunEvent[]> {
+  return new UserRunEventReader(runtime, principal, runId).read(afterCursor);
+}
+
+export class UserRunEventReader {
+  private cursor = 0;
+  private rawText = "";
+
+  constructor(private readonly runtime: Pick<DurableAgentRunService, "listEvents">,
+    private readonly principal: ExecutionPrincipal, private readonly runId: string) {}
+
+  async read(afterCursor: number): Promise<AgentRunEvent[]> {
+    if (afterCursor < this.cursor) { this.cursor = 0; this.rawText = ""; }
+    while (true) {
+      const batch = await this.runtime.listEvents(this.principal, this.runId, this.cursor);
+      if (!batch.length) return [];
+      const projected = batch.map((event) => {
+        if (event.type !== "run.ui_event") return { ...event, payload: projectLifecycleEvent(event) };
+        const uiEvent = record(event.payload.event);
+        if (uiEvent.type === "text") {
+          const content = typeof uiEvent.content === "string" ? uiEvent.content : "";
+          this.rawText = (uiEvent.textMode === "replace" ? content : this.rawText + content).slice(0, 80_000);
+        }
+        return { ...event, payload: { event: {
+          ...projectDurableUiEvent({ ...uiEvent, type: String(uiEvent.type || "unknown"),
+            ...(uiEvent.type === "text" ? { content: this.rawText } : {}) }),
+          ...(uiEvent.type === "text" ? { textMode: "replace" } : {}),
+        } } };
+      });
+      const lastCursor = batch.at(-1)!.sequence;
+      if (lastCursor <= this.cursor) throw new Error("Run event cursor did not advance");
+      this.cursor = lastCursor;
+      if (lastCursor > afterCursor) return projected.filter((event) => event.sequence > afterCursor);
+    }
+  }
+}
+
+function projectLifecycleEvent(event: AgentRunEvent): Record<string, unknown> {
+  const payload = event.payload;
+  if (event.type === "run.status_changed") return { status: safeIdentifier(payload.status) };
+  if (event.type === "run.input_accepted") return { inputId: safeCount(payload.inputId) };
+  if (event.type === "run.gate_opened" || event.type === "run.gate_resolved") {
+    return { gateId: safeIdentifier(payload.gateId), toolName: safeIdentifier(payload.toolName),
+      risk: safeIdentifier(payload.risk), scopeHash: safeIdentifier(payload.scopeHash), status: safeIdentifier(payload.status),
+      decision: safeIdentifier(payload.decision), resolvedAt: safeIdentifier(payload.resolvedAt) };
+  }
+  return {};
+}
 
 export function projectDurableUiEvent(
   event: Record<string, unknown> & { type: string },
@@ -24,7 +83,7 @@ export function projectDurableUiEvent(
     const safeView = projectToolResultForUser({
       toolName: safeIdentifier(event.name),
       success,
-      uiPayload: recordOrUndefined(event.uiPayload),
+      uiPayload: recordOrUndefined(event.uiPayload) || recordOrUndefined(record(event.safeView).uiPayload),
     });
     return {
       type,
@@ -56,7 +115,7 @@ export function projectDurableUiEvent(
       type,
       agentId: safeIdentifier(event.agentId),
       modelTier: safeIdentifier(event.modelTier),
-      ...(typeof event.audit === "string" ? { audit: event.audit.slice(0, 240) } : {}),
+      ...(typeof event.audit === "string" ? { audit: safeText(event.audit, 240) } : {}),
       ...(typeof event.clarify === "boolean" ? { clarify: event.clarify } : {}),
     };
   }
@@ -64,7 +123,7 @@ export function projectDurableUiEvent(
     return {
       type,
       agentId: safeIdentifier(event.agentId),
-      ...(typeof event.agentName === "string" ? { agentName: event.agentName.slice(0, 120) } : {}),
+      ...(typeof event.agentName === "string" ? { agentName: safeText(event.agentName, 120) } : {}),
     };
   }
   if (type === "step.started" || type === "step.finished") {
@@ -95,7 +154,7 @@ export function projectDurableUiEvent(
       agentId: safeIdentifier(event.agentId),
       findings: safeText(event.findings, 1200),
       keyPoints: Array.isArray(event.keyPoints)
-        ? event.keyPoints.filter((item): item is string => typeof item === "string").slice(0, 20).map((item) => item.slice(0, 240))
+        ? event.keyPoints.filter((item): item is string => typeof item === "string").slice(0, 20).map((item) => safeText(item, 240)).filter(Boolean)
         : [],
     };
   }
@@ -110,7 +169,14 @@ export function projectDurableUiEvent(
   if (type === "subagent.consumed") return { type, delegationId: safeIdentifier(event.delegationId),
     agentId: safeIdentifier(event.agentId), sourceArtifactIds: safeSourceIds(event.sourceArtifactIds) };
   if (type === "messages.snapshot") {
-    return { type, items: Array.isArray(event.items) ? event.items : [] };
+    return { type, items: Array.isArray(event.items) ? event.items.flatMap((item) => {
+      const message = record(item);
+      if ((message.role === "assistant" || message.role === "tool" || message.role === "user")
+        && typeof message.content === "string" && typeof message.timestamp === "string") {
+        return projectAgentMessages([message as unknown as import("@/types").AgentMessage]);
+      }
+      return [];
+    }) : [] };
   }
   if (type === "text") {
     const content = typeof event.content === "string" ? event.content : "";
@@ -131,8 +197,8 @@ export function projectDurableUiEvent(
       readBackVerified: event.readBackVerified === true,
       ...(event.readBackError ? { readBackError: safeIdentifier(event.readBackError) || "read-back failed" } : {}),
       reportNum: Number.isFinite(Number(event.reportNum)) ? Number(event.reportNum) : 0,
-      company: typeof event.company === "string" ? event.company.slice(0, 120) : "",
-      role: typeof event.role === "string" ? event.role.slice(0, 120) : "",
+      company: safeText(event.company, 120),
+      role: safeText(event.role, 120),
       score: Number.isFinite(Number(event.score)) ? Number(event.score) : 0,
     };
   }
@@ -152,18 +218,11 @@ function safeIdentifier(value: unknown): string {
 }
 
 function safeText(value: unknown, max: number): string {
-  return typeof value === "string" ? value.slice(0, max) : "";
+  return safeAssistantText(value).slice(0, max);
 }
 
 function safeSourceIds(value: unknown): string[] {
   return Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === "string").slice(0, 30).map(safeIdentifier) : [];
-}
-
-export function safeAssistantText(content: string): string {
-  if (/(?:bearer\s+[a-z0-9._-]{12,}|sk-[a-z0-9_-]{12,}|postgres(?:ql)?:\/\/[^\s]+|-----begin [^-]+ key-----)/i.test(content)) {
-    return "已隐藏内部内容";
-  }
-  return content.slice(0, 20_000);
 }
 
 function safeCount(value: unknown): number {

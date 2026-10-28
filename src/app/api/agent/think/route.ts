@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { attemptModel, getThinkModelChain } from "@/lib/ai/model-gateway";
+import { projectAssistantText, requireAssistantAnswer } from "@/lib/agent/assistant-text-projection";
 
 const MAX_MESSAGES = 30;
 const MAX_MSG_LEN = 50000;
@@ -158,7 +159,6 @@ export async function POST(request: Request) {
 
         const decoder = new TextDecoder();
         let buffered = "";
-        let phaseSent = false;
 
         // Accumulate tool_call fragments by index (native function calling)
         const toolCallFragments = new Map<number, { id: string; name: string; arguments: string }>();
@@ -206,17 +206,6 @@ export async function POST(request: Request) {
                 const content = delta?.content;
                 if (content) {
                   buffered += content;
-                  if (buffered.length <= 100 && buffered.length + content.length >= 6) {
-                    console.log("[think] first content:", buffered.slice(0, 100));
-                  }
-                  if (!phaseSent && buffered.length < 6) continue;
-                  if (!phaseSent) {
-                    if (!safeEnqueue({ type: "phase", phase: "responding" })) break;
-                    phaseSent = true;
-                    if (!safeEnqueue({ type: "text", content: buffered })) break;
-                  } else {
-                    if (!safeEnqueue({ type: "text", content })) break;
-                  }
                 }
               } catch {
                 /* skip */
@@ -235,6 +224,15 @@ export async function POST(request: Request) {
                 const fr = parsed.choices?.[0]?.finish_reason;
                 if (fr) finishReason = fr;
               } catch { /* skip */ }
+            }
+          }
+
+          if (!shouldStop()) {
+            const projection = projectAssistantText(buffered);
+            if (projection.blockedSensitiveValue || toolCallFragments.size === 0) requireAssistantAnswer(buffered);
+            if (projection.text.trim()) {
+              safeEnqueue({ type: "phase", phase: "responding" });
+              safeEnqueue({ type: "text", content: projection.text });
             }
           }
 

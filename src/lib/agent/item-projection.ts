@@ -4,6 +4,7 @@ import {
   type UserSafeToolView,
   type AgentSurfaceEvent,
 } from "@/lib/agent/surface-projection";
+import { safeAssistantText } from "@/lib/agent/assistant-text-projection";
 import type { AgentMessage } from "@/types";
 
 export type AgentItemStatus = "started" | "delta" | "completed" | "interrupted" | "failed" | "hidden";
@@ -28,6 +29,7 @@ export interface AgentItemEvent {
 export class AgentItemAssembler {
   private readonly runId: string;
   private readonly items = new Map<string, AgentItem>();
+  private readonly rawTextByItem = new Map<string, string>();
   private readonly seenCursors = new Set<number>();
 
   constructor(runId: string) {
@@ -46,7 +48,15 @@ export class AgentItemAssembler {
       content: "",
       visible: false,
     };
-    const content = event.type === "delta" ? current.content + (event.content || "") : event.content ?? current.content;
+    let content = event.type === "delta" ? current.content + (event.content || "") : event.content ?? current.content;
+    if (event.type === "delta") {
+      const rawText = `${this.rawTextByItem.get(itemId) || ""}${event.content || ""}`.slice(0, 80_000);
+      this.rawTextByItem.set(itemId, rawText);
+      content = safeAssistantText(rawText);
+    } else if (event.content !== undefined) {
+      this.rawTextByItem.set(itemId, event.content);
+      content = safeAssistantText(event.content);
+    }
     const terminal = event.type === "completed" || event.type === "interrupted" || event.type === "failed" || event.type === "hidden";
     const hasVisibleContent = Boolean(content.trim());
     const visible = event.type === "hidden" ? false : hasVisibleContent || Boolean(event.toolView);
@@ -185,6 +195,7 @@ export class ConversationItemProjector {
   private readonly runId?: string;
   private readonly artifacts: VerifiedArtifactProjection[];
   private readonly ownerId?: string;
+  private readonly rawAssistantTextByRun = new Map<string, string>();
 
   constructor(input: Pick<ConversationItemProjectionInput, "conversationId" | "runId" | "artifacts" | "ownerId">) {
     this.conversationId = input.conversationId;
@@ -287,9 +298,13 @@ export class ConversationItemProjector {
 
   applyAssistantText(content: string, eventCursor?: number, createdAt?: string): ConversationItem | null {
     const safeContent = safeAssistantText(content);
-    if (!safeContent) return null;
     const runId = this.runId || "run";
     const itemId = `${runId}:assistant`;
+    this.rawAssistantTextByRun.set(runId, content);
+    if (!safeContent) {
+      this.items.delete(itemId);
+      return null;
+    }
     const existing = this.items.get(itemId);
     const at = validTime(createdAt);
     return this.upsert({
@@ -344,11 +359,16 @@ export class ConversationItemProjector {
   private applyUiEvent(runId: string, sequence: number, event: Record<string, unknown>, at: string): ConversationItem | null {
     const type = String(event.type || "");
     if (type === "text") {
-      const content = safeAssistantText(event.content);
-      if (!content) return null;
+      const segment = typeof event.content === "string" ? event.content : "";
+      const rawContent = (event.textMode === "replace" ? segment : `${this.rawAssistantTextByRun.get(runId) || ""}${segment}`).slice(0, 80_000);
+      this.rawAssistantTextByRun.set(runId, rawContent);
+      const content = safeAssistantText(rawContent);
       const itemId = `${runId}:assistant`;
+      if (!content) {
+        this.items.delete(itemId);
+        return null;
+      }
       const existing = this.items.get(itemId);
-      const previous = typeof existing?.payload.content === "string" ? existing.payload.content : "";
       return this.upsert({
         itemId,
         dedupeKey: `${runId}:assistant`,
@@ -358,20 +378,16 @@ export class ConversationItemProjector {
         eventCursor: sequence,
         createdAt: existing?.createdAt || at,
         updatedAt: at,
-        payload: { content: `${previous}${content}`.slice(0, 20000) },
+        payload: { content: content.slice(0, 20000) },
       });
     }
     if (type === "tool_result") {
       const projectedSafeView = record(event.safeView);
-      const safeView: UserSafeToolView = projectedSafeView.kind === "card"
-        || projectedSafeView.kind === "status"
-        || projectedSafeView.kind === "silent"
-        ? projectedSafeView as unknown as UserSafeToolView
-        : projectToolResultForUser({
-            toolName: safeIdentifier(event.name),
-            success: event.success === true,
-            uiPayload: recordOrUndefined(event.uiPayload),
-          });
+      const safeView = projectToolResultForUser({
+        toolName: safeIdentifier(event.name || projectedSafeView.toolName),
+        success: event.success === true || event.success === undefined && projectedSafeView.status === "success",
+        uiPayload: recordOrUndefined(event.uiPayload) || recordOrUndefined(projectedSafeView.uiPayload),
+      });
       if (safeView.kind === "silent") return null;
       const projectedItemId = stringOrUndefined(event.itemId);
       const artifact = this.validArtifact(safeView);
@@ -505,7 +521,10 @@ export function conversationItemsToAgentMessages(items: ConversationItem[]): Age
       ? item.payload.content
       : typeof item.payload.summary === "string" ? item.payload.summary : "";
     if (item.type === "user_turn") return [{ role: "user", itemId: item.itemId, content, timestamp }];
-    if (item.type === "assistant_text") return content ? [{ role: "assistant", itemId: item.itemId, content, timestamp }] : [];
+    if (item.type === "assistant_text") {
+      const safeContent = safeAssistantText(content);
+      return safeContent ? [{ role: "assistant", itemId: item.itemId, content: safeContent, timestamp }] : [];
+    }
     if (["safe_tool_status", "artifact_card", "run_gate"].includes(item.type)) {
       return [{
         role: "tool",
@@ -588,13 +607,6 @@ function sanitizeItemValue(value: unknown, depth: number): unknown {
   if (Array.isArray(value)) return value.slice(0, 100).map((entry) => sanitizeItemValue(entry, depth + 1)).filter((entry) => entry !== undefined);
   if (value && typeof value === "object") return sanitizeItemPayload(value as Record<string, unknown>);
   return undefined;
-}
-
-function safeAssistantText(value: unknown): string {
-  if (typeof value !== "string") return "";
-  const text = value.replace(/\s+/g, " ").trim();
-  if (!text || /(?:system prompt|系统提示词|chain[- ]?of[- ]?thought|思维链|bearer\s+|sk-[a-z0-9_-]{12,}|password|authorization)/i.test(text)) return "";
-  return text;
 }
 
 function safeGateRequest(value: unknown): Record<string, unknown> {

@@ -4,10 +4,11 @@ import {
   InMemoryAgentRunStore,
 } from "@/lib/agent/runtime/durable-agent-run";
 import { DurableOrchestratorExecutionEngine } from "@/lib/agent/runtime/durable-orchestrator-engine";
-import { projectDurableUiEvent } from "@/lib/agent/runtime/run-event-projection";
+import { projectDurableUiEvent, readUserRunEventBatch, UserRunEventReader } from "@/lib/agent/runtime/run-event-projection";
 import { accumulateDurableTextEvent } from "@/lib/agent/runtime/durable-text-observer";
-import { AgentItemAssembler } from "@/lib/agent/item-projection";
+import { AgentItemAssembler, projectConversationItems } from "@/lib/agent/item-projection";
 import { createAgentTaskContract } from "@/lib/agent/task-contract";
+import { projectAgentMessages } from "@/lib/agent/surface-projection";
 
 const resolveIntentEnvelope = vi.hoisted(() => vi.fn());
 
@@ -145,5 +146,108 @@ describe("agent runtime protocol regressions", () => {
     const second = accumulateDurableTextEvent({ assembler, runId: "run-1", sequence: 5, event: secondEvent, currentText: first!.content });
     expect(second?.content).toBe("第一段，第二段。");
     expect(second?.itemId).toBe("run:run-1:assistant");
+    const cleared = accumulateDurableTextEvent({ assembler, runId: "run-1", sequence: 6,
+      event: { type: "text", content: "", textMode: "replace" }, currentText: second!.content });
+    expect(cleared?.content).toBe("");
+    expect(assembler.snapshot()).toEqual([]);
+  });
+
+  it("does not surface a DSML protocol when chunks arrive split across stream events", () => {
+    const assembler = new AgentItemAssembler("run:split");
+    const chunks = [
+      '<｜｜DSML｜｜tool_calls>',
+      '<invoke name="read_file"><parameter name="path">"resume.md"</parameter></invoke>',
+      '</｜｜DSML｜｜tool_calls>可见结论',
+    ];
+    const updates = chunks.map((content, index) => accumulateDurableTextEvent({
+      assembler,
+      runId: "split",
+      sequence: index + 1,
+      event: { type: "text", content },
+      currentText: "",
+    }));
+    expect(updates.map((update) => update?.content)).toEqual(["", "", "可见结论"]);
+    expect(assembler.snapshot()).toEqual(expect.arrayContaining([
+      expect.objectContaining({ content: "可见结论", visible: true }),
+    ]));
+    expect(JSON.stringify(assembler.snapshot())).not.toContain("read_file");
+  });
+
+  it("uses the same safe text for runtime events and historical surface projection", () => {
+    const raw = "结论。<think>secret reasoning</think>后续。";
+    const runtime = projectDurableUiEvent({ type: "text", content: raw });
+    expect(runtime.content).toBe("结论。后续。");
+    const history = projectAgentMessages([{ role: "assistant", content: raw, timestamp: "2026-10-28T00:00:00.000Z" }]);
+    expect(history[0]?.content).toBe(runtime.content);
+  });
+
+  it.each([
+    '<think>FIX16_PRIVATE_REASONING</think>正常答案。',
+    '<think>before<analysis>FIX16_PRIVATE_REASONING</analysis>after</think>正常答案。',
+    '<｜DSML｜tool_calls><｜DSML｜invoke name="read_file"><｜DSML｜parameter name="path">FIX16_PRIVATE_REASONING</｜DSML｜parameter></｜DSML｜invoke></｜DSML｜tool_calls>正常答案。',
+    '<｜｜DSML｜｜tool_calls><invoke name="read_file"><parameter name="path">FIX16_PRIVATE_REASONING</parameter></invoke></｜｜DSML｜｜tool_calls>正常答案。',
+  ])("withholds every character of protocol across arbitrary stream boundaries", (raw) => {
+    const assembler = new AgentItemAssembler("run:characters");
+    const updates: string[] = [];
+    for (const [index, content] of [...raw].entries()) {
+      const update = accumulateDurableTextEvent({ assembler, runId: "characters", sequence: index + 1,
+        event: { type: "text", content }, currentText: updates.at(-1) || "" });
+      updates.push(update?.content || "");
+    }
+    expect(updates.every((content) => !content.includes("FIX16") && !content.includes("DSML") && !content.includes("read_file"))).toBe(true);
+    expect(updates.at(-1)).toBe("正常答案。");
+  });
+
+  it("FIX-16 reconstructs the hidden protocol prefix before a reconnect cursor across paginated events", async () => {
+    const runtime = new DurableAgentRunService(new InMemoryAgentRunStore());
+    const principal = { userId: "fix16-reconnect" };
+    const { run: created } = await runtime.createRun(principal, { requestId: "fix16-reconnect", conversationId: null,
+      taskType: "general_chat", agentId: "general", input: { content: "继续核对" } });
+    const run = (await runtime.claimNextRun({ workerId: "fix16-worker" }))!;
+    const record = (content: string) => runtime.recordEvent({ runId: run.id, workerId: run.ownerId!, fencingToken: run.fencingToken,
+      type: "run.ui_event", payload: { event: { type: "text", content } } });
+    const prefix = await record("可见前文。<think>");
+    await record("FIX16_RECONNECT_PRIVATE");
+    await record("</think>正常结论。");
+    const paginated = { listEvents: async (...args: Parameters<typeof runtime.listEvents>) => (await runtime.listEvents(...args)).slice(0, 2) };
+    const firstBatch = await readUserRunEventBatch(paginated, principal, created.id, prefix.sequence);
+    expect(firstBatch).toHaveLength(1);
+    const secondBatch = await readUserRunEventBatch(paginated, principal, created.id, firstBatch[0].sequence);
+    const batch = [...firstBatch, ...secondBatch];
+    expect(batch).toHaveLength(2);
+    expect(JSON.stringify(batch)).not.toContain("FIX16_RECONNECT_PRIVATE");
+    expect(batch.at(-1)?.payload.event).toMatchObject({ content: "可见前文。正常结论。", textMode: "replace" });
+    const assembler = new AgentItemAssembler("run:reconnected");
+    const results = batch.map((event) => accumulateDurableTextEvent({ assembler, runId: run.id, sequence: event.sequence,
+      event: event.payload.event as Record<string, unknown>, currentText: "" }));
+    expect(results.at(-1)?.content).toBe("可见前文。正常结论。");
+    expect(await readUserRunEventBatch(paginated, principal, run.id, batch.at(-1)!.sequence)).toEqual([]);
+    const reads = vi.fn(paginated.listEvents);
+    const reader = new UserRunEventReader({ listEvents: reads }, principal, run.id);
+    const continued = await reader.read(prefix.sequence);
+    await reader.read(continued.at(-1)!.sequence);
+    reads.mockClear();
+    await reader.read(batch.at(-1)!.sequence);
+    expect(reads).toHaveBeenCalledOnce();
+    expect(reads.mock.calls[0][2]).toBe(batch.at(-1)!.sequence);
+    await runtime.recordEvent({ runId: run.id, workerId: run.ownerId!, fencingToken: run.fencingToken,
+      type: "run.context_access", payload: { content: "FIX16_AUDIT_PRIVATE", args: { credential: "dummy" } } });
+    const audit = await reader.read(batch.at(-1)!.sequence);
+    expect(audit[0].payload).toEqual({});
+    expect(JSON.stringify(audit)).not.toContain("FIX16_AUDIT_PRIVATE");
+  });
+
+  it("FIX-16 sanitizes restored tool views and snapshots instead of trusting their safeView label", () => {
+    const safeView = { kind: "card", toolName: "read_file", status: "success", label: "已读取文件", summary: "已读取文件",
+      uiPayload: { type: "file_content", content: "正文<think>FIX16_VIEW_PRIVATE</think>" } };
+    const items = projectConversationItems({ conversationId: 516, runId: "restored", events: [
+      { runId: "restored", sequence: 1, type: "run.ui_event", createdAt: "2026-10-28T00:00:00.000Z",
+        payload: { event: { type: "tool_result", name: "read_file", success: true, safeView } } },
+    ] });
+    expect(JSON.stringify(items)).not.toContain("FIX16_VIEW_PRIVATE");
+    const snapshot = projectDurableUiEvent({ type: "messages.snapshot", items: [{ role: "assistant",
+      content: "可见结论<think>FIX16_SNAPSHOT_PRIVATE</think>", timestamp: "2026-10-28T00:00:00.000Z" }] });
+    expect(JSON.stringify(snapshot)).not.toContain("FIX16_SNAPSHOT_PRIVATE");
+    expect(JSON.stringify(snapshot)).toContain("可见结论");
   });
 });

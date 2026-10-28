@@ -30,6 +30,44 @@ const USER_INPUT_TASKS: AgentTaskType[] = [
 ];
 
 describe("Durable Orchestrator execution engine", () => {
+  it.each(["<think>FIX16_PRIVATE</think>", "sk-fix16_dummy_credential_not_a_real_key"])("FIX-16 refuses an unsafe legacy after_model completion on recovery", async (content) => {
+    const runtime = new DurableAgentRunService(new InMemoryAgentRunStore());
+    const principal = { userId: "fix16-recovery-owner" };
+    await runtime.createRun(principal, { requestId: "fix16-recovery", conversationId: 516, taskType: "general_chat", agentId: "general", input: { content: "继续核对" } });
+    const run = (await runtime.claimNextRun({ workerId: "fix16-recovery-worker" }))!;
+    const inputs = await runtime.listPendingInputs(principal, run.id);
+    await runtime.consumeInputs({ runId: run.id, workerId: run.ownerId!, fencingToken: run.fencingToken, inputIds: inputs.map((input) => input.id) });
+    const checkpoint = await runtime.saveCheckpoint({ runId: run.id, workerId: run.ownerId!, fencingToken: run.fencingToken,
+      boundary: "after_model", context: { modelCompletion: { id: "old-completion", outcome: "succeeded", charCount: content.length, toolResultCount: 0, assistantText: content },
+        conversationMessages: [{ role: "assistant", content, timestamp: "2026-10-01T00:00:00Z" }] }, plan: {}, budgets: {}, factRefs: [] });
+    const saveConversation = vi.fn();
+    const orchestrate = vi.fn(async function* () { throw new Error("Must not regenerate an already completed cycle"); });
+    const engine = new DurableOrchestratorExecutionEngine({ runtime, loadConversation: async () => [], saveConversation, orchestrate });
+    await expect(engine.execute({ run, checkpoint, signal: new AbortController().signal })).rejects.toThrow("recovery is required");
+    expect(saveConversation).not.toHaveBeenCalled();
+    expect(orchestrate).not.toHaveBeenCalled();
+    expect((await runtime.listEvents(principal, run.id, 0)).some((event) => event.type === "run.model_output_complete")).toBe(false);
+  });
+
+  it.each(["<think>FIX16_PRIVATE</think>", '<｜DSML｜tool_calls><｜DSML｜invoke name="read_file"></｜DSML｜invoke></｜DSML｜tool_calls>', "sk-fix16_dummy_credential_not_a_real_key"])("FIX-16 never counts filtered output as a completed response", async (content) => {
+    const runtime = new DurableAgentRunService(new InMemoryAgentRunStore());
+    const principal = { userId: "fix16-owner" };
+    await runtime.createRun(principal, { requestId: "fix16-filtered", conversationId: 516, taskType: "general_chat", agentId: "general",
+      input: { content: "帮我核对下一步" }, contract: createAgentTaskContract({ taskType: "general_chat", target: "帮我核对下一步" }) });
+    const run = (await runtime.claimNextRun({ workerId: "fix16-worker" }))!;
+    const saved: unknown[] = [];
+    const engine = new DurableOrchestratorExecutionEngine({ runtime, loadConversation: async () => [],
+      saveConversation: async (_principal, _session, messages) => { saved.push(messages); },
+      orchestrate: async function* () { yield { type: "text", content }; yield { type: "done" }; } });
+    await expect(engine.execute({ run, checkpoint: null, signal: new AbortController().signal })).rejects.toThrow();
+    const checkpoint = await runtime.getLatestCheckpoint(principal, run.id);
+    expect(checkpoint?.context.modelCompletion).toMatchObject({ contractEvaluation: { canClaimSuccess: false } });
+    expect(JSON.stringify(saved)).not.toContain("FIX16_PRIVATE");
+    expect(JSON.stringify(saved)).not.toContain("dummy_credential");
+    const events = await runtime.listEvents(principal, run.id, 0);
+    expect(JSON.stringify(events.filter((event) => event.type === "run.ui_event"))).not.toContain("DSML");
+  });
+
   it.each(["missing", "wrong-args", "foreign-owner", "wrong-call"])("FIX-05 refuses %s tool receipts before the parent consumes them", async (scenario) => {
     const runtime = new DurableAgentRunService(new InMemoryAgentRunStore());
     const principal = { userId: "fix05-owner" };

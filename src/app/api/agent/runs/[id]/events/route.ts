@@ -5,6 +5,7 @@ import {
   isDurableAgentRuntimeAvailable,
 } from "@/lib/agent/runtime/runtime-factory";
 import type { DurableAgentRunService } from "@/lib/agent/runtime/durable-agent-run";
+import { readUserRunEventBatch, UserRunEventReader } from "@/lib/agent/runtime/run-event-projection";
 
 export async function GET(request: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
@@ -26,11 +27,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
     if (request.headers.get("Accept")?.includes("text/event-stream")) {
       return streamRunEvents(request, runtime, principal, id, Math.floor(afterCursor));
     }
-    const events = await runtime.listEvents(
-      principal,
-      id,
-      Math.floor(afterCursor),
-    );
+    const events = await readUserRunEventBatch(runtime, principal, id, Math.floor(afterCursor));
     const cursor = events.at(-1)?.sequence ?? Math.floor(afterCursor);
     return NextResponse.json({ success: true, data: { events, cursor } });
   } catch (error) {
@@ -46,6 +43,7 @@ function streamRunEvents(
   afterCursor: number,
 ): Response {
   const encoder = new TextEncoder();
+  const eventsReader = new UserRunEventReader(runtime, principal, runId);
   let cursor = afterCursor;
   let closed = false;
   let timer: ReturnType<typeof setTimeout> | null = null;
@@ -63,7 +61,7 @@ function streamRunEvents(
       const poll = async () => {
         if (closed) return;
         try {
-          const events = await runtime.listEvents(principal, runId, cursor);
+          const events = await eventsReader.read(cursor);
           const frames = events.map((event) => {
             cursor = Math.max(cursor, event.sequence);
             return `id: ${event.sequence}\nevent: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`;

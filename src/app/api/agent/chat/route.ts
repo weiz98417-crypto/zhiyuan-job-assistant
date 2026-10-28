@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
 import { getSkillBody } from "@/lib/agent/skill-loader";
-import { llmRetry, LLMError } from "@/lib/llm-retry";
+import { llmRetry } from "@/lib/llm-retry";
+import { requireAssistantAnswer } from "@/lib/agent/assistant-text-projection";
+import { parseToolCallStream } from "@/lib/ai/model-gateway";
 
 /* ── SSE helpers ── */
 
@@ -82,13 +84,13 @@ export async function POST(request: Request) {
         if (!isStreaming) {
           try {
             const json = await response.json();
-            const content = json?.choices?.[0]?.message?.content;
+            const content = requireAssistantAnswer(json?.choices?.[0]?.message?.content);
             if (content) {
               controller.enqueue(encoder.encode(sse({ type: "phase", phase: "responding" })));
               controller.enqueue(encoder.encode(sse({ type: "text", content })));
             }
-          } catch (err) {
-            console.error("JSON parse error:", err);
+          } catch {
+            controller.enqueue(encoder.encode(sse({ type: "error", message: "模型未返回可安全展示的答案，请重试。" })));
           }
           controller.enqueue(encoder.encode(sse({ type: "done" })));
           controller.close();
@@ -96,46 +98,15 @@ export async function POST(request: Request) {
         }
 
         // ── SSE streaming: line-buffer pattern ──
-        const reader = response.body!.getReader();
-        const decoder = new TextDecoder();
-        let buffered = "";
-        let lineBuf = "";
-        let phaseSent = false;
-
         try {
-          while (true) {
-            const { done, value } = await reader.read();
-            if (done) break;
-            lineBuf += decoder.decode(value, { stream: true });
-            const lines = lineBuf.split("\n");
-            lineBuf = lines.pop() || "";
-
-            for (const line of lines) {
-              if (!line.startsWith("data: ")) continue;
-              const data = line.slice(6);
-              if (data === "[DONE]") continue;
-              try {
-                const parsed = JSON.parse(data);
-                const content = parsed.choices?.[0]?.delta?.content;
-                if (content) {
-                  buffered += content;
-                  if (buffered.length < 6) continue;
-                  if (!phaseSent) {
-                    controller.enqueue(encoder.encode(sse({ type: "phase", phase: "responding" })));
-                    phaseSent = true;
-                  }
-                  controller.enqueue(encoder.encode(sse({ type: "text", content })));
-                }
-              } catch {
-                /* skip */
-              }
-            }
-          }
-          controller.enqueue(encoder.encode(sse({ type: "done" })));
-        } catch (err) {
-          console.error("Stream error:", err);
+          const parsed = await parseToolCallStream(response, request.signal);
+          const content = requireAssistantAnswer(parsed.text);
+          controller.enqueue(encoder.encode(sse({ type: "phase", phase: "responding" })));
+          controller.enqueue(encoder.encode(sse({ type: "text", content })));
+        } catch {
+          controller.enqueue(encoder.encode(sse({ type: "error", message: "模型未返回可安全展示的答案，请重试。" })));
         } finally {
-          reader.releaseLock();
+          controller.enqueue(encoder.encode(sse({ type: "done" })));
           controller.close();
         }
       },

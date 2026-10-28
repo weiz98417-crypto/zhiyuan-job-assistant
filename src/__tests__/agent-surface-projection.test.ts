@@ -6,6 +6,7 @@ import {
   projectToolResultForUser,
   sanitizeSafeReasoningSummary,
 } from "@/lib/agent/surface-projection";
+import { projectAssistantText } from "@/lib/agent/assistant-text-projection";
 
 describe("agent user-safe surface projection", () => {
   it("preserves unscored status and actionable interview feedback", () => {
@@ -169,5 +170,77 @@ describe("agent user-safe surface projection", () => {
       timestamp: "2026-01-01T00:00:00.000Z",
     };
     expect(projectAgentMessages([message])).toEqual([]);
+  });
+
+  it("removes pure DSML and reasoning protocol from historical assistant messages", () => {
+    const raw = '<｜｜DSML｜｜tool_calls><invoke name="read_file"><parameter name="path">"resume.md"</parameter></invoke></｜｜DSML｜｜tool_calls>';
+    expect(projectAssistantText(raw)).toMatchObject({ text: "", internalProtocolDetected: true });
+    expect(projectAgentMessages([{
+      role: "assistant",
+      content: raw,
+      timestamp: "2026-01-01T00:00:00.000Z",
+    }])).toEqual([]);
+  });
+
+  it("keeps visible prose while removing embedded think and tool blocks", () => {
+    const projected = projectAssistantText("结论先行。<think>内部推理与参数</think><tool_call>{\"name\":\"read_file\"}</tool_call>请查看附件。");
+    expect(projected.text).toContain("结论先行。");
+    expect(projected.text).toContain("请查看附件。");
+    expect(projected.text).not.toContain("内部推理");
+    expect(projected.text).not.toContain("read_file");
+  });
+
+  it("fails closed for truncated protocol and dummy credentials", () => {
+    expect(projectAssistantText("<think>未闭合的内部推理").text).toBe("");
+    expect(projectAssistantText("{\"name\":\"read_file\",\"arguments\":{\"path\":\"resume.md\"}}").text).toBe("");
+    expect(projectAssistantText("Authorization: Bearer dummy-secret-123456789")).toMatchObject({
+      text: "已隐藏内部内容",
+      blockedSensitiveValue: true,
+    });
+  });
+
+  it("preserves Markdown code and quoted XML/JSON that are not protocol output", () => {
+    const answer = "示例：`<think>keep this inline</think>`\n```xml\n<tool_call>keep this code</tool_call>\n```\n引用：<note>普通正文</note>\nJSON：{\"name\":\"Alice\",\"role\":\"PM\"}";
+    const projected = projectAssistantText(answer);
+    expect(projected.text).toBe(answer);
+  });
+
+  it.each(['{"id":"call_1","name":"read_file","arguments":{"path":"FIX16_PRIVATE"}}', '{"type":"function","function_call":{"name":"read_file","arguments":{}}}',
+    '{"id":"call_1","type":"function","function":{"name":"read_file","arguments":{"path":"FIX16_PRIVATE"}}}'])("hides tool JSON regardless of field order", (content) => {
+    for (let length = 1; length <= content.length; length += 1) {
+      expect(projectAssistantText(content.slice(0, length)).text).not.toContain("FIX16_PRIVATE");
+    }
+    expect(projectAssistantText(content).text).toBe("");
+  });
+
+  it.each(['    <think>ordinary indented code example</think>', '`line one\n<think>ordinary multiline code example</think>\nline three`'])("preserves CommonMark literal code", (content) => {
+    expect(projectAssistantText(content).text).toBe(content);
+  });
+
+  it("keeps a safe tool card when the assistant protocol-only text is dropped", () => {
+    const projected = projectAgentMessages([
+      {
+        role: "assistant",
+        content: '<｜｜DSML｜｜tool_calls><invoke name="read_file"></invoke></｜｜DSML｜｜tool_calls>',
+        timestamp: "2026-01-01T00:00:00.000Z",
+      },
+      {
+        role: "tool",
+        toolName: "read_file",
+        content: "已读取文件",
+        toolResult: { success: true, uiPayload: { type: "file_content", path: "resume.md", content: "正文" } },
+        timestamp: "2026-01-01T00:00:01.000Z",
+      },
+    ]);
+    expect(projected).toHaveLength(1);
+    expect(projected[0]?.role).toBe("tool");
+    expect(JSON.stringify(projected)).not.toContain("DSML");
+  });
+
+  it("filters protocol from approved tool display fields and preserves formatted source excerpts", () => {
+    const view = projectToolResultForUser({ toolName: "read_file", success: true,
+      uiPayload: { type: "file_content", path: "我的简历", content: "可见正文<think>FIX16_TOOL_PRIVATE</think>\n> <note>原文引用</note>" } });
+    expect(view.uiPayload?.content).toBe("可见正文\n> <note>原文引用</note>");
+    expect(JSON.stringify(view)).not.toContain("FIX16_TOOL_PRIVATE");
   });
 });

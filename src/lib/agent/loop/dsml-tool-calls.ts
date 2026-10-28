@@ -1,51 +1,60 @@
+import { extractAssistantToolProtocols } from "@/lib/agent/assistant-text-projection";
+
 export interface ParsedDsmlToolCall {
   id: string;
   name: string;
   arguments: string;
 }
 
-export function extractDsmlToolCalls(text: string): { text: string; toolCalls: ParsedDsmlToolCall[]; detected: boolean } {
-  const detected = /DSML|tool[_\s|｜▁]*calls?/i.test(text) && /[<｜]/.test(text);
-  if (!detected) return { text, toolCalls: [], detected: false };
+export function extractDsmlToolCalls(text: string): { text: string; toolCalls: ParsedDsmlToolCall[]; detected: boolean; invalid?: boolean } {
+  const projection = extractAssistantToolProtocols(text);
+  if (!projection.detected) return { text: projection.text, toolCalls: [], detected: false };
+  if (projection.invalid) return { text: projection.text, toolCalls: [], detected: true, invalid: true };
 
   const toolCalls: ParsedDsmlToolCall[] = [];
-  const invokePattern = /(?:<|｜)[^>｜]*invoke[^>｜]*(?:name\s*=\s*["']([^"']+)["']|function\s*=\s*["']([^"']+)["'])[^>｜]*(?:>|｜)([\s\S]*?)(?:(?:<\/|｜\/)[^>｜]*invoke[^>｜]*(?:>|｜))/gi;
-  for (const match of text.matchAll(invokePattern)) {
+  const protocol = projection.blocks.join("\n");
+  const prefix = "(?:[|｜▁]*DSML[|｜▁:_-]*)?";
+  const invokePattern = new RegExp(`<${prefix}invoke\\b[^>]*(?:name\\s*=\\s*["']([^"']+)["']|function\\s*=\\s*["']([^"']+)["'])[^>]*>([\\s\\S]*?)</${prefix}invoke\\s*>`, "gi");
+  for (const match of protocol.matchAll(invokePattern)) {
     const name = String(match[1] || match[2] || "").trim();
     if (!name) continue;
     const args: Record<string, unknown> = {};
     const body = match[3] || "";
-    const parameterPattern = /(?:<|｜)[^>｜]*parameter[^>｜]*name\s*=\s*["']([^"']+)["'][^>｜]*(?:>|｜)([\s\S]*?)(?:(?:<\/|｜\/)[^>｜]*parameter[^>｜]*(?:>|｜))/gi;
+    const parameterPattern = new RegExp(`<${prefix}parameter\\b[^>]*name\\s*=\\s*["']([^"']+)["'][^>]*>([\\s\\S]*?)</${prefix}parameter\\s*>`, "gi");
     for (const parameter of body.matchAll(parameterPattern)) {
       args[parameter[1]] = parseParameterValue(parameter[2]);
     }
+    if (body.replace(parameterPattern, "").trim()) return { text: projection.text, toolCalls: [], detected: true, invalid: true };
     toolCalls.push({ id: `dsml-${toolCalls.length + 1}`, name, arguments: JSON.stringify(args) });
   }
 
-  if (toolCalls.length === 0) {
-    const jsonCandidates = text.match(/\{[\s\S]*?"(?:name|tool_name)"[\s\S]*?\}/g) || [];
+  const hasInvocations = toolCalls.length > 0;
+  if (!hasInvocations) {
+    const jsonCandidates = projection.blocks.map((block) => block.replace(/^<[^>]*>|<\/[^>]*>$/g, "").trim());
     for (const candidate of jsonCandidates) {
       try {
         const parsed = JSON.parse(candidate) as Record<string, unknown>;
         const name = String(parsed.name || parsed.tool_name || "").trim();
-        if (!name) continue;
-        const args = parsed.arguments ?? parsed.parameters ?? parsed.args ?? {};
+        if (!name) return { text: projection.text, toolCalls: [], detected: true, invalid: true };
+        const value = parsed.arguments ?? parsed.parameters ?? parsed.args ?? {};
+        const args = typeof value === "string" ? JSON.parse(value) : value;
+        if (!args || typeof args !== "object" || Array.isArray(args)) return { text: projection.text, toolCalls: [], detected: true, invalid: true };
         toolCalls.push({
           id: String(parsed.id || `dsml-${toolCalls.length + 1}`),
           name,
-          arguments: typeof args === "string" ? args : JSON.stringify(args),
+          arguments: JSON.stringify(args),
         });
       } catch {
-        continue;
+        return { text: projection.text, toolCalls: [], detected: true, invalid: true };
       }
     }
   }
 
-  const cleaned = text
-    .replace(/(?:<|｜)[^>｜]*(?:DSML|tool[_\s|｜▁]*calls?)[^>｜]*(?:>|｜)[\s\S]*?(?:(?:<\/|｜\/)[^>｜]*(?:DSML|tool[_\s|｜▁]*calls?)[^>｜]*(?:>|｜))/gi, "")
-    .replace(/<｜｜DSML｜｜tool_calls>[\s\S]*/gi, "")
-    .trim();
-  return { text: cleaned, toolCalls, detected: true };
+  const wrapperPattern = new RegExp(`</?${prefix}(?:tool_calls?|function_calls?)\\b[^>]*>`, "gi");
+  if (hasInvocations && protocol.replace(invokePattern, "").replace(wrapperPattern, "").trim()) {
+    return { text: projection.text, toolCalls: [], detected: true, invalid: true };
+  }
+  return { text: projection.text, toolCalls, detected: true, invalid: toolCalls.length === 0 };
 }
 
 function parseParameterValue(value: string): unknown {

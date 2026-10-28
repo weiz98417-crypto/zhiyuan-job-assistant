@@ -1,5 +1,6 @@
 import type { AgentMessage } from "@/types";
 import { stableValue } from "@/lib/agent/transcript-merge";
+import { safeAssistantText } from "@/lib/agent/assistant-text-projection";
 
 export type SurfaceAudience =
   | "model_context"
@@ -233,6 +234,7 @@ export function projectToolResultForUser(input: {
 
 export function sanitizeSafeReasoningSummary(summary: unknown, fallback = "正在处理"): string {
   if (typeof summary !== "string") return fallback;
+  if (safeAssistantText(summary) !== summary) return fallback;
   const normalized = summary.replace(/\s+/g, " ").trim();
   if (
     !normalized
@@ -267,7 +269,11 @@ export function adaptLegacyAgentMessage(message: AgentMessage): AgentMessage | n
 
 export function projectAgentMessages(messages: AgentMessage[]): AgentMessage[] {
   const projected = messages.flatMap((message) => {
-    if (message.role === "assistant" && !message.content.trim()) return [];
+    if (message.role === "assistant") {
+      const content = safeAssistantText(message.content);
+      if (!content.trim()) return [];
+      return [{ ...message, content }];
+    }
     const adapted = adaptLegacyAgentMessage(message);
     return adapted ? [adapted] : [];
   });
@@ -337,7 +343,7 @@ function sanitizeValue(value: unknown, key = "", depth = 0, topLevel = false): u
   if (!topLevel && !SAFE_NESTED_FIELDS.has(key)) return undefined;
   if (typeof value === "string") {
     if (SENSITIVE_TEXT.test(value) || SENSITIVE_VALUE.test(value)) return "已隐藏内部内容";
-    return value.slice(0, 4000);
+    return safeAssistantText(value).slice(0, 4000);
   }
   if (typeof value === "number" || typeof value === "boolean" || value === null) return value;
   if (Array.isArray(value)) {
@@ -357,7 +363,7 @@ function sanitizeValue(value: unknown, key = "", depth = 0, topLevel = false): u
 }
 
 function sanitizeArrayItem(value: unknown, depth: number): unknown {
-  if (typeof value === "string") return SENSITIVE_TEXT.test(value) || SENSITIVE_VALUE.test(value) ? "已隐藏内部内容" : value.slice(0, 4000);
+  if (typeof value === "string") return SENSITIVE_TEXT.test(value) || SENSITIVE_VALUE.test(value) ? "已隐藏内部内容" : safeAssistantText(value).slice(0, 4000);
   if (typeof value === "number" || typeof value === "boolean" || value === null) return value;
   if (Array.isArray(value)) return value.slice(0, 100).map((item) => sanitizeArrayItem(item, depth + 1)).filter((item) => item !== undefined);
   if (!isRecord(value) || depth > 4) return undefined;

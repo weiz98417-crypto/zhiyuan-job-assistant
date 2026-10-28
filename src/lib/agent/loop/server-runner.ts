@@ -24,6 +24,7 @@ import { createTaskProgramStopGuard } from "@/lib/agent/task-program";
 import { enforceToolGovernance } from "@/lib/agent/tool-governance";
 import { executeGovernedRuntimeTool } from "@/lib/agent/runtime/governed-tool-runtime";
 import { extractDsmlToolCalls } from "@/lib/agent/loop/dsml-tool-calls";
+import { AssistantOutputError, projectAssistantText } from "@/lib/agent/assistant-text-projection";
 import type { RunAttachmentMaterial } from "@/lib/agent/runtime/run-attachment-material";
 import { ResearchDelegationService, type ResearchDelegationContract } from "@/lib/agent/runtime/research-delegation";
 import { getDurableAgentRuntime } from "@/lib/agent/runtime/runtime-factory";
@@ -310,6 +311,12 @@ async function callLLM(
     });
   }
   const dsml = extractDsmlToolCalls(parsed.text);
+  const projection = projectAssistantText(parsed.text);
+  if (projection.blockedSensitiveValue) throw new AssistantOutputError("模型回复包含敏感凭据，已阻止展示，请重试。");
+  if (dsml.invalid) throw new AssistantOutputError("模型返回的工具调用协议不完整，未执行操作，请重试。");
+  if (parsed.toolCalls.length === 0 && dsml.toolCalls.length === 0 && !projection.text.trim()) {
+    throw new AssistantOutputError("模型未返回可展示的答案或有效工具调用，请重试。");
+  }
   return {
     text: dsml.text,
     toolCalls: parsed.toolCalls.length > 0 ? parsed.toolCalls : dsml.toolCalls,
@@ -501,7 +508,7 @@ export async function* agentLoopServer(opts: {
         yield { type: "done" };
         return;
       }
-      if (executionContext?.workerId && Number.isFinite(executionContext.fencingToken)) {
+      if (err instanceof AssistantOutputError || executionContext?.workerId && Number.isFinite(executionContext.fencingToken)) {
         yield { type: "error", message };
         yield { type: "done" };
         return;

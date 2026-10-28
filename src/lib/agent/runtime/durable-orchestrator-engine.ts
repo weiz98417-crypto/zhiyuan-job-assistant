@@ -38,6 +38,7 @@ import { taskAgentId } from "@/lib/agent/guided-session-state";
 import { deriveIntentConstraints } from "@/lib/agent/intent-constraints";
 import type { VerifiedActionResult } from "@/lib/agent/verified-action";
 import { projectDurableUiEvent } from "@/lib/agent/runtime/run-event-projection";
+import { projectAssistantText } from "@/lib/agent/assistant-text-projection";
 import { inferJDResumeMatchingDirective } from "@/lib/agent/jd-resume-scope-intent";
 import { projectToolResultForUser } from "@/lib/agent/surface-projection";
 import {
@@ -973,6 +974,8 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
       });
       throw new Error(pendingRecoverableFailure);
     }
+    const assistantProjection = projectAssistantText(assistantText);
+    assistantText = assistantProjection.blockedSensitiveValue ? "" : assistantProjection.text;
     if (terminalToolFailure && !assistantText.trim()) {
       assistantText = `操作未能完成：${terminalToolFailure.message}`;
     }
@@ -1143,6 +1146,17 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
     conversationMessages = executionConversationMessages(input.checkpoint?.context.conversationMessages),
   ): Promise<AgentRunExecutionResult> {
     const principal = { userId: input.run.userId };
+    const projection = projectAssistantText(completion.assistantText);
+    const rejected = Boolean(completion.assistantText?.trim()) && (projection.blockedSensitiveValue || !projection.text.trim());
+    if (rejected && completion.outcome === "succeeded") {
+      throw new Error("Run output contained no valid user-visible answer; recovery is required");
+    }
+    completion = { ...completion, assistantText: projection.blockedSensitiveValue ? undefined : projection.text };
+    conversationMessages = conversationMessages.flatMap((message) => {
+      if (message.role !== "assistant") return [message];
+      const projected = projectAssistantText(message.content);
+      return projected.text.trim() && !projected.blockedSensitiveValue ? [{ ...message, content: projected.text }] : [];
+    });
     const events = await this.options.runtime.listEvents(principal, input.run.id, 0);
     const completionRecorded = events.some((event) => (
       event.type === "run.model_output_complete"

@@ -1,4 +1,7 @@
 import { NextResponse } from "next/server";
+import { POST as agentChat } from "@/app/api/agent/chat/route";
+import { parseToolCallStream } from "@/lib/ai/model-gateway";
+import { requireAssistantAnswer } from "@/lib/agent/assistant-text-projection";
 
 const DEEPSEEK_API_URL = "https://api.deepseek.com/chat/completions";
 const MODEL = "deepseek-flash";
@@ -96,24 +99,8 @@ export async function POST(request: Request) {
 
     // If mode is provided, delegate to /api/agent/chat for enhanced experience
     if (mode) {
-      const res = await fetch(
-        `${request.headers.get("origin") || "http://localhost:3000"}/api/agent/chat`,
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ messages, mode }),
-        },
-      );
-      if (res.ok && res.body) {
-        return new Response(res.body, {
-          headers: {
-            "Content-Type": "text/plain; charset=utf-8",
-            "Cache-Control": "no-cache",
-            "X-Content-Type-Options": "nosniff",
-          },
-        });
-      }
-      // Fall through to legacy behavior on delegation failure
+      return agentChat(new Request(request.url, { method: "POST", headers: request.headers,
+        body: JSON.stringify({ messages, mode }), signal: request.signal }));
     }
 
     // Legacy streaming behavior (explore mode without agent context)
@@ -147,42 +134,18 @@ export async function POST(request: Request) {
     }
 
     const encoder = new TextEncoder();
-    const decoder = new TextDecoder();
 
     const stream = new ReadableStream({
       async start(controller) {
-        const reader = response.body!.getReader();
         try {
-          while (true) {
-            const { done, value } = await reader.read();
-            if (done) break;
-
-            const text = decoder.decode(value, { stream: true });
-            const lines = text.split("\n");
-
-            for (const line of lines) {
-              if (!line.startsWith("data: ")) continue;
-              const data = line.slice(6);
-              if (data === "[DONE]") {
-                controller.enqueue(encoder.encode("[DONE]\n"));
-                continue;
-              }
-              try {
-                const parsed = JSON.parse(data);
-                const content = parsed.choices?.[0]?.delta?.content;
-                if (content) {
-                  controller.enqueue(encoder.encode(content));
-                }
-              } catch {
-                /* skip unparseable chunks */
-              }
-            }
-          }
-        } catch (err) {
-          console.error("Stream read error:", err);
+          const parsed = await parseToolCallStream(response, request.signal);
+          controller.enqueue(encoder.encode(requireAssistantAnswer(parsed.text)));
+          controller.enqueue(encoder.encode("[DONE]\n"));
+        } catch {
+          controller.error(new Error("模型未返回可安全展示的答案，请重试。"));
+          return;
         } finally {
-          reader.releaseLock();
-          controller.close();
+          if (controller.desiredSize !== null) controller.close();
         }
       },
     });

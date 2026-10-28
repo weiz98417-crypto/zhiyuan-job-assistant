@@ -188,6 +188,20 @@ function ShellHarness(props: {
 }
 
 describe("AgentChat 新壳外部行为", () => {
+  it("FIX-16 hides raw historical protocol at the renderer boundary and retains ordinary code", async () => {
+    render(ShellHarness({ messages: [
+      userMsg("继续核对"),
+      assistantMsg('<think>FIX16_RENDER_PRIVATE</think>已核对。\n```json\n{"name":"Alice","role":"PM"}\n```'),
+      assistantMsg('<｜DSML｜tool_calls><｜DSML｜invoke name="read_file"></｜DSML｜invoke></｜DSML｜tool_calls>'),
+      toolMsg("read_file", { type: "file_content", path: "我的简历", content: "正式正文<think>FIX16_TOOL_PRIVATE</think>" }),
+    ] }));
+    await waitFor(() => expect(screen.getByText("已核对。")).toBeTruthy());
+    expect(document.body.textContent).toContain('"name":"Alice"');
+    expect(document.body.textContent).not.toContain("FIX16_RENDER_PRIVATE");
+    expect(document.body.textContent).not.toContain("FIX16_TOOL_PRIVATE");
+    expect(document.body.textContent).not.toContain("DSML");
+  });
+
   it("renders user bubbles, assistant text and domain tool cards from a merged transcript", async () => {
     const messages: AgentMessage[] = [
       userMsg("帮我把简历导出"),

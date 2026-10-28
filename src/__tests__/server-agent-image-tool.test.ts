@@ -321,7 +321,7 @@ describe("server Agent Loop image compatibility", () => {
       taskContract: createAgentTaskContract({ taskType: "resume_diagnosis", target: "评估这份简历" }),
     })) events.push(event);
 
-    expect(events.some((event) => event.type === "error" && event.message.includes("empty response"))).toBe(true);
+    expect(events.some((event) => event.type === "error" && event.message.includes("未返回可展示的答案"))).toBe(true);
     expect(events.some((event) => event.type === "text" && event.content === "操作完成。")).toBe(false);
   });
 

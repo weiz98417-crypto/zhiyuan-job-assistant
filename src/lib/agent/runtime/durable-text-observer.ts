@@ -8,16 +8,16 @@ export function accumulateDurableTextEvent(input: {
   currentText: string;
 }): { content: string; itemId: string } | null {
   const text = typeof input.event.content === "string" ? input.event.content : "";
-  if (!text) return null;
+  if (!text && input.event.textMode !== "replace") return null;
   const item = input.assembler?.apply({
     cursor: input.sequence,
-    type: "delta",
+    type: input.event.textMode === "replace" ? "completed" : "delta",
     itemId: `run:${input.runId}:assistant`,
     content: text,
   });
   if (!item) return null;
   return {
-    content: `${input.currentText}${text}`.slice(0, 20_000),
+    content: item.content,
     itemId: item.itemId,
   };
 }

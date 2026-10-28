@@ -17,6 +17,71 @@ afterEach(() => {
 });
 
 describe("durable server Agent Loop gates", () => {
+  it("FIX-16 executes a complete JSON tool_call wrapper", async () => {
+    vi.stubEnv("DEEPSEEK_API_KEY", "test-key");
+    executeGovernedRuntimeTool.mockResolvedValue({ runDirective: "continue", attempt: { result: { success: true, llmSummary: "saved resume evidence", data: {} } } });
+    const replies = ['<tool_call>{"id":"json-call","name":"read_file","arguments":{"path":"我的简历"}}</tool_call>', "已读取简历。"];
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(`data: ${JSON.stringify({ choices: [{ delta: { content: replies.shift() } }] })}\n\ndata: [DONE]\n\n`, { headers: { "Content-Type": "text/event-stream" } })));
+    const events = [];
+    for await (const event of agentLoopServer({ systemPrompt: "Read then answer", messages: [{ role: "user", content: "读取我的简历" }],
+      executionContext: { principal: { userId: "fix16-owner" }, runId: "fix16-json", workerId: "worker", fencingToken: 1, allowlist: ["read_file"] } })) events.push(event);
+    expect(executeGovernedRuntimeTool).toHaveBeenCalledOnce();
+    expect(events.filter((event) => event.type === "text").map((event) => event.content).join("")).toBe("已读取简历。");
+  });
+  it.each(["", "｜DSML｜", "｜｜DSML｜｜"])("FIX-16 executes a complete %s tool protocol and consumes its result", async (prefix) => {
+    vi.stubEnv("DEEPSEEK_API_KEY", "test-key");
+    vi.stubEnv("ZHIPU_API_KEY", "");
+    executeGovernedRuntimeTool.mockResolvedValue({ runDirective: "continue", attempt: { id: "fix16-read",
+      result: { success: true, data: { content: "FIX16_SAVED_RESUME" }, llmSummary: "FIX16_SAVED_RESUME",
+        uiPayload: { type: "file_content", path: "我的简历", content: "FIX16_SAVED_RESUME" } } } });
+    const protocol = `<${prefix}tool_calls><${prefix}invoke name="read_file"><${prefix}parameter name="path">"我的简历"</${prefix}parameter></${prefix}invoke></${prefix}tool_calls>`;
+    const requests: Record<string, unknown>[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (_url, init) => {
+      requests.push(JSON.parse(String(init?.body || "{}")));
+      const text = requests.length === 1 ? protocol : "简历中已记录 FIX16_SAVED_RESUME。";
+      return new Response(`data: ${JSON.stringify({ choices: [{ delta: { content: text } }] })}\n\ndata: [DONE]\n\n`, {
+        headers: { "Content-Type": "text/event-stream" },
+      });
+    }));
+    const events = [];
+    for await (const event of agentLoopServer({ systemPrompt: "Read the saved resume, then answer.",
+      messages: [{ role: "user", content: "读取当前简历后回答" }],
+      tools: [{ type: "function", function: { name: "read_file" } }],
+      executionContext: { principal: { userId: "fix16-owner" }, runId: "fix16-loop", workerId: "fix16-worker", fencingToken: 1,
+        allowlist: ["read_file"] } })) events.push(event);
+    expect(executeGovernedRuntimeTool).toHaveBeenCalledOnce();
+    expect(executeGovernedRuntimeTool).toHaveBeenCalledWith(expect.objectContaining({ toolName: "read_file", args: { path: "我的简历" } }));
+    expect(requests).toHaveLength(2);
+    expect(JSON.stringify(requests[1])).toContain("FIX16_SAVED_RESUME");
+    const answer = events.filter((event) => event.type === "text").map((event) => event.content).join("");
+    expect(answer).toBe("简历中已记录 FIX16_SAVED_RESUME。");
+    expect(answer).not.toContain("tool_calls");
+    expect(events.some((event) => event.type === "tool_result" && event.success)).toBe(true);
+  });
+
+  it.each([
+    '<tool_call>{"name":"read_file","arguments":{"path":"我的简历"}}</tool_call><tool_call>INVALID</tool_call>',
+    '<｜DSML｜tool_calls><｜DSML｜invoke name="read_file"><｜DSML｜parameter name="path">FIX16_PRIVATE',
+    '<tool_calls><invoke name="read_file"><parameter name="path">FIX16_PRIVATE</invoke></tool_calls>',
+    '<think>FIX16_PRIVATE</think>',
+    'sk-fix16_dummy_credential_not_a_real_key',
+  ])("FIX-16 rejects incomplete or sensitive model output without inventing a successful answer", async (content) => {
+    vi.stubEnv("DEEPSEEK_API_KEY", "test-key");
+    vi.stubEnv("ZHIPU_API_KEY", "");
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(`data: ${JSON.stringify({ choices: [{ delta: { content } }] })}\n\ndata: [DONE]\n\n`, {
+      headers: { "Content-Type": "text/event-stream" },
+    })));
+    const events = [];
+    for await (const event of agentLoopServer({ systemPrompt: "Answer safely.", messages: [{ role: "user", content: "继续" }], tools: [],
+      executionContext: { principal: { userId: "fix16-owner" }, runId: "fix16-invalid", workerId: "fix16-worker", fencingToken: 1,
+        allowlist: [] } })) events.push(event);
+    expect(executeGovernedRuntimeTool).not.toHaveBeenCalled();
+    expect(events.some((event) => event.type === "error")).toBe(true);
+    expect(events.some((event) => event.type === "text")).toBe(false);
+    expect(JSON.stringify(events)).not.toContain("FIX16_PRIVATE");
+    expect(JSON.stringify(events)).not.toContain("dummy_credential");
+  });
+
   it("FIX-05 retains structured receipts and checks governance on repeated model tool calls", async () => {
     vi.stubEnv("DEEPSEEK_API_KEY", "test-key");
     vi.stubEnv("ZHIPU_API_KEY", "");
