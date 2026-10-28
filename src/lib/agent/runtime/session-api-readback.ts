@@ -29,6 +29,7 @@ export async function readSessionRowsWithDurableMessages<T extends Record<string
   userId: string,
   options: { includeImages?: boolean } = {},
 ): Promise<T[]> {
+  rows = rows.filter((row) => !row.deleted_at);
   if (getDatabaseDriver() !== "postgres" || !isPostgresConfigured()) {
     return reconcileSessionRows(rows, userId);
   }

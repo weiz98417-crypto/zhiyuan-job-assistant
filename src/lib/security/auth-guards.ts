@@ -21,13 +21,17 @@ const AUTHENTICATION_ERRORS = new Set([
   'Token has been revoked',
 ]);
 
+export function isAuthenticationError(error: unknown): boolean {
+  return error instanceof Error && AUTHENTICATION_ERRORS.has(error.message);
+}
+
 export async function requireAuthenticated(): Promise<JWTPayload> {
   try {
     const payload = await getCurrentUser();
     await verifyTokenVersion(payload);
     return payload;
   } catch (error) {
-    if (AUTHENTICATION_ERRORS.has((error as Error).message)) {
+    if (isAuthenticationError(error)) {
       throw new AuthGuardError(401, 'UNAUTHORIZED', (error as Error).message);
     }
     throw error;
