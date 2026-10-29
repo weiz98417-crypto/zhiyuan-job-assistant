@@ -1,16 +1,20 @@
 import { NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/auth";
 import { getDataRepositories } from "@/lib/data-repositories";
+import { isAuthenticationError } from "@/lib/security/auth-guards";
+import { readReportContent, ReportContentError, validReportNumber } from "@/lib/report-content";
 
 export async function GET(_request: Request, { params }: { params: Promise<{ reportNum: string }> }) {
   try {
     const { reportNum } = await params;
     const user = await getCurrentUser();
-    const report = await getDataRepositories().reports.get(parseInt(reportNum), user.userId);
+    if (!validReportNumber(reportNum)) return NextResponse.json({ success: false, error: "报告编号无效" }, { status: 400 });
+    const report = await getDataRepositories().reports.get(Number(reportNum), user.userId);
     if (!report) return NextResponse.json({ success: false, error: "报告不存在" }, { status: 404 });
-    return NextResponse.json({ success: true, data: report });
+    const content = readReportContent(report.blocks_json);
+    return NextResponse.json({ success: true, data: report, contentState: content.state, missingBlocks: content.missingBlocks });
   } catch (err: unknown) {
-    return NextResponse.json({ success: false, error: `读取失败: ${err instanceof Error ? err.message : "unknown"}` }, { status: 500 });
+    return reportError(err);
   }
 }
 
@@ -18,8 +22,8 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ re
   try {
     const { reportNum } = await params;
     const user = await getCurrentUser();
-    const num = parseInt(reportNum);
-    if (!Number.isFinite(num)) {
+    const num = Number(reportNum);
+    if (!validReportNumber(reportNum)) {
       return NextResponse.json({ success: false, error: "报告编号无效" }, { status: 400 });
     }
     const report = await getDataRepositories().reports.get(num, user.userId);
@@ -55,7 +59,7 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ re
     const updated = await getDataRepositories().reports.updateMetadata(num, next, user.userId);
     return NextResponse.json({ success: true, data: updated });
   } catch (err: unknown) {
-    return NextResponse.json({ success: false, error: `更新失败: ${err instanceof Error ? err.message : "unknown"}` }, { status: 500 });
+    return reportError(err);
   }
 }
 
@@ -63,8 +67,8 @@ export async function DELETE(_request: Request, { params }: { params: Promise<{ 
   try {
     const { reportNum } = await params;
     const user = await getCurrentUser();
-    const num = parseInt(reportNum);
-    if (!Number.isFinite(num)) {
+    const num = Number(reportNum);
+    if (!validReportNumber(reportNum)) {
       return NextResponse.json({ success: false, error: "报告编号无效" }, { status: 400 });
     }
 
@@ -75,6 +79,13 @@ export async function DELETE(_request: Request, { params }: { params: Promise<{ 
 
     return NextResponse.json({ success: true });
   } catch (err: unknown) {
-    return NextResponse.json({ success: false, error: `删除失败: ${err instanceof Error ? err.message : "unknown"}` }, { status: 500 });
+    return reportError(err);
   }
+}
+
+function reportError(error: unknown) {
+  if (isAuthenticationError(error)) return NextResponse.json({ success: false, error: "Unauthorized" }, { status: 401 });
+  if (error instanceof ReportContentError) return NextResponse.json({ success: false, code: error.code, error: error.message }, { status: 422 });
+  console.error("[reports] request failed", error);
+  return NextResponse.json({ success: false, error: "报告请求失败，请稍后重试。" }, { status: 500 });
 }

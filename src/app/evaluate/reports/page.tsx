@@ -1,7 +1,7 @@
 "use client";
 
-import { useState, useEffect, useMemo, useCallback } from "react";
-import { useRouter } from "next/navigation";
+import { Suspense, useState, useEffect, useMemo, useCallback } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   Search,
@@ -25,6 +25,7 @@ import db from "@/lib/db";
 import { clearJDReportId } from "@/lib/jd-storage";
 import { normalizeReportBlocks, normalizeReportScores, parseJsonValue } from "@/lib/report-normalize";
 import { fivePointScoreOrZero, isFivePointScore } from "@/lib/score-scale";
+import { validReportNumber, readReportContent, readReportKeywords } from "@/lib/report-content";
 import type { EvaluationReport } from "@/types";
 
 type SortMode = "date-desc" | "date-asc" | "score-desc" | "score-asc";
@@ -50,14 +51,41 @@ const TIME_FILTERS = [
 ];
 
 export default function ReportsPage() {
+  return <Suspense fallback={<p role="status">正在加载报告…</p>}><ReportsPageInner /></Suspense>;
+}
+
+function mapReport(r: Record<string, unknown>): EvaluationReport {
+  const storedBlocks = parseJsonValue(r.blocks_json, {});
+  return {
+    id: Number(r.id), reportNum: Number(r.report_num), date: String(r.date || ""),
+    company: String(r.company || ""), role: String(r.role || ""), archetype: String(r.archetype || ""),
+    overallScore: r.overall_score as number, legitimacy: String(r.legitimacy || ""),
+    blocks: normalizeReportBlocks(storedBlocks), keywords: readReportKeywords(r.keywords_json),
+    salaryDataSource: typeof r.salary_data_source === "string" ? r.salary_data_source : undefined,
+    scores: normalizeReportScores(storedBlocks), createdAt: new Date(String(r.created_at || r.date)),
+  };
+}
+
+function ReportsPageInner() {
   const router = useRouter();
+  const searchParams = useSearchParams();
+  const requestedReport = searchParams.get("report");
   const [reports, setReports] = useState<EvaluationReport[]>([]);
   const [search, setSearch] = useState("");
   const [scoreMin, setScoreMin] = useState<number | null>(null);
   const [scoreMax, setScoreMax] = useState<number | null>(null);
   const [timeDays, setTimeDays] = useState<number>(0);
   const [sort, setSort] = useState<SortMode>("date-desc");
-  const [selectedReport, setSelectedReport] = useState<EvaluationReport | null>(null);
+  const [loadedDetail, setLoadedDetail] = useState<{ target: string; report?: EvaluationReport; error?: string; missingBlocks?: string[] } | null>(null);
+  const [detailRetry, setDetailRetry] = useState(0);
+  const detail = loadedDetail?.target === requestedReport ? loadedDetail : null;
+  const selectedReport = detail?.report || null;
+  const setSelectedReport = (report: EvaluationReport | null) => {
+    const params = new URLSearchParams(searchParams.toString());
+    if (report?.reportNum) params.set("report", String(report.reportNum));
+    else params.delete("report");
+    router.push(`/evaluate/reports${params.size ? `?${params}` : ""}`);
+  };
   const [deleteConfirm, setDeleteConfirm] = useState<EvaluationReport | null>(null);
   const [loadError, setLoadError] = useState(false);
   const [trackerStatus, setTrackerStatus] = useState<"idle" | "saving" | "error">("idle");
@@ -69,26 +97,7 @@ export default function ReportsPage() {
       if (!res.ok) throw new Error("server load failed");
       const json = await res.json();
       if (json.success && Array.isArray(json.data)) {
-        // Map SQLite snake_case to Dexie camelCase
-        const mapped = json.data.map((r: Record<string, unknown>) => {
-          const storedBlocks = parseJsonValue(r.blocks_json, {});
-          return {
-            id: r.id,
-            reportNum: r.report_num,
-            date: r.date,
-            company: r.company,
-            role: r.role,
-            archetype: r.archetype,
-            overallScore: r.overall_score,
-            legitimacy: r.legitimacy,
-            blocks: normalizeReportBlocks(storedBlocks),
-            keywords: parseJsonValue(r.keywords_json, []),
-            salaryDataSource: typeof r.salary_data_source === "string" ? r.salary_data_source : undefined,
-            scores: normalizeReportScores(storedBlocks),
-            createdAt: r.created_at ? new Date(r.created_at as string) : new Date(),
-          };
-        });
-        setReports(mapped as EvaluationReport[]);
+        setReports(json.data.map(mapReport));
         return;
       }
       throw new Error("server response failed");
@@ -103,14 +112,28 @@ export default function ReportsPage() {
   }, [loadReports]);
 
   useEffect(() => {
-    const reportParam = Number(new URLSearchParams(window.location.search).get("report"));
-    if (!Number.isFinite(reportParam) || reportParam <= 0 || reports.length === 0) return;
-    const matched = reports.find((report) => report.reportNum === reportParam);
-    if (matched) setSelectedReport(matched);
-  }, [reports]);
+    if (requestedReport === null) return;
+    const controller = new AbortController();
+    let cancelled = false;
+    if (!validReportNumber(requestedReport)) {
+      setLoadedDetail({ target: requestedReport, error: "报告编号无效，请返回报告列表选择。" });
+      return;
+    }
+    setLoadedDetail({ target: requestedReport });
+    void fetch(`/api/data/reports/${requestedReport}`, { cache: "no-store", signal: controller.signal }).then(async (response) => {
+      const json = await response.json();
+      if (!response.ok || !json.success || !json.data) throw new Error(json.error || "报告读取失败，请重试。");
+      if (Number(json.data.report_num) !== Number(requestedReport)) throw new Error("报告身份不一致，请重试。");
+      const content = readReportContent(json.data.blocks_json);
+      if (!cancelled) setLoadedDetail({ target: requestedReport, report: mapReport(json.data), missingBlocks: content.missingBlocks });
+    }).catch((error) => {
+      if (!cancelled) setLoadedDetail({ target: requestedReport, error: error instanceof Error ? error.message : "报告读取失败，请重试。" });
+    });
+    return () => { cancelled = true; controller.abort(); };
+  }, [requestedReport, detailRetry]);
 
   const filtered = useMemo(() => {
-    let result = reports;
+    let result = [...reports];
     if (search.trim()) {
       const q = search.trim().toLowerCase();
       result = result.filter(
@@ -234,20 +257,16 @@ export default function ReportsPage() {
 
   const hasFilters = scoreMin != null || scoreMax != null || timeDays > 0;
 
-  if (loadError) {
-    return (
-      <div className="rounded-[var(--radius-md)] border border-[var(--color-border)] bg-[var(--color-surface)] p-6 text-sm text-[var(--color-text-soft)]">
-        服务器数据加载失败，请稍后重试。
-      </div>
-    );
-  }
-
   return (
     <div className="">
       {/* Header */}
       <div className="mb-6">
         <PageHeading as="h2" meta="浏览和管理所有评估历史" title="评估报告" />
       </div>
+      {loadError && <div role="alert" className="mb-4 text-sm text-red-600">报告列表加载失败。<button onClick={() => void loadReports()}>重试加载列表</button></div>}
+      {requestedReport !== null && !selectedReport && <div className="mb-4 rounded border p-4">
+        {detail?.error ? <><p role="alert">{detail.error}</p><button onClick={() => setDetailRetry((value) => value + 1)}>重试读取报告</button><button onClick={() => setSelectedReport(null)}>返回报告列表</button></> : <p role="status">正在读取报告 #{requestedReport}…</p>}
+      </div>}
 
       {/* Search */}
       <div className="flex items-center gap-3 mb-4">
@@ -324,7 +343,7 @@ export default function ReportsPage() {
       </div>
 
       {/* Empty state */}
-      {filtered.length === 0 && (
+      {!loadError && filtered.length === 0 && (
         <motion.div
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
@@ -440,6 +459,7 @@ export default function ReportsPage() {
                     </button>
                     <button
                       onClick={() => setSelectedReport(null)}
+                      aria-label="关闭报告"
                       className="p-1.5 rounded-[var(--radius-sm)] hover:bg-[var(--color-primary-muted)] text-[var(--color-muted)]"
                     >
                       <X size={18} />
@@ -448,6 +468,7 @@ export default function ReportsPage() {
                 </div>
 
                 {/* A-G Blocks */}
+                {Boolean(detail?.missingBlocks?.length) && <p role="status" className="mb-3 text-sm text-amber-700">报告正文不完整，缺少 {detail!.missingBlocks!.map((key) => key.toUpperCase()).join("、")} 板块；当前仅展示已有正文。</p>}
                 <ReportBlocks report={selectedReport} />
 
                 {/* Actions */}

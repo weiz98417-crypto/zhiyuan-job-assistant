@@ -10,6 +10,7 @@ import { markdownToSafeHtml } from "@/lib/server-markdown";
 import type { ReportRow } from "@/lib/server-db";
 import { formatFivePointScore } from "@/lib/score-scale";
 import { reportPdfSource } from "@/lib/server/report-pdf-source";
+import { readReportContent, readReportKeywords, validReportNumber } from "@/lib/report-content";
 
 const BLOCK_LABELS: Record<string, string> = {
   a: "A 职位概览",
@@ -31,8 +32,10 @@ export async function createReportPdfArtifact(
   principal: ExecutionPrincipal,
   reportNum: number,
 ): Promise<ReportPdfArtifact> {
+  if (!validReportNumber(String(reportNum))) throw new Error("报告编号无效");
   const report = await getDataRepositories().reports.get(reportNum, principal.userId);
   if (!report) throw new Error("报告不存在");
+  const content = readReportContent(report.blocks_json);
 
   const browser = await chromium.launch({
     headless: true,
@@ -42,7 +45,7 @@ export async function createReportPdfArtifact(
   let pdf: Buffer;
   try {
     const page = await browser.newPage();
-    await page.setContent(buildReportHtml(report), { waitUntil: "load", timeout: 30_000 });
+    await page.setContent(buildReportHtml(report, content), { waitUntil: "load", timeout: 30_000 });
     await Promise.race([
       page.evaluate(() => document.fonts.ready),
       new Promise((resolve) => setTimeout(resolve, 3_000)),
@@ -75,18 +78,19 @@ export async function createReportPdfArtifact(
   };
 }
 
-function buildReportHtml(report: ReportRow): string {
-  const rawBlocks = parseJson<Record<string, unknown>>(report.blocks_json, {});
-  const keywords = parseJson<string[]>(report.keywords_json, []);
+function buildReportHtml(report: ReportRow, content: ReturnType<typeof readReportContent>): string {
+  const rawBlocks = content.rawBlocks;
+  const keywords = readReportKeywords(report.keywords_json);
   const sections = Object.entries(BLOCK_LABELS)
     .map(([key, label]) => {
-      const content = blockContent(rawBlocks[key]);
-      if (!content.trim()) return "";
+      const body = content.blocks[key as keyof typeof content.blocks];
+      if (!body.trim()) return "";
       const score = blockScore(rawBlocks[key]);
-      return `<section class="block"><div class="block-title"><h2>${label}</h2>${score == null ? "" : `<span>${formatFivePointScore(score)}</span>`}</div><div class="markdown">${markdownToSafeHtml(content)}</div></section>`;
+      return `<section class="block"><div class="block-title"><h2>${label}</h2>${score == null ? "" : `<span>${formatFivePointScore(score)}</span>`}</div><div class="markdown">${markdownToSafeHtml(body)}</div></section>`;
     })
     .join("");
 
+  const warning = content.state === "partial" ? `<p role="status">报告正文不完整，缺少 ${content.missingBlocks.map((key) => key.toUpperCase()).join("、")} 板块；以下仅导出已有正文。</p>` : "";
   return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8" /><title>${escapeHtml(report.company)} - ${escapeHtml(report.role)} JD评估报告</title><style>
     @page { size: A4; margin: 16mm 14mm; }
     * { box-sizing: border-box; }
@@ -111,23 +115,7 @@ function buildReportHtml(report: ReportRow): string {
     code { background: #f3f4f6; padding: 1px 3px; border-radius: 3px; }
     pre { background: #f3f4f6; padding: 8px; overflow-wrap: break-word; white-space: pre-wrap; }
     blockquote { margin: 8px 0; padding: 6px 10px; border-left: 3px solid #6b7280; background: #f9fafb; }
-  </style></head><body><header class="cover"><h1>${escapeHtml(report.company)} - ${escapeHtml(report.role)}</h1><div class="meta"><span class="pill">报告 #${report.report_num}</span><span class="pill">日期 ${escapeHtml(report.date)}</span><span class="pill">总分 ${formatFivePointScore(report.overall_score)}</span>${report.archetype ? `<span class="pill">${escapeHtml(report.archetype)}</span>` : ""}</div>${keywords.length ? `<div class="keywords">关键词：${keywords.map(escapeHtml).join("、")}</div>` : ""}</header>${sections}</body></html>`;
-}
-
-function parseJson<T>(value: string, fallback: T): T {
-  try {
-    return JSON.parse(value) as T;
-  } catch {
-    return fallback;
-  }
-}
-
-function blockContent(value: unknown): string {
-  if (typeof value === "string") return value;
-  if (value && typeof value === "object" && typeof (value as { content?: unknown }).content === "string") {
-    return (value as { content: string }).content;
-  }
-  return "";
+  </style></head><body><header class="cover"><h1>${escapeHtml(report.company)} - ${escapeHtml(report.role)}</h1><div class="meta"><span class="pill">报告 #${report.report_num}</span><span class="pill">日期 ${escapeHtml(report.date)}</span><span class="pill">总分 ${formatFivePointScore(report.overall_score)}</span>${report.archetype ? `<span class="pill">${escapeHtml(report.archetype)}</span>` : ""}</div>${keywords.length ? `<div class="keywords">关键词：${keywords.map(escapeHtml).join("、")}</div>` : ""}${warning}</header>${sections}</body></html>`;
 }
 
 function blockScore(value: unknown): number | null {

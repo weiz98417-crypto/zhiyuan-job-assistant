@@ -1,0 +1,50 @@
+import fs from "node:fs";
+import path from "node:path";
+import { test } from "@e2e-dev/web";
+import { credentials, expect } from "e2e";
+const fixture = JSON.parse(fs.readFileSync(".private/fix18/browser-fixture.json", "utf8"));
+
+test("FIX18 exact report deep links, browser history and unreadable recovery", async ({ app, screen, browser }) => {
+  const evidence: Record<string, unknown> = { batch: fixture.batch, sourceHashes: fixture.sourceHashes, productionTouched: false };
+  try {
+    await app.open("/login");
+    await screen.getByPlaceholder("输入用户名").fill(credentials.user("reportOwner").username);
+    await screen.getByPlaceholder("输入密码").fill(credentials.user("reportOwner").password);
+    await screen.getByRole("button", "登 录").tap();
+    await expect(browser).toHaveURL("/");
+    await browser.goto("/evaluate/reports?report=601");
+    await expect(screen.getByText("EXACT_REPORT_BODY_601", { exact: true })).toBeVisible();
+    await expect(screen.getByText("SQL 已记载，不会 Python", { exact: true })).toBeVisible();
+    await browser.reload();
+    await expect(screen.getByText("EXACT_REPORT_BODY_601", { exact: true })).toBeVisible();
+    await screen.getByRole("button", "关闭报告", { exact: true }).tap();
+    await expect(browser).toHaveURL("/evaluate/reports");
+    await screen.getByText("FIX18 Role 602", { exact: true }).tap();
+    await expect(browser).toHaveURL("/evaluate/reports?report=602");
+    await expect(screen.getByText("EXACT_REPORT_BODY_602", { exact: true })).toBeVisible();
+    await expect(screen.getByRole("link", "下载 PDF", { exact: true })).toHaveAttribute("href", "/api/reports/602/pdf");
+    await expect(screen.getByText("EXACT_REPORT_BODY_601", { exact: true })).toHaveCount(0);
+    await browser.back();
+    await expect(browser).toHaveURL("/evaluate/reports");
+    await browser.back();
+    await expect(screen.getByText("EXACT_REPORT_BODY_601", { exact: true })).toBeVisible();
+    await browser.forward();
+    await browser.forward();
+    await expect(screen.getByText("EXACT_REPORT_BODY_602", { exact: true })).toBeVisible();
+    evidence.identity = { refresh: true, sameCompanyDistinct: true, backForward: true, exactDownloadHref: true };
+    await browser.goto("/evaluate/reports?report=603");
+    await expect(screen.getByRole("main").getByRole("alert")).toContainText("报告正文无法读取");
+    await expect(screen.getByRole("link", "下载 PDF", { exact: true })).toHaveCount(0);
+    await browser.goto("/evaluate/reports?report=601abc");
+    await expect(screen.getByRole("main").getByRole("alert")).toContainText("报告编号无效");
+    await browser.goto("/evaluate/reports?report=999");
+    await expect(screen.getByRole("main").getByRole("alert")).toContainText("报告不存在");
+    await browser.route("**/api/data/reports/601", async (route) => route.fulfill({ status: 503, json: { success: false, error: "FIX18 controlled storage unavailable" } }));
+    await browser.goto("/evaluate/reports?report=601");
+    await expect(screen.getByRole("main").getByRole("alert")).toContainText("FIX18 controlled storage unavailable");
+    await browser.unroute("**/api/data/reports/601");
+    await screen.getByRole("button", "重试读取报告", { exact: true }).tap();
+    await expect(screen.getByText("EXACT_REPORT_BODY_601", { exact: true })).toBeVisible();
+    evidence.recovery = { corruptBodyRejected: true, invalidIdRejected: true, missingRejected: true, errorRetry: true };
+  } finally { fs.writeFileSync(path.join(fixture.directory, "browser-evidence.json"), JSON.stringify(evidence, null, 2)); }
+});

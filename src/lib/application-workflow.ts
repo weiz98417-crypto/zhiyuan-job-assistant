@@ -1,6 +1,7 @@
 import type { AppRow, ApplicationEventRow, JDRow, ReportRow } from "@/lib/server-db";
 import { getDataRepositories } from "@/lib/data-repositories";
 import { APPLICATION_STATUSES, normalizeApplicationStatus, type ApplicationStatus } from "@/lib/application-status";
+import { reportDetailUrl } from "@/lib/report-links";
 
 export interface PipelineAction {
   id: string;
@@ -91,7 +92,7 @@ function today(): string {
 
 function reportPath(reportNum?: number): string {
   if (!reportNum) return "";
-  return `/reports/${String(reportNum).padStart(3, "0")}.md`;
+  return reportDetailUrl(reportNum);
 }
 
 function eventMetadata(input?: Record<string, unknown>): string {

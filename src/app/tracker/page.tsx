@@ -1,5 +1,7 @@
 "use client";
 
+import { resolveReportDetailUrl } from "@/lib/report-links";
+
 import { useEffect, useState, useCallback, useRef } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import {
@@ -781,14 +783,14 @@ export default function TrackerPage() {
                   <PaperCard padding="sm">
                     <div className="flex items-center gap-2">
                       <ExternalLink size={16} className="text-[var(--color-primary)]" />
-                      <a
-                        href={detailApp.reportPath}
+                      {resolveReportDetailUrl(detailApp.reportPath) ? <a
+                        href={resolveReportDetailUrl(detailApp.reportPath)!}
                         target="_blank"
                         rel="noopener noreferrer"
                         className="text-sm text-[var(--color-primary)] hover:underline"
                       >
                         查看评估报告
-                      </a>
+                      </a> : <span role="status" className="text-sm text-[var(--color-muted)]">报告入口无法识别，请到评估报告列表重新选择。</span>}
                     </div>
                   </PaperCard>
                 )}

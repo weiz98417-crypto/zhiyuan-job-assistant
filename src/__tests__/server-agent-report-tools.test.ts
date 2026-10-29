@@ -87,7 +87,7 @@ describe("server Agent report tools", () => {
       date: "2026-08-24",
       overall_score: 70,
       archetype: "builder",
-      blocks_json: "{}",
+      blocks_json: JSON.stringify({ a: "历史有效正文" }),
     };
     listReports.mockResolvedValue([report]);
     getReport.mockResolvedValue(report);
@@ -108,6 +108,38 @@ describe("server Agent report tools", () => {
     expect(listed.llmSummary).not.toContain("70/5");
     expect(detail.llmSummary).not.toContain("70/5");
     expect(detail.rawData).toMatchObject({ overall_score: 70 });
+  });
+  it("rejects unreadable report bodies instead of summarizing an empty success", async () => {
+    getReport.mockResolvedValue({ report_num: 12, blocks_json: "{}" });
+    const result = await getReportDetail.handler({ reportNum: 12 }, { principal: { userId: "user-1" }, runId: "run-1", allowlist: ["get_report_detail"] });
+    expect(result.success).toBe(false);
+    expect(result.error).toContain("报告正文无法读取");
+    expect(result.uiPayload).toBeUndefined();
+  });
+  it("keeps an HTTP storage outage retryable without exposing internal errors or listing other reports", async () => {
+    const send = vi.fn(async () => Response.json({ success: false, error: "private SELECT failed" }, { status: 503 }));
+    vi.stubGlobal("fetch", send);
+    const result = await getReportDetail.handler({ reportNum: 12 });
+    expect(result).toMatchObject({ success: false, errorCategory: "transient" });
+    expect(result.error).not.toMatch(/SELECT|private/);
+    expect(send).toHaveBeenCalledOnce();
+  });
+  it("refuses a response for a different report identity", async () => {
+    getReport.mockResolvedValue({ report_num: 13, blocks_json: '{"a":"WRONG_REPORT_BODY"}' });
+    const result = await getReportDetail.handler({ reportNum: 12 }, { principal: { userId: "user-1" }, runId: "run-1", allowlist: ["get_report_detail"] });
+    expect(result.success).toBe(false);
+    expect(result.uiPayload).toBeUndefined();
+    expect(result.rawData).toBeUndefined();
+  });
+  it("does not disguise a report storage failure as an absent report or list", async () => {
+    getReport.mockRejectedValue(new Error("private database SELECT failed"));
+    const result = await getReportDetail.handler({ reportNum: 12 }, { principal: { userId: "user-1" }, runId: "run-1", allowlist: ["get_report_detail"] });
+    expect(result).toMatchObject({ success: false, errorCategory: "transient" });
+    expect(result.error).not.toMatch(/SELECT|private database/);
+    listReports.mockRejectedValue(new Error("private database SELECT failed"));
+    const list = await getReportDetail.handler({ list: true }, { principal: { userId: "user-1" }, runId: "run-1", allowlist: ["get_report_detail"] });
+    expect(list).toMatchObject({ success: false, errorCategory: "transient" });
+    expect(list.error).not.toMatch(/SELECT|private database/);
   });
 
   it("reads an Offer report through the execution principal", async () => {

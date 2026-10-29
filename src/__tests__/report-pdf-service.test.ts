@@ -120,7 +120,7 @@ describe("report PDF service", () => {
       archetype: "builder",
       overall_score: 4.5,
       legitimacy: "high",
-      blocks_json: "{}",
+      blocks_json: JSON.stringify({ a: "Existing report body for Worker export" }),
       keywords_json: "[]",
     });
     pdf.mockResolvedValue(Buffer.from("%PDF-1.4\n%%EOF\n", "utf8"));
