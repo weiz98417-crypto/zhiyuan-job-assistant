@@ -12,7 +12,9 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { AssistantRuntimeProvider, useExternalStoreRuntime, useAui } from "@assistant-ui/react";
+import { AssistantRuntimeProvider, useExternalStoreRuntime } from "@assistant-ui/react";
+import { requireBrowserOwner, assertBrowserOwner } from "@/lib/browser-owner";
+import { EMPTY_CHAT_DRAFT, loadSessionDraft, saveSessionDraft, type ChatDraft } from "@/lib/agent/session-drafts";
 import type { AppendMessage } from "@assistant-ui/react";
 import type { AgentMessage, InterviewSessionState } from "@/types";
 import type { AgentArtifactRef } from "@/lib/agent/task-journey";
@@ -74,15 +76,12 @@ interface AgentChatProps {
 
 type PendingImage = ComposerAttachment;
 
-interface ChatDraft {
-  input: string;
-  images: PendingImage[];
-  evalPlaceholder: boolean;
+export default function AgentChat(props: AgentChatProps) {
+  const owner = requireBrowserOwner();
+  return <AgentChatSession key={`${owner.ownerId}:${owner.generation}:${props.currentSessionId ?? "new"}`} {...props} />;
 }
 
-const EMPTY_CHAT_DRAFT: ChatDraft = { input: "", images: [], evalPlaceholder: false };
-
-export default function AgentChat({
+function AgentChatSession({
   currentSessionId,
   conversationReady = true,
   messages,
@@ -104,9 +103,13 @@ export default function AgentChat({
 }: AgentChatProps) {
   const isRunning = isRunActive(streaming, phase);
   const draftKey = currentSessionId === null ? "new" : String(currentSessionId);
-  const [draftsBySession, setDraftsBySession] = useState<Record<string, ChatDraft>>({});
+  const [owner] = useState(requireBrowserOwner);
+  const [draft, setDraft] = useState<ChatDraft>(EMPTY_CHAT_DRAFT);
+  const draftRef = useRef(draft);
+  const activeRef = useRef(true);
+  const [draftLoaded, setDraftLoaded] = useState(false);
+  const [draftError, setDraftError] = useState("");
   const [sendErrors, setSendErrors] = useState<Record<string, string>>({});
-  const draft = draftsBySession[draftKey] || EMPTY_CHAT_DRAFT;
   const hasRealChat = messages.some((m) => m.role === "user");
   // 语音教练(spec 39)在所有 agent 会话出现(2026-10-06 用户决策:对话无处不在);
   // 最新教练消息 useMemo 免每渲染全量倒扫
@@ -118,9 +121,16 @@ export default function AgentChat({
     return "";
   }, [messages]);
 
-  const updateDraft = useCallback((key: string, update: (current: ChatDraft) => ChatDraft) => {
-    setDraftsBySession((current) => ({ ...current, [key]: update(current[key] || EMPTY_CHAT_DRAFT) }));
-  }, []);
+  const updateDraft = useCallback((_key: string, update: (current: ChatDraft) => ChatDraft) => {
+    if (!activeRef.current) return;
+    try { assertBrowserOwner(owner); } catch { return; }
+    const next = update(draftRef.current);
+    draftRef.current = next;
+    if (activeRef.current) setDraft(next);
+    void saveSessionDraft(draftKey, owner, next).catch(() => {
+      if (activeRef.current) setDraftError("草稿未能保存到此浏览器，请保留输入内容后重试。");
+    });
+  }, [draftKey, owner]);
 
   /* ── 附件 ── */
   const addFiles = useCallback(async (files: File[]) => {
@@ -181,14 +191,19 @@ export default function AgentChat({
       try {
         await onSend(content, outgoingImages.length > 0 ? outgoingImages : undefined);
       } catch {
+        if (!activeRef.current) return;
+        try { assertBrowserOwner(owner); } catch { return; }
         // 发送失败:文本/附件回填,与旧壳一致
-        runtime.thread.composer.setText(outgoingInput);
         updateDraft(draftKey, (current) => ({
           ...current,
+          input: current.input || outgoingInput,
           images: [...attachments, ...current.images].slice(0, MAX_IMAGES),
           evalPlaceholder: outgoingEvalPlaceholder || current.evalPlaceholder,
         }));
-        setSendErrors((current) => ({ ...current, [draftKey]: "消息发送失败，内容已保留，请重试。" }));
+        if (activeRef.current) {
+          runtime.thread.composer.setText(draftRef.current.input);
+          setSendErrors((current) => ({ ...current, [draftKey]: "消息发送失败，内容已保留，请重试。" }));
+        }
       }
     },
     onCancel: async () => {
@@ -196,6 +211,27 @@ export default function AgentChat({
     },
     // 任务 2.3:不注册 onEdit/onReload/分支回调 —— durable Run 不可变。
   });
+
+  useEffect(() => {
+    activeRef.current = true;
+    let cancelled = false;
+    void loadSessionDraft(draftKey, owner).then((saved) => {
+      if (cancelled) return;
+      draftRef.current = saved;
+      setDraft(saved);
+      runtime.thread.composer.setText(saved.input);
+      setDraftLoaded(true);
+    }).catch(() => { if (!cancelled) setDraftError("无法读取此会话草稿，请刷新重试。"); });
+    return () => { cancelled = true; activeRef.current = false; };
+  }, [draftKey, owner, runtime]);
+
+  useEffect(() => {
+    if (!draftLoaded) return;
+    return runtime.thread.composer.subscribe(() => {
+      const input = runtime.thread.composer.getState().text;
+      if (input !== draftRef.current.input) updateDraft(draftKey, (current) => ({ ...current, input }));
+    });
+  }, [draftLoaded, draftKey, runtime, updateDraft]);
 
   const actions = useMemo(
     () => ({ currentSessionId, onSend, onGateDecision }),
@@ -243,7 +279,7 @@ export default function AgentChat({
 
           {/* Input area */}
           <div className="mt-auto shrink-0">
-            {conversationReady && <VoiceCoachBar
+            {conversationReady && draftLoaded && <VoiceCoachBar
               key={draftKey}
               streaming={streaming}
               lastAssistantText={lastAssistantText}
@@ -253,7 +289,7 @@ export default function AgentChat({
               <div className="mb-3">
                 <SuggestionChips
                   suggestions={suggestions}
-                  disabled={streaming || !conversationReady}
+                  disabled={streaming || !conversationReady || !draftLoaded}
                   onSelect={(prompt, label) => handleChipSelect(prompt, label)}
                 />
               </div>
@@ -265,71 +301,20 @@ export default function AgentChat({
                 updateDraft(draftKey, (current) => ({ ...current, images: current.images.filter((item) => item.id !== id) }))
               }
               streaming={streaming}
-              disabled={!conversationReady}
+              disabled={!conversationReady || !draftLoaded}
               onStop={onStop}
               maxAttachments={MAX_IMAGES}
               evalPlaceholder={draft.evalPlaceholder}
               textareaRef={textareaRef}
             />
             {sendErrors[draftKey] && <p role="alert" className="mt-1 text-xs text-red-600">{sendErrors[draftKey]}</p>}
+            {draftError && <p role="alert" className="mt-1 text-xs text-red-600">{draftError}</p>}
           </div>
 
-          {/* 跨会话草稿:文本随 composer,附件/占位随 draftsBySession */}
-          <ComposerDraftSync
-            draftKey={draftKey}
-            readDraft={() => draftsBySession[draftKey] || EMPTY_CHAT_DRAFT}
-            writeDraft={(key, input) => updateDraft(key, (current) => ({ ...current, input }))}
-            restoreDraft={draft}
-          />
         </div>
       </AgentShellActionsContext.Provider>
     </AssistantRuntimeProvider>
   );
-}
-
-/**
- * 会话切换时保留输入草稿(与旧壳 draftsBySession 语义一致):
- * 文本经 composer.setText 换入换出,附件与 evalPlaceholder 已在 shell 状态里。
- */
-function ComposerDraftSync({
-  draftKey,
-  readDraft,
-  writeDraft,
-  restoreDraft,
-}: {
-  draftKey: string;
-  readDraft: (key: string) => ChatDraft;
-  writeDraft: (key: string, input: string) => void;
-  restoreDraft: ChatDraft;
-}) {
-  const aui = useAui();
-  const previousKeyRef = useRef(draftKey);
-  const handlersRef = useRef({ readDraft, writeDraft });
-
-  useEffect(() => {
-    handlersRef.current = { readDraft, writeDraft };
-  });
-
-  useEffect(() => {
-    const previousKey = previousKeyRef.current;
-    if (previousKey === draftKey) return;
-    previousKeyRef.current = draftKey;
-    const outgoingText = aui.composer.getState().text ?? "";
-    if (outgoingText.trim()) handlersRef.current.writeDraft(previousKey, outgoingText);
-    const incoming = handlersRef.current.readDraft(draftKey);
-    aui.composer.setText(incoming.input);
-  }, [draftKey, aui]);
-
-  // 首次挂载时恢复当前会话草稿
-  const restoredRef = useRef(false);
-  useEffect(() => {
-    if (restoredRef.current) return;
-    restoredRef.current = true;
-    if (restoreDraft.input) aui.composer.setText(restoreDraft.input);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  return null;
 }
 
 function toBase64(file: File): Promise<string> {

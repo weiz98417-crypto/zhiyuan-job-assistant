@@ -16,7 +16,7 @@ export function useAgentConversationUiState() {
   const [executingTool, setExecutingTool] = useState<string | undefined>(undefined);
   const [thinkingContent, setThinkingContent] = useState<string>("");
   const [startTime, setStartTime] = useState<number | undefined>(undefined);
-  const [undoToast, setUndoToast] = useState<{ id: number; title: string } | null>(null);
+  const [undoToast, setUndoToast] = useState<{ id: number; title: string; undoUntil: string } | null>(null);
   const [mounted, setMounted] = useState(false);
   const [evalProgress, setEvalProgress] = useState<EvalBlockProgress[]>([]);
   const [programProgress, setProgramProgress] = useState<{ done: number; total: number } | null>(null);

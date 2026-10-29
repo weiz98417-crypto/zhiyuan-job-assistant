@@ -1,6 +1,7 @@
 /* ── Dexie.js Database — Local-First Data Layer ── */
 
 import Dexie, { type EntityTable } from "dexie";
+import type { ChatDraftRecord } from "@/lib/agent/session-drafts";
 import { assertBrowserOwner, requireBrowserOwner, type BrowserOwner } from "@/lib/browser-owner";
 import type {
   Application,
@@ -30,6 +31,7 @@ export class ZhiyuanDB extends Dexie {
   agentDecisions!: EntityTable<AgentDecision, "id">;
   agentPreferences!: EntityTable<AgentPreferenceModel, "id">;
   chatSessions!: EntityTable<ChatSession, "id">;
+  chatDrafts!: EntityTable<ChatDraftRecord, "sessionId">;
 
   constructor(name = "zhiyuan", owner?: BrowserOwner) {
     super(name);
@@ -68,6 +70,7 @@ export class ZhiyuanDB extends Dexie {
     this.version(6).stores({
       chatSessions: "++id, title, pinned, createdAt, updatedAt",
     });
+    this.version(7).stores({ chatDrafts: "sessionId" });
     if (owner) {
       this.use({
         stack: "dbcore",

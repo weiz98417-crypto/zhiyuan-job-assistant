@@ -7,7 +7,10 @@
  * - 审批卡批准/拒绝触发正确回调;Enter 发送;Shift+Enter 不发送
  * - 流式中的运行态;停止按钮;空态
  */
-import { describe, expect, it, beforeAll, vi, afterEach } from "vitest";
+import { describe, expect, it, beforeAll, beforeEach, vi, afterEach } from "vitest";
+import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
+import Dexie from "dexie";
+import { setBrowserOwner } from "@/lib/browser-owner";
 import { render, screen, fireEvent, waitFor, cleanup } from "@testing-library/react";
 import { createElement } from "react";
 import {
@@ -30,6 +33,14 @@ beforeAll(() => {
   if (!Element.prototype.scrollTo) {
     Element.prototype.scrollTo = (() => {}) as Element["scrollTo"];
   }
+});
+
+beforeEach(() => {
+  vi.stubGlobal("indexedDB", new IDBFactory());
+  vi.stubGlobal("IDBKeyRange", IDBKeyRange);
+  Dexie.dependencies.indexedDB = indexedDB;
+  Dexie.dependencies.IDBKeyRange = IDBKeyRange;
+  setBrowserOwner("shell-" + crypto.randomUUID());
 });
 
 // vitest 未启用 globals,RTL 不会自动注册 cleanup;显式清理避免跨用例 DOM 污染。

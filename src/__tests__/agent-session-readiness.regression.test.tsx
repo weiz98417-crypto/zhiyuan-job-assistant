@@ -12,6 +12,8 @@ const mocks = vi.hoisted(() => ({
   createSession: vi.fn(),
   updateSession: vi.fn(),
   createRun: vi.fn(),
+  softDeleteSession: vi.fn(),
+  pinSession: vi.fn(),
 }));
 
 vi.mock("next/navigation", () => ({
@@ -25,6 +27,8 @@ vi.mock("@/lib/agent/sessions", async (importOriginal) => ({
   getSession: mocks.getSession,
   createSession: mocks.createSession,
   updateSession: mocks.updateSession,
+  softDeleteSession: mocks.softDeleteSession,
+  pinSession: mocks.pinSession,
 }));
 vi.mock("@/lib/agent/runtime/durable-run-client", async (importOriginal) => ({
   ...await importOriginal<typeof import("@/lib/agent/runtime/durable-run-client")>(),
@@ -65,6 +69,8 @@ beforeEach(() => {
   mocks.createSession.mockResolvedValue(1000);
   mocks.updateSession.mockResolvedValue(undefined);
   mocks.createRun.mockResolvedValue(null);
+  mocks.softDeleteSession.mockResolvedValue({ deletionToken: "synthetic", undoUntil: new Date(Date.now() + 5000).toISOString() });
+  mocks.pinSession.mockResolvedValue(undefined);
   vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ success: true, data: [] }), { status: 200 })));
 });
 
@@ -74,6 +80,52 @@ afterEach(() => {
 });
 
 describe("Agent session readiness regression", () => {
+  it("does not change the new page URL when a deleted conversation finishes after unmount", async () => {
+    const original = renderHook(() => useAgentConversation());
+    await waitFor(() => expect(original.result.current.conversationReady).toBe(true));
+    const oldList = deferred<ChatSession[]>();
+    mocks.listSessions.mockReturnValueOnce(oldList.promise).mockResolvedValue([session(999)]);
+    let deletion!: Promise<void>;
+    await act(async () => { deletion = original.result.current.handleDeleteSession(382); });
+    original.unmount();
+    mocks.search = "sessionId=999";
+    window.history.replaceState(null, "", "/agent?sessionId=999");
+    const returned = renderHook(() => useAgentConversation());
+    await waitFor(() => expect(returned.result.current.conversationReady).toBe(true));
+    await act(async () => { oldList.resolve([session(383)]); await deletion; });
+    expect(window.location.search).toBe("?sessionId=999");
+    expect(returned.result.current.currentSessionId).toBe(999);
+  });
+  it("does not resurrect a deleted conversation when an older pin list finishes late", async () => {
+    const { result } = renderHook(() => useAgentConversation());
+    await waitFor(() => expect(result.current.conversationReady).toBe(true));
+    const oldList = deferred<ChatSession[]>();
+    mocks.listSessions.mockReturnValueOnce(oldList.promise).mockResolvedValue([session(999)]);
+    let pinning!: Promise<void>;
+    await act(async () => { pinning = result.current.handlePinSession(999, true); });
+    await act(async () => { await result.current.handleDeleteSession(382); });
+    expect(result.current.sessions.map((item) => item.id)).toEqual([999]);
+    await act(async () => { oldList.resolve([session(382), session(999)]); await pinning; });
+    expect(result.current.sessions.map((item) => item.id)).toEqual([999]);
+    expect(result.current.currentSessionId).toBe(999);
+  });
+  it("does not switch away from B when deleting A finishes its list request late", async () => {
+    const { result, rerender } = renderHook(() => useAgentConversation());
+    await waitFor(() => expect(result.current.conversationReady).toBe(true));
+    const remaining = deferred<ChatSession[]>();
+    mocks.listSessions.mockReturnValue(remaining.promise);
+    let deletion!: Promise<void>;
+    await act(async () => { deletion = result.current.handleDeleteSession(382); });
+    await waitFor(() => expect(mocks.softDeleteSession).toHaveBeenCalledWith(382));
+    await act(async () => { await result.current.handleSelectSession(999); });
+    mocks.search = "sessionId=999";
+    rerender();
+    await waitFor(() => expect(result.current.conversationReady).toBe(true));
+    await act(async () => { remaining.resolve([session(383), session(999)]); await deletion; });
+    expect(result.current.currentSessionId).toBe(999);
+    expect(result.current.messages).toEqual(session(999).messages);
+    expect(result.current.conversationReady).toBe(true);
+  });
   it("blocks submission before initialization without messages, run creation, or signal writes", async () => {
     const migration = deferred<boolean>();
     mocks.migrate.mockReturnValue(migration.promise);

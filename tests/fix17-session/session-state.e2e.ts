@@ -1,0 +1,78 @@
+import fs from "node:fs";
+import path from "node:path";
+import { test } from "@e2e-dev/web";
+import { credentials, expect } from "e2e";
+const fixture = JSON.parse(fs.readFileSync(".private/fix17/browser-fixture.json", "utf8"));
+
+test("FIX17 real session pin, undo and SPA drafts survive independent readback", async ({ app, screen, browser }) => {
+  const [first, second] = fixture.sessions;
+  const firstRow = browser.locator('[data-session-id="' + first.id + '"]');
+  const evidence: Record<string, unknown> = { batch: fixture.batch, sourceHashes: fixture.sourceHashes, productionTouched: false };
+  const read = async (id: number) => browser.evaluate(async (sessionId) => {
+    const response = await fetch("/api/sessions/" + sessionId, { cache: "no-store" });
+    return { status: response.status, body: await response.json() };
+  }, id);
+  try {
+    await app.open("/login");
+    await screen.getByPlaceholder("输入用户名").fill(credentials.user("sessionOwner").username);
+    await screen.getByPlaceholder("输入密码").fill(credentials.user("sessionOwner").password);
+    await screen.getByRole("button", "登 录").tap();
+    await expect(browser).toHaveURL("/");
+    await browser.goto("/agent?sessionId=" + first.id);
+    await expect(screen.getByPlaceholder("继续对话…")).toBeEnabled();
+    await firstRow.getByRole("button", "置顶", { exact: true }).tap();
+    await expect.poll(async () => Boolean((await read(first.id)).body.data?.pinned)).toBe(true);
+    await browser.reload();
+    await expect(screen.getByRole("button", "取消置顶")).toBeEnabled();
+    await app.clearState();
+    await app.open("/login");
+    await screen.getByPlaceholder("输入用户名").fill(credentials.user("sessionOwner").username);
+    await screen.getByPlaceholder("输入密码").fill(credentials.user("sessionOwner").password);
+    await screen.getByRole("button", "登 录").tap();
+    await expect(browser).toHaveURL("/");
+    await browser.goto("/agent?sessionId=" + first.id);
+    await expect(screen.getByRole("button", "取消置顶")).toBeEnabled();
+    await browser.route("**/api/sessions/" + first.id, async (route) => {
+      if (route.request.method === "PATCH") await route.abort();
+      else await route.continue();
+    });
+    await screen.getByRole("button", "取消置顶").tap();
+    await expect(screen.getByRole("alert")).toBeVisible();
+    await expect(screen.getByRole("button", "取消置顶")).toBeEnabled();
+    expect(Boolean((await read(first.id)).body.data?.pinned)).toBe(true);
+    await browser.unroute("**/api/sessions/" + first.id);
+    await screen.getByRole("button", "取消置顶").tap();
+    await expect.poll(async () => Boolean((await read(first.id)).body.data?.pinned)).toBe(false);
+    evidence.pin = { sessionId: first.id, trueThenFalse: true, refreshed: true, freshBrowserState: true, networkFailurePreservedState: true };
+    await screen.getByPlaceholder("继续对话…").fill("FIX17 draft A original");
+    await browser.locator('input[type="file"]').setInputFiles(path.join(fixture.directory, "draft.pdf"));
+    await expect(screen.getByText("共 1 个文件")).toBeVisible();
+    await screen.getByText(second.title, { exact: true }).tap();
+    await expect(browser).toHaveURL("/agent?sessionId=" + second.id);
+    await expect(screen.getByPlaceholder("继续对话…")).toBeEnabled();
+    await expect(screen.getByPlaceholder("继续对话…")).toHaveValue("");
+    await expect(screen.getByText("共 1 个文件")).toHaveCount(0);
+    await screen.getByPlaceholder("继续对话…").fill("FIX17 draft B original");
+    await screen.getByRole("link", "个人设置", { exact: true }).tap();
+    await expect(browser).toHaveURL("/settings");
+    await screen.getByRole("link", "纸鸢Agent", { exact: true }).tap();
+    await screen.getByText(first.title, { exact: true }).tap();
+    await expect(screen.getByPlaceholder("继续对话…")).toHaveValue("FIX17 draft A original");
+    await expect(screen.getByText("共 1 个文件")).toBeVisible();
+    await screen.getByText(second.title, { exact: true }).tap();
+    await expect(screen.getByPlaceholder("继续对话…")).toHaveValue("FIX17 draft B original");
+    await browser.reload();
+    await expect(screen.getByPlaceholder("继续对话…")).toHaveValue("FIX17 draft B original");
+    evidence.drafts = { separateText: true, attachmentPreserved: true, spaReturn: true, refresh: true, inputUnlocked: true };
+    await screen.getByText(first.title, { exact: true }).tap();
+    await firstRow.getByRole("button", "删除对话").tap();
+    await expect(screen.getByRole("button", "撤回", { exact: true })).toBeEnabled();
+    await screen.getByRole("button", "撤回", { exact: true }).tap();
+    await expect.poll(async () => (await read(first.id)).status).toBe(200);
+    const restored = await read(first.id);
+    expect(JSON.parse(restored.body.data.messages_json)[0].content).toBe(first.title + " original body");
+    await browser.reload();
+    await expect(screen.getByText(first.title, { exact: true })).toBeVisible();
+    evidence.undo = { sessionId: first.id, exactOriginalBody: true, refreshed: true };
+  } finally { fs.writeFileSync(path.join(fixture.directory, "browser-evidence.json"), JSON.stringify(evidence, null, 2)); }
+});

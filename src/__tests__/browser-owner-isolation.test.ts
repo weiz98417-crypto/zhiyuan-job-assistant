@@ -89,7 +89,7 @@ describe("browser account isolation", () => {
     expect(() => db.stories).toThrow();
   });
 
-  it("clears all twelve current-account tables and scoped keys while preserving another account", async () => {
+  it("clears all current-account tables, drafts and scoped keys while preserving another account", async () => {
     const storage = memoryStorage();
     vi.stubGlobal("localStorage", storage);
     vi.stubGlobal("indexedDB", new IDBFactory());
@@ -98,16 +98,22 @@ describe("browser account isolation", () => {
     const { default: db, clearLocalBusinessData } = await import("@/lib/db");
     setBrowserOwner("clear-B");
     await db.stories.add(story("B_KEEP"));
+    await db.chatDrafts.put({ sessionId: "same-session", input: "B_DRAFT_KEEP", images: [], evalPlaceholder: false });
     ownerLocalStorage().setItem("zhiyuan-profile", "B_KEEP");
     setBrowserOwner("clear-A");
-    expect(db.tables).toHaveLength(12);
-    for (const table of db.tables) await table.add({ marker: table.name });
+    expect(db.tables.map((table) => table.name)).toContain("chatDrafts");
+    for (const table of db.tables) {
+      if (table.name === "chatDrafts") {
+        await db.chatDrafts.put({ sessionId: "same-session", input: "A_DRAFT_CLEAR", images: [], evalPlaceholder: false });
+      } else await table.add({ marker: table.name });
+    }
     ownerLocalStorage().setItem("zhiyuan-cv", "A_CV");
     await clearLocalBusinessData();
     for (const table of db.tables) expect(await table.count()).toBe(0);
     expect(ownerLocalStorage().length).toBe(0);
     setBrowserOwner("clear-B");
     expect((await db.stories.toArray())[0].title).toBe("B_KEEP");
+    expect((await db.chatDrafts.get("same-session"))?.input).toBe("B_DRAFT_KEEP");
     expect(ownerLocalStorage().getItem("zhiyuan-profile")).toBe("B_KEEP");
     setBrowserOwner(null);
   });

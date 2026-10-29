@@ -7,7 +7,7 @@
  * 命令面板。选择、新建、置顶、删除、撤回等既有操作全部保留。
  */
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { Plus, Search, Pin, Trash2, X, Undo2, MessagesSquare, Compass, Package, FileText, Briefcase, Command } from "lucide-react";
 import type { ChatSession } from "@/types";
@@ -20,7 +20,7 @@ interface SessionListProps {
   onDelete: (id: number) => void;
   onUndoDelete: (id: number) => void;
   onPin: (id: number, pinned: boolean) => void;
-  showUndoToast: { id: number; title: string } | null;
+  showUndoToast: { id: number; title: string; undoUntil: string } | null;
   onOpenCommandPalette?: () => void;
 }
 
@@ -54,6 +54,20 @@ export default function SessionList({
   onOpenCommandPalette,
 }: SessionListProps) {
   const [search, setSearch] = useState("");
+  const [actionError, setActionError] = useState("");
+  const [pendingIds, setPendingIds] = useState<Set<number>>(new Set());
+  const [expiredUndo, setExpiredUndo] = useState<string | null>(null);
+  useEffect(() => {
+    if (!showUndoToast) return;
+    const timer = setTimeout(() => setExpiredUndo(showUndoToast.undoUntil), Math.max(0, Date.parse(showUndoToast.undoUntil) - Date.now()));
+    return () => clearTimeout(timer);
+  }, [showUndoToast]);
+  async function runAction(id: number, action: () => void) {
+    setActionError("");
+    setPendingIds((current) => new Set([...current, id]));
+    try { await action(); } catch (error) { setActionError(error instanceof Error ? error.message : "操作失败，请重试。"); }
+    finally { setPendingIds((current) => new Set([...current].filter((pendingId) => pendingId !== id))); }
+  }
 
   const filtered = search.trim()
     ? sessions.filter(
@@ -75,6 +89,7 @@ export default function SessionList({
     return (
       <motion.div
         key={session.id}
+        data-session-id={session.id}
         initial={{ opacity: 0, x: -12 }}
         animate={{ opacity: 1, x: 0 }}
         exit={{ opacity: 0, x: -12 }}
@@ -106,8 +121,9 @@ export default function SessionList({
             <button
               onClick={(e) => {
                 e.stopPropagation();
-                onPin(session.id!, !session.pinned);
+                void runAction(session.id!, () => onPin(session.id!, !session.pinned));
               }}
+              disabled={pendingIds.has(session.id!)}
               className={`p-1 rounded hover:bg-[var(--color-divider)] ${
                 session.pinned ? "text-[var(--color-primary)] opacity-100" : "text-[var(--color-muted)] hover:text-[var(--color-text)]"
               }`}
@@ -119,8 +135,9 @@ export default function SessionList({
             <button
               onClick={(e) => {
                 e.stopPropagation();
-                onDelete(session.id!);
+                void runAction(session.id!, () => onDelete(session.id!));
               }}
+              disabled={pendingIds.has(session.id!)}
               className="p-1 rounded text-[var(--color-muted)] hover:bg-red-100 hover:text-red-500 dark:hover:bg-red-900/20"
               title="删除对话"
               aria-label="删除对话"
@@ -195,8 +212,9 @@ export default function SessionList({
         </button>
       )}
 
+      {actionError && <p role="alert" className="px-3 py-2 text-xs text-red-600">{actionError}</p>}
       <AnimatePresence>
-        {showUndoToast && (
+        {showUndoToast && expiredUndo !== showUndoToast.undoUntil && (
           <motion.div
             initial={{ opacity: 0, y: 16 }}
             animate={{ opacity: 1, y: 0 }}
@@ -207,7 +225,8 @@ export default function SessionList({
               已删除 · {showUndoToast.title}
             </span>
             <button
-              onClick={() => onUndoDelete(showUndoToast.id)}
+              disabled={pendingIds.has(showUndoToast.id)}
+              onClick={() => { void runAction(showUndoToast.id, () => onUndoDelete(showUndoToast.id)); }}
               className="flex items-center gap-1 text-xs text-[var(--color-primary)] hover:underline"
             >
               <Undo2 size={12} />

@@ -182,35 +182,59 @@ export async function updateSession(id: number, updates: Partial<ChatSession>): 
   }
 }
 
-export async function softDeleteSession(id: number): Promise<void> {
-  const owner = requireBrowserOwner();
-  const db = captureOwnerDatabase(owner);
-  const now = new Date().toISOString();
-  await db.chatSessions.update(id, { deletedAt: now, updatedAt: now });
-  assertBrowserOwner(owner);
-  fetch(`/api/sessions/${id}`, {
-    method: "PATCH",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ deleted: true }),
-  }).catch(() => {});
+export interface SessionDeletionReceipt { deletionToken: string; undoUntil: string }
+const deletionReceipts = new Map<string, SessionDeletionReceipt>();
+const metadataQueues = new Map<string, Promise<unknown>>();
 
-  setTimeout(async () => {
-    try {
-      const session = await db.chatSessions.get(id);
-      if (session?.deletedAt) await db.chatSessions.delete(id);
-    } catch {}
-  }, 5000);
+async function mutateMetadata(id: number, action: (send: (body: Record<string, unknown>) => Promise<Record<string, unknown>>, database: ReturnType<typeof captureOwnerDatabase>, key: string) => Promise<void>) {
+  const owner = requireBrowserOwner();
+  const database = captureOwnerDatabase(owner);
+  const key = `${owner.ownerId}:${owner.sessionKey}:${owner.generation}:${id}`;
+  const previous = metadataQueues.get(key) || Promise.resolve();
+  const pending = previous.catch(() => {}).then(async () => {
+    assertBrowserOwner(owner);
+    const send = async (body: Record<string, unknown>) => {
+      assertBrowserOwner(owner);
+      const response = await fetch(`/api/sessions/${id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+      const json = await response.json().catch(() => ({}));
+      assertBrowserOwner(owner);
+      if (!response.ok || json.success !== true) throw new Error(typeof json.error === "string" ? json.error : "无法更新对话，请重试。");
+      return json;
+    };
+    await action(send, database, key);
+  });
+  metadataQueues.set(key, pending);
+  try { await pending; } finally { if (metadataQueues.get(key) === pending) metadataQueues.delete(key); }
+}
+
+export async function softDeleteSession(id: number): Promise<SessionDeletionReceipt> {
+  let receipt!: SessionDeletionReceipt;
+  await mutateMetadata(id, async (send, database, key) => {
+    const json = await send({ deleted: true });
+    const data = json.data as SessionDeletionReceipt | undefined;
+    if (!data || typeof data.deletionToken !== "string" || !Number.isFinite(Date.parse(data.undoUntil))) throw new Error("删除回执无效，请刷新确认对话状态。");
+    receipt = data;
+    deletionReceipts.set(key, receipt);
+    await database.chatSessions.update(id, { deletedAt: new Date().toISOString(), updatedAt: new Date().toISOString() });
+  });
+  return receipt;
 }
 
 export async function undoDeleteSession(id: number): Promise<void> {
-  await db.chatSessions.update(id, {
-    deletedAt: undefined,
-    updatedAt: new Date().toISOString(),
+  await mutateMetadata(id, async (send, database, key) => {
+    const receipt = deletionReceipts.get(key);
+    if (!receipt) throw new Error("没有可撤回的删除，请刷新对话列表。");
+    await send({ deleted: false, deletionToken: receipt.deletionToken });
+    deletionReceipts.delete(key);
+    await database.chatSessions.update(id, { deletedAt: undefined, updatedAt: new Date().toISOString() });
   });
 }
 
 export async function pinSession(id: number, pinned: boolean): Promise<void> {
-  await db.chatSessions.update(id, { pinned, updatedAt: new Date().toISOString() });
+  await mutateMetadata(id, async (send, database) => {
+    await send({ pinned });
+    await database.chatSessions.update(id, { pinned, updatedAt: new Date().toISOString() });
+  });
 }
 
 export async function searchSessions(query: string): Promise<ChatSession[]> {

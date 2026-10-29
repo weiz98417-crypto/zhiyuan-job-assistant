@@ -51,7 +51,7 @@ describe("production Agent short/long-chain regressions", () => {
       "http://localhost/agent?sessionId=93",
       { sessionId: 94, consumeHandoff: true },
       {
-        state: { selected: 93 },
+        state: { selected: 93, __NA: true, _N: true, __PRIVATE_NEXTJS_INTERNALS_TREE: { synthetic: true } },
         replaceState(data, title, url) {
           calls.push({ data, title, url });
         },

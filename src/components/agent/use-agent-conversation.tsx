@@ -215,8 +215,35 @@ export function useAgentConversation() {
   const itemAssemblerRef = useRef<AgentItemAssembler | null>(null);
   const itemSequenceRef = useRef(0);
   const turnItemPrefixRef = useRef("");
+  const sessionListRequestRef = useRef(0);
+  const latestSessionListRef = useRef<Promise<ChatSession[]> | null>(null);
+  const conversationInstanceActiveRef = useRef(true);
 
   const rafRef = useRef<number>(0);
+
+  useEffect(() => {
+    conversationInstanceActiveRef.current = true;
+    return () => {
+      conversationInstanceActiveRef.current = false;
+      sessionGenerationRef.current += 1;
+      currentSessionIdRef.current = null;
+    };
+  }, []);
+
+  const refreshSessions = useCallback(() => {
+    const requestId = ++sessionListRequestRef.current;
+    const request: Promise<ChatSession[]> = listSessions().then((loaded) => {
+      // Obsolete callers also receive the latest snapshot before selecting a fallback.
+      if (requestId !== sessionListRequestRef.current) return latestSessionListRef.current!;
+      setSessions(loaded);
+      return loaded;
+    }, (error) => {
+      if (requestId !== sessionListRequestRef.current) return latestSessionListRef.current!;
+      throw error;
+    });
+    latestSessionListRef.current = request;
+    return request;
+  }, []);
 
   const clearSessionActivity = useCallback(() => {
     sessionGenerationRef.current += 1;
@@ -270,8 +297,8 @@ export function useAgentConversation() {
     if (session.interviewState?.planSnapshot) return;
     if (session.messages.some((m) => m.role === "user")) return;
     await updateSession(sessionId, { title: makeSessionTitle(firstText) });
-    setSessions(await listSessions());
-  }, [makeSessionTitle]);
+    await refreshSessions();
+  }, [makeSessionTitle, refreshSessions]);
 
   // rAF loop: copy ref -> state at ~60fps for smooth typewriter effect
   useEffect(() => {
@@ -437,6 +464,7 @@ export function useAgentConversation() {
           ? `Offer报告 #${offerReportId}`
           : `JD评估 #${jdId}`;
       const id = await createSession([], { title });
+      if (!conversationInstanceActiveRef.current) return;
       createdHandoffSessionIdRef.current = id;
       clearSessionActivity();
       currentSessionIdRef.current = id;
@@ -445,15 +473,16 @@ export function useAgentConversation() {
       setStreamText("");
       setThinkingContent("");
       streamContentRef.current = "";
-      setSessions(await listSessions());
+      await refreshSessions();
 
+      if (!conversationInstanceActiveRef.current) return;
       replaceAgentSessionUrl(window.location.href, { sessionId: id }, window.history);
     };
 
     createDedicatedSession().catch((error) => {
       setSessionLoadError(error instanceof Error ? error.message : "Failed to create handoff session");
     });
-  }, [mounted, streaming, searchParams, clearSessionActivity]);
+  }, [mounted, streaming, searchParams, clearSessionActivity, refreshSessions]);
 
   useEffect(() => {
     if (!mounted || !currentSessionId) return;
@@ -805,6 +834,7 @@ export function useAgentConversation() {
   }, [mounted, currentSessionId, refreshLatestRollbackProposal]);
 
   const clearConsumedHandoffParams = useCallback(() => {
+    if (!conversationInstanceActiveRef.current) return;
     const nextUrl = buildAgentSessionUrl(window.location.href, { consumeHandoff: true });
     if (nextUrl === `${window.location.pathname}${window.location.search}${window.location.hash}`) return;
     replaceAgentSessionUrl(window.location.href, { consumeHandoff: true }, window.history);
@@ -812,6 +842,7 @@ export function useAgentConversation() {
   }, []);
 
   const replaceUrlForSelectedSession = useCallback((sessionId: number) => {
+    if (!conversationInstanceActiveRef.current) return;
     replaceAgentSessionUrl(window.location.href, { sessionId, consumeHandoff: true }, window.history);
     createdHandoffSessionIdRef.current = null;
     handoffSessionCreateKeyRef.current = "";
@@ -1447,8 +1478,7 @@ export function useAgentConversation() {
                   }),
                 },
               });
-              const refreshedSessions = await listSessions();
-              if (isCurrentTurn()) setSessions(refreshedSessions);
+              if (isCurrentTurn()) await refreshSessions();
             }
 
             triggerProfileUpdate({ force: true }).catch(() => {});
@@ -1597,7 +1627,7 @@ export function useAgentConversation() {
         if (abortRef.current === controller) abortRef.current = null;
       }
     },
-    [activeRunNotice, messages, currentSessionId, conversationReady, sessionLoadError, makeSessionTitle, renameSessionFromFirstUserMessage, generateMemoryDigestWithStatus, refreshLatestRollbackProposal],
+    [activeRunNotice, messages, currentSessionId, conversationReady, sessionLoadError, makeSessionTitle, renameSessionFromFirstUserMessage, generateMemoryDigestWithStatus, refreshLatestRollbackProposal, refreshSessions],
   );
 
   useEffect(() => {
@@ -1663,7 +1693,9 @@ export function useAgentConversation() {
     // Trigger profile update before switching
     triggerProfileUpdate({ force: true }).catch(() => {});
 
+    const generation = sessionGenerationRef.current;
     const id = await createSession([]);
+    if (!conversationInstanceActiveRef.current || sessionGenerationRef.current !== generation) return;
     clearSessionActivity();
     setSessionLoadError(null);
     manualSessionSwitchRef.current = id;
@@ -1671,8 +1703,8 @@ export function useAgentConversation() {
     currentSessionIdRef.current = id;
     setCurrentSessionId(id);
     setMessages([]);
-    setSessions(await listSessions());
-  }, [clearSessionActivity, replaceUrlForSelectedSession]);
+    await refreshSessions();
+  }, [clearSessionActivity, replaceUrlForSelectedSession, refreshSessions]);
 
   useEffect(() => {
     if (!mounted || !conversationReady || streaming || !currentSessionId) return;
@@ -1835,18 +1867,20 @@ export function useAgentConversation() {
   }, [clearSessionActivity, replaceUrlForSelectedSession, sessionLoadError, sessions]);
 
   const handleDeleteSession = useCallback(async (id: number) => {
+    const selectionGeneration = sessionGenerationRef.current;
+    const isStillSelected = () => currentSessionIdRef.current === id && sessionGenerationRef.current === selectionGeneration;
     const session = await getSession(id);
     if (!session) return;
-    await softDeleteSession(id);
-    setUndoToast({ id, title: session.title });
+    const receipt = await softDeleteSession(id);
+    setUndoToast({ id, title: session.title, undoUntil: receipt.undoUntil });
 
     // Trigger profile update after deleting session
     triggerProfileUpdate({ force: true }).catch(() => {});
 
     // If deleting current session, switch to another
-    if (id === currentSessionId) {
-      const remaining = await listSessions();
-      if (remaining.length > 0) {
+    if (isStillSelected()) {
+      const remaining = await refreshSessions();
+      if (isStillSelected() && remaining.length > 0) {
         const nextId = remaining[0].id!;
         clearSessionActivity();
         manualSessionSwitchRef.current = nextId;
@@ -1854,23 +1888,25 @@ export function useAgentConversation() {
         currentSessionIdRef.current = nextId;
         setCurrentSessionId(nextId);
         setMessages(remaining[0].messages);
-      } else {
+      } else if (isStillSelected()) {
         const newId = await createSession([]);
-        clearSessionActivity();
-        manualSessionSwitchRef.current = newId;
-        replaceUrlForSelectedSession(newId);
-        currentSessionIdRef.current = newId;
-        setCurrentSessionId(newId);
-        setMessages([]);
+        if (isStillSelected()) {
+          clearSessionActivity();
+          manualSessionSwitchRef.current = newId;
+          replaceUrlForSelectedSession(newId);
+          currentSessionIdRef.current = newId;
+          setCurrentSessionId(newId);
+          setMessages([]);
+        }
       }
     }
-    setSessions(await listSessions());
-  }, [clearSessionActivity, currentSessionId, replaceUrlForSelectedSession]);
+    await refreshSessions();
+  }, [clearSessionActivity, replaceUrlForSelectedSession, refreshSessions, setUndoToast]);
 
   const handleUndoDelete = useCallback(async (id: number) => {
     await undoDeleteSession(id);
     setUndoToast(null);
-    setSessions(await listSessions());
+    await refreshSessions();
     // If no current session (deleted was the only one), select restored
     if (!currentSessionId) {
       const session = await getSession(id);
@@ -1882,12 +1918,12 @@ export function useAgentConversation() {
         setMessages(session.messages);
       }
     }
-  }, [currentSessionId, replaceUrlForSelectedSession]);
+  }, [currentSessionId, replaceUrlForSelectedSession, refreshSessions, setUndoToast]);
 
   const handlePinSession = useCallback(async (id: number, pinned: boolean) => {
     await pinSession(id, pinned);
-    setSessions(await listSessions());
-  }, []);
+    await refreshSessions();
+  }, [refreshSessions]);
 
 
 

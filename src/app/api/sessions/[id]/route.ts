@@ -3,11 +3,11 @@ import { getCurrentUser } from "@/lib/auth";
 import { isAuthenticationError } from "@/lib/security/auth-guards";
 import { getDataRepositories } from "@/lib/data-repositories";
 import {
-  projectSessionMutationForPersistence,
   projectSessionRowForUser,
 } from "@/lib/agent/surface-projection";
 import { readSessionRowsWithDurableMessages } from "@/lib/agent/runtime/session-api-readback";
-import { browserSessionMutationError, hasDurableInterviewCheckpoint } from "@/lib/server/browser-session-mutation";
+import { browserSessionMutationError } from "@/lib/server/browser-session-mutation";
+import { mutateSessionMetadata, SessionMetadataError } from "@/lib/server/session-metadata";
 
 export async function GET(_req: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
@@ -59,18 +59,10 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
     }
     const mutationError = browserSessionMutationError(raw);
     if (mutationError) return NextResponse.json({ success: false, error: mutationError }, { status: 422 });
-    const row = await getDataRepositories().sessions.get(Number(id), user.userId);
-    if (!row || row.deleted_at) return NextResponse.json({ success: false, error: "Session not found" }, { status: 404 });
-    if ("interviewState" in raw || "agentState" in raw) {
-      if (hasDurableInterviewCheckpoint(row.interview_state_json)) {
-        return NextResponse.json({ success: false, error: "本场面试已经开始，状态与执行凭据只由面试引擎维护。" }, { status: 422 });
-      }
-    }
-    const body = projectSessionMutationForPersistence(raw);
-    const ok = await getDataRepositories().sessions.update(Number(id), user.userId, body);
-    if (!ok) return NextResponse.json({ success: false, error: "No fields to update" }, { status: 400 });
-    return NextResponse.json({ success: true });
+    const data = await mutateSessionMetadata(Number(id), user.userId, raw);
+    return NextResponse.json({ success: true, ...(data ? { data } : {}) });
   } catch (err) {
+    if (err instanceof SessionMetadataError) return NextResponse.json({ success: false, error: err.message }, { status: err.status });
     console.error("[sessions] detail update failed", err);
     return NextResponse.json({ success: false, error: "无法更新对话，请稍后重试。" }, { status: 500 });
   }

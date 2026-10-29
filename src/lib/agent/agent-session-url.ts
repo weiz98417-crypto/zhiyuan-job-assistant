@@ -43,6 +43,13 @@ export function replaceAgentSessionUrl(
   history: Pick<History, "state" | "replaceState">,
 ): string {
   const nextUrl = buildAgentSessionUrl(currentHref, options);
-  history.replaceState(history.state, "", nextUrl);
+  const state = history.state && typeof history.state === "object" ? { ...history.state } : null;
+  if (state) {
+    // Router markers bypass Next's URL synchronization; its history adapter restores them.
+    delete state.__NA;
+    delete state._N;
+    delete state.__PRIVATE_NEXTJS_INTERNALS_TREE;
+  }
+  history.replaceState(state, "", nextUrl);
   return nextUrl;
 }
