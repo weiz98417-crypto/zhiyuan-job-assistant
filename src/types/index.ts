@@ -36,6 +36,9 @@ export const STATUS_ORDER: ApplicationStatus[] = [
 ];
 
 export interface InterviewRound {
+  id?: number;
+  contact?: string;
+  location?: string;
   round: number;
   totalRounds?: number;
   date: string;
@@ -55,6 +58,7 @@ export interface Application {
   notes?: string;
   url?: string;
   interviews?: InterviewRound[];
+  reminders?: { id: number; title: string; dueAt: string; status: "pending" | "cancelled" | "completed" }[];
   createdAt: Date;
   updatedAt: Date;
 }

@@ -3,12 +3,13 @@ import type { PoolClient } from "pg";
 import type { ExecutionPrincipal } from "@/lib/agent/runtime/durable-agent-run";
 import { getDataRepositories } from "@/lib/data-repositories";
 import { getDatabaseDriver, isPostgresConfigured, withPostgresClient } from "@/lib/postgres";
-import type { AppRow, JDRow, ReportRow } from "@/lib/server-db";
+import type { AppRow, JDRow, ReportRow } from "@/lib/server-data-types";
 import {
   indexMemorySourceBestEffort,
 } from "@/lib/memory/postgres-memory";
 import { admitMemory } from "@/lib/memory/admission";
 import { isFivePointScore } from "@/lib/score-scale";
+import { reportDetailUrl } from "@/lib/report-links";
 import { AgentWriteAuthorizationError, assertAgentWriteAllowed } from "@/lib/server/agent-write-authorization";
 
 type JsonLike = string | number | boolean | null | undefined | JsonLike[] | { [key: string]: JsonLike };
@@ -210,6 +211,7 @@ async function persistPostgresTransaction(
   client: PoolClient,
   input: NormalizedPersistenceInput,
 ): Promise<PersistJDEvaluationResult> {
+  await client.query("SELECT id FROM users WHERE id=$1 FOR UPDATE", [input.userId]);
   const applicationMax = await client.query(
     "SELECT COALESCE(MAX(num), 0) AS max FROM applications WHERE user_id = $1",
     [input.userId],
@@ -236,8 +238,8 @@ async function persistPostgresTransaction(
     INSERT INTO applications (user_id, num, date, company, role, score, status, pdf_generated, report_path, notes, updated_at)
     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,now())
     ON CONFLICT (user_id, company, role) DO UPDATE SET
-      score=EXCLUDED.score, status=EXCLUDED.status, report_path=EXCLUDED.report_path,
-      notes=EXCLUDED.notes, updated_at=now()
+      score=EXCLUDED.score, status=applications.status, report_path=EXCLUDED.report_path,
+      notes=COALESCE(NULLIF(EXCLUDED.notes,''),applications.notes), updated_at=now()
   `, [
     input.userId,
     rows.application.num,
@@ -320,10 +322,10 @@ function buildRows(
       company: input.company,
       role: input.role,
       score: input.score,
-      status: "Evaluated",
+      status: "evaluated",
       date: input.today,
       pdf_generated: 0,
-      report_path: "",
+      report_path: reportDetailUrl(reportNum),
       notes: "",
     },
     report: {

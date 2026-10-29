@@ -2,7 +2,9 @@
 
 import { resolveReportDetailUrl } from "@/lib/report-links";
 
-import { useEffect, useState, useCallback, useRef } from "react";
+import { Suspense, useEffect, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
+import { isApplicationStatus } from "@/lib/application-status";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   Filter,
@@ -34,8 +36,8 @@ import {
 import { StaggerList, StaggerItem } from "@/components/design/PageTransition";
 import { PageHeading, SearchInput } from "@/components/ui/workbench-primitives";
 import LandingCelebration from "@/components/tracker/LandingCelebration";
-import { Sheet, SheetContent } from "@/components/ui/sheet";
-import { Dialog, DialogContent } from "@/components/ui/overlay";
+import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
+import { Dialog, DialogContent, DialogTitle } from "@/components/ui/overlay";
 import { exportApplicationsMD, downloadAsFile } from "@/lib/exporters";
 import type { Application, ApplicationStatus, InterviewRound } from "@/types";
 import { STATUS_LABELS, STATUS_ORDER } from "@/types";
@@ -67,7 +69,8 @@ function serverApplicationToClient(row: Record<string, unknown>): Application {
     reportPath: String(row.report_path || row.reportPath || ""),
     notes: String(row.notes || ""),
     url: String(row.source_url || row.url || ""),
-    interviews: [],
+    interviews: Array.isArray(row.interviews) ? row.interviews : [],
+    reminders: Array.isArray(row.reminders) ? row.reminders : [],
     createdAt: new Date(String(created)),
     updatedAt: new Date(String(updated)),
   };
@@ -92,10 +95,28 @@ async function patchApplicationStatus(input: {
 }
 
 export default function TrackerPage() {
+  return <Suspense fallback={<p role="status">正在加载投递…</p>}><TrackerPageInner /></Suspense>;
+}
+function localDateTime(date = new Date()) { return new Date(date.getTime() - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 16); }
+function TrackerPageInner() {
+  const router = useRouter();
+  const searchParams = useSearchParams();
+  const requestedStatus = searchParams.get("status");
+  const statusFilter = requestedStatus && isApplicationStatus(requestedStatus) ? requestedStatus : "all";
+  const setStatusFilter = (status: ApplicationStatus | "all") => {
+    const params = new URLSearchParams(searchParams.toString());
+    if (status === "all") params.delete("status"); else params.set("status", status);
+    router.push(`/tracker${params.size ? `?${params}` : ""}`);
+  };
+  useEffect(() => {
+    if (requestedStatus !== null && !isApplicationStatus(requestedStatus)) {
+      const params = new URLSearchParams(searchParams.toString()); params.delete("status");
+      router.replace(`/tracker${params.size ? `?${params}` : ""}`);
+    }
+  }, [requestedStatus, router, searchParams]);
   const [applications, setApplications] = useState<Application[]>([]);
   const [viewMode, setViewMode] = useState<ViewMode>("list");
   const [search, setSearch] = useState("");
-  const [statusFilter, setStatusFilter] = useState<ApplicationStatus | "all">("all");
   const [sortBy, setSortBy] = useState<"date" | "score" | "company">("date");
   const [sortAsc, setSortAsc] = useState(false);
   const [selected, setSelected] = useState<Set<number>>(new Set());
@@ -103,13 +124,15 @@ export default function TrackerPage() {
   const [detailApp, setDetailApp] = useState<Application | null>(null);
   const [dragOverStatus, setDragOverStatus] = useState<ApplicationStatus | null>(null);
   const [showInterviewModal, setShowInterviewModal] = useState<Application | null>(null);
+  const [reminderForm, setReminderForm] = useState<{ app: Application; requestId: string; dueAt: string; title: string } | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
   const [updatingId, setUpdatingId] = useState<number | null>(null);
   const [openStatusMenuId, setOpenStatusMenuId] = useState<number | null>(null);
   const [landingCelebration, setLandingCelebration] = useState<{ company: string; role: string } | null>(null);
   const [interviewForm, setInterviewForm] = useState<InterviewRound>({
     round: 1,
-    date: new Date().toISOString().slice(0, 10),
+    date: localDateTime(),
   });
 
   useEffect(() => {
@@ -175,7 +198,7 @@ export default function TrackerPage() {
   const updateStatus = async (app: Application, status: ApplicationStatus) => {
     // If moving to interview, auto-add interview round
     if (status === "interview" && (!app.interviews || app.interviews.length === 0)) {
-      setShowInterviewModal({ ...app, status: "interview" });
+      addInterviewRound(app);
       return;
     }
     if (!app.id) return;
@@ -187,12 +210,11 @@ export default function TrackerPage() {
       if (status === "offer" && app.status !== "offer") {
         setLandingCelebration({ company: updated.company || app.company, role: updated.role || app.role });
       }
-      if (detailApp && detailApp.id === app.id) {
-        setDetailApp(updated);
-      }
+      setDetailApp((current) => current?.id === updated.id ? updated : current);
+      setActionError(null);
     } catch (error) {
       console.error("[tracker] status update failed:", error);
-      setLoadError(error instanceof Error ? error.message : "status update failed");
+      setActionError(error instanceof Error ? error.message : "status update failed");
     } finally {
       setUpdatingId(null);
     }
@@ -204,13 +226,14 @@ export default function TrackerPage() {
       intent,
       applicationId: String(app.id || ""),
     });
-    if (app.num) params.set("reportNum", String(app.num));
+    const reportUrl = resolveReportDetailUrl(app.reportPath || "");
+    if (reportUrl) params.set("reportNum", new URL(reportUrl, window.location.origin).searchParams.get("report")!);
     if (app.company) params.set("company", app.company);
     if (app.role) params.set("role", app.role);
     window.location.href = `/agent?${params.toString()}`;
   };
 
-  const getTrackerNextActions = useCallback((app: Application): TrackerNextAction[] => {
+  const getTrackerNextActions = (app: Application): TrackerNextAction[] => {
     const status = app.status;
     if (status === "evaluated") {
       return [
@@ -221,7 +244,7 @@ export default function TrackerPage() {
     }
     if (status === "applied") {
       return [
-        { id: "followup", label: "创建跟进", status: "applied", note: "创建跟进提醒", icon: MessageSquare, variant: "soft" },
+        { id: "followup", label: "创建跟进", icon: MessageSquare, variant: "soft", run: (item) => setReminderForm({ app: item, requestId: crypto.randomUUID(), dueAt: localDateTime(new Date(Date.now() + 86400_000)), title: "跟进 " + item.company + " " + item.role }) },
         { id: "responded", label: "记录 HR 回复", status: "responded", icon: MessageSquare, variant: "primary" },
         { id: "prepare", label: "准备面试", status: "interview", icon: ClipboardList, variant: "soft" },
       ];
@@ -254,7 +277,7 @@ export default function TrackerPage() {
     return [
       { id: "reopen", label: "重新评估", status: "evaluated", icon: RotateCcw, variant: "soft" },
     ];
-  }, []);
+  };
 
   const runNextAction = async (app: Application, action: TrackerNextAction) => {
     if (action.run) {
@@ -277,10 +300,11 @@ export default function TrackerPage() {
           if (action.status === "offer" && app.status !== "offer") {
             setLandingCelebration({ company: updated.company || app.company, role: updated.role || app.role });
           }
-          if (detailApp && detailApp.id === app.id) setDetailApp(updated);
+          setDetailApp((current) => current?.id === updated.id ? updated : current);
+          setActionError(null);
         } catch (error) {
           console.error("[tracker] next action failed:", error);
-          setLoadError(error instanceof Error ? error.message : "next action failed");
+          setActionError(error instanceof Error ? error.message : "next action failed");
         } finally {
           setUpdatingId(null);
         }
@@ -296,40 +320,48 @@ export default function TrackerPage() {
     if (!app.id) return;
     setUpdatingId(app.id);
     try {
-      const updated = await patchApplicationStatus({
-        id: app.id,
-        status: "interview",
-        note: `Interview R${interviewForm.round} ${interviewForm.date}${interviewForm.notes ? ` - ${interviewForm.notes}` : ""}`,
-        source: "tracker_page",
-      });
-      setApplications((prev) => prev.map((item) => item.id === updated.id ? {
-        ...updated,
-        interviews: [...(item.interviews || []), { ...interviewForm }],
-      } : item));
-      setDetailApp((prev) => {
-        if (!prev || prev.id !== updated.id) return prev;
-        return { ...updated, interviews: [...(prev.interviews || []), { ...interviewForm }] };
-      });
+      await saveEntity(app, { action: "save_interview", interviewId: interviewForm.id, round: interviewForm.round, totalRounds: interviewForm.totalRounds, scheduledAt: new Date(interviewForm.date).toISOString(), contact: interviewForm.contact || "", location: interviewForm.location || "", notes: interviewForm.notes || "" });
       setShowInterviewModal(null);
     } catch (error) {
       console.error("[tracker] interview save failed:", error);
-      setLoadError(error instanceof Error ? error.message : "interview save failed");
+      setActionError(error instanceof Error ? error.message : "interview save failed");
     } finally {
       setUpdatingId(null);
     }
   };
 
   async function addInterviewRound(app: Application) {
-    if (!app.interviews || app.interviews.length === 0) {
-      setShowInterviewModal(app);
-      return;
-    }
-    const nextRound = (app.interviews[app.interviews.length - 1]?.round || 0) + 1;
+    const nextRound = Math.max(0, ...(app.interviews || []).map((r) => r.round)) + 1;
     setShowInterviewModal(app);
     setInterviewForm({
       round: nextRound,
-      date: new Date().toISOString().slice(0, 10),
+      date: localDateTime(),
     });
+  }
+
+  async function saveEntity(app: Application, body: Record<string, unknown>) {
+    const response = await fetch("/api/data/applications", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...body, id: app.id }) });
+    const result = await response.json();
+    if (!response.ok || !result.success || Number(result.data?.id) !== app.id) throw new Error(result.error || "投递操作失败，请重试。");
+    const updated = serverApplicationToClient(result.data);
+    setApplications((prev) => prev.map((item) => item.id === updated.id ? updated : item));
+    setDetailApp((prev) => prev?.id === updated.id ? updated : prev);
+    setActionError(null);
+  }
+  async function addComparison(app: Application) {
+    setUpdatingId(app.id!);
+    try { await saveEntity(app, { action: "add_comparison" }); router.push(`/compare?applicationId=${app.id}`); }
+    catch (error) { setActionError(error instanceof Error ? error.message : "加入对比失败"); }
+    finally { setUpdatingId(null); }
+  }
+  async function saveReminder() {
+    if (!reminderForm) return;
+    setUpdatingId(reminderForm.app.id!);
+    try {
+      await saveEntity(reminderForm.app, { action: "create_reminder", requestId: reminderForm.requestId, dueAt: new Date(reminderForm.dueAt).toISOString(), title: reminderForm.title });
+      setReminderForm(null);
+    } catch (error) { setActionError(error instanceof Error ? error.message : "提醒保存失败"); }
+    finally { setUpdatingId(null); }
   }
 
   /* ── Drag & Drop (Kanban) ── */
@@ -419,6 +451,7 @@ export default function TrackerPage() {
 
   return (
     <div className="space-y-6">
+      {actionError && !detailApp && !showInterviewModal && !reminderForm && <p role="alert" className="text-red-600">{actionError}</p>}
       {/* Header */}
       <PageHeading
         meta={`${applications.length} 条投递记录`}
@@ -588,6 +621,7 @@ export default function TrackerPage() {
                     );
                   })}
                   <button
+                    aria-label={`查看投递详情：${app.company} ${app.role}`}
                     onClick={() => setDetailApp(app)}
                     className="p-1 text-[var(--color-muted)] hover:text-[var(--color-text)] transition-colors"
                     title="查看详情"
@@ -632,6 +666,7 @@ export default function TrackerPage() {
                         </span>
                       )}
                       <button
+                        aria-label={`查看投递详情：${app.company} ${app.role}`}
                         onClick={() => setDetailApp(app)}
                         className="p-1 text-[var(--color-muted)] hover:text-[var(--color-text)]"
                       >
@@ -722,6 +757,7 @@ export default function TrackerPage() {
                           })}
                         </div>
                         <button
+                          aria-label={`查看投递详情：${app.company} ${app.role}`}
                           onClick={(e) => { e.stopPropagation(); setDetailApp(app); }}
                           className="p-0.5 text-[var(--color-muted)] hover:text-[var(--color-text)]"
                         >
@@ -747,7 +783,9 @@ export default function TrackerPage() {
       {detailApp && (
       <Sheet open onOpenChange={(open) => { if (!open) setDetailApp(null); }}>
         <SheetContent side="right" className="w-full max-w-md overflow-y-auto">
+          <SheetTitle className="sr-only">投递详情</SheetTitle>
           <div className="p-6 space-y-6">
+                {actionError && !showInterviewModal && !reminderForm && <p role="alert" className="text-red-600">{actionError}</p>}
                 {/* Close */}
                 <div className="flex items-center justify-between">
                   <HandwritingTitle as="h2">投递详情</HandwritingTitle>
@@ -841,13 +879,15 @@ export default function TrackerPage() {
                     <div className="space-y-2">
                       {detailApp.interviews.map((r: InterviewRound, i: number) => (
                         <div
-                          key={i}
+                        key={r.id || i}
                           className="flex items-center gap-3 p-2 bg-[var(--color-primary-muted)] rounded-[var(--radius-sm)] text-sm"
                         >
                           <span className="font-[family-name:var(--font-display)] font-bold text-[var(--color-primary)]">
                             R{r.round}
                           </span>
                           <span className="text-[var(--color-text)]">{r.date}</span>
+                          <span>{r.contact} {r.location}</span>
+                          <button type="button" onClick={() => { setInterviewForm({ ...r, date: localDateTime(new Date(r.date)) }); setShowInterviewModal(detailApp); }} aria-label={`编辑第${r.round}轮面试`}>编辑</button>
                           {r.notes && (
                             <span className="text-[var(--color-muted)] text-xs">{r.notes}</span>
                           )}
@@ -864,6 +904,14 @@ export default function TrackerPage() {
                 </PaperCard>
 
                 {/* Quick actions */}
+                <PaperCard padding="sm">
+                  <h3>跟进提醒</h3>
+                  {(detailApp.reminders || []).map((reminder) => <div key={reminder.id} className="py-2 text-sm">
+                    <span>{reminder.title} · {new Date(reminder.dueAt).toLocaleString()} · {reminder.status === "pending" ? "待跟进" : reminder.status === "cancelled" ? "已取消" : "已完成"}</span>
+                    {reminder.status === "pending" && <button type="button" onClick={async () => { try { await saveEntity(detailApp, { action: "cancel_reminder", reminderId: reminder.id }); } catch (error) { setActionError(error instanceof Error ? error.message : "取消失败"); } }}>取消提醒</button>}
+                  </div>)}
+                  <WarmButton size="sm" variant="soft" onClick={() => setReminderForm({ app: detailApp, requestId: crypto.randomUUID(), dueAt: localDateTime(new Date(Date.now() + 86400_000)), title: "跟进 " + detailApp.company })}>创建跟进提醒</WarmButton>
+                </PaperCard>
                 <div className="flex gap-2">
                   <WarmButton
                     variant="primary"
@@ -878,7 +926,8 @@ export default function TrackerPage() {
                     <WarmButton
                       variant="soft"
                       size="sm"
-                      onClick={() => { /* navigate to compare */ }}
+                      disabled={updatingId !== null}
+                      onClick={() => addComparison(detailApp)}
                     >
                       添加到Offer对比
                     </WarmButton>
@@ -893,6 +942,8 @@ export default function TrackerPage() {
       {showInterviewModal && (
       <Dialog open onOpenChange={(open) => { if (!open) setShowInterviewModal(null); }}>
         <DialogContent className="w-full max-w-sm">
+          <DialogTitle className="sr-only">面试轮次</DialogTitle>
+          {actionError && <p role="alert" className="text-red-600">{actionError}</p>}
           <HandwritingTitle as="h2" className="mb-4">面试轮次</HandwritingTitle>
                 <div className="space-y-4">
                   <div>
@@ -900,10 +951,11 @@ export default function TrackerPage() {
                       轮次
                     </label>
                     <input
+                      aria-label="面试轮次"
                       type="number"
                       value={interviewForm.round}
                       min={1}
-                      max={10}
+                      max={50}
                       onChange={(e) =>
                         setInterviewForm({ ...interviewForm, round: parseInt(e.target.value) || 1 })
                       }
@@ -915,10 +967,11 @@ export default function TrackerPage() {
                       总轮次（可选）
                     </label>
                     <input
+                      aria-label="总轮次"
                       type="number"
                       value={interviewForm.totalRounds || ""}
                       min={1}
-                      max={10}
+                      max={50}
                       onChange={(e) =>
                         setInterviewForm({
                           ...interviewForm,
@@ -930,10 +983,11 @@ export default function TrackerPage() {
                   </div>
                   <div>
                     <label className="block text-sm text-[var(--color-text-soft)] mb-1">
-                      日期
+                      面试时间
                     </label>
                     <input
-                      type="date"
+                      aria-label="面试时间"
+                      type="datetime-local"
                       value={interviewForm.date}
                       onChange={(e) =>
                         setInterviewForm({ ...interviewForm, date: e.target.value })
@@ -941,11 +995,16 @@ export default function TrackerPage() {
                       className="w-full bg-[var(--color-bg)] border border-[var(--color-border)] rounded-[var(--radius-sm)] px-3 py-2 text-sm text-[var(--color-text)] focus:outline-none focus:border-[var(--color-primary)]"
                     />
                   </div>
+                  {(["contact", "location"] as const).map((key) => <div key={key}>
+                    <label className="block text-sm mb-1">{key === "contact" ? "联系人" : "地点"}</label>
+                    <input aria-label={key === "contact" ? "联系人" : "地点"} className="w-full border rounded px-3 py-2" value={interviewForm[key] || ""} onChange={(event) => setInterviewForm({ ...interviewForm, [key]: event.target.value })} />
+                  </div>)}
                   <div>
                     <label className="block text-sm text-[var(--color-text-soft)] mb-1">
                       备注（可选）
                     </label>
                     <input
+                      aria-label="面试备注"
                       type="text"
                       value={interviewForm.notes || ""}
                       onChange={(e) =>
@@ -959,7 +1018,7 @@ export default function TrackerPage() {
                     <WarmButton variant="ghost" size="sm" onClick={() => setShowInterviewModal(null)}>
                       取消
                     </WarmButton>
-                    <WarmButton variant="primary" size="sm" onClick={saveInterview}>
+                    <WarmButton variant="primary" size="sm" disabled={updatingId !== null} onClick={saveInterview}>
                       保存面试记录
                     </WarmButton>
                   </div>
@@ -967,6 +1026,18 @@ export default function TrackerPage() {
         </DialogContent>
       </Dialog>
       )}
+
+      {reminderForm && <Dialog open onOpenChange={(open) => { if (!open) setReminderForm(null); }}>
+        <DialogContent aria-label="创建跟进提醒" className="max-w-sm space-y-4">
+          <DialogTitle className="sr-only">创建跟进提醒</DialogTitle>
+          {actionError && <p role="alert" className="text-red-600">{actionError}</p>}
+          <HandwritingTitle as="h2">创建跟进提醒</HandwritingTitle>
+          <input aria-label="提醒内容" value={reminderForm.title} onChange={(event) => setReminderForm({ ...reminderForm, title: event.target.value })} className="w-full border rounded px-3 py-2" />
+          <input aria-label="提醒时间" type="datetime-local" value={reminderForm.dueAt} onChange={(event) => setReminderForm({ ...reminderForm, dueAt: event.target.value })} className="w-full border rounded px-3 py-2" />
+          <WarmButton size="sm" variant="ghost" onClick={() => setReminderForm(null)}>取消</WarmButton>
+          <WarmButton size="sm" variant="primary" disabled={updatingId !== null} onClick={saveReminder}>保存提醒</WarmButton>
+        </DialogContent>
+      </Dialog>}
 
       {landingCelebration && (
         <LandingCelebration

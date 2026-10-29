@@ -1,7 +1,8 @@
-import type { AppRow, ApplicationEventRow, JDRow, ReportRow } from "@/lib/server-db";
-import { getDataRepositories } from "@/lib/data-repositories";
-import { APPLICATION_STATUSES, normalizeApplicationStatus, type ApplicationStatus } from "@/lib/application-status";
-import { reportDetailUrl } from "@/lib/report-links";
+import type { AppRow, ApplicationEventRow, JDRow, ReportRow } from "@/lib/server-data-types";
+import { getDataRepositories, withApplicationTransaction, type DataRepositories } from "@/lib/data-repositories";
+import { APPLICATION_STATUSES, normalizeApplicationStatus, recognizedApplicationStatus, type ApplicationStatus } from "@/lib/application-status";
+import { reportDetailUrl, resolveReportDetailUrl } from "@/lib/report-links";
+import { applicationInteger, ApplicationInputError } from "@/lib/application-validation";
 
 export interface PipelineAction {
   id: string;
@@ -11,6 +12,7 @@ export interface PipelineAction {
 }
 
 export interface TrackApplicationInput {
+  num?: number;
   company?: string;
   role?: string;
   score?: number;
@@ -99,10 +101,9 @@ function eventMetadata(input?: Record<string, unknown>): string {
   return JSON.stringify(input || {});
 }
 
-async function findExistingApplication(input: ApplicationContextInput, userId: string): Promise<{ application?: AppRow; candidates: AppRow[]; ambiguous: boolean }> {
-  const repos = getDataRepositories();
+async function findExistingApplication(input: ApplicationContextInput, userId: string, applications = getDataRepositories().applications): Promise<{ application?: AppRow; candidates: AppRow[]; ambiguous: boolean }> {
   if (input.id) {
-    const application = await repos.applications.get(Number(input.id), userId);
+    const application = await applications.get(Number(input.id), userId);
     return { application, candidates: application ? [application] : [], ambiguous: false };
   }
 
@@ -113,7 +114,7 @@ async function findExistingApplication(input: ApplicationContextInput, userId: s
     role: clean(input.role) || undefined,
     limit: 10,
   };
-  const candidates = await repos.applications.list(filters, userId);
+  const candidates = await applications.list(filters, userId);
   if (candidates.length === 0) return { candidates: [], ambiguous: false };
 
   const exact = candidates.filter((row) => {
@@ -127,6 +128,10 @@ async function findExistingApplication(input: ApplicationContextInput, userId: s
 }
 
 export async function trackApplication(input: TrackApplicationInput, userId: string): Promise<TrackApplicationResult> {
+  if (input.num !== undefined) applicationInteger(input.num, "投递编号", 2_147_483_647);
+  if (input.reportNum !== undefined) applicationInteger(input.reportNum, "报告编号", 2_147_483_647);
+  if (input.jdId !== undefined) applicationInteger(input.jdId, "JD编号");
+  if (input.status !== undefined && !recognizedApplicationStatus(input.status)) throw new ApplicationInputError("不支持的投递状态");
   const company = clean(input.company);
   const role = clean(input.role);
   if (!company || !role) {
@@ -139,54 +144,68 @@ export async function trackApplication(input: TrackApplicationInput, userId: str
     };
   }
 
-  const repos = getDataRepositories();
-  const before = await findExistingApplication({ company, role }, userId);
-  const status = normalizeApplicationStatus(input.status);
-  const saved = await repos.applications.upsert({
-    num: input.reportNum || before.application?.num || Date.now(),
-    date: input.date || before.application?.date || today(),
-    company,
-    role,
-    score: Number(input.score ?? before.application?.score ?? 0),
-    status,
-    pdf_generated: before.application?.pdf_generated || 0,
-    report_path: before.application?.report_path || reportPath(input.reportNum),
-    notes: input.notes || before.application?.notes || "",
-    jd_id: input.jdId ?? before.application?.jd_id ?? null,
-    source_url: input.sourceUrl || before.application?.source_url || "",
-    metadata_json: eventMetadata(input.metadata),
-  }, userId);
+  return withApplicationTransaction(userId, async (applications) => {
+    const existing = await applications.list({ company, role, exactIdentity: true }, userId);
+    if (existing.length > 1) throw new ApplicationInputError("存在多个同公司同岗位申请，请先核对记录", 409);
+    const before = { application: existing[0] };
+    const status = normalizeApplicationStatus(input.status);
+    const saved = await applications.upsert({
+      num: before.application?.num || input.num || 0,
+      date: input.date || before.application?.date || today(),
+      company,
+      role,
+      score: Number(input.score ?? before.application?.score ?? 0),
+      status,
+      pdf_generated: before.application?.pdf_generated || 0,
+      report_path: input.reportNum ? reportPath(input.reportNum) : before.application?.report_path || "",
+      notes: input.notes || before.application?.notes || "",
+      jd_id: input.jdId ?? before.application?.jd_id ?? null,
+      source_url: input.sourceUrl || before.application?.source_url || "",
+      metadata_json: input.metadata === undefined ? before.application?.metadata_json || "{}" : eventMetadata(input.metadata),
+    }, userId);
 
-  if (!saved.id) {
-    return { success: false, created: false, updated: false, error: "投递追踪写入后没有读回记录。", errorCategory: "permanent" };
-  }
-  const created = !before.application || !sameIdentity(before.application, saved);
-  const event = await repos.applications.insertEvent({
-    application_id: saved.id,
-    event_type: created ? "tracked" : "updated",
-    from_status: before.application?.status || null,
-    to_status: saved.status,
-    note: input.notes || (created ? "加入投递追踪" : "更新投递追踪"),
-    source: input.source || "pipeline",
-    metadata_json: eventMetadata({ ...input.metadata, reportNum: input.reportNum, jdId: input.jdId }),
-  }, userId);
-  const events = await repos.applications.listEvents(saved.id, userId);
-  return {
-    success: true,
-    created,
-    updated: !created,
-    data: saved,
-    event,
-    nextActions: suggestNextActions(saved, events),
-  };
+    if (!saved.id) {
+      return { success: false, created: false, updated: false, error: "投递追踪写入后没有读回记录。", errorCategory: "permanent" };
+    }
+    const created = !before.application || !sameIdentity(before.application, saved);
+    const changed = created || ["num", "status", "score", "report_path", "notes", "jd_id", "source_url"].some((key) => (before.application as unknown as Record<string, unknown>)?.[key] !== (saved as unknown as Record<string, unknown>)[key]);
+    const event = changed ? await applications.insertEvent({
+      application_id: saved.id,
+      event_type: created ? "tracked" : "updated",
+      from_status: before.application?.status || null,
+      to_status: saved.status,
+      note: input.notes || (created ? "加入投递追踪" : "更新投递追踪"),
+      source: input.source || "pipeline",
+      metadata_json: eventMetadata({ ...input.metadata, reportNum: input.reportNum, jdId: input.jdId }),
+    }, userId) : undefined;
+    const events = await applications.listEvents(saved.id, userId);
+    return {
+      success: true,
+      created,
+      updated: !created,
+      data: saved,
+      event,
+      nextActions: suggestNextActions(saved, events),
+    };
+  });
 }
 
 export async function updateApplicationStatus(input: UpdateApplicationStatusInput, userId: string): Promise<UpdateApplicationStatusResult> {
+  if (!recognizedApplicationStatus(input.status)) throw new ApplicationInputError("不支持的投递状态");
+  if (input.id !== undefined) applicationInteger(input.id, "申请编号");
   const status = normalizeApplicationStatus(input.status);
   if (!APPLICATION_STATUSES.includes(status)) {
     return { success: false, error: `不支持的投递状态: ${input.status}`, errorCategory: "need_user_input" };
   }
-  const match = await findExistingApplication(input, userId);
+  const result = await withApplicationTransaction(userId, (applications) => updateStatusInTransaction(input, userId, status, applications));
+  if (result.data && result.event) {
+    void recordApplicationOutcomeEvent(userId, result.data, normalizeApplicationStatus(result.event.from_status || "evaluated"), status, input.note || "", result.event.id).catch(() => undefined);
+  }
+  return result;
+}
+
+async function updateStatusInTransaction(input: UpdateApplicationStatusInput, userId: string, status: ApplicationStatus, applications: DataRepositories["applications"]): Promise<UpdateApplicationStatusResult> {
+  const match = await findExistingApplication(input, userId, applications);
   if (match.ambiguous) {
     return {
       success: false,
@@ -199,16 +218,15 @@ export async function updateApplicationStatus(input: UpdateApplicationStatusInpu
   if (!match.application?.id) {
     return { success: false, error: "没有找到可更新的投递追踪记录。", errorCategory: "need_user_input" };
   }
-  const repos = getDataRepositories();
   const beforeStatus = normalizeApplicationStatus(match.application.status);
   // Spec 29 幂等守卫（eng review S3-2）：同状态重复迁移不重复写事件、不重复入账本
   if (beforeStatus === status) {
-    return { success: true, data: match.application, nextActions: suggestNextActions(match.application, await repos.applications.listEvents(match.application.id, userId)) };
+    return { success: true, data: match.application, nextActions: suggestNextActions(match.application, await applications.listEvents(match.application.id, userId)) };
   }
-  const saved = await repos.applications.updateStatus(match.application.id, status, userId, input.note);
+  const saved = await applications.updateStatus(match.application.id, status, userId, input.note);
   if (!saved?.id) return { success: false, error: "状态更新后没有读回记录。", errorCategory: "permanent" };
 
-  const event = await repos.applications.insertEvent({
+  const event = await applications.insertEvent({
     application_id: saved.id,
     event_type: "status_changed",
     from_status: beforeStatus,
@@ -219,8 +237,7 @@ export async function updateApplicationStatus(input: UpdateApplicationStatusInpu
   }, userId);
   // Spec 29（投递结果回流）：状态迁移作为确定性完成事件写记忆账本——
   // 投递结局是客观事件（即事实、不需确认）；由它推导的偏好属推断，仍走候选确认。
-  void recordApplicationOutcomeEvent(userId, saved, beforeStatus, status, input.note || "", event?.id).catch(() => undefined);
-  const events = await repos.applications.listEvents(saved.id, userId);
+  const events = await applications.listEvents(saved.id, userId);
   return { success: true, data: saved, event, nextActions: suggestNextActions(saved, events) };
 }
 
@@ -242,7 +259,9 @@ async function recordApplicationOutcomeEvent(
     console.warn(`[application-outcome] admitMemory rejected: ${result.reason}`);
   }
   // Spec 30 / WP5：sourced_jd_follow_through——带薪资来源标注的评估完成后同 report 投递
-  void recordSourcedFollowThrough(userId, application.num).catch(() => undefined);
+  const reportUrl = resolveReportDetailUrl(application.report_path || "");
+  const reportNum = reportUrl ? Number(new URL(reportUrl, "http://application.local").searchParams.get("report")) : undefined;
+  void recordSourcedFollowThrough(userId, reportNum).catch(() => undefined);
 }
 
 /** 查关联 report 是否带薪资来源标注；是则记 follow-through 事件（无窗口扫描，payload 带时间可事后算）。 */
@@ -339,7 +358,9 @@ export async function getApplicationContext(input: ApplicationContextInput, user
     return { events: [], nextActions: [], needsClarification: true, message: "没有找到对应的投递追踪记录。" };
   }
   const events = await repos.applications.listEvents(match.application.id, userId);
-  const report = match.application.num ? await repos.reports.get(match.application.num, userId) : undefined;
+  const detailUrl = resolveReportDetailUrl(match.application.report_path || "");
+  const reportNum = detailUrl ? Number(new URL(detailUrl, "http://application.local").searchParams.get("report")) : undefined;
+  const report = reportNum ? await repos.reports.get(reportNum, userId) : undefined;
   const jd = match.application.jd_id ? await repos.jds.get(Number(match.application.jd_id), userId) : undefined;
   return {
     application: match.application,

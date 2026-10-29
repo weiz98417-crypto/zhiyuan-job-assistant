@@ -3,6 +3,7 @@ import { getCurrentUser } from "@/lib/auth";
 import { getDataRepositories } from "@/lib/data-repositories";
 import { offerReadBackMatches } from "@/lib/offer-persistence-verifier";
 import { AgentWriteAuthorizationError, assertInteractiveWriteRequest } from "@/lib/server/agent-write-authorization";
+import { ApplicationInputError } from "@/lib/application-validation";
 
 export async function GET() {
   try {
@@ -10,6 +11,7 @@ export async function GET() {
     const rows = await getDataRepositories().offers.list(user.userId);
     return NextResponse.json({ success: true, data: rows });
   } catch (err) {
+    if (err instanceof ApplicationInputError) return NextResponse.json({ success: false, error: err.message }, { status: err.status });
     if (err instanceof Error && err.message === "Not authenticated") {
       return NextResponse.json({ success: false, error: "Unauthorized" }, { status: 401 });
     }
@@ -42,6 +44,7 @@ export async function POST(request: Request) {
 
     return NextResponse.json({ success: true, data: { ...data, readBackVerified } }, { status: data.created ? 201 : 200 });
   } catch (err) {
+    if (err instanceof ApplicationInputError) return NextResponse.json({ success: false, error: err.message }, { status: err.status });
     if (err instanceof Error && err.message === "Not authenticated") {
       return NextResponse.json({ success: false, error: "Unauthorized" }, { status: 401 });
     }

@@ -113,7 +113,7 @@ export function offerReadBackMatches(row: AnyRow | undefined, input: AnyRow, exp
     textValue(row.city_cost_level) === textValue(expected.city_cost_level) &&
     textValue(row.job_nature) === textValue(expected.job_nature) &&
     canonicalJson(row.benefits_json, {}) === canonicalJson(expected.benefits_json, {}) &&
-    nullableNumberMatches(row.application_id, expected.application_id)
+    (input.application_id === undefined || nullableNumberMatches(row.application_id, expected.application_id))
   );
 }
 

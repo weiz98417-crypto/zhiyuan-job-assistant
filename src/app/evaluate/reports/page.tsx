@@ -230,7 +230,7 @@ function ReportsPageInner() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          num: app.num,
+          reportNum: app.num,
           date: app.date,
           company: app.company,
           role: app.role,

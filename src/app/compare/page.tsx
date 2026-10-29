@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { Suspense, useEffect, useMemo, useState } from "react";
+import { useSearchParams } from "next/navigation";
 import { Bot, CheckSquare, FileText, HelpCircle, Pencil, Plus, Scale } from "lucide-react";
 import { HandwritingTitle, PaperCard, ScoreBadge, WarmButton } from "@/components/design";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/overlay";
@@ -235,6 +236,12 @@ function statusBadge(status: "unevaluated" | "evaluated" | "stale") {
 }
 
 export default function ComparePage() {
+  return <Suspense fallback={<p role="status">正在加载对比…</p>}><ComparePageInner /></Suspense>;
+}
+function ComparePageInner() {
+  const searchParams = useSearchParams();
+  const targetApplicationId = Number(searchParams.get("applicationId"));
+  const [members, setMembers] = useState<{ id: number; applicationId: number; offerId: number | null; company: string; role: string }[]>([]);
   const [offers, setOffers] = useState<Offer[]>([]);
   const [reports, setReports] = useState<OfferReportRow[]>([]);
   const [selectedOfferId, setSelectedOfferId] = useState<number | null>(null);
@@ -242,6 +249,9 @@ export default function ComparePage() {
   const [compareMode, setCompareMode] = useState(false);
   const [showForm, setShowForm] = useState(false);
   const [editingOfferId, setEditingOfferId] = useState<number | null>(null);
+  const [formApplicationId, setFormApplicationId] = useState<number | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [form, setForm] = useState({
@@ -258,6 +268,8 @@ export default function ComparePage() {
 
   const resetForm = () => {
     setEditingOfferId(null);
+    setFormApplicationId(null);
+    setSaveError(null);
     setForm({ company: "", role: "", monthlySalary: "", monthsPerYear: "12", annualBonus: "", annualBonusUnit: "months", annualBonusIncludedInSalary: false, location: "", otherBenefits: "" });
   };
 
@@ -265,12 +277,21 @@ export default function ComparePage() {
     setLoading(true);
     setError(null);
     try {
-      const [offerRes, reportRes] = await Promise.all([
+      const [offerRes, reportRes, memberRes] = await Promise.all([
         fetch("/api/offers"),
         fetch("/api/offer-reports"),
+        fetch("/api/data/applications?comparison=1", { cache: "no-store" }),
       ]);
       const offerJson = await offerRes.json();
       const reportJson = await reportRes.json();
+      const memberJson = await memberRes.json();
+      if (!offerRes.ok || !reportRes.ok || !memberRes.ok || !offerJson.success || !reportJson.success || !memberJson.success || !Array.isArray(memberJson.data)) throw new Error("Offer 工作台读取失败，请重试。");
+      const loadedMembers = memberJson.data as typeof members;
+      setMembers(loadedMembers);
+      const memberOfferIds = loadedMembers.map((member) => member.offerId).filter((id): id is number => id !== null);
+      const targetOfferId = loadedMembers.find((member) => member.applicationId === targetApplicationId)?.offerId;
+      if (targetOfferId) memberOfferIds.unshift(targetOfferId);
+      setCompareIds(new Set([...new Set(memberOfferIds)].slice(0, 4)));
       const loadedReports = reportJson.success && Array.isArray(reportJson.data)
         ? reportJson.data as OfferReportRow[]
         : [];
@@ -280,7 +301,6 @@ export default function ComparePage() {
       const merged = mergeOffersWithReports(loadedOffers, loadedReports);
       setReports(loadedReports);
       setOffers(merged);
-      setSelectedOfferId((current) => current ?? null);
     } catch (err) {
       setError(err instanceof Error ? err.message : "加载失败");
     } finally {
@@ -291,6 +311,13 @@ export default function ComparePage() {
   useEffect(() => {
     loadData();
   }, []);
+  useEffect(() => {
+    const member = members.find((member) => member.applicationId === targetApplicationId);
+    if (member) {
+      setSelectedOfferId(member.offerId);
+      if (member.offerId) setCompareIds((current) => new Set([...new Set([member.offerId!, ...current])].slice(0, 4)));
+    }
+  }, [members, targetApplicationId]);
 
   const selectedOffer = offers.find((o) => o.id === selectedOfferId) || null;
   const selectedReport = selectedOffer ? reportForOffer(selectedOffer, reports) : null;
@@ -413,7 +440,10 @@ export default function ComparePage() {
   }
 
   async function saveOffer() {
-    if (!form.company.trim() || !form.role.trim()) return;
+    if (saving || !form.company.trim() || !form.role.trim()) return;
+    setSaving(true);
+    setSaveError(null);
+    try {
     const endpoint = editingOfferId ? `/api/offers/${editingOfferId}` : "/api/offers";
     const res = await fetch(endpoint, {
       method: editingOfferId ? "PUT" : "POST",
@@ -428,16 +458,21 @@ export default function ComparePage() {
         annual_bonus_included_in_salary: form.annualBonusIncludedInSalary,
         location: form.location.trim(),
         other_benefits: form.otherBenefits.trim(),
+        ...(formApplicationId ? { application_id: formApplicationId } : {}),
       }),
     });
     const json = await res.json();
-    if (!json.success) {
-      setError(json.error || "保存失败");
-      return;
+    if (!res.ok || !json.success) throw new Error(json.error || "保存失败");
+    if (formApplicationId) {
+      const memberRes = await fetch("/api/data/applications", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "add_comparison", id: formApplicationId }) });
+      const memberJson = await memberRes.json();
+      if (!memberRes.ok || !memberJson.success) throw new Error("录用条件已保存，对比关联未完成，请重试保存。");
     }
     setShowForm(false);
     resetForm();
     await loadData();
+    } catch (error) { setSaveError(error instanceof Error ? error.message : "保存失败，请重试。"); }
+    finally { setSaving(false); }
   }
 
   const selectedForCompare = offers.filter((offer) => compareIds.has(offer.id!));
@@ -500,6 +535,15 @@ export default function ComparePage() {
           {error}
         </div>
       )}
+
+      {members.length > 0 && <PaperCard padding="md" className="space-y-3">
+        <HandwritingTitle as="h2">已加入对比的申请</HandwritingTitle>
+        {members.map((member) => <div key={member.id} aria-current={member.applicationId === targetApplicationId ? "true" : undefined} className="flex items-center justify-between gap-3 border-b py-3">
+          <div><p>{member.company} · {member.role}</p><p className="text-sm text-[var(--color-muted)]">{member.offerId === null ? "尚未录入录用条件" : "已关联录用档案"}</p></div>
+          {member.offerId !== null ? <WarmButton variant="soft" size="sm" onClick={() => setSelectedOfferId(member.offerId)}>查看录用档案</WarmButton>
+            : <WarmButton variant="soft" size="sm" onClick={() => { resetForm(); setFormApplicationId(member.applicationId); setForm((form) => ({ ...form, company: member.company, role: member.role })); setShowForm(true); }}>整理录用材料</WarmButton>}
+        </div>)}
+      </PaperCard>}
 
       {compareMode ? (
         <PaperCard padding="md" className="space-y-4">
@@ -792,6 +836,7 @@ export default function ComparePage() {
         <Dialog open onOpenChange={(open) => { if (!open) { setShowForm(false); resetForm(); } }}>
           <DialogContent className="w-[calc(100%-2rem)]!">
             <DialogTitle className="sr-only">{editingOfferId ? "编辑 Offer" : "录入 Offer"}</DialogTitle>
+            {saveError && <p role="alert" className="text-red-600">{saveError}</p>}
             <div className="mb-4">
               <HandwritingTitle as="h2">{editingOfferId ? "编辑 Offer" : "录入 Offer"}</HandwritingTitle>
             </div>
@@ -799,11 +844,11 @@ export default function ComparePage() {
               <div className="grid gap-3 sm:grid-cols-2">
                 <label className="space-y-1 text-sm">
                   <span className="text-[var(--color-text-soft)]">公司</span>
-                  <input value={form.company} onChange={(e) => setForm({ ...form, company: e.target.value })} className="w-full rounded-[var(--radius-sm)] border border-[var(--color-border)] bg-[var(--color-bg)] px-3 py-2" />
+                  <input readOnly={formApplicationId !== null} value={form.company} onChange={(e) => setForm({ ...form, company: e.target.value })} className="w-full rounded-[var(--radius-sm)] border border-[var(--color-border)] bg-[var(--color-bg)] px-3 py-2" />
                 </label>
                 <label className="space-y-1 text-sm">
                   <span className="text-[var(--color-text-soft)]">岗位</span>
-                  <input value={form.role} onChange={(e) => setForm({ ...form, role: e.target.value })} className="w-full rounded-[var(--radius-sm)] border border-[var(--color-border)] bg-[var(--color-bg)] px-3 py-2" />
+                  <input readOnly={formApplicationId !== null} value={form.role} onChange={(e) => setForm({ ...form, role: e.target.value })} className="w-full rounded-[var(--radius-sm)] border border-[var(--color-border)] bg-[var(--color-bg)] px-3 py-2" />
                 </label>
               </div>
               <div className="grid gap-3 sm:grid-cols-3">
@@ -842,7 +887,7 @@ export default function ComparePage() {
               </label>
               <div className="flex justify-end gap-2">
                 <WarmButton variant="ghost" size="sm" onClick={() => { setShowForm(false); resetForm(); }}>取消</WarmButton>
-                <WarmButton variant="primary" size="sm" onClick={saveOffer}>保存</WarmButton>
+                <WarmButton variant="primary" size="sm" disabled={saving} onClick={saveOffer}>{saving ? "保存中…" : "保存"}</WarmButton>
               </div>
             </div>
           </DialogContent>

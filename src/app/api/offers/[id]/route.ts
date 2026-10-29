@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/auth";
 import { getDataRepositories } from "@/lib/data-repositories";
 import { offerReadBackMatches } from "@/lib/offer-persistence-verifier";
+import { ApplicationInputError } from "@/lib/application-validation";
 
 interface RouteContext {
   params: Promise<{ id: string }>;
@@ -56,6 +57,7 @@ export async function PUT(request: Request, context: RouteContext) {
     }
     return NextResponse.json({ success: true, data: { ...row, readBackVerified } });
   } catch (err) {
+    if (err instanceof ApplicationInputError) return NextResponse.json({ success: false, error: err.message }, { status: err.status });
     if (err instanceof Error && err.message === "Not authenticated") {
       return NextResponse.json({ success: false, error: "Unauthorized" }, { status: 401 });
     }

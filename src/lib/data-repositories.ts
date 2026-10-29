@@ -35,8 +35,10 @@ import type {
   ReportRow,
   SignalQuery,
   SignalRow,
-} from "@/lib/server-db";
+} from "@/lib/server-data-types";
 import { normalizeApplicationStatus } from "@/lib/application-status";
+import { applicationInteger, ApplicationInputError } from "@/lib/application-validation";
+import { assertAgentWriteAllowed } from "@/lib/server/agent-write-authorization";
 import type {
   ResumeChunkRecord,
   ResumeDocumentRecord,
@@ -1948,6 +1950,7 @@ function createPostgresResumeDraftRepository(): DataRepositories["resumeDrafts"]
 }
 
 export interface ApplicationListFilters {
+  exactIdentity?: boolean;
   id?: number;
   reportNum?: number;
   jdId?: number;
@@ -2230,22 +2233,42 @@ function createPostgresResumeEditProposalRepository(): DataRepositories["resumeE
   };
 }
 
-function createPostgresApplicationRepository(): DataRepositories["applications"] {
+export async function withApplicationTransaction<T>(userId: string, work: (applications: DataRepositories["applications"]) => Promise<T>): Promise<T> {
+  // Approval checks may query the pool: complete them before borrowing a transaction connection.
+  await assertAgentWriteAllowed("application", "application", userId);
+  return withPostgresClient(async (client) => {
+    await client.query("BEGIN");
+    try {
+      // Serialize identity allocation and event writes together for each owner.
+      await client.query("SELECT id FROM users WHERE id=$1 FOR UPDATE", [userId]);
+      const result = await work(createPostgresApplicationRepository(client, userId));
+      await client.query("COMMIT");
+      return result;
+    } catch (error) { await client.query("ROLLBACK"); throw error; }
+  });
+}
+
+function createPostgresApplicationRepository(transactionClient?: PoolClient, transactionOwner?: string): DataRepositories["applications"] {
+  const withClient = <T>(work: (client: PoolClient) => Promise<T>) => transactionClient ? work(transactionClient) : withPostgresClient(work);
+  const authorize = async (userId: string) => {
+    if (!transactionClient) return assertAgentWriteAllowed("application", "application", userId);
+    if (transactionOwner !== userId) throw new ApplicationInputError("无权写入其他账号的投递", 403);
+  };
   return {
     async list(filters, userId) {
-      return withPostgresClient(async (client) => {
+      return withClient(async (client) => {
         const clauses = ["user_id = $1"];
         const params: unknown[] = [userId];
         if (filters.id) { params.push(filters.id); clauses.push(`id = $${params.length}`); }
         if (filters.reportNum) {
-          params.push(filters.reportNum);
-          clauses.push(`(num = $${params.length} OR report_path ILIKE $${params.length + 1})`);
-          params.push(`%${String(filters.reportNum).padStart(3, "0")}%`);
+          const reportIndex = params.length + 1;
+          params.push(`/evaluate/reports?report=${filters.reportNum}`, `/api/reports/${filters.reportNum}/pdf`, `^/?reports/0*${filters.reportNum}(-[^/]+)?[.]md$`);
+          clauses.push(`(report_path IN ($${reportIndex},$${reportIndex + 1}) OR report_path ~ $${reportIndex + 2})`);
         }
         if (filters.jdId) { params.push(filters.jdId); clauses.push(`jd_id = $${params.length}`); }
         if (filters.status) { params.push(normalizeApplicationStatus(filters.status)); clauses.push(`lower(status) = $${params.length}`); }
-        if (filters.company) { params.push(`%${filters.company}%`); clauses.push(`company ILIKE $${params.length}`); }
-        if (filters.role) { params.push(`%${filters.role}%`); clauses.push(`role ILIKE $${params.length}`); }
+        if (filters.company) { params.push(filters.exactIdentity ? filters.company : `%${filters.company}%`); clauses.push(filters.exactIdentity ? `lower(company)=lower($${params.length})` : `company ILIKE $${params.length}`); }
+        if (filters.role) { params.push(filters.exactIdentity ? filters.role : `%${filters.role}%`); clauses.push(filters.exactIdentity ? `lower(role)=lower($${params.length})` : `role ILIKE $${params.length}`); }
         if (typeof filters.score_min === "number" && Number.isFinite(filters.score_min)) { params.push(filters.score_min); clauses.push(`score >= $${params.length}`); }
         if (filters.date_from) { params.push(filters.date_from); clauses.push(`date >= $${params.length}`); }
         let sql = `SELECT * FROM applications WHERE ${clauses.join(" AND ")} ORDER BY num DESC`;
@@ -2255,32 +2278,51 @@ function createPostgresApplicationRepository(): DataRepositories["applications"]
       });
     },
     async get(id, userId) {
-      return withPostgresClient(async (client) => {
+      return withClient(async (client) => {
         const row = one<AppRow>(await client.query("SELECT * FROM applications WHERE id=$1 AND user_id=$2", [id, userId]));
         return row ? normalizeApplicationRecord(row) : undefined;
       });
     },
     async upsert(app, userId) {
-      return withPostgresClient(async (client) => {
+      await authorize(userId);
+      return withClient(async (client) => {
         const payload = normalizeApplicationPayload(app);
-        const result = await client.query(`
-        INSERT INTO applications (user_id, num, date, company, role, score, status, pdf_generated, report_path, notes, jd_id, source_url, metadata_json, updated_at)
-        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13::jsonb,now())
-        ON CONFLICT (user_id, company, role) DO UPDATE SET
-          num=EXCLUDED.num, date=EXCLUDED.date, score=EXCLUDED.score, status=EXCLUDED.status,
-          pdf_generated=EXCLUDED.pdf_generated, report_path=EXCLUDED.report_path, notes=EXCLUDED.notes,
-          jd_id=COALESCE(EXCLUDED.jd_id, applications.jd_id),
-          source_url=COALESCE(NULLIF(EXCLUDED.source_url, ''), applications.source_url),
-          metadata_json=EXCLUDED.metadata_json, updated_at=now()
-        RETURNING *
-      `, [userId, payload.num, payload.date, payload.company, payload.role, payload.score, payload.status, payload.pdf_generated, payload.report_path, payload.notes, payload.jd_id, payload.source_url, payload.metadata_json]);
-        const saved = one<AppRow>(result);
-        if (!saved) throw new Error("Application upsert read-back failed");
-        return normalizeApplicationRecord(saved);
+        if (!transactionClient) await client.query("BEGIN");
+        try {
+          await client.query("SELECT id FROM users WHERE id=$1 FOR UPDATE", [userId]);
+          const existing = await client.query("SELECT company, role, num FROM applications WHERE user_id=$1 AND lower(company)=lower($2) AND lower(role)=lower($3) LIMIT 2", [userId, payload.company, payload.role]);
+          if (existing.rows.length > 1) throw new Error("Multiple applications have the same company and role; review the existing records before updating");
+          if (existing.rows[0]) {
+            payload.company = existing.rows[0].company;
+            payload.role = existing.rows[0].role;
+          }
+          payload.num = existing.rows[0]?.num || payload.num || Number((await client.query("SELECT COALESCE(MAX(num), 0)::bigint + 1 AS next_num FROM applications WHERE user_id=$1", [userId])).rows[0].next_num);
+          applicationInteger(payload.num, "投递编号", 2_147_483_647);
+          if (!existing.rows[0] && (await client.query("SELECT 1 FROM applications WHERE user_id=$1 AND num=$2", [userId, payload.num])).rowCount) throw new ApplicationInputError("投递编号已被其他申请使用", 409);
+          const result = await client.query(`
+            INSERT INTO applications (user_id, num, date, company, role, score, status, pdf_generated, report_path, notes, jd_id, source_url, metadata_json, updated_at)
+            VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13::jsonb,now())
+            ON CONFLICT (user_id, company, role) DO UPDATE SET
+              num=applications.num, date=EXCLUDED.date, score=EXCLUDED.score, status=applications.status,
+              pdf_generated=EXCLUDED.pdf_generated, report_path=EXCLUDED.report_path, notes=EXCLUDED.notes,
+              jd_id=COALESCE(EXCLUDED.jd_id, applications.jd_id),
+              source_url=COALESCE(NULLIF(EXCLUDED.source_url, ''), applications.source_url),
+              metadata_json=EXCLUDED.metadata_json, updated_at=now()
+            RETURNING *
+          `, [userId, payload.num, payload.date, payload.company, payload.role, payload.score, payload.status, payload.pdf_generated, payload.report_path, payload.notes, payload.jd_id, payload.source_url, payload.metadata_json]);
+          const saved = one<AppRow>(result);
+          if (!saved) throw new Error("Application upsert read-back failed");
+          if (!transactionClient) await client.query("COMMIT");
+          return normalizeApplicationRecord(saved);
+        } catch (error) {
+          if (!transactionClient) await client.query("ROLLBACK");
+          throw error;
+        }
       });
     },
     async updateStatus(id, status, userId, note) {
-      return withPostgresClient(async (client) => {
+      await authorize(userId);
+      return withClient(async (client) => {
         const result = await client.query(`
           UPDATE applications
           SET status=$1, notes=COALESCE(NULLIF($2, ''), notes), updated_at=now()
@@ -2292,7 +2334,8 @@ function createPostgresApplicationRepository(): DataRepositories["applications"]
       });
     },
     async insertEvent(event, userId) {
-      return withPostgresClient(async (client) => {
+      await authorize(userId);
+      return withClient(async (client) => {
         const payload = normalizeApplicationEventPayload(event);
         const result = await client.query(`
           INSERT INTO application_events (user_id, application_id, event_type, from_status, to_status, note, source, metadata_json)
@@ -2305,7 +2348,7 @@ function createPostgresApplicationRepository(): DataRepositories["applications"]
       });
     },
     async listEvents(applicationId, userId) {
-      return withPostgresClient(async (client) => {
+      return withClient(async (client) => {
         const result = await client.query(
           "SELECT * FROM application_events WHERE application_id=$1 AND user_id=$2 ORDER BY created_at DESC, id DESC",
           [applicationId, userId],
@@ -3151,6 +3194,29 @@ function createSqliteOfferRepository(): DataRepositories["offers"] {
   };
 }
 
+async function withOfferTransaction<T>(userId: string, work: (client: PoolClient) => Promise<T>): Promise<T> {
+  return withPostgresClient(async (client) => {
+    await client.query("BEGIN");
+    try {
+      await client.query("SELECT id FROM users WHERE id=$1 FOR UPDATE", [userId]);
+      const result = await work(client);
+      await client.query("COMMIT");
+      return result;
+    } catch (error) { await client.query("ROLLBACK"); throw error; }
+  });
+}
+
+async function validateOfferApplicationBinding(client: PoolClient, input: AnyRow, userId: string, existing?: AnyRow) {
+  const oldId = existing?.application_id;
+  if (oldId != null && input.application_id !== undefined && Number(input.application_id) !== Number(oldId)) throw new ApplicationInputError("不能将已有 Offer 改绑其他申请", 409);
+  const applicationId = input.application_id ?? oldId;
+  if (applicationId == null) return;
+  applicationInteger(applicationId, "申请编号");
+  const app = (await client.query("SELECT company,role FROM applications WHERE user_id=$1 AND id=$2 FOR UPDATE", [userId, applicationId])).rows[0];
+  if (!app) throw new ApplicationInputError("投递记录不存在", 404);
+  if (String(input.company).trim().toLowerCase() !== app.company.trim().toLowerCase() || String(input.role).trim().toLowerCase() !== app.role.trim().toLowerCase()) throw new ApplicationInputError("录用公司和岗位必须与目标申请一致", 409);
+}
+
 function createPostgresOfferRepository(): DataRepositories["offers"] {
   return {
     async list(userId) {
@@ -3160,10 +3226,11 @@ function createPostgresOfferRepository(): DataRepositories["offers"] {
       return withPostgresClient(async (client) => one<AnyRow>(await client.query("SELECT * FROM offers WHERE id=$1 AND user_id=$2", [id, userId])));
     },
     async upsert(input, userId) {
-      return withPostgresClient(async (client) => {
+      return withOfferTransaction(userId, async (client) => {
         const monthlySalaryK = normalizeMonthlySalaryK(input.monthly_salary);
-        const existing = one<{ id: number }>(await client.query("SELECT id FROM offers WHERE user_id=$1 AND company=$2 AND role=$3", [userId, input.company, input.role]));
-        const values = offerValues(input, monthlySalaryK);
+        const existing = one<AnyRow>(await client.query("SELECT * FROM offers WHERE user_id=$1 AND company=$2 AND role=$3", [userId, input.company, input.role]));
+        await validateOfferApplicationBinding(client, input, userId, existing);
+        const values = offerValues({ ...input, application_id: input.application_id === undefined ? existing?.application_id : input.application_id }, monthlySalaryK);
         if (existing) {
           await client.query(`
             UPDATE offers SET monthly_salary=$1, months_per_year=$2, annual_bonus=$3, has_social_insurance=$4, housing_fund_rate=$5,
@@ -3187,10 +3254,11 @@ function createPostgresOfferRepository(): DataRepositories["offers"] {
       });
     },
     async update(id, input, userId) {
-      return withPostgresClient(async (client) => {
+      return withOfferTransaction(userId, async (client) => {
         const existing = one<AnyRow>(await client.query("SELECT * FROM offers WHERE id=$1 AND user_id=$2", [id, userId]));
         if (!existing) return undefined;
         const next = { ...existing, ...input };
+        await validateOfferApplicationBinding(client, next, userId, existing);
         const monthlySalaryK = normalizeMonthlySalaryK(next.monthly_salary);
         const values = offerValues(next, monthlySalaryK);
         const result = await client.query(`
@@ -3217,38 +3285,6 @@ function createPostgresOfferRepository(): DataRepositories["offers"] {
           return { offerId: id, deletedReports: reportRows.rowCount || 0 };
         } catch (error) { await client.query("ROLLBACK"); throw error; }
       });
-    },
-  };
-}
-
-function createSqliteOfferReportRepository(): DataRepositories["offerReports"] {
-  return {
-    async list(userId) {
-      return getDb().prepare("SELECT * FROM offer_reports WHERE user_id = ? ORDER BY created_at DESC LIMIT 20").all(userId) as AnyRow[];
-    },
-    async get(id, userId) {
-      return getDb().prepare("SELECT * FROM offer_reports WHERE id = ? AND user_id = ?").get(id, userId) as AnyRow | undefined;
-    },
-    async insert(input, userId) {
-      const result = getDb().prepare(`
-        INSERT INTO offer_reports (user_id, title, report_type, model_version, offer_id, overall_score, verdict, summary,
-          offer_snapshot_json, modules_json, red_flags_json, missing_info_json, negotiation_levers_json,
-          hr_questions_json, assumptions_json, take_home_json, offers_json, report_markdown, num_offers)
-        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
-      `).run(userId, ...offerReportValues(input));
-      const id = Number(result.lastInsertRowid);
-      if (input.offer_id) getDb().prepare("UPDATE offers SET latest_report_id = ?, updated_at = datetime('now') WHERE id = ? AND user_id = ?").run(id, input.offer_id, userId);
-      return id;
-    },
-    async delete(id, userId) {
-      const report = getDb().prepare("SELECT id, offer_id FROM offer_reports WHERE id = ? AND user_id = ?").get(id, userId) as { id: number; offer_id?: number | null } | undefined;
-      if (!report) return null;
-      const tx = getDb().transaction(() => {
-        getDb().prepare("UPDATE offers SET latest_report_id = NULL, updated_at = datetime('now') WHERE latest_report_id = ? AND user_id = ?").run(id, userId);
-        getDb().prepare("DELETE FROM offer_reports WHERE id = ? AND user_id = ?").run(id, userId);
-      });
-      tx();
-      return { reportId: id, offerId: report.offer_id || null };
     },
   };
 }

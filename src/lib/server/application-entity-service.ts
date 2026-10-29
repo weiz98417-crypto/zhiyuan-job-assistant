@@ -1,0 +1,139 @@
+import type { PoolClient } from "pg";
+import { withPostgresClient } from "@/lib/postgres";
+import { applicationInteger, ApplicationInputError } from "@/lib/application-validation";
+import { normalizeApplicationStatus } from "@/lib/application-status";
+
+async function lockApplication(client: PoolClient, userId: string, id: number) {
+  await client.query("SELECT id FROM users WHERE id=$1 FOR UPDATE", [userId]);
+  const app = (await client.query("SELECT * FROM applications WHERE user_id=$1 AND id=$2 FOR UPDATE", [userId, id])).rows[0];
+  if (!app) throw new ApplicationInputError("投递记录不存在", 404);
+  return { ...app, status: normalizeApplicationStatus(app.status) };
+}
+
+function text(value: unknown, label: string, max = 2000): string {
+  if (value === undefined) return "";
+  if (typeof value !== "string" || value.length > max) throw new ApplicationInputError(`${label}无效`);
+  return value.trim();
+}
+function timestamp(value: unknown): string {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})$/.test(value) || !Number.isFinite(Date.parse(value))) throw new ApplicationInputError("时间必须包含有效日期、时间和时区");
+  const [year, month, day] = value.slice(0, 10).split("-").map(Number);
+  if (new Date(Date.UTC(year, month - 1, day)).toISOString().slice(0, 10) !== value.slice(0, 10)) throw new ApplicationInputError("日期无效");
+  return new Date(value).toISOString();
+}
+async function readEntities(client: PoolClient, userId: string, ids: number[]) {
+  const interviews = (await client.query("SELECT * FROM application_interviews WHERE user_id=$1 AND application_id=ANY($2::bigint[]) ORDER BY application_id,round", [userId, ids])).rows;
+  const reminders = (await client.query("SELECT * FROM application_reminders WHERE user_id=$1 AND application_id=ANY($2::bigint[]) ORDER BY due_at,id", [userId, ids])).rows;
+  return ids.map((id) => ({
+    id,
+    interviews: interviews.filter((row) => Number(row.application_id) === id).map((row) => ({ id: Number(row.id), round: row.round, totalRounds: row.total_rounds ?? undefined, date: new Date(row.scheduled_at).toISOString(), contact: row.contact, location: row.location, notes: row.notes })),
+    reminders: reminders.filter((row) => Number(row.application_id) === id).map((row) => ({ id: Number(row.id), title: row.title, dueAt: new Date(row.due_at).toISOString(), status: row.status })),
+  }));
+}
+async function readApplication(client: PoolClient, userId: string, row: { id: number }) {
+  return { ...row, ...(await readEntities(client, userId, [Number(row.id)]))[0], status: normalizeApplicationStatus((row as { status?: string }).status) };
+}
+export async function withApplicationEntities<T extends { id?: number }>(rows: T[], userId: string) {
+  if (!rows.length) return [];
+  return withPostgresClient(async (client) => {
+    const entities = new Map((await readEntities(client, userId, rows.flatMap((row) => row.id ? [Number(row.id)] : []))).map((entity) => [entity.id, entity]));
+    return rows.map((row) => ({ ...row, interviews: entities.get(Number(row.id))?.interviews || [], reminders: entities.get(Number(row.id))?.reminders || [] }));
+  });
+}
+export async function mutateApplicationEntity(userId: string, body: Record<string, unknown>) {
+  const id = applicationInteger(body.id, "申请编号");
+  if (body.action === "create_reminder" || body.action === "cancel_reminder") return mutateReminder(userId, id, body);
+  if (body.action === "add_comparison") return addComparison(userId, id);
+  if (body.action !== "save_interview") throw new ApplicationInputError("不支持的投递动作");
+  const round = applicationInteger(body.round, "轮次", 50);
+  const totalRounds = body.totalRounds === undefined ? null : applicationInteger(body.totalRounds, "总轮次", 50);
+  if (totalRounds !== null && totalRounds < round) throw new ApplicationInputError("总轮次不能小于当前轮次");
+  const scheduledAt = timestamp(body.scheduledAt);
+  const contact = text(body.contact, "联系人", 200), location = text(body.location, "地点", 500), notes = text(body.notes, "备注");
+  const interviewId = body.interviewId === undefined ? undefined : applicationInteger(body.interviewId, "面试记录编号");
+  return withPostgresClient(async (client) => {
+    await client.query("BEGIN");
+    try {
+      const app = await lockApplication(client, userId, id);
+      const prior = (await client.query(`SELECT * FROM application_interviews WHERE user_id=$1 AND application_id=$2 AND ${interviewId ? "id=$3" : "round=$3"}`, [userId, id, interviewId || round])).rows[0];
+      if (interviewId && !prior) throw new ApplicationInputError("面试记录不存在", 404);
+      const changed = !prior || prior.round !== round || prior.total_rounds !== totalRounds || new Date(prior.scheduled_at).toISOString() !== scheduledAt || prior.contact !== contact || prior.location !== location || prior.notes !== notes;
+      let entity = prior;
+      if (changed) {
+        const args = [userId, id, round, totalRounds, scheduledAt, contact, location, notes];
+        const result = prior
+          ? await client.query("UPDATE application_interviews SET round=$3,total_rounds=$4,scheduled_at=$5,contact=$6,location=$7,notes=$8,updated_at=now() WHERE user_id=$1 AND application_id=$2 AND id=$9 RETURNING *", [...args, prior.id])
+          : await client.query("INSERT INTO application_interviews(user_id,application_id,round,total_rounds,scheduled_at,contact,location,notes) VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *", args);
+        entity = result.rows[0];
+        if (["evaluated", "applied", "responded"].includes(app.status)) {
+          await client.query("UPDATE applications SET status='interview',updated_at=now() WHERE user_id=$1 AND id=$2", [userId, id]);
+          await client.query("INSERT INTO application_events(user_id,application_id,event_type,from_status,to_status,note,source) VALUES($1,$2,'status_changed',$3,'interview','保存面试安排','tracker_page')", [userId, id, app.status]);
+        }
+        await client.query("INSERT INTO application_events(user_id,application_id,event_type,from_status,to_status,note,source,metadata_json) SELECT $1,$2,'interview_saved',$3,status,$4,'tracker_page',$5::jsonb FROM applications WHERE user_id=$1 AND id=$2", [userId, id, app.status, notes, JSON.stringify({ interviewId: Number(entity.id), round })]);
+      }
+      const saved = (await client.query("SELECT * FROM applications WHERE user_id=$1 AND id=$2", [userId, id])).rows[0];
+      const data = await readApplication(client, userId, saved);
+      await client.query("COMMIT");
+      return { success: true, data, entity: { ...entity, id: Number(entity.id) } };
+    } catch (error) {
+      await client.query("ROLLBACK");
+      if ((error as { code?: string }).code === "23505") throw new ApplicationInputError("该轮次已存在，请编辑已有面试记录", 409);
+      throw error;
+    }
+  });
+}
+
+export async function listApplicationComparison(userId: string) {
+  return withPostgresClient(async (client) => (await client.query("SELECT m.id,m.application_id,m.offer_id,a.company,a.role FROM offer_comparison_members m JOIN applications a ON a.id=m.application_id AND a.user_id=m.user_id WHERE m.user_id=$1 ORDER BY m.id", [userId])).rows.map((row) => ({ id: Number(row.id), applicationId: Number(row.application_id), offerId: row.offer_id === null ? null : Number(row.offer_id), company: row.company, role: row.role })));
+}
+async function addComparison(userId: string, id: number) {
+  return withPostgresClient(async (client) => {
+    await client.query("BEGIN");
+    try {
+      const app = await lockApplication(client, userId, id);
+      const linked = (await client.query("SELECT id FROM offers WHERE user_id=$1 AND application_id=$2", [userId, id])).rows;
+      const candidates = linked.length ? linked : (await client.query("SELECT id FROM offers WHERE user_id=$1 AND application_id IS NULL AND lower(company)=lower($2) AND lower(role)=lower($3)", [userId, app.company, app.role])).rows;
+      const offerId = candidates.length === 1 ? candidates[0].id : null;
+      if (offerId !== null) await client.query("UPDATE offers SET application_id=$1 WHERE user_id=$2 AND id=$3 AND application_id IS NULL", [id, userId, offerId]);
+      const prior = (await client.query("SELECT * FROM offer_comparison_members WHERE user_id=$1 AND application_id=$2", [userId, id])).rows[0];
+      const entity = (await client.query("INSERT INTO offer_comparison_members(user_id,application_id,offer_id) VALUES($1,$2,$3) ON CONFLICT(user_id,application_id) DO UPDATE SET offer_id=COALESCE(offer_comparison_members.offer_id,EXCLUDED.offer_id) RETURNING *", [userId, id, offerId])).rows[0];
+      if (!prior) await client.query("INSERT INTO application_events(user_id,application_id,event_type,from_status,to_status,note,source,metadata_json) VALUES($1,$2,'comparison_added',$3,$3,'加入Offer对比','tracker_page',$4::jsonb)", [userId, id, app.status, JSON.stringify({ comparisonMemberId: Number(entity.id), offerId: entity.offer_id })]);
+      const data = await readApplication(client, userId, app);
+      await client.query("COMMIT");
+      return { success: true, data, entity: { ...entity, id: Number(entity.id) } };
+    } catch (error) { await client.query("ROLLBACK"); throw error; }
+  });
+}
+
+async function mutateReminder(userId: string, id: number, body: Record<string, unknown>) {
+  return withPostgresClient(async (client) => {
+    await client.query("BEGIN");
+    try {
+      const app = await lockApplication(client, userId, id);
+      let entity, changed = false;
+      if (body.action === "cancel_reminder") {
+        const reminderId = applicationInteger(body.reminderId, "提醒编号");
+        entity = (await client.query("SELECT * FROM application_reminders WHERE user_id=$1 AND application_id=$2 AND id=$3 FOR UPDATE", [userId, id, reminderId])).rows[0];
+        if (!entity) throw new ApplicationInputError("提醒不存在", 404);
+        if (entity.status === "pending") { entity = (await client.query("UPDATE application_reminders SET status='cancelled' WHERE user_id=$1 AND id=$2 RETURNING *", [userId, reminderId])).rows[0]; changed = true; }
+      } else {
+        const dueAt = timestamp(body.dueAt), title = text(body.title, "提醒内容", 500), requestId = text(body.requestId, "请求编号", 100);
+        if (!title || !requestId) throw new ApplicationInputError("请填写提醒内容和请求编号");
+        entity = (await client.query("SELECT * FROM application_reminders WHERE user_id=$1 AND request_id=$2", [userId, requestId])).rows[0];
+        if (entity && (Number(entity.application_id) !== id || new Date(entity.due_at).toISOString() !== dueAt || entity.title !== title)) throw new ApplicationInputError("请求编号已用于其他提醒", 409);
+        if (!entity) {
+          if (Date.parse(dueAt) <= Date.now()) throw new ApplicationInputError("提醒时间必须晚于现在");
+          entity = (await client.query("INSERT INTO application_reminders(user_id,application_id,request_id,due_at,title) VALUES($1,$2,$3,$4,$5) RETURNING *", [userId, id, requestId, dueAt, title])).rows[0]; changed = true;
+        }
+      }
+      if (changed) await client.query("INSERT INTO application_events(user_id,application_id,event_type,from_status,to_status,note,source,metadata_json) VALUES($1,$2,$3,$4,$4,$5,'tracker_page',$6::jsonb)", [userId, id, body.action === "create_reminder" ? "reminder_created" : "reminder_cancelled", app.status, entity.title, JSON.stringify({ reminderId: Number(entity.id), dueAt: new Date(entity.due_at).toISOString() })]);
+      const data = await readApplication(client, userId, app);
+      await client.query("COMMIT");
+      return { success: true, data, entity: { ...entity, id: Number(entity.id) } };
+    } catch (error) {
+      await client.query("ROLLBACK");
+      if ((error as { code?: string }).code === "23505") throw new ApplicationInputError("请求编号已用于其他提醒", 409);
+      throw error;
+    }
+  });
+}

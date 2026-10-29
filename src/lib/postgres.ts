@@ -1,6 +1,6 @@
 import fs from "fs";
 import path from "path";
-import { Pool, type PoolClient, type PoolConfig } from "pg";
+import { Pool, types, type PoolClient, type PoolConfig } from "pg";
 
 const DEFAULT_SCHEMA_PATH = path.join(process.cwd(), "src", "lib", "postgres-schema.sql");
 const DEFAULT_MAX_CONNECTIONS = 5;
@@ -28,6 +28,16 @@ function getPoolConfig(): PoolConfig {
     max: Number(process.env.POSTGRES_MAX_CONNECTIONS || DEFAULT_MAX_CONNECTIONS),
     idleTimeoutMillis: 30_000,
     connectionTimeoutMillis: 10_000,
+    types: {
+      getTypeParser(oid, format) {
+        if (oid === 20) return (value: string) => {
+          const parsed = Number(value);
+          if (!Number.isSafeInteger(parsed)) throw new Error("PostgreSQL integer exceeds the supported numeric range");
+          return parsed;
+        };
+        return types.getTypeParser(oid, format);
+      },
+    },
   };
 }
 
@@ -40,6 +50,12 @@ export function getPostgresPool(): Pool {
 
 export async function getPostgresClient(): Promise<PoolClient> {
   return getPostgresPool().connect();
+}
+
+export async function closePostgresPool(): Promise<void> {
+  const current = pool;
+  pool = null;
+  await current?.end();
 }
 
 export function getPostgresSchemaPath(): string {

@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import OfferComparePage from "@/app/compare/page";
 
 vi.mock("@/lib/agent/sessions", () => ({ createSession: vi.fn() }));
+vi.mock("next/navigation", () => ({ useSearchParams: () => new URLSearchParams() }));
 
 afterEach(() => {
   cleanup();
@@ -21,7 +22,7 @@ describe("Offer workspace fact and estimate projections", () => {
     ];
     vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => new Response(JSON.stringify({
       success: true,
-      data: String(input).includes("offer-reports") ? [{ id: 11, offer_id: 1, report_type: "single",
+      data: String(input).includes("comparison=1") ? [] : String(input).includes("offer-reports") ? [{ id: 11, offer_id: 1, report_type: "single",
         title: "未知条件公司 Offer", offer_snapshot_json: JSON.stringify({ company: "未知条件公司" }),
         take_home_json: JSON.stringify({ monthlyNetMin: 15, monthlyNetMax: 16, annualNetMin: 180,
           annualNetMax: 190, assumptions: ["假设公积金个人比例 7%；录用材料未确认"] }) }] : rows,
@@ -48,7 +49,7 @@ describe("Offer workspace fact and estimate projections", () => {
     const writes: Record<string, unknown>[] = [];
     vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       if (init?.method === "PUT") writes.push(JSON.parse(String(init.body)));
-      return Response.json({ success: true, data: String(input).includes("offer-reports") ? [] : rows });
+      return Response.json({ success: true, data: /offer-reports|comparison=1/.test(String(input)) ? [] : rows });
     }));
     render(<OfferComparePage />);
     fireEvent.click(await screen.findByRole("button", { name: /固定金额公司/ }));
@@ -71,7 +72,7 @@ describe("Offer workspace fact and estimate projections", () => {
       { id: 12, offer_id: 2, take_home_json: { monthlyNetMin: 14.66, monthlyNetMax: 14.66 } },
     ];
     vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => Response.json({ success: true,
-      data: String(input).includes("offer-reports") ? reports : rows,
+      data: String(input).includes("comparison=1") ? [] : String(input).includes("offer-reports") ? reports : rows,
     })));
     render(<OfferComparePage />);
     await screen.findByRole("button", { name: /15薪公司/ });

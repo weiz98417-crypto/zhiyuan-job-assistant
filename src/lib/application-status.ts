@@ -43,11 +43,17 @@ const STATUS_ALIASES: Record<string, ApplicationStatus> = {
 
 export function normalizeApplicationStatus(input?: string | null): ApplicationStatus {
   const value = String(input || "evaluated").trim().toLowerCase();
-  return STATUS_ALIASES[value] || "evaluated";
+  return recognizedApplicationStatus(value) || "evaluated";
 }
 
 export function isApplicationStatus(input: string): input is ApplicationStatus {
   return APPLICATION_STATUSES.includes(input as ApplicationStatus);
+}
+
+export function recognizedApplicationStatus(input: unknown): ApplicationStatus | undefined {
+  if (typeof input !== "string") return undefined;
+  const value = input.trim().toLowerCase();
+  return Object.hasOwn(STATUS_ALIASES, value) ? STATUS_ALIASES[value] : undefined;
 }
 
 export function normalizeApplicationRow<T extends { status?: string | null }>(row: T): T & { status: ApplicationStatus } {

@@ -1,3 +1,4 @@
+import { createPostgresFixture, type PostgresFixture } from "./helpers/postgres-fixture";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import fs from "node:fs";
 import os from "node:os";
@@ -6,7 +7,7 @@ import path from "node:path";
 const TEST_USER_ID = "user-application-pipeline-evals";
 
 let dataDir: string | null = null;
-let serverDb: typeof import("@/lib/server-db") | null = null;
+let serverDb: PostgresFixture | null = null;
 let dataRepositories: typeof import("@/lib/data-repositories") | null = null;
 let workflow: typeof import("@/lib/application-workflow") | null = null;
 let insights: typeof import("@/lib/team-insights") | null = null;
@@ -15,16 +16,13 @@ async function loadHarness() {
   vi.resetModules();
   dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "zhiyuan-pipeline-evals-"));
   process.env.DATA_DIR = dataDir;
-  process.env.DB_DRIVER = "sqlite";
-  delete process.env.ALLOW_SQLITE_LEGACY;
-  serverDb = await import("@/lib/server-db");
+  process.env.DB_DRIVER = "postgres";
+  serverDb = await createPostgresFixture();
   dataRepositories = await import("@/lib/data-repositories");
   workflow = await import("@/lib/application-workflow");
   insights = await import("@/lib/team-insights");
-  const db = serverDb.getDb();
-  db.prepare(
-    "INSERT INTO users (id, username, password_hash, display_name, role, status, token_version) VALUES (?, ?, ?, ?, ?, ?, 0)",
-  ).run(TEST_USER_ID, "pipeline-eval-user", "hash", "Pipeline Eval User", "admin", "active");
+  const db = serverDb.database;
+  (await db.query("INSERT INTO users (id, username, password_hash, display_name, role, status, token_version) VALUES ($1, $2, $3, $4, $5, $6, 0)", [TEST_USER_ID, "pipeline-eval-user", "hash", "Pipeline Eval User", "admin", "active"]));
   return { db, workflow, insights };
 }
 
@@ -32,9 +30,9 @@ beforeEach(async () => {
   await loadHarness();
 });
 
-afterEach(() => {
+afterEach(async () => {
   if (serverDb) {
-    serverDb.getDb().close();
+    await serverDb.close();
     serverDb = null;
   }
   workflow = null;
@@ -47,7 +45,6 @@ afterEach(() => {
   }
   delete process.env.DATA_DIR;
   delete process.env.DB_DRIVER;
-  delete process.env.ALLOW_SQLITE_LEGACY;
 });
 
 describe("application Pipeline evals - baseline", () => {
@@ -91,7 +88,7 @@ describe("application Pipeline evals - baseline", () => {
     await workflow!.trackApplication({ company: "Acme AI", role: "AI PM", score: 88 }, TEST_USER_ID);
     await workflow!.trackApplication({ company: "Data Harbor", role: "Data PM", score: 72 }, TEST_USER_ID);
     await workflow!.updateApplicationStatus({ company: "Acme AI", role: "AI PM", status: "applied" }, TEST_USER_ID);
-    const data = insights!.getTeamInsights(serverDb!.getDb());
+    const data = await insights!.getTeamInsightsForSelectedDatabase();
 
     expect(data.pipelineFunnel.map((stage) => stage.stage)).toEqual([
       "discovered",
@@ -150,14 +147,15 @@ describe("application Pipeline evals - baseline", () => {
     expect(second).toMatchObject({ success: true, updated: true });
     expect(second.data?.id).toBe(first.data?.id);
     expect(rows).toHaveLength(1);
-    expect(rows[0]).toMatchObject({ id: first.data!.id, score: 85, num: 9001 });
+    expect(rows[0]).toMatchObject({ id: first.data!.id, score: 85, num: first.data!.num, report_path: "/evaluate/reports?report=9001" });
+    expect(rows[0].num).not.toBe(9001);
   });
 });
 
 describe("application Pipeline evals - boundary", () => {
   it("E1 missing company or role asks for clarification and does not create an empty application", async () => {
     const result = await workflow!.trackApplication({ company: "Acme AI" }, TEST_USER_ID);
-    const count = serverDb!.getDb().prepare("SELECT COUNT(*) AS count FROM applications").get() as { count: number };
+    const count = (await serverDb!.database.query("SELECT COUNT(*) AS count FROM applications", [])).rows[0] as { count: number };
 
     expect(result).toMatchObject({ success: false, errorCategory: "need_user_input" });
     expect(count.count).toBe(0);
@@ -166,7 +164,7 @@ describe("application Pipeline evals - boundary", () => {
   it("E2 duplicate company and role updates the existing application instead of creating duplicates", async () => {
     const first = await workflow!.trackApplication({ company: "Acme AI", role: "AI PM", score: 75 }, TEST_USER_ID);
     const second = await workflow!.trackApplication({ company: "acme ai", role: "AI PM", score: 86, jdId: 9 }, TEST_USER_ID);
-    const rows = serverDb!.getDb().prepare("SELECT * FROM applications WHERE user_id = ?").all(TEST_USER_ID) as unknown[];
+    const rows = (await serverDb!.database.query("SELECT * FROM applications WHERE user_id = $1", [TEST_USER_ID])).rows as unknown[];
 
     expect(first.success).toBe(true);
     expect(second).toMatchObject({ success: true, updated: true });
@@ -179,7 +177,7 @@ describe("application Pipeline evals - boundary", () => {
     await workflow!.trackApplication({ company: "Acme AI", role: "AI PM" }, TEST_USER_ID);
     await workflow!.trackApplication({ company: "Acme AI", role: "AI Platform PM" }, TEST_USER_ID);
     const result = await workflow!.updateApplicationStatus({ company: "Acme AI", status: "applied" }, TEST_USER_ID);
-    const statuses = serverDb!.getDb().prepare("SELECT status FROM applications ORDER BY id").all() as { status: string }[];
+    const statuses = (await serverDb!.database.query("SELECT status FROM applications ORDER BY id", [])).rows as { status: string }[];
 
     expect(result).toMatchObject({ success: false, ambiguous: true, errorCategory: "need_user_input" });
     expect(result.candidates).toHaveLength(2);
@@ -187,18 +185,18 @@ describe("application Pipeline evals - boundary", () => {
   });
 
   it("E4 historical Evaluated status is normalized in insights", async () => {
-    serverDb!.getDb().prepare(`
+    (await serverDb!.database.query(`
       INSERT INTO applications (user_id, num, date, company, role, score, status, pdf_generated, report_path, notes)
-      VALUES (?, 1, date('now'), 'Legacy Co', 'PM', 80, 'Evaluated', 0, '', '')
-    `).run(TEST_USER_ID);
-    const data = insights!.getTeamInsights(serverDb!.getDb());
+      VALUES ($1, 1, date('now'), 'Legacy Co', 'PM', 80, 'Evaluated', 0, '', '')
+    `, [TEST_USER_ID]));
+    const data = await insights!.getTeamInsightsForSelectedDatabase();
 
     expect(data.pipelineFunnel.find((stage) => stage.stage === "tracked")?.count).toBe(1);
     expect(data.pipelineFunnel.find((stage) => stage.stage === "evaluated")?.count).toBe(1);
   });
 
-  it("E5 team insights empty state uses zeros rather than mock data", () => {
-    const data = insights!.getTeamInsights(serverDb!.getDb());
+  it("E5 team insights empty state uses zeros rather than mock data", async () => {
+    const data = await insights!.getTeamInsightsForSelectedDatabase();
 
     expect(data.pipelineFunnel.every((stage) => stage.count === 0)).toBe(true);
     expect(data.marketSignals.directions).toEqual([]);
@@ -218,9 +216,7 @@ describe("application Pipeline evals - regression", () => {
 
   it("R2 user isolation prevents another user from seeing or mutating applications", async () => {
     const otherUserId = "user-application-pipeline-other";
-    serverDb!.getDb().prepare(
-      "INSERT INTO users (id, username, password_hash, display_name, role, status, token_version) VALUES (?, ?, ?, ?, ?, ?, 0)",
-    ).run(otherUserId, "pipeline-other-user", "hash", "Pipeline Other User", "member", "active");
+    (await serverDb!.database.query("INSERT INTO users (id, username, password_hash, display_name, role, status, token_version) VALUES ($1, $2, $3, $4, $5, $6, 0)", [otherUserId, "pipeline-other-user", "hash", "Pipeline Other User", "member", "active"]));
     const tracked = await workflow!.trackApplication({ company: "Private Co", role: "AI PM" }, TEST_USER_ID);
     const context = await workflow!.getApplicationContext({ id: tracked.data!.id }, otherUserId);
     const updated = await workflow!.updateApplicationStatus({ id: tracked.data!.id, status: "applied" }, otherUserId);
@@ -267,7 +263,7 @@ describe("application Pipeline evals - regression", () => {
     expect(report).toMatchObject({ report_num: 12345, company: "Persist Eval Co" });
     expect(jd).toMatchObject({ id: jdId, report_id: 12345 });
     expect(tracked).toMatchObject({ success: true, created: true });
-    expect(tracked.data).toMatchObject({ num: 12345, jd_id: jdId, source_url: "https://jobs.example.cn/persist-eval" });
+    expect(tracked.data).toMatchObject({ num: 1, report_path: "/evaluate/reports?report=12345", jd_id: jdId, source_url: "https://jobs.example.cn/persist-eval" });
   });
 
   it("R4 job discovery evaluation path can save or reuse JD and add to Pipeline without duplicates", async () => {
