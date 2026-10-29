@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { Pool } from "pg";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { claimExactRun } from "./helpers/claim-exact-run";
 
 const connectionString = process.env.FIX07_DATABASE_URL;
 const databaseName = `fix07_resume_${randomUUID().replaceAll("-", "")}`;
@@ -186,8 +187,7 @@ describe.skipIf(!connectionString)("FIX-07 durable resume proposal approval", ()
     const fixture = await naturalProposal();
     const pending = await requestApplication(fixture);
     await runtime.respondGate(fixture.principal, pending.gate.id, randomUUID(), "denied");
-    const claimed = await runtime.claimNextRun({ workerId: `fix07-${randomUUID()}` });
-    expect(claimed?.id).toBe(pending.run.id);
+    const claimed = await claimExactRun(runtime, `fix07-${randomUUID()}`, pending.run.id);
     const { executeGovernedRuntimeTool } = await import("@/lib/agent/runtime/governed-tool-runtime");
     const outcome = await executeGovernedRuntimeTool({ principal: fixture.principal, runId: pending.run.id,
       workerId: claimed!.ownerId!, fencingToken: claimed!.fencingToken, requestId: randomUUID(),
@@ -298,8 +298,7 @@ describe.skipIf(!connectionString)("FIX-07 durable resume proposal approval", ()
     await independent!.query("INSERT INTO users(id,username,password_hash,display_name,status) VALUES ($1,$1,'synthetic','FIX-07 foreign','active')", [principal.userId]);
     const { run } = await runtime.createRun(principal, { requestId: randomUUID(), conversationId: null,
       input: { content: `应用简历修改提案 ${fixture.proposal.id}` }, taskType: "resume_edit", agentId: "resume" });
-    const claimed = await runtime.claimNextRun({ workerId: `fix07-${randomUUID()}` });
-    expect(claimed?.id).toBe(run.id);
+    const claimed = await claimExactRun(runtime, `fix07-${randomUUID()}`, run.id);
     const { executeGovernedRuntimeTool } = await import("@/lib/agent/runtime/governed-tool-runtime");
     const outcome = await executeGovernedRuntimeTool({ principal, runId: run.id, workerId: claimed!.ownerId!, fencingToken: claimed!.fencingToken,
       requestId: randomUUID(), toolName: "apply_resume_edit_proposal", args: { proposalId: fixture.proposal.id }, allowlist: ["apply_resume_edit_proposal"] });
@@ -314,8 +313,7 @@ describe.skipIf(!connectionString)("FIX-07 durable resume proposal approval", ()
     const fixture = await naturalProposal();
     const { run } = await runtime.createRun(fixture.principal, { requestId: randomUUID(), conversationId: fixture.conversationId,
       input: { content: `不要读取私人资料。应用简历修改提案 ${fixture.proposal.id}` }, taskType: "resume_edit", agentId: "resume" });
-    const claimed = await runtime.claimNextRun({ workerId: `fix07-${randomUUID()}` });
-    expect(claimed?.id).toBe(run.id);
+    const claimed = await claimExactRun(runtime, `fix07-${randomUUID()}`, run.id);
     const { executeGovernedRuntimeTool } = await import("@/lib/agent/runtime/governed-tool-runtime");
     const { withAgentReadScope } = await import("@/lib/server/agent-read-scope");
     const { unrestrictedContextReadScope } = await import("@/lib/agent/context-read-scope");

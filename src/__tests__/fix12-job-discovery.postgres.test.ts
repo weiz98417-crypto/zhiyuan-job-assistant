@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { Pool } from "pg";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { claimExactRun } from "./helpers/claim-exact-run";
 import { readScanCriteriaSnapshot } from "../../lib/scan/criteria-snapshot.mjs";
 
 vi.mock("child_process", () => ({ spawn: vi.fn(() => ({ unref: vi.fn() })) }));
@@ -64,8 +65,7 @@ describe.skipIf(!connectionString)("FIX-12 persisted discovery confirmation", ()
     const { run } = await runtime.createRun(owner.principal, { requestId, conversationId: owner.conversationId,
       input: { content }, taskType: "job_search", agentId: "general", contract });
     const workerId = `fix12-worker-${randomUUID()}`;
-    const claimed = await runtime.claimNextRun({ workerId });
-    expect(claimed?.id).toBe(run.id);
+    const claimed = await claimExactRun(runtime, workerId, run.id);
     const input = { principal: owner.principal, runId: run.id, conversationId: owner.conversationId, requestId,
       workerId, fencingToken: claimed!.fencingToken, toolName: "scan_portals", allowlist: ["scan_portals"], args, taskContract: contract };
     const outcome = await execute(input);
@@ -114,8 +114,7 @@ describe.skipIf(!connectionString)("FIX-12 persisted discovery confirmation", ()
     expect(await scanCount(owner.principal.userId)).toBe(0);
     const gate = second.outcome.attempt.result!.uiPayload!;
     await runtime.respondGate(owner.principal, String(gate.gateId), randomUUID(), "approved");
-    const resumed = await runtime.claimNextRun({ workerId: second.input.workerId });
-    expect(resumed?.id).toBe(second.input.runId);
+    const resumed = await claimExactRun(runtime, second.input.workerId, second.input.runId);
     second.input.fencingToken = resumed!.fencingToken;
     const completed = await execute(second.input);
     expect(completed.attempt.result?.success, JSON.stringify(completed.attempt.result)).toBe(true);
@@ -167,7 +166,7 @@ describe.skipIf(!connectionString)("FIX-12 persisted discovery confirmation", ()
     const { run } = await runtime.createRun(owner.principal, { requestId, conversationId: owner.conversationId,
       input: { content }, taskType: "job_search", agentId: "general", contract });
     const workerId = "fix12-no-history";
-    const claimed = await runtime.claimNextRun({ workerId });
+    const claimed = await claimExactRun(runtime, workerId, run.id);
     const input = { principal: owner.principal, runId: run.id, conversationId: owner.conversationId, workerId,
       fencingToken: claimed!.fencingToken, requestId, toolName: "scan_portals", args: { confirmed: true }, allowlist: ["scan_portals"],
       contextReadScope: { version: "context-read/v1" as const, allowedSources: [] }, taskContract: contract };

@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { Pool, types } from "pg";
+import { vi } from "vitest";
 
 export interface PostgresFixture {
   database: Pool;
@@ -17,6 +18,13 @@ export async function createPostgresFixture(): Promise<PostgresFixture> {
   let database: Pool | undefined;
   let created = false;
   const previous = { driver: process.env.DB_DRIVER, url: process.env.DATABASE_URL };
+  const dropDatabase = async () => {
+    // pool.end() can resolve before PostgreSQL observes every socket closing.
+    // Do not force-terminate a closing client: that can emit an uncaught 57P01.
+    await vi.waitUntil(async () => Number((await admin.query("SELECT count(*) FROM pg_stat_activity WHERE datname=$1", [name])).rows[0].count) === 0,
+      { timeout: 5_000, interval: 20 });
+    await admin.query(`DROP DATABASE "${name}"`);
+  };
   try {
     await admin.query(`CREATE DATABASE "${name}"`);
     created = true;
@@ -43,7 +51,7 @@ export async function createPostgresFixture(): Promise<PostgresFixture> {
           await capture.closeProfileCaptureScopePool();
           await application.closePostgresPool();
           await database!.end();
-          await admin.query(`DROP DATABASE "${name}" WITH (FORCE)`);
+          await dropDatabase();
         } finally {
           await admin.end();
           if (previous.driver === undefined) delete process.env.DB_DRIVER;
@@ -55,7 +63,7 @@ export async function createPostgresFixture(): Promise<PostgresFixture> {
     };
   } catch (error) {
     await database?.end();
-    if (created) await admin.query(`DROP DATABASE "${name}" WITH (FORCE)`);
+    if (created) await dropDatabase();
     await admin.end();
     throw error;
   }
