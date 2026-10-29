@@ -47,6 +47,7 @@
 - TypeScript 通过：`.private/fix18/typecheck-final.log` / `typecheck-hardened.log`。定向 ESLint 0 errors、9 warnings（既有 unused/导航/文本警告及报告页 effect 状态更新建议）；最后补强测试文件 lint 无问题。补丁空白检查通过。
 - 补强后全量：**2662 项，2420 通过、3 失败、239 跳过，`success=false`**；`.private/fix18/full-suite-hardened-final.json`。3 项均为 FIX-08 的 `approvedProposalAction`：恢复领取为空后读取 fencingToken，以及后两项领取了遗留 Run。FIX-18 的报告定向项保持通过；该全量不能称为通过，继续独立定位并处理 FIX-08 调度测试契约。
 - 全部结果针对当前工作区，不把尚未提交的前序 PG-only 清理当本次独立提交的内容。
+- 上述 3 项全量失败的后续独立排查和测试契约修正见 [FIX-08 领取回归跟进](fix08-claim-regression-2026-10-29.md)。修正后最终全量为 **2663 项：2424 通过、0 失败、239 跳过**，`.private/fix08-recheck/full-suite-final.json`；保留此处原失败统计，不用后续绿灯改写历史证据。
 
 ## Standards
 

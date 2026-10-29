@@ -202,25 +202,58 @@ describe.skipIf(!connectionString)("FIX-08 canonical CV version and intake integ
     expect((await repositories.resumeDocuments.list(principal.userId)).find((document) => document.version_id === "v2")?.status).toBe("pending");
   });
 
+  async function claimExactRun(workerId: string, runId: string) {
+    const { getDurableAgentRuntime } = await import("@/lib/agent/runtime/runtime-factory");
+    const runtime = getDurableAgentRuntime();
+    // A wake time written at PG microsecond precision can be ahead of the
+    // caller's current millisecond. Workers poll an empty queue normally.
+    // waitUntil retries only null; storage/authentication exceptions propagate.
+    const claimed = await vi.waitUntil(() => runtime.claimNextRun({ workerId }), { timeout: 5_000, interval: 20 });
+    // Never retry a mismatched, already-claimed Run: it is a real failure.
+    expect(claimed.id).toBe(runId);
+    return claimed;
+  }
+
   async function approvedProposalAction(principal: { userId: string }, proposalId: string, toolName = "apply_resume_edit_proposal") {
     const { getDurableAgentRuntime } = await import("@/lib/agent/runtime/runtime-factory");
     const { executeGovernedRuntimeTool } = await import("@/lib/agent/runtime/governed-tool-runtime");
     const runtime = getDurableAgentRuntime();
     const { run } = await runtime.createRun(principal, { requestId: randomUUID(), conversationId: null,
       taskType: "resume_edit", agentId: "resume", input: { content: `${toolName} ${proposalId}` } });
-    const claimed = await runtime.claimNextRun({ workerId: `fix08-${randomUUID()}` });
-    expect(claimed?.id).toBe(run.id);
+    const claimed = await claimExactRun(`fix08-${randomUUID()}`, run.id);
     const input = { principal, runId: run.id, workerId: claimed!.ownerId!, fencingToken: claimed!.fencingToken,
       toolName, args: { proposalId }, allowlist: [toolName] };
     const waiting = await executeGovernedRuntimeTool(input);
     expect(waiting.attempt.status, waiting.attempt.result?.error).toBe("waiting_user");
     await runtime.respondGate(principal, String(waiting.attempt.result?.uiPayload?.gateId), randomUUID(), "approved");
-    const resumed = await runtime.claimNextRun({ workerId: input.workerId });
+    const resumed = await claimExactRun(input.workerId, run.id);
     const outcome = await executeGovernedRuntimeTool({ ...input, fencingToken: resumed!.fencingToken });
     await runtime.transitionRun({ runId: run.id, workerId: input.workerId, fencingToken: resumed!.fencingToken, nextStatus: "verifying" });
     await runtime.transitionRun({ runId: run.id, workerId: input.workerId, fencingToken: resumed!.fencingToken, nextStatus: "succeeded" });
     return outcome;
   }
+
+  it("keeps an approved Run queued before its wake instant and later claims that exact Run", async () => {
+    const principal = await owner();
+    const { getDurableAgentRuntime } = await import("@/lib/agent/runtime/runtime-factory");
+    const runtime = getDurableAgentRuntime();
+    const workerId = `fix08-clock-${randomUUID()}`;
+    const { run } = await runtime.createRun(principal, { requestId: randomUUID(), conversationId: null,
+      taskType: "resume_edit", agentId: "resume", input: { content: "claim boundary fixture" } });
+    const claimed = await claimExactRun(workerId, run.id);
+    const gate = await runtime.openGate({ runId: run.id, workerId, fencingToken: claimed.fencingToken,
+      toolName: "apply_resume_edit_proposal", risk: "write", scopeHash: randomUUID(), request: { purpose: "claim timing fixture" } });
+    const approved = await runtime.respondGate(principal, gate.id, randomUUID(), "approved");
+    expect(approved.status).toBe("approved");
+    const beforeWake = new Date(Date.parse(approved.resolvedAt!) - 1);
+    expect(await runtime.claimNextRun({ workerId, now: beforeWake })).toBeNull();
+    expect((await independent!.query("SELECT status FROM agent_runs WHERE id=$1 AND user_id=$2", [run.id, principal.userId])).rows[0].status).toBe("queued");
+    const resumed = await claimExactRun(workerId, run.id);
+    expect(resumed.fencingToken).toBeGreaterThan(claimed.fencingToken);
+    await runtime.transitionRun({ runId: run.id, workerId, fencingToken: resumed.fencingToken, nextStatus: "verifying" });
+    await runtime.transitionRun({ runId: run.id, workerId, fencingToken: resumed.fencingToken, nextStatus: "succeeded" });
+    expect((await independent!.query("SELECT status FROM agent_runs WHERE id=$1 AND user_id=$2", [run.id, principal.userId])).rows[0].status).toBe("succeeded");
+  });
 
   it("applies an approved proposal into a new durable version while retaining the original document and source", async () => {
     const principal = await owner();
