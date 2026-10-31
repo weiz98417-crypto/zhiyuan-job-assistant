@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import type { TeamInsights } from "@/lib/team-insights";
+import { STATUS_LABELS } from "@/types";
 
 const severityColor: Record<string, string> = {
   critical: "var(--color-primary-hover)",
@@ -13,28 +14,45 @@ export default function AdminInsightsPage() {
   const [data, setData] = useState<TeamInsights | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
-    fetch("/api/admin/insights", { cache: "no-store" })
+    const controller = new AbortController();
+    fetch("/api/admin/insights", { cache: "no-store", signal: controller.signal })
       .then(async (r) => {
         if (!r.ok) throw new Error(r.status === 403 ? "没有团队洞察权限" : "团队洞察加载失败");
         return r.json();
       })
-      .then((d) => setData(d))
-      .catch((err) => setError(err instanceof Error ? err.message : "团队洞察加载失败"))
-      .finally(() => setLoading(false));
-  }, []);
+      .then((d) => {
+        if (!d?.overview || !Array.isArray(d.currentDistribution) || !Array.isArray(d.pipelineFunnel) || !Array.isArray(d.historicalReach?.stages)) {
+          throw new Error("团队洞察数据不完整，请重试");
+        }
+        if (!controller.signal.aborted) setData(d);
+      })
+      .catch((err) => { if (!controller.signal.aborted) setError(err instanceof Error ? err.message : "团队洞察加载失败"); })
+      .finally(() => { if (!controller.signal.aborted) setLoading(false); });
+    return () => controller.abort();
+  }, [attempt]);
 
   if (loading) {
     return <CenteredText>正在加载团队洞察...</CenteredText>;
   }
 
   if (error || !data) {
-    return <CenteredText>{error || "团队洞察加载失败，请刷新重试"}</CenteredText>;
+    return (
+      <CenteredText>
+        <p role="alert">{error || "团队洞察加载失败，请重试"}</p>
+        <button className="mt-3 rounded border border-[var(--color-border)] px-4 py-2" onClick={() => {
+          setData(null);
+          setError("");
+          setLoading(true);
+          setAttempt((value) => value + 1);
+        }}>重试</button>
+      </CenteredText>
+    );
   }
 
-  const { overview, pipelineFunnel, marketSignals, bottlenecks, agentQuality, sharedAssets, actionRecommendations } = data;
-  const maxFunnel = Math.max(1, ...pipelineFunnel.map((item) => item.count));
+  const { overview, pipelineFunnel, currentDistribution, historicalReach, marketSignals, bottlenecks, agentQuality, sharedAssets, actionRecommendations } = data;
 
   return (
     <div className="space-y-6">
@@ -55,28 +73,62 @@ export default function AdminInsightsPage() {
         <Metric label="平均评分" value={overview.averageScore || "-"} />
       </div>
 
-      <Panel title="Pipeline 漏斗">
-        {pipelineFunnel.every((item) => item.count === 0) ? (
-          <EmptyState text="还没有足够的 Pipeline 数据。后续 JD 入库、评估、追踪和投递会在这里形成漏斗。" />
+      <Panel title="当前阶段分布">
+        <p className="mb-4 text-xs leading-5 text-[var(--color-muted)]">每个岗位只归入一个当前阶段；拒绝、放弃和跳过分别统计。比例分母为全部追踪岗位，历史阶段另列。</p>
+        {overview.totalApplications === 0 ? (
+          <EmptyState text="暂无投递记录。" />
         ) : (
           <div className="grid gap-3 md:grid-cols-4 xl:grid-cols-8">
-            {pipelineFunnel.map((item) => (
+            {currentDistribution.map((item) => (
               <div key={item.stage} className="rounded-[var(--radius-sm)] border border-[var(--color-border)] p-3">
-                <div className="text-xs text-[var(--color-muted)]">{item.label}</div>
+                <div className="text-xs text-[var(--color-muted)]">{STATUS_LABELS[item.stage]}</div>
                 <div className="mt-1 text-2xl font-bold text-[var(--color-text)]">{item.count}</div>
                 <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-[var(--color-divider)]">
                   <div
                     className="h-full rounded-full bg-[var(--color-primary)]"
-                    style={{ width: `${Math.max(6, (item.count / maxFunnel) * 100)}%` }}
+                    style={{ width: `${item.share}%` }}
                   />
                 </div>
                 <div className="mt-2 text-[11px] text-[var(--color-muted)]">
-                  {item.rateFromPrevious === null ? "起点" : `${item.rateFromPrevious}% 上一阶段转化`}
+                  占追踪岗位 {item.share}%
                 </div>
               </div>
             ))}
           </div>
         )}
+        {(data.unknownStatuses > 0 || data.unknownDates > 0) && (
+          <p className="mt-3 text-xs text-[var(--color-muted)]">状态未知 {data.unknownStatuses} 个；日期缺失或无效 {data.unknownDates} 个。未知信息不推断为已评估。</p>
+        )}
+      </Panel>
+
+      <Panel title="历史阶段到达（事件证据）">
+        <p className="mb-3 text-xs leading-5 text-[var(--color-muted)]">以 {historicalReach.population} 个追踪岗位为分母，各阶段仅统计有明确阶段事件的岗位；同一岗位同一阶段去重，不从当前状态倒推。</p>
+        <p className="mb-3 text-sm text-[var(--color-text-soft)]">缺少阶段事件证据：{historicalReach.unknownApplications} 个，历史资料不足。</p>
+        <div className="grid gap-3 sm:grid-cols-4 xl:grid-cols-8">
+          {historicalReach.stages.map((item) => (
+            <div key={item.stage} className="rounded border border-[var(--color-border)] p-3">
+              <div className="text-xs text-[var(--color-muted)]">{STATUS_LABELS[item.stage]}</div>
+              <div className="mt-1 text-xl font-semibold">{item.count}</div>
+              <div className="mt-1 text-xs text-[var(--color-muted)]">有证据占比 {item.share}%</div>
+            </div>
+          ))}
+        </div>
+      </Panel>
+
+      <Panel title="业务记录概览">
+        <p className="mb-3 text-xs text-[var(--color-muted)]">岗位发现、JD 与追踪记录属于不同集合，分别计数，不计算相邻转化率。</p>
+        <div className="grid gap-3 md:grid-cols-4 xl:grid-cols-8">
+          {pipelineFunnel.map((item) => <Metric key={item.stage} label={item.label} value={item.count} compact />)}
+        </div>
+      </Panel>
+
+      <Panel title="近四周评估活动">
+        <p className="mb-3 text-xs text-[var(--color-muted)]">最近 28 天分为四个连续七日窗口，以北京时间展示日期；边界记录只计一次，最后一个窗口包含统计时刻。</p>
+        {data.weeklyTrend.map((item) => <Row key={item.start} left={item.week} right={`${item.count} 份评估报告`} />)}
+        <details className="mt-3 text-xs text-[var(--color-muted)]">
+          <summary>查看窗口边界</summary>
+          {data.weeklyTrend.map((item) => <p className="mt-2" key={item.start}>{new Date(item.start).toLocaleString("zh-CN", { timeZone: "Asia/Shanghai" })} 至 {new Date(item.end).toLocaleString("zh-CN", { timeZone: "Asia/Shanghai" })}</p>)}
+        </details>
       </Panel>
 
       <div className="grid gap-4 xl:grid-cols-3">

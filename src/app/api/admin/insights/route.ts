@@ -16,7 +16,6 @@ export async function GET() {
     if ((err as Error).message === 'Forbidden') {
       return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
     }
-    console.error('[admin/insights]', err);
-    return NextResponse.json({ error: 'Internal error' }, { status: 500 });
+    return NextResponse.json({ error: '团队洞察暂时不可用，请重试' }, { status: 503 });
   }
 }

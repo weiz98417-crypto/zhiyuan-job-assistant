@@ -1,6 +1,7 @@
 import type Database from "better-sqlite3";
 import type { PoolClient } from "pg";
-import { normalizeApplicationStatus, type ApplicationStatus } from "./application-status";
+import { recognizedApplicationStatus } from "./application-status";
+import { analyticsTimestamp, buildAnalyticsSnapshot, formatAnalyticsDate } from "./analytics-snapshot";
 import { getDatabaseDriver, withPostgresClient } from "./postgres";
 import { getDb } from "./server-db";
 
@@ -23,6 +24,10 @@ export interface TeamInsights {
     count: number;
     rateFromPrevious: number | null;
   }>;
+  currentDistribution: ReturnType<typeof buildAnalyticsSnapshot>["currentDistribution"];
+  historicalReach: ReturnType<typeof buildAnalyticsSnapshot>["historicalReach"];
+  unknownStatuses: number;
+  unknownDates: number;
   marketSignals: {
     directions: Array<{ name: string; count: number; averageScore: number; highRiskCount: number }>;
     sources: Array<{ source: string; count: number }>;
@@ -52,7 +57,7 @@ export interface TeamInsights {
   actionRecommendations: Array<{ title: string; detail: string; priority: "low" | "medium" | "high" }>;
   weeklyActivity: Array<{ displayName: string; count: number }>;
   hotDirections: Array<{ archetype: string; count: number }>;
-  weeklyTrend: Array<{ week: string; count: number }>;
+  weeklyTrend: Array<{ week: string; start: string; end: string; count: number }>;
 }
 
 interface TeamInsightRows {
@@ -69,17 +74,6 @@ interface TeamInsightRows {
   referenceResumes: AnyRow[];
   referenceResumeUsage: AnyRow[];
 }
-
-const PIPELINE_ORDER: ApplicationStatus[] = [
-  "evaluated",
-  "applied",
-  "responded",
-  "interview",
-  "offer",
-  "rejected",
-  "discarded",
-  "skip",
-];
 
 export function getTeamInsights(db: Database.Database): TeamInsights {
   const rows: TeamInsightRows = {
@@ -106,22 +100,30 @@ export async function getTeamInsightsForSelectedDatabase(): Promise<TeamInsights
   }
 
   return withPostgresClient(async (client) => {
-    const rows: TeamInsightRows = {
-      users: await pgAll(client, "users"),
-      applications: await pgAll(client, "applications"),
-      applicationEvents: await pgAll(client, "application_events"),
-      reports: await pgAll(client, "reports"),
-      jds: await pgAll(client, "jds"),
-      offers: await pgAll(client, "offers"),
-      scanQueue: await pgAll(client, "scan_queue"),
-      scanJobs: await pgAll(client, "scan_jobs"),
-      agentRuns: await pgAll(client, "agent_runs"),
-      agentRunReviews: await pgAll(client, "agent_run_reviews"),
-      referenceResumes: await pgAll(client, "reference_resumes"),
-      referenceResumeUsage: await pgAll(client, "reference_resume_usage"),
-    };
+    await client.query("BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY");
+    try {
+      const rows: TeamInsightRows = {
+        users: await pgAll(client, "users"),
+        applications: await pgAll(client, "applications"),
+        applicationEvents: await pgAll(client, "application_events"),
+        reports: await pgAll(client, "reports"),
+        jds: await pgAll(client, "jds"),
+        offers: await pgAll(client, "offers"),
+        scanQueue: await pgAll(client, "scan_queue"),
+        scanJobs: await pgAll(client, "scan_jobs"),
+        agentRuns: await pgAll(client, "agent_runs"),
+        agentRunReviews: await pgAll(client, "agent_run_reviews"),
+        referenceResumes: await pgAll(client, "reference_resumes"),
+        referenceResumeUsage: await pgAll(client, "reference_resume_usage"),
+      };
 
-    return buildTeamInsights(rows);
+      const result = buildTeamInsights(rows);
+      await client.query("COMMIT");
+      return result;
+    } catch (error) {
+      await client.query("ROLLBACK");
+      throw error;
+    }
   });
 }
 
@@ -132,63 +134,59 @@ function buildTeamInsights(rows: TeamInsightRows): TeamInsights {
   const activeUsers = rows.users.filter((row) => String(row.status || "") === "active");
   const pendingApprovals = rows.users.filter((row) => String(row.status || "") === "pending").length;
 
-  const apps: Array<AnyRow & { status: ApplicationStatus; score: number }> = rows.applications.map((row) => ({
+  const snapshot = buildAnalyticsSnapshot({ applications: rows.applications, events: rows.applicationEvents }, "all", new Date(now));
+  const includedIds = new Set(snapshot.applications.map((app) => app.id));
+  const apps: Array<AnyRow & { status: ReturnType<typeof recognizedApplicationStatus>; score: number }> = rows.applications.filter((row) => includedIds.has(Number(row.id))).map((row) => ({
     ...row,
-    status: normalizeApplicationStatus(String(row.status || "")),
+    status: recognizedApplicationStatus(row.status),
     score: Number(row.score || 0),
   }));
   const reports: Array<AnyRow & { overall_score: number }> = rows.reports.map((row) => ({ ...row, overall_score: Number(row.overall_score || 0) }));
   const activeThisWeek = new Set(
     [...apps, ...reports, ...rows.offers, ...rows.jds]
-      .filter((row) => toTime(row.updated_at || row.created_at || row.date) >= weekAgo)
+      .filter((row) => isWithin(row.updated_at || row.created_at || row.date, weekAgo, now))
       .map((row) => String(row.user_id || ""))
       .filter(Boolean),
   ).size;
 
-  const discovered = Math.max(
-    rows.scanJobs.length,
-    sum(rows.scanQueue.map((row) => Number(row.jobs_found || row.jobs_new || 0))),
-  );
-  const evaluatedStatuses = countAppsAtOrBeyond(apps, ["evaluated", "applied", "responded", "interview", "offer", "rejected"]);
+  const currentCount = (stage: string) => snapshot.currentDistribution.find((item) => item.stage === stage)?.count || 0;
   const funnelCounts = [
-    { stage: "discovered" as const, label: "岗位发现", count: discovered },
+    { stage: "discovered" as const, label: "发现岗位记录", count: rows.scanJobs.length },
     { stage: "saved_jd" as const, label: "JD 入库", count: rows.jds.length },
-    { stage: "evaluated" as const, label: "完成评估", count: Math.max(reports.length, evaluatedStatuses) },
-    { stage: "tracked" as const, label: "加入追踪", count: apps.length },
-    { stage: "applied" as const, label: "实际投递", count: countAppsAtOrBeyond(apps, ["applied", "responded", "interview", "offer", "rejected"]) },
-    { stage: "responded" as const, label: "获得回复", count: countAppsAtOrBeyond(apps, ["responded", "interview", "offer", "rejected"]) },
-    { stage: "interview" as const, label: "进入面试", count: countAppsAtOrBeyond(apps, ["interview", "offer"]) },
-    { stage: "offer" as const, label: "拿到 Offer", count: Math.max(rows.offers.length, countAppsAtOrBeyond(apps, ["offer"])) },
+    { stage: "evaluated" as const, label: "当前已评估", count: currentCount("evaluated") },
+    { stage: "tracked" as const, label: "追踪岗位记录", count: snapshot.ownedApplications },
+    { stage: "applied" as const, label: "当前已投递", count: currentCount("applied") },
+    { stage: "responded" as const, label: "当前已回复", count: currentCount("responded") },
+    { stage: "interview" as const, label: "当前面试中", count: currentCount("interview") },
+    { stage: "offer" as const, label: "当前 Offer", count: currentCount("offer") },
   ];
-  const pipelineFunnel = funnelCounts.map((item, index) => {
-    const previous = index === 0 ? null : funnelCounts[index - 1].count;
-    return {
-      ...item,
-      rateFromPrevious: previous && previous > 0 ? Math.round((item.count / previous) * 100) : null,
-    };
-  });
+  const pipelineFunnel = funnelCounts.map((item) => ({ ...item, rateFromPrevious: null }));
 
-  const weeklyActivity = rankByUserReports(rows.users, reports, weekAgo);
-  const directions = buildDirections(apps, reports, monthAgo);
+  const weeklyActivity = rankByUserReports(rows.users, reports, weekAgo, now);
+  const directions = buildDirections(apps, reports, monthAgo, now);
   const sources = buildSources(apps, rows.jds, rows.scanJobs);
   const cities = buildCities(apps, rows.scanJobs);
   const bottlenecks = buildBottlenecks(apps, rows.applicationEvents, rows.offers, reports, now);
   const agentQuality = buildAgentQuality(rows.agentRuns, rows.agentRunReviews);
   const sharedAssets = buildSharedAssets(rows.referenceResumes, rows.referenceResumeUsage, directions);
-  const actionRecommendations = buildRecommendations(bottlenecks, agentQuality, pipelineFunnel, sharedAssets);
+  const actionRecommendations = buildRecommendations(bottlenecks, agentQuality, sharedAssets);
 
   return {
     overview: {
       totalUsers: activeUsers.length,
       activeThisWeek,
       pendingApprovals,
-      totalApplications: apps.length,
+      totalApplications: snapshot.ownedApplications,
       totalReports: reports.length,
       totalJds: rows.jds.length,
       totalOffers: rows.offers.length,
       averageScore: average([...apps.map((a) => Number(a.score || 0)), ...reports.map((r) => Number(r.overall_score || 0))]),
     },
     pipelineFunnel,
+    currentDistribution: snapshot.currentDistribution,
+    historicalReach: snapshot.historicalReach,
+    unknownStatuses: snapshot.unknownStatuses,
+    unknownDates: snapshot.unknownDates,
     marketSignals: { directions, sources, cities },
     bottlenecks,
     agentQuality,
@@ -196,7 +194,7 @@ function buildTeamInsights(rows: TeamInsightRows): TeamInsights {
     actionRecommendations,
     weeklyActivity,
     hotDirections: directions.map((direction) => ({ archetype: direction.name, count: direction.count })),
-    weeklyTrend: buildWeeklyTrend(reports),
+    weeklyTrend: buildWeeklyTrend(reports, now),
   };
 }
 
@@ -211,17 +209,15 @@ function sqliteAll(db: Database.Database, table: string): AnyRow[] {
 }
 
 async function pgAll(client: PoolClient, table: string): Promise<AnyRow[]> {
-  const exists = await client.query("SELECT to_regclass($1) AS name", [table]);
-  if (!exists.rows[0]?.name) return [];
   const result = await client.query(`SELECT * FROM ${pgIdent(table)}`);
   return result.rows.map(normalizePgRow);
 }
 
-function rankByUserReports(users: AnyRow[], reports: AnyRow[], since: number) {
+function rankByUserReports(users: AnyRow[], reports: AnyRow[], since: number, until: number) {
   const userNames = new Map(users.map((row) => [String(row.id), String(row.display_name || row.username || "未命名成员")]));
   const counts = new Map<string, number>();
   for (const report of reports) {
-    if (toTime(report.date || report.created_at) < since) continue;
+    if (!isWithin(report.date || report.created_at, since, until)) continue;
     const userId = String(report.user_id || "");
     if (!userId) continue;
     counts.set(userId, (counts.get(userId) || 0) + 1);
@@ -231,7 +227,7 @@ function rankByUserReports(users: AnyRow[], reports: AnyRow[], since: number) {
     .sort((a, b) => b.count - a.count);
 }
 
-function buildDirections(apps: AnyRow[], reports: AnyRow[], since: number) {
+function buildDirections(apps: AnyRow[], reports: AnyRow[], since: number, until: number) {
   const buckets = new Map<string, { count: number; scoreTotal: number; scoreCount: number; highRiskCount: number }>();
   const add = (name: string, score: number, highRisk: boolean) => {
     const key = cleanLabel(name) || "未分类方向";
@@ -246,11 +242,11 @@ function buildDirections(apps: AnyRow[], reports: AnyRow[], since: number) {
   };
 
   for (const report of reports) {
-    if (toTime(report.date || report.created_at) < since) continue;
+    if (!isWithin(report.date || report.created_at, since, until)) continue;
     add(String(report.archetype || report.role || ""), Number(report.overall_score || 0), isHighRisk(report));
   }
   for (const app of apps) {
-    if (toTime(app.updated_at || app.created_at || app.date) < since) continue;
+    if (!isWithin(app.updated_at || app.created_at || app.date, since, until)) continue;
     add(String(app.role || ""), Number(app.score || 0), Number(app.score || 0) > 0 && Number(app.score || 0) < 65);
   }
 
@@ -386,18 +382,12 @@ function buildSharedAssets(referenceResumes: AnyRow[], usage: AnyRow[], directio
 function buildRecommendations(
   bottlenecks: TeamInsights["bottlenecks"],
   agentQuality: TeamInsights["agentQuality"],
-  funnel: TeamInsights["pipelineFunnel"],
   sharedAssets: TeamInsights["sharedAssets"],
 ): TeamInsights["actionRecommendations"] {
   const recommendations: TeamInsights["actionRecommendations"] = [];
   const criticalBottleneck = bottlenecks.find((item) => item.severity === "critical" && item.count > 0) || bottlenecks.find((item) => item.count > 0);
   if (criticalBottleneck) {
     recommendations.push({ title: criticalBottleneck.label, detail: criticalBottleneck.recommendation, priority: criticalBottleneck.severity === "critical" ? "high" : "medium" });
-  }
-  const tracked = funnel.find((item) => item.stage === "tracked")?.count || 0;
-  const applied = funnel.find((item) => item.stage === "applied")?.count || 0;
-  if (tracked > 0 && applied / tracked < 0.35) {
-    recommendations.push({ title: "追踪到投递转化偏低", detail: "让 Agent 对高分未投岗位批量生成投递建议和下一步动作。", priority: "high" });
   }
   if ((agentQuality.readBackFailures || agentQuality.routingIssues) > 0) {
     recommendations.push({ title: "Agent 可靠性需要复盘", detail: "优先查看读回校验失败和路由错误，补 evals 后再扩展新工具。", priority: "high" });
@@ -411,21 +401,21 @@ function buildRecommendations(
   return recommendations.slice(0, 5);
 }
 
-function buildWeeklyTrend(reports: AnyRow[]) {
-  const counts = new Map<string, number>();
-  const since = Date.now() - 28 * 86400000;
-  for (const report of reports) {
-    const time = toTime(report.date || report.created_at);
-    if (time < since) continue;
-    const date = new Date(time);
-    const week = `${date.getFullYear()}-${String(Math.ceil((dayOfYear(date) + 1) / 7)).padStart(2, "0")}`;
-    counts.set(week, (counts.get(week) || 0) + 1);
-  }
-  return [...counts.entries()].map(([week, count]) => ({ week, count })).sort((a, b) => a.week.localeCompare(b.week));
-}
-
-function countAppsAtOrBeyond(apps: Array<AnyRow & { status: ApplicationStatus }>, statuses: ApplicationStatus[]) {
-  return apps.filter((app) => statuses.includes(app.status)).length;
+function buildWeeklyTrend(reports: AnyRow[], now: number): TeamInsights["weeklyTrend"] {
+  return Array.from({ length: 4 }, (_, index) => {
+    const start = now - (4 - index) * 7 * 86400000;
+    const end = start + 7 * 86400000;
+    const count = reports.filter((report) => {
+      const time = toTime(report.date || report.created_at);
+      return time >= start && (index === 3 ? time <= end : time < end);
+    }).length;
+    return {
+      week: `${formatAnalyticsDate(start)} – ${formatAnalyticsDate(end)}`,
+      start: new Date(start).toISOString(),
+      end: new Date(end).toISOString(),
+      count,
+    };
+  });
 }
 
 function isHighRisk(row: AnyRow) {
@@ -465,9 +455,12 @@ function daysSince(value: unknown, now: number) {
 }
 
 function toTime(value: unknown) {
-  if (!value) return 0;
-  const time = new Date(String(value)).getTime();
-  return Number.isFinite(time) ? time : 0;
+  return analyticsTimestamp(value) ?? 0;
+}
+
+function isWithin(value: unknown, since: number, until: number) {
+  const time = toTime(value);
+  return time >= since && time <= until;
 }
 
 function parseJsonObject(value: unknown): AnyRow {
@@ -483,11 +476,6 @@ function parseJsonObject(value: unknown): AnyRow {
 
 function normalizePgRow(row: AnyRow): AnyRow {
   return Object.fromEntries(Object.entries(row).map(([key, value]) => [key, value instanceof Date ? value.toISOString() : value]));
-}
-
-function dayOfYear(date: Date) {
-  const start = new Date(date.getFullYear(), 0, 0);
-  return Math.floor((date.getTime() - start.getTime()) / 86400000);
 }
 
 function pgIdent(value: string) {

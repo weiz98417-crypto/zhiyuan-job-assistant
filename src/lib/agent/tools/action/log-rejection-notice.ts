@@ -6,6 +6,7 @@
 import type { ToolDefinition, ToolExecutionContext, ToolResult } from "../types";
 import {
   parseRejectionNotice,
+  rejectionFactSubject,
   REJECTION_LABEL_DESCRIPTIONS,
   REJECTION_REASON_LABELS,
   type ParsedRejection,
@@ -43,9 +44,9 @@ async function handler(
       sourceId: `rejection_parse:${Date.now()}`,
       fact: {
         partition: "core",
-        subject: parse.company || "未知公司",
+        subject: rejectionFactSubject(parse.company, parse.role),
         predicate: "rejection_reason",
-        object: { role: parse.role, reasonLabel: parse.reasonLabel, freeText: parse.freeText, pendingUserConfirmation: true },
+        object: { company: parse.company, role: parse.role, reasonLabel: parse.reasonLabel, freeText: parse.freeText, pendingUserConfirmation: true },
         canonicalText: `${parse.company || "某公司"}${parse.role ? ` ${parse.role}` : ""} 的拒绝原因（待确认）：${REJECTION_LABEL_DESCRIPTIONS[parse.reasonLabel]}${parse.freeText ? `——${parse.freeText}` : ""}`,
         confidence: 0.6,
         importance: 0.65,

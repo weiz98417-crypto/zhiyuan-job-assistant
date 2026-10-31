@@ -84,7 +84,7 @@ describe("application Pipeline evals - baseline", () => {
     expect(updated.event).toMatchObject({ event_type: "status_changed", from_status: "evaluated", to_status: "applied" });
   });
 
-  it("B3 team insights returns Pipeline funnel fields from seeded Pipeline data", async () => {
+  it("B3 team insights separates current distribution from event-backed history and independent business counts", async () => {
     await workflow!.trackApplication({ company: "Acme AI", role: "AI PM", score: 88 }, TEST_USER_ID);
     await workflow!.trackApplication({ company: "Data Harbor", role: "Data PM", score: 72 }, TEST_USER_ID);
     await workflow!.updateApplicationStatus({ company: "Acme AI", role: "AI PM", status: "applied" }, TEST_USER_ID);
@@ -102,6 +102,11 @@ describe("application Pipeline evals - baseline", () => {
     ]);
     expect(data.pipelineFunnel.find((stage) => stage.stage === "tracked")?.count).toBe(2);
     expect(data.pipelineFunnel.find((stage) => stage.stage === "applied")?.count).toBe(1);
+    expect(data.pipelineFunnel.every((stage) => stage.rateFromPrevious === null)).toBe(true);
+    expect(data.currentDistribution.find((stage) => stage.stage === "evaluated")?.count).toBe(1);
+    expect(data.currentDistribution.find((stage) => stage.stage === "applied")?.count).toBe(1);
+    expect(data.historicalReach.stages.find((stage) => stage.stage === "evaluated")?.count).toBe(2);
+    expect(data.historicalReach.stages.find((stage) => stage.stage === "applied")?.count).toBe(1);
   });
 
   it("B4 tracker reload sees an application created through the AgentChat Pipeline path", async () => {
@@ -184,7 +189,7 @@ describe("application Pipeline evals - boundary", () => {
     expect(statuses.map((row) => row.status)).toEqual(["evaluated", "evaluated"]);
   });
 
-  it("E4 historical Evaluated status is normalized in insights", async () => {
+  it("E4 a legacy Evaluated current status does not invent a historical arrival event", async () => {
     (await serverDb!.database.query(`
       INSERT INTO applications (user_id, num, date, company, role, score, status, pdf_generated, report_path, notes)
       VALUES ($1, 1, date('now'), 'Legacy Co', 'PM', 80, 'Evaluated', 0, '', '')
@@ -193,6 +198,9 @@ describe("application Pipeline evals - boundary", () => {
 
     expect(data.pipelineFunnel.find((stage) => stage.stage === "tracked")?.count).toBe(1);
     expect(data.pipelineFunnel.find((stage) => stage.stage === "evaluated")?.count).toBe(1);
+    expect(data.currentDistribution.find((stage) => stage.stage === "evaluated")?.count).toBe(1);
+    expect(data.historicalReach.stages.find((stage) => stage.stage === "evaluated")?.count).toBe(0);
+    expect(data.historicalReach.unknownApplications).toBe(1);
   });
 
   it("E5 team insights empty state uses zeros rather than mock data", async () => {

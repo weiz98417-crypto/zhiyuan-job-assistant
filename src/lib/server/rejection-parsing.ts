@@ -4,6 +4,8 @@
  * 不做邮箱集成。未经用户确认的解析结果以候选态存在，绝不影响检索与推荐（ADR-0034）。
  */
 import { createHash } from "node:crypto";
+import { rejectionFactSubject } from "@/lib/rejection-fact-identity";
+export { rejectionFactSubject } from "@/lib/rejection-fact-identity";
 
 export const REJECTION_REASON_LABELS = [
   "resume_mismatch",
@@ -138,9 +140,9 @@ export async function confirmRejectionToLedger(
     sourceId: `rejection:${createHash("sha256").update(`${parse.company}\u0000${parse.role}\u0000${parse.reasonLabel}\u0000${parse.quote}`).digest("hex").slice(0, 24)}`,
     fact: {
       partition: "core",
-      subject: parse.company || "未知公司",
+      subject: rejectionFactSubject(parse.company, parse.role),
       predicate: "rejection_reason",
-      object: { role: parse.role, reasonLabel: parse.reasonLabel, freeText: parse.freeText },
+      object: { company: parse.company, role: parse.role, reasonLabel: parse.reasonLabel, freeText: parse.freeText },
       canonicalText: `${parse.company || "某公司"}${parse.role ? ` ${parse.role}` : ""} 的拒绝原因（用户确认）：${REJECTION_LABEL_DESCRIPTIONS[parse.reasonLabel]}${parse.freeText ? `——${parse.freeText}` : ""}`,
       confidence: 0.95,
       importance: 0.7,

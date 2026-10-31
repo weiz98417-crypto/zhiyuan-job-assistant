@@ -4,6 +4,7 @@ import { hasExplicitMemoryErasureIntent, isMemorySuppressed, liftMemorySuppressi
 import { assertMemoryExtractionGateOpen, assertMemoryGateOpen } from "@/lib/memory/runtime-gates";
 import { memoryFactSuppressionSql, memorySourcePresenceSql } from "@/lib/memory/erasure-sql";
 import { withAgentPersonalWrite } from "@/lib/server/agent-capture-scope";
+import { normalizeConfirmedRejection } from "@/lib/rejection-fact-identity";
 
 export { hasExplicitMemoryErasureIntent } from "@/lib/memory/erasure";
 
@@ -415,7 +416,7 @@ export async function resolveMemoryCandidate(
         `${candidate.fact.predicate}\n${candidate.fact.canonicalText}\n${JSON.stringify(candidate.fact.object)}\n${candidate.evidence.quote}`,
       );
     if (sensitive && !options.confirmedJobUse) throw new Error("job-seeking use confirmation required");
-    const admittedFact = { ...candidate.fact, partition: sensitive ? "private" : candidate.fact.partition };
+    const admittedFact = normalizeConfirmedRejection({ ...candidate.fact, partition: sensitive ? "private" : candidate.fact.partition });
     const confirmedEvidence = sensitive ? {
       ...candidate.evidence,
       confirmedJobUse: true,
@@ -432,13 +433,16 @@ export async function resolveMemoryCandidate(
         },
       },
     } : candidate.evidence;
-    const source = {
+    const legacySource = {
       sourceType: candidate.sourceType,
       sourceId: candidate.sourceId,
       subject: candidate.fact.subject,
       predicate: candidate.fact.predicate,
     };
-    const suppressed = await isMemorySuppressed(userId, candidate.fact.canonicalText, source, client);
+    const source = { ...legacySource, subject: admittedFact.subject };
+    const legacySuppressed = source.subject !== legacySource.subject
+      && await isMemorySuppressed(userId, candidate.fact.canonicalText, legacySource, client);
+    const suppressed = legacySuppressed || await isMemorySuppressed(userId, candidate.fact.canonicalText, source, client);
     if (suppressed && candidate.kind !== "remember_request") throw new Error("memory source is suppressed");
     const episodeId = await recordEpisode(
       { userId },
@@ -453,7 +457,10 @@ export async function resolveMemoryCandidate(
       { userId }, admittedFact,
       { episodeId, agentId: "profile", useLlmDecision: false, client },
     );
-    if (suppressed) await liftMemorySuppression(userId, candidate.fact.canonicalText, source, client);
+    if (suppressed) {
+      await liftMemorySuppression(userId, candidate.fact.canonicalText, source, client);
+      if (legacySuppressed) await liftMemorySuppression(userId, candidate.fact.canonicalText, legacySource, client);
+    }
     const updated = await client.query(
       `UPDATE memory_admission_candidates
        SET status = 'confirmed', fact_id = $3, partition = $4, sensitivity = $5, evidence_json = $6::jsonb, resolved_at = NOW()

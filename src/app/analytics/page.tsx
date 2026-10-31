@@ -1,666 +1,674 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { BarChart3, Bell, Calendar, Shield, Sparkles, TrendingUp } from "lucide-react";
 import {
-  BarChart3,
-  TrendingUp,
-  AlertCircle,
-  Bell,
-  Clock,
-  Calendar,
-  ArrowUp,
-  ArrowDown,
-  Sparkles,
-  Shield,
-  Eye,
-} from "lucide-react";
-import { ResponsiveContainer, BarChart, Bar, LineChart, Line, XAxis, YAxis, Tooltip as ReTooltip, Legend } from "recharts";
+  ResponsiveContainer,
+  BarChart,
+  Bar,
+  LineChart,
+  Line,
+  XAxis,
+  YAxis,
+  Tooltip as ReTooltip,
+  Legend,
+} from "recharts";
+import { HandwritingTitle, WarmButton, PaperCard, StatusTag } from "@/components/design";
+import { PageHeading } from "@/components/ui/workbench-primitives";
+import { analyzeFollowUps, type Urgency } from "@/lib/analytics";
+import type { AnalyticsSnapshot } from "@/lib/analytics-snapshot";
+import { APPLICATION_STATUSES } from "@/lib/application-status";
+import { PERCEPTION_METRICS } from "@/lib/agent/perception-metrics";
 
+type TimeRange = "4w" | "8w" | "all";
+type Report = {
+  period: { start: string; end: string };
+  stats: AnalyticsSnapshot["week"]["stats"];
+  aiCommentary: string;
+  encouragement: string;
+};
+type Perception = { totals: Record<string, number>; daily: Array<{ day: string; metric: string; count: number }> };
+const RANGE_LABELS: Record<TimeRange, string> = { "4w": "近4周", "8w": "近8周", all: "全部历史" };
 const PERCEPTION_LABELS: Record<string, string> = {
   fact_gate_repair: "事实门拦截后修复",
   score_evidence_expand: "评分依据展开",
   sourced_jd_follow_through: "带来源评估后跟进",
   question_source_followup: "带出处题追问",
 };
-const PERCEPTION_COLORS: Record<string, string> = {
-  fact_gate_repair: "var(--color-primary)",
-  score_evidence_expand: "var(--color-primary-soft)",
-  sourced_jd_follow_through: "var(--color-primary-muted)",
-  question_source_followup: "#94a3b8",
+const PERCEPTION_COLORS = [
+  "var(--color-primary)",
+  "var(--color-primary-soft)",
+  "var(--color-primary-muted)",
+  "#94a3b8",
+];
+const URGENCY_LABELS: Record<Urgency, string> = {
+  urgent: "立即响应",
+  overdue: "建议跟进",
+  waiting: "等待中",
+  cold: "已达跟进次数上限，可考虑归档",
 };
-import {
-  HandwritingTitle,
-  WarmButton,
-  PaperCard,
-  StatusTag,
-} from "@/components/design";
-import { PageHeading } from "@/components/ui/workbench-primitives";
-import type { Application, ApplicationStatus } from "@/types";
-import { STATUS_ORDER } from "@/types";
-import { computeFunnel, analyzeFollowUps, type Urgency } from "@/lib/analytics";
-import { PERCEPTION_METRICS } from "@/lib/agent/perception-metrics";
+const WEEK_METRICS = [
+  ["totalApplications", "新增追踪"],
+  ["applicationsSent", "实际投递"],
+  ["responsesReceived", "获得回复"],
+  ["interviewsReached", "进入面试"],
+  ["interviewsScheduled", "已安排面试"],
+  ["offersReceived", "收到 Offer"],
+] as const;
 
-const URGENCY_LABELS: Record<Urgency, { level: string; action: string }> = {
-  urgent: { level: "立即处理", action: "对方已回复，尽快响应" },
-  overdue: { level: "已超时", action: "建议立即跟进" },
-  waiting: { level: "等待中", action: "暂无操作" },
-  cold: { level: "已冷却", action: "建议归档并继续投递" },
-};
+function formatInstant(value: string): string {
+  return new Date(value).toLocaleString("zh-CN", { timeZone: "Asia/Shanghai", hour12: false });
+}
 
-type ServerApplicationRow = {
-  id?: number;
-  num?: number;
-  date?: string;
-  company?: string;
-  role?: string;
-  score?: number;
-  status?: ApplicationStatus;
-  pdf_generated?: number;
-  report_path?: string;
-  notes?: string;
-  source_url?: string;
-  created_at?: string;
-  updated_at?: string;
-};
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value && typeof value === "object" && !Array.isArray(value));
+}
+function isCount(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0;
+}
+function isInstant(value: unknown): value is string {
+  return typeof value === "string" && Number.isFinite(Date.parse(value));
+}
+function hasStats(value: unknown): boolean {
+  return isRecord(value) && WEEK_METRICS.every(([key]) => isCount(value[key]));
+}
+function hasPeriod(value: unknown): boolean {
+  return isRecord(value) && isInstant(value.start) && isInstant(value.end);
+}
+function hasWeek(value: unknown): boolean {
+  return isRecord(value) && hasPeriod(value.period) && hasStats(value.stats);
+}
+function hasStages(value: unknown): boolean {
+  return (
+    Array.isArray(value) &&
+    value.length === APPLICATION_STATUSES.length &&
+    APPLICATION_STATUSES.every(
+      (stage) =>
+        value.filter((row: unknown) => isRecord(row) && row.stage === stage && isCount(row.count) && isCount(row.share))
+          .length === 1,
+    )
+  );
+}
+function hasSnapshot(value: unknown): value is AnalyticsSnapshot {
+  if (
+    !isRecord(value) ||
+    !isInstant(value.asOf) ||
+    !isCount(value.totalApplications) ||
+    !isCount(value.ownedApplications) ||
+    !isCount(value.unknownDates) ||
+    !isCount(value.unknownStatuses) ||
+    !isRecord(value.period) ||
+    !(value.period.start === null || isInstant(value.period.start)) ||
+    !isInstant(value.period.end) ||
+    !hasStages(value.currentDistribution) ||
+    !isRecord(value.historicalReach) ||
+    !hasStages(value.historicalReach.stages) ||
+    !isCount(value.historicalReach.population) ||
+    !isCount(value.historicalReach.unknownApplications) ||
+    !isRecord(value.rejections) ||
+    !isCount(value.rejections.total) ||
+    !isCount(value.rejections.unknown) ||
+    !Array.isArray(value.rejections.reasons) ||
+    !Array.isArray(value.weeklyTrend) ||
+    !hasWeek(value.week) ||
+    !hasWeek(value.previousWeek) ||
+    !Array.isArray(value.applications)
+  )
+    return false;
+  return (
+    value.rejections.reasons.every(
+      (row: unknown) =>
+        isRecord(row) &&
+        typeof row.reason === "string" &&
+        isCount(row.count) &&
+        Array.isArray(row.applicationIds) &&
+        row.applicationIds.every(isCount) &&
+        Array.isArray(row.evidenceIds) &&
+        row.evidenceIds.every(isCount) &&
+        Array.isArray(row.evidence) &&
+        row.evidence.length > 0 &&
+        row.evidence.every(
+          (entry: unknown) =>
+            isRecord(entry) &&
+            entry.kind === "memory_fact" &&
+            isCount(entry.id) &&
+            typeof entry.source === "string" &&
+            Boolean(entry.source.trim()) &&
+            typeof entry.quote === "string" &&
+            Boolean(entry.quote.trim()),
+        ),
+    ) &&
+    value.weeklyTrend.every(
+      (row: unknown) =>
+        isRecord(row) &&
+        isInstant(row.start) &&
+        isInstant(row.end) &&
+        typeof row.label === "string" &&
+        ["newApplications", "applied", "responded", "interview", "offer"].every((key) => isCount(row[key])),
+    ) &&
+    value.applications.every(
+      (row: unknown) =>
+        isRecord(row) &&
+        isCount(row.id) &&
+        isCount(row.num) &&
+        typeof row.date === "string" &&
+        typeof row.company === "string" &&
+        typeof row.role === "string" &&
+        typeof row.status === "string" &&
+        typeof row.score === "number" &&
+        Array.isArray(row.followups) &&
+        row.followups.every((entry: unknown) => isRecord(entry) && isInstant(entry.date)),
+    )
+  );
+}
 
-function serverApplicationToUi(row: ServerApplicationRow): Application {
-  return {
-    id: row.id,
-    num: Number(row.num || row.id || 0),
-    date: row.date || row.created_at || new Date().toISOString().slice(0, 10),
-    company: row.company || "",
-    role: row.role || "",
-    score: Number(row.score || 0),
-    status: row.status || "evaluated",
-    pdfGenerated: Boolean(row.pdf_generated),
-    reportPath: row.report_path || "",
-    notes: row.notes || "",
-    url: row.source_url || "",
-    createdAt: new Date(row.created_at || Date.now()),
-    updatedAt: new Date(row.updated_at || row.created_at || Date.now()),
-  };
+function RangeSelector({ value, onChange }: { value: TimeRange; onChange: (range: TimeRange) => void }) {
+  return (["4w", "8w", "all"] as const).map((range) => (
+    <button
+      key={range}
+      type="button"
+      aria-pressed={value === range}
+      onClick={() => {
+        if (value !== range) onChange(range);
+      }}
+      className={`text-xs px-3 py-1.5 rounded-[var(--radius-sm)] transition-colors ${value === range ? "bg-[var(--color-primary)] text-[var(--color-surface-raised)]" : "bg-[var(--color-divider)] text-[var(--color-text-soft)]"}`}
+    >
+      {range === "4w" ? "4周" : range === "8w" ? "8周" : "全部"}
+    </button>
+  ));
 }
 
 export default function AnalyticsPage() {
-  const [applications, setApplications] = useState<Application[]>([]);
-  // 感知仪表盘(spec 33):null=加载中/不可用,连本地(SQLite)模式显示提示
-  const [perception, setPerception] = useState<{ totals: Record<string, number>; daily: Array<{ day: string; metric: string; count: number }> } | null>(null);
+  const [snapshot, setSnapshot] = useState<AnalyticsSnapshot | null>(null);
+  const [loadState, setLoadState] = useState<"loading" | "ready" | "error">("loading");
+  const [loadError, setLoadError] = useState("");
+  const [timeRange, setTimeRange] = useState<TimeRange>("8w");
+  const [attempt, setAttempt] = useState(0);
+  const [perception, setPerception] = useState<Perception | null>(null);
   const [perceptionState, setPerceptionState] = useState<"loading" | "ready" | "unavailable">("loading");
-  const [mounted, setMounted] = useState(false);
-  const [timeRange, setTimeRange] = useState<"4w" | "8w" | "all">("8w");
+  const [report, setReport] = useState<Report | null>(null);
+  const [reportError, setReportError] = useState("");
+  const [reportBusy, setReportBusy] = useState(false);
+  const reportRequest = useRef<AbortController | null>(null);
+  const loadRequest = useRef<AbortController | null>(null);
+
+  function restartLoad(range: TimeRange = timeRange) {
+    loadRequest.current?.abort();
+    reportRequest.current?.abort();
+    reportRequest.current = null;
+    setReportBusy(false);
+    setReport(null);
+    setReportError("");
+    setSnapshot(null);
+    setLoadState("loading");
+    setTimeRange(range);
+    setAttempt((value) => value + 1);
+  }
 
   useEffect(() => {
+    const controller = new AbortController();
+    loadRequest.current = controller;
     async function load() {
       try {
-        const res = await fetch("/api/data/applications?limit=1000", { cache: "no-store" });
-        const json = await res.json();
-        const rows = Array.isArray(json.data) ? json.data : [];
-        setApplications(rows.map(serverApplicationToUi));
-      } finally {
-        setMounted(true);
+        const response = await fetch(`/api/analytics?range=${timeRange}`, {
+          cache: "no-store",
+          signal: controller.signal,
+        });
+        const json = await response.json();
+        if (!response.ok || !json.success || !hasSnapshot(json.data) || json.data.range !== timeRange) {
+          throw new Error(
+            response.status === 401 ? "统计数据加载失败：登录已失效，请重新登录后重试。" : "统计数据加载失败，请重试。",
+          );
+        }
+        if (!controller.signal.aborted) {
+          setSnapshot(json.data);
+          setLoadState("ready");
+        }
+      } catch (error) {
+        if (!controller.signal.aborted) {
+          setLoadError(
+            error instanceof Error && error.message.startsWith("统计数据加载失败")
+              ? error.message
+              : "统计数据加载失败，请重试。",
+          );
+          setLoadState("error");
+        }
       }
     }
-    load();
-  }, []);
+    void load();
+    return () => controller.abort();
+  }, [timeRange, attempt]);
 
   useEffect(() => {
+    const controller = new AbortController();
     async function loadPerception() {
       try {
-        const res = await fetch("/api/perception-events/summary", { cache: "no-store" });
-        if (!res.ok) { setPerceptionState("unavailable"); return; }
-        const json = await res.json();
-        if (json.success && json.data?.totals) {
-          setPerception({ totals: json.data.totals, daily: Array.isArray(json.data.daily) ? json.data.daily : [] });
+        const response = await fetch("/api/perception-events/summary", {
+          cache: "no-store",
+          signal: controller.signal,
+        });
+        const json = await response.json();
+        if (!response.ok || !json.success || !json.data?.totals || !Array.isArray(json.data.daily))
+          throw new Error("unavailable");
+        if (!controller.signal.aborted) {
+          setPerception(json.data);
           setPerceptionState("ready");
-        } else {
-          setPerceptionState("unavailable");
         }
       } catch {
-        setPerceptionState("unavailable");
+        if (!controller.signal.aborted) setPerceptionState("unavailable");
       }
     }
-    loadPerception();
+    void loadPerception();
+    return () => {
+      controller.abort();
+      reportRequest.current?.abort();
+    };
   }, []);
 
-  /* ── Funnel data ── */
-  const funnelData = computeFunnel(
-    applications.map((a) => a.status),
-    STATUS_ORDER
-  );
-
-  /* ── Rejection analysis ── */
-  const rejected = applications.filter((a) => a.status === "rejected");
-  const rejectionReasons = [
-    { reason: "技能不匹配", count: Math.round(rejected.length * 0.4) },
-    { reason: "经验不足", count: Math.round(rejected.length * 0.25) },
-    { reason: "薪资期望过高", count: Math.round(rejected.length * 0.15) },
-    { reason: "位置限制", count: Math.round(rejected.length * 0.1) },
-    { reason: "其他原因", count: Math.round(rejected.length * 0.1) },
-  ].filter((r) => r.count > 0);
-
-  /* ── Follow-up list ── */
-  const followUpAnalysis = analyzeFollowUps(
-    applications.map((a) => ({
-      num: a.num,
-      date: a.date,
-      company: a.company,
-      role: a.role,
-      status: a.status,
-      score: typeof a.score === "number" ? String(a.score) : (a.score as string) || "0",
-      followups: [],
-    }))
-  );
-  const followUps = followUpAnalysis.entries
-    .filter((e) => e.daysSinceApplication >= 7)
-    .map((e) => {
-      const labels = URGENCY_LABELS[e.urgency];
-      const app = applications.find((a) => a.num === e.num);
-      return {
-        app: app!,
-        daysSince: e.daysSinceApplication,
-        urgency: e.urgency,
-        level: labels.level,
-        action: labels.action,
-      };
-    })
-    .filter((f) => f.app);
-
-  /* ── Weekly trends ── */
-  // eslint-disable-next-line react-hooks/purity
-  const nowRef = Date.now(); // stable for this render pass
-
-  const weeklyData = useMemo(() => {
-    if (applications.length === 0) return [];
-    const weeks = timeRange === "4w" ? 4 : 8;
-    const data: { label: string; applied: number; interviews: number; offers: number }[] = [];
-    for (let i = weeks - 1; i >= 0; i--) {
-      const weekStart = new Date(nowRef - (i + 1) * 7 * 86400000);
-      const weekEnd = new Date(nowRef - i * 7 * 86400000);
-      const weekApps = applications.filter((a) => {
-        const d = new Date(a.date).getTime();
-        return d >= weekStart.getTime() && d < weekEnd.getTime();
+  async function generateReport() {
+    if (reportRequest.current || !snapshot || loadState !== "ready") return;
+    const controller = new AbortController();
+    reportRequest.current = controller;
+    setReportBusy(true);
+    setReport(null);
+    setReportError("");
+    try {
+      const response = await fetch("/api/analytics/weekly-report", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: "{}",
+        signal: controller.signal,
       });
-      data.push({
-        label: `W${weeks - i}`,
-        applied: weekApps.filter((a) => a.status === "applied").length,
-        interviews: weekApps.filter((a) => a.status === "interview").length,
-        offers: weekApps.filter((a) => a.status === "offer").length,
-      });
+      const json = await response.json();
+      if (
+        !response.ok ||
+        !json.success ||
+        !hasStats(json.data?.stats) ||
+        !hasPeriod(json.data?.period) ||
+        typeof json.data.aiCommentary !== "string"
+      )
+        throw new Error("failed");
+      if (!controller.signal.aborted) setReport(json.data);
+    } catch {
+      if (!controller.signal.aborted) {
+        setReport(null);
+        setReportError("周报生成失败，未生成成功周报。请重试。");
+      }
+    } finally {
+      if (reportRequest.current === controller) {
+        reportRequest.current = null;
+        setReportBusy(false);
+      }
     }
-    return data;
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [applications, timeRange, nowRef]);
-
-  /* ── Weekly report ── */
-  const thisWeek = useMemo(() => applications.filter((a) => {
-    const weekAgo = nowRef - 7 * 86400000;
-    return new Date(a.date).getTime() >= weekAgo;
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }), [applications, nowRef]);
-
-  const lastWeek = useMemo(() => applications.filter((a) => {
-    const twoWeeksAgo = nowRef - 14 * 86400000;
-    const oneWeekAgo = nowRef - 7 * 86400000;
-    const d = new Date(a.date).getTime();
-    return d >= twoWeeksAgo && d < oneWeekAgo;
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }), [applications, nowRef]);
-
-  const thisWeekApplied = thisWeek.filter((a) => a.status === "applied").length;
-  const lastWeekApplied = lastWeek.filter((a) => a.status === "applied").length;
-  const appliedChange = lastWeekApplied > 0
-    ? Math.round(((thisWeekApplied - lastWeekApplied) / lastWeekApplied) * 100)
-    : thisWeekApplied > 0 ? 100 : 0;
-
-  /* ── 8周趋势(recharts adapter,任务 5.1;纸鸢令牌配色) ── */
-  function TrendChart() {
-    if (weeklyData.length === 0) return null;
-    return (
-      <PaperCard padding="md">
-        <h3 className="font-[family-name:var(--font-display)] font-bold text-[var(--color-text)] mb-4">
-          8周趋势
-        </h3>
-        <div className="h-40">
-          <ResponsiveContainer width="100%" height="100%">
-            <BarChart data={weeklyData} barCategoryGap="20%">
-              <XAxis dataKey="label" tick={{ fontSize: 11, fill: "var(--color-muted)" }} axisLine={{ stroke: "var(--color-border)" }} tickLine={false} />
-              <YAxis allowDecimals={false} tick={{ fontSize: 11, fill: "var(--color-muted)" }} axisLine={false} tickLine={false} width={28} />
-              <ReTooltip cursor={{ fill: "var(--color-surface-soft)" }} contentStyle={{ background: "var(--color-surface)", border: "1px solid var(--color-border)", borderRadius: 12, fontSize: 12 }} />
-              <Legend wrapperStyle={{ fontSize: 12 }} />
-              <Bar dataKey="applied" name="投递" stackId="a" fill="var(--color-primary-muted)" radius={[0, 0, 0, 0]} />
-              <Bar dataKey="interviews" name="面试" stackId="a" fill="var(--color-primary-soft)" />
-              <Bar dataKey="offers" name="Offer" stackId="a" fill="var(--color-primary)" radius={[3, 3, 0, 0]} />
-            </BarChart>
-          </ResponsiveContainer>
-        </div>
-      </PaperCard>
-    );
   }
 
-  if (!mounted) {
-    return (
-      <div className="space-y-6 animate-pulse">
-        <div className="h-8 bg-[var(--color-divider)] rounded w-40" />
-        <div className="h-64 bg-[var(--color-divider)] rounded-[var(--radius-lg)]" />
-      </div>
-    );
-  }
-
-  if (applications.length === 0) {
-    return (
-      <div className="max-w-xl mx-auto py-16 text-center space-y-6">
-        <div className="w-16 h-16 mx-auto rounded-full bg-[var(--color-primary-muted)] flex items-center justify-center">
-          <BarChart3 size={24} className="text-[var(--color-primary)]" />
-        </div>
-        <div>
-          <HandwritingTitle as="h2">还没有数据</HandwritingTitle>
-          <p className="text-[var(--color-muted)] text-sm mt-2">
-            开始评估和投递后，数据分析会在这里展示你的求职进度
-          </p>
-        </div>
-      </div>
-    );
-  }
+  const followups = snapshot
+    ? analyzeFollowUps(
+        snapshot.applications.map((app) => ({ ...app, score: String(app.score) })),
+        undefined,
+        new Date(snapshot.asOf),
+      ).entries
+    : [];
 
   return (
     <div className="space-y-6">
-      {/* Header */}
       <PageHeading
-        meta={`${applications.length} 条投递数据`}
         title="数据分析"
-        actions={
-          <>
-            {(["4w", "8w", "all"] as const).map((r) => (
-              <button
-                key={r}
-                onClick={() => setTimeRange(r)}
-                className={`text-xs px-3 py-1.5 rounded-[var(--radius-sm)] transition-colors ${
-                  timeRange === r
-                    ? "bg-[var(--color-primary)] text-[var(--color-surface-raised)]"
-                    : "bg-[var(--color-divider)] text-[var(--color-text-soft)]"
-                }`}
-              >
-                {r === "4w" ? "4周" : r === "8w" ? "8周" : "全部"}
-              </button>
-            ))}
-          </>
-        }
+        meta="按真实记录核对求职进度"
+        actions={<RangeSelector value={timeRange} onChange={restartLoad} />}
       />
-
-      <div className="grid gap-6 lg:grid-cols-2">
-        {/* ── Funnel Chart ── */}
-        <PaperCard padding="md" className="lg:col-span-2">
-          <h3 className="font-[family-name:var(--font-display)] font-bold text-[var(--color-text)] mb-4 flex items-center gap-2">
-            <TrendingUp size={18} className="text-[var(--color-primary)]" />
-            转化漏斗
-          </h3>
-          <div className="flex items-end justify-between gap-4">
-            {funnelData.map((f, idx) => {
-              const maxCount = funnelData[0]?.count || 1;
-              const pct = Math.round((f.count / maxCount) * 100);
-              const colors = [
-                "bg-[var(--color-primary)]",
-                "bg-[var(--color-primary-soft)]",
-                "bg-[var(--color-primary-muted)]",
-                "bg-[var(--color-divider)]",
-                "bg-[var(--color-primary)]",
-              ];
-              return (
-                <div key={f.stage} className="flex-1 flex flex-col items-center">
-                  <span className="font-[family-name:var(--font-display)] text-2xl font-bold text-[var(--color-text)] mb-1">
-                    {f.count}
-                  </span>
-                  <div
-                    className={`w-full ${colors[idx]} rounded-t-[var(--radius-sm)] transition-all`}
-                    style={{ height: `${Math.max(pct * 1.2, 8)}px`, opacity: 0.9 }}
-                  />
-                  <StatusTag status={f.stage as ApplicationStatus} size="sm" />
-                  <span className="text-xs text-[var(--color-muted)] mt-1">
-                    {idx > 0 ? `${f.rate}% 转化` : "100%"}
-                  </span>
-                </div>
-              );
-            })}
-          </div>
-        </PaperCard>
-
-        {/* ── Weekly Report ── */}
-        <PaperCard padding="md">
-          <h3 className="font-[family-name:var(--font-display)] font-bold text-[var(--color-text)] mb-3 flex items-center gap-2">
-            <Calendar size={18} className="text-[var(--color-primary)]" />
-            本周摘要
-          </h3>
-          <div className="grid grid-cols-3 gap-3">
-            {[
-              { label: "新投递", value: thisWeekApplied, change: appliedChange },
-              {
-                label: "新面试",
-                value: thisWeek.filter((a) => a.status === "interview").length,
-                change: null,
-              },
-              {
-                label: "新Offer",
-                value: thisWeek.filter((a) => a.status === "offer").length,
-                change: null,
-              },
-            ].map((stat) => (
-              <div
-                key={stat.label}
-                className="text-center p-3 rounded-[var(--radius-md)] bg-[var(--color-primary-muted)]"
-              >
-                <p className="text-xs text-[var(--color-muted)]">{stat.label}</p>
-                <p className="font-[family-name:var(--font-display)] text-2xl font-bold text-[var(--color-primary)]">
-                  {stat.value}
-                </p>
-                {stat.change !== null && (
-                  <span
-                    className={`text-xs ${
-                      stat.change >= 0 ? "text-emerald-600" : "text-red-400"
-                    }`}
-                  >
-                    {stat.change >= 0 ? <ArrowUp size={10} className="inline" /> : <ArrowDown size={10} className="inline" />}
-                    {Math.abs(stat.change)}%
-                  </span>
-                )}
-              </div>
-            ))}
-          </div>
-          <p className="text-sm text-[var(--color-text-soft)] mt-4 text-center">
-            {appliedChange > 0
-              ? `本周你的匹配度比上周提升了${appliedChange}%，策略调整在起效`
-              : thisWeekApplied > 0
-                ? "本周开局不错，保持节奏！"
-                : "这周可以开始新的投递了，好机会在等你。"}
-          </p>
-        </PaperCard>
-
-        {/* ── Rejection Analysis ── */}
-        <PaperCard padding="md">
-          <h3 className="font-[family-name:var(--font-display)] font-bold text-[var(--color-text)] mb-3 flex items-center gap-2">
-            <AlertCircle size={18} className="text-[var(--color-primary)]" />
-            拒绝模式分析
-          </h3>
-          {rejectionReasons.length > 0 ? (
-            <div className="space-y-3">
-              {rejectionReasons.map((r) => {
-                const maxCount = Math.max(...rejectionReasons.map((x) => x.count), 1);
-                const pct = Math.round((r.count / maxCount) * 100);
-                return (
-                  <div key={r.reason} className="space-y-1">
-                    <div className="flex justify-between text-sm">
-                      <span className="text-[var(--color-text)]">{r.reason}</span>
-                      <span className="text-[var(--color-muted)]">{r.count} 次</span>
-                    </div>
-                    <div className="h-2 rounded-full bg-[var(--color-divider)] overflow-hidden">
-                      <div
-                        className="h-full rounded-full bg-[var(--color-primary-soft)]"
-                        style={{ width: `${pct}%` }}
-                      />
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          ) : (
-            <p className="text-sm text-[var(--color-muted)]">
-              暂无拒绝记录。继续投递，数据分析会帮助识别模式。
-            </p>
-          )}
-        </PaperCard>
-      </div>
-
-      {/* Trend Chart */}
-      {/* eslint-disable-next-line */}
-      <TrendChart />
-
-      {/* ── 感知指标仪表盘(spec 33):四指标 30 天趋势,Postgres-only ── */}
-      {perceptionState === "ready" && perception && (
-        <PaperCard padding="md">
-          <div className="flex items-center gap-2 mb-4">
-            <Shield size={16} className="text-[var(--color-primary)]" />
-            <h3 className="font-[family-name:var(--font-display)] font-bold text-[var(--color-text)]">
-              信任特征感知(近 30 天)
-            </h3>
-          </div>
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-4">
-            {PERCEPTION_METRICS.map((metric) => (
-              <div key={metric} className="rounded-[var(--radius-sm)] border border-[var(--color-border)] bg-[var(--color-surface)] p-2.5">
-                <p className="text-[10px] text-[var(--color-muted)] leading-snug">{PERCEPTION_LABELS[metric]}</p>
-                <p className="text-lg font-bold text-[var(--color-text)] tabular-nums mt-1">
-                  {perception.totals[metric] ?? 0}
-                </p>
-              </div>
-            ))}
-          </div>
-          {(() => {
-            const days = Array.from(new Set(perception.daily.map((d) => d.day))).sort();
-            const series = days.map((day) => {
-              const row: Record<string, string | number> = { day: day.slice(5) };
-              for (const metric of PERCEPTION_METRICS) {
-                row[metric] = perception.daily.find((d) => d.day === day && d.metric === metric)?.count || 0;
-              }
-              return row;
-            });
-            if (series.length === 0) {
-              return <p className="text-xs text-[var(--color-muted)]">近 30 天暂无感知事件记录。</p>;
-            }
-            return (
-              <div className="h-44">
-                <ResponsiveContainer width="100%" height="100%">
-                  <LineChart data={series} margin={{ top: 4, right: 8, bottom: 0, left: -16 }}>
-                    <XAxis dataKey="day" tick={{ fontSize: 10, fill: "var(--color-muted)" }} axisLine={{ stroke: "var(--color-border)" }} tickLine={false} />
-                    <YAxis allowDecimals={false} tick={{ fontSize: 10, fill: "var(--color-muted)" }} axisLine={false} tickLine={false} width={32} />
-                    <ReTooltip contentStyle={{ background: "var(--color-surface)", border: "1px solid var(--color-border)", borderRadius: 12, fontSize: 12 }} />
-                    <Legend wrapperStyle={{ fontSize: 11 }} formatter={(value: string) => PERCEPTION_LABELS[value] || value} />
-                    {PERCEPTION_METRICS.map((metric) => (
-                      <Line key={metric} type="monotone" dataKey={metric} name={PERCEPTION_LABELS[metric]} stroke={PERCEPTION_COLORS[metric]} strokeWidth={1.5} dot={false} />
-                    ))}
-                  </LineChart>
-                </ResponsiveContainer>
-              </div>
-            );
-          })()}
-        </PaperCard>
-      )}
-      {perceptionState === "unavailable" && applications.length > 0 && (
-        <p className="text-xs text-[var(--color-muted)]">
-          信任特征感知需 Postgres 模式(当前本地模式不可用)。
+      {loadState === "loading" && (
+        <p role="status" className="text-sm text-[var(--color-muted)]">
+          正在加载统计数据…
         </p>
       )}
-
-      {/* ── AI Insights ── */}
-      <div>
-        <h2 className="font-[family-name:var(--font-body)] text-sm font-medium text-[var(--color-muted)] mb-3 flex items-center gap-2">
-          <Sparkles size={14} className="text-[var(--color-primary)]" />
-          AI 洞察
-        </h2>
-        <div className="grid gap-4 sm:grid-cols-2">
-          {/* Pipeline Health */}
-          <PaperCard padding="md">
-            <div className="flex items-center gap-2 mb-3">
-              <Shield size={16} className="text-[var(--color-primary)]" />
-              <h3 className="font-[family-name:var(--font-display)] font-bold text-[var(--color-text)] text-sm">
-                Pipeline 健康灯
-              </h3>
-              {(() => {
-                const applied = applications.filter((a) => ["applied", "responded", "interview", "offer"].includes(a.status)).length;
-                const replied = applications.filter((a) => ["responded", "interview", "offer"].includes(a.status)).length;
-                const rate = applied > 0 ? replied / applied : 0;
-                const status = rate >= 0.4 ? "green" : rate >= 0.2 ? "yellow" : applied > 0 ? "red" : "gray";
-                return (
-                  <span className={`ml-auto w-3 h-3 rounded-full ${
-                    status === "green" ? "bg-emerald-500" : status === "yellow" ? "bg-amber-400" : status === "red" ? "bg-red-500" : "bg-gray-300"
-                  }`} />
-                );
-              })()}
+      {loadState === "error" && (
+        <PaperCard padding="md">
+          <p role="alert" className="text-sm text-red-600">
+            {loadError}
+          </p>
+          <WarmButton size="sm" className="mt-3" onClick={() => restartLoad()}>
+            重试加载
+          </WarmButton>
+        </PaperCard>
+      )}
+      {loadState === "ready" && snapshot && (
+        <>
+          <p className="text-xs text-[var(--color-muted)]" aria-label="统计范围">
+            {RANGE_LABELS[timeRange]}：{snapshot.period.start ? formatInstant(snapshot.period.start) : "最早有效记录"}{" "}
+            至 {formatInstant(snapshot.period.end)}（北京时间）。 当前阶段按追踪记录日期筛选，共{" "}
+            {snapshot.totalApplications} 条；账号共有 {snapshot.ownedApplications} 条。日期不足 {snapshot.unknownDates}{" "}
+            条，状态未知 {snapshot.unknownStatuses} 条。
+          </p>
+          {snapshot.ownedApplications === 0 && (
+            <div className="py-8 text-center space-y-3">
+              <BarChart3 size={24} className="mx-auto text-[var(--color-primary)]" />
+              <HandwritingTitle as="h2">还没有数据</HandwritingTitle>
+              <p className="text-sm text-[var(--color-muted)]">开始评估和投递后，这里会展示真实的求职进度。</p>
             </div>
-            <div className="grid grid-cols-3 gap-2 text-center text-xs mb-3">
-              <div className="p-2 rounded bg-[var(--color-divider)]">
-                <p className="text-[var(--color-muted)]">总申请</p>
-                <p className="font-bold text-[var(--color-text)]">{applications.filter((a) => ["applied", "responded", "interview", "offer"].includes(a.status)).length}</p>
-              </div>
-              <div className="p-2 rounded bg-[var(--color-divider)]">
-                <p className="text-[var(--color-muted)]">通过率</p>
-                <p className="font-bold text-[var(--color-text)]">
-                  {(() => {
-                    const applied = applications.filter((a) => ["applied", "responded", "interview", "offer"].includes(a.status)).length;
-                    const replied = applications.filter((a) => ["responded", "interview", "offer"].includes(a.status)).length;
-                    return applied > 0 ? `${Math.round((replied / applied) * 100)}%` : "—";
-                  })()}
-                </p>
-              </div>
-              <div className="p-2 rounded bg-[var(--color-divider)]">
-                <p className="text-[var(--color-muted)]">活跃</p>
-                <p className="font-bold text-[var(--color-text)]">{applications.filter((a) => ["responded", "interview"].includes(a.status)).length}</p>
-              </div>
-            </div>
-            <p className="text-xs text-[var(--color-text-soft)]">
-              {(() => {
-                const applied = applications.filter((a) => ["applied", "responded", "interview", "offer"].includes(a.status)).length;
-                const replied = applications.filter((a) => ["responded", "interview", "offer"].includes(a.status)).length;
-                const rate = applied > 0 ? replied / applied : 0;
-                if (rate >= 0.4) return "Pipeline 漏斗分布健康，转化正常。保持当前节奏。";
-                if (rate >= 0.2) return "回复率偏低，建议优化简历关键词和求职方向。";
-                if (applied > 0) return "警告：回复率显著偏低。建议暂停新投递，复盘简历和方向。";
-                return "开始你的第一次评估，AI 会帮你一起规划。";
-              })()}
+          )}
+          {snapshot.ownedApplications > 0 && snapshot.totalApplications === 0 && (
+            <p className="text-sm text-[var(--color-muted)]">
+              所选追踪记录日期范围内没有追踪记录，可切换“全部”查看更早数据。
             </p>
-          </PaperCard>
+          )}
 
-          {/* Anomaly Detection */}
           <PaperCard padding="md">
-            <div className="flex items-center gap-2 mb-3">
-              <Eye size={16} className="text-[var(--color-primary)]" />
-              <h3 className="font-[family-name:var(--font-display)] font-bold text-[var(--color-text)] text-sm">
-                异常检测
-              </h3>
-            </div>
-            <div className="space-y-2 text-xs">
-              {(() => {
-                const staleCount = applications.filter(
-                  (a) => ["applied", "evaluated"].includes(a.status) &&
-                    Date.now() - new Date(a.updatedAt).getTime() > 14 * 86400000
-                ).length;
-                return staleCount > 0 ? (
-                  <div className="p-2 rounded bg-amber-50 text-amber-700 flex items-start gap-2">
-                    <AlertCircle size={12} className="mt-0.5 shrink-0" />
-                    <span>{staleCount} 份申请超过 14 天无回复，建议跟进或归档</span>
-                  </div>
-                ) : (
-                  <div className="p-2 rounded bg-emerald-50 text-emerald-700 flex items-start gap-2">
-                    <AlertCircle size={12} className="mt-0.5 shrink-0" />
-                    <span>未发现异常，所有申请均在正常时间线内</span>
-                  </div>
-                );
-              })()}
-            </div>
-          </PaperCard>
-
-          {/* Offer Prediction */}
-          <PaperCard padding="md">
-            <div className="flex items-center gap-2 mb-3">
-              <TrendingUp size={16} className="text-[var(--color-primary)]" />
-              <h3 className="font-[family-name:var(--font-display)] font-bold text-[var(--color-text)] text-sm">
-                Offer 预测
-              </h3>
-            </div>
-            <p className="text-sm text-[var(--color-text-soft)]">
-              {(() => {
-                const inInterview = applications.filter((a) => a.status === "interview").length;
-                const pipelineStrength = applications.filter((a) => ["responded", "interview"].includes(a.status)).length;
-                if (inInterview > 0) return `目前 ${inInterview} 场面试进行中，按当前转化率，预计 3-4 周内收到 Offer。`;
-                if (pipelineStrength > 0) return "已有回复，建议推进到面试阶段。保持跟进节奏，Offer 在望。";
-                return "暂无足够数据预测。扩大投递并保持每周 5+ 个评估以建立 Pipeline。";
-              })()}
-            </p>
-          </PaperCard>
-
-          {/* Weekly Report CTA */}
-          <PaperCard padding="md">
-            <div className="flex items-center gap-2 mb-3">
-              <Calendar size={16} className="text-[var(--color-primary)]" />
-              <h3 className="font-[family-name:var(--font-display)] font-bold text-[var(--color-text)] text-sm">
-                AI 周报
-              </h3>
-            </div>
+            <h2 className="font-bold flex items-center gap-2 mb-3">
+              <TrendingUp size={18} />
+              当前阶段分布
+            </h2>
             <p className="text-xs text-[var(--color-muted)] mb-3">
-              每周自动生成求职健康报告，包含投递统计、趋势分析和改进建议。
+              每条投递只计入当前一个阶段，占比分母为所选追踪记录日期范围内的 {snapshot.totalApplications} 条记录。
+            </p>
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm" aria-label="当前阶段分布">
+                <thead>
+                  <tr className="text-left text-[var(--color-muted)]">
+                    <th scope="col" className="py-2">
+                      当前阶段
+                    </th>
+                    <th scope="col">记录数</th>
+                    <th scope="col">占比</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {snapshot.currentDistribution.map((item) => (
+                    <tr key={item.stage} className="border-t border-[var(--color-divider)]">
+                      <th scope="row" className="py-3 text-left">
+                        <StatusTag status={item.stage} size="sm" />
+                      </th>
+                      <td>{item.count}</td>
+                      <td>{item.share}%</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </PaperCard>
+
+          <div className="grid gap-6 lg:grid-cols-2">
+            <PaperCard padding="md">
+              <h2 className="font-bold mb-3">有事件证据的历史到达</h2>
+              <p className="text-xs text-[var(--color-muted)] mb-3">
+                按所选期间内发生的阶段事件统计，包含更早创建的投递。同一投递同一阶段去重；不倒推前序阶段。占比分母为账号全部{" "}
+                {snapshot.historicalReach.population} 条投递，属于覆盖率，并非转化率。
+              </p>
+              <table className="w-full text-sm" aria-label="有事件证据的历史到达">
+                <thead>
+                  <tr className="text-left text-[var(--color-muted)]">
+                    <th scope="col" className="py-2">
+                      到达阶段
+                    </th>
+                    <th scope="col">投递数</th>
+                    <th scope="col">覆盖率</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {snapshot.historicalReach.stages.map((item) => (
+                    <tr key={item.stage} className="border-t border-[var(--color-divider)]">
+                      <th scope="row" className="py-2 text-left">
+                        <StatusTag status={item.stage} size="sm" />
+                      </th>
+                      <td>{item.count}</td>
+                      <td>{item.share}%</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              <p className="text-xs text-[var(--color-muted)] mt-3">
+                {snapshot.historicalReach.unknownApplications} 条投递缺少可用阶段事件，历史到达资料不足。
+              </p>
+            </PaperCard>
+            <PaperCard padding="md">
+              <h2 className="font-bold mb-3">拒绝原因</h2>
+              <p className="text-xs text-[var(--color-muted)] mb-3">
+                所选追踪记录日期范围内当前拒绝 {snapshot.rejections.total} 条；其中 {snapshot.rejections.unknown}{" "}
+                条没有明确来源的拒因，资料不足。
+              </p>
+              {snapshot.rejections.reasons.length === 0 ? (
+                <p className="text-sm text-[var(--color-muted)]">暂无有来源的拒绝原因，不据此推断拒绝模式。</p>
+              ) : (
+                <ul className="space-y-3">
+                  {snapshot.rejections.reasons.map((item) => (
+                    <li key={item.reason} className="border-b border-[var(--color-divider)] pb-2">
+                      <p className="text-sm">
+                        {item.reason}：{item.count} 条
+                      </p>
+                      <details className="text-xs text-[var(--color-muted)] mt-1">
+                        <summary>查看来源记录</summary>
+                        <p>投递 ID：{item.applicationIds.join("、")}</p>
+                        <ul className="mt-2 space-y-3">
+                          {item.evidence.map((entry) => (
+                            <li
+                              key={`${entry.kind}:${entry.id}`}
+                              className="border-l-2 border-[var(--color-border)] pl-3"
+                            >
+                              <p className="font-medium">
+                                记忆事实 #{entry.id}
+                              </p>
+                              <p>来源：{entry.source}</p>
+                              <blockquote className="mt-1 whitespace-pre-wrap text-[var(--color-text-soft)]">
+                                {entry.quote}
+                              </blockquote>
+                            </li>
+                          ))}
+                        </ul>
+                      </details>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </PaperCard>
+          </div>
+
+          <PaperCard padding="md">
+            <h2 className="font-bold mb-3">{RANGE_LABELS[timeRange]}趋势</h2>
+            <p className="text-xs text-[var(--color-muted)] mb-3">
+              新增追踪按记录日期；阶段到达按事件发生时间，同一投递每阶段每桶去重。相邻桶左闭右开，最后一桶含统计截止时刻；仅日期记录按北京时间零点。
+            </p>
+            {snapshot.weeklyTrend.length > 0 && (
+              <div className="h-52" aria-hidden="true">
+                <ResponsiveContainer width="100%" height="100%">
+                  <BarChart data={snapshot.weeklyTrend}>
+                    <XAxis dataKey="label" tick={{ fontSize: 10 }} />
+                    <YAxis allowDecimals={false} width={28} />
+                    <ReTooltip />
+                    <Legend />
+                    <Bar dataKey="newApplications" name="新增追踪" fill="var(--color-primary-muted)" />
+                    <Bar dataKey="applied" name="实际投递" fill="var(--color-primary-soft)" />
+                    <Bar dataKey="interview" name="进入面试" fill="#94a3b8" />
+                    <Bar dataKey="offer" name="收到 Offer" fill="var(--color-primary)" />
+                  </BarChart>
+                </ResponsiveContainer>
+              </div>
+            )}
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs" aria-label="时间范围趋势">
+                <thead>
+                  <tr className="text-left text-[var(--color-muted)]">
+                    <th scope="col" className="py-2">
+                      北京时间范围
+                    </th>
+                    <th scope="col">新增追踪</th>
+                    <th scope="col">实际投递</th>
+                    <th scope="col">获得回复</th>
+                    <th scope="col">进入面试</th>
+                    <th scope="col">收到 Offer</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {snapshot.weeklyTrend.map((row) => (
+                    <tr key={row.start} className="border-t border-[var(--color-divider)]">
+                      <th scope="row" className="py-2 text-left font-normal">
+                        {row.label}
+                      </th>
+                      <td>{row.newApplications}</td>
+                      <td>{row.applied}</td>
+                      <td>{row.responded}</td>
+                      <td>{row.interview}</td>
+                      <td>{row.offer}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </PaperCard>
+
+          <PaperCard padding="md">
+            <h2 className="font-bold mb-3 flex items-center gap-2">
+              <Calendar size={18} />
+              最近7天摘要
+            </h2>
+            <p className="text-xs text-[var(--color-muted)] mb-3">
+              独立七日窗口：{formatInstant(snapshot.week.period.start)} 至 {formatInstant(snapshot.week.period.end)}
+              （北京时间），与上方范围选择分别展示；阶段成果只认本期事件，面试按已安排的面试时间统计。
+            </p>
+            <table className="w-full text-sm" aria-label="最近7天摘要">
+              <thead>
+                <tr className="text-left text-[var(--color-muted)]">
+                  <th scope="col" className="py-2">
+                    指标
+                  </th>
+                  <th scope="col">最近7天</th>
+                  <th scope="col">前7天</th>
+                </tr>
+              </thead>
+              <tbody>
+                {WEEK_METRICS.map(([key, label]) => (
+                  <tr key={key} className="border-t border-[var(--color-divider)]">
+                    <th scope="row" className="py-2 text-left font-normal">
+                      {label}
+                    </th>
+                    <td>{snapshot.week.stats[key]}</td>
+                    <td>{snapshot.previousWeek.stats[key]}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            <p className="text-xs text-[var(--color-muted)] mt-3">
+              没有行业平均或可验证预测依据，暂不判断回复率优劣或预计收到 Offer 的日期。
+            </p>
+          </PaperCard>
+
+          <PaperCard padding="md">
+            <h2 className="font-bold mb-3 flex items-center gap-2">
+              <Sparkles size={16} />
+              AI 周报
+            </h2>
+            <p className="text-xs text-[var(--color-muted)] mb-3">
+              基于服务端重新核对的最近7天记录生成建议；统计数字由确定性计算提供。
             </p>
             <WarmButton
               variant="soft"
               size="sm"
-              onClick={async () => {
-                const period = { start: new Date(Date.now() - 7 * 86400000).toISOString().split("T")[0], end: new Date().toISOString().split("T")[0] };
-                try {
-                  const res = await fetch("/api/analytics/weekly-report", {
-                    method: "POST",
-                    headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({
-                      stats: {
-                        period,
-                        applications: applications.map((a) => ({ company: a.company, role: a.role, status: a.status, score: a.score })),
-                        interviews: [] as { company: string; date: string }[],
-                        offerCount: applications.filter((a) => a.status === "offer").length,
-                      },
-                    }),
-                  });
-                  const data = await res.json();
-                  if (data.success) {
-                    alert(`${data.data.encouragement}\n\n${data.data.aiCommentary}`);
-                  }
-                } catch { /* ignore */ }
-              }}
+              disabled={reportBusy || snapshot.ownedApplications === 0}
+              onClick={() => void generateReport()}
             >
-              <Sparkles size={14} className="mr-1" />
-              生成 AI 周报
+              {reportBusy ? "正在生成周报…" : "生成 AI 周报"}
             </WarmButton>
-          </PaperCard>
-        </div>
-      </div>
-
-      {/* ── Follow-up reminders ── */}
-      {followUps.length > 0 && (
-        <PaperCard padding="md">
-          <h3 className="font-[family-name:var(--font-display)] font-bold text-[var(--color-text)] mb-3 flex items-center gap-2">
-            <Bell size={18} className="text-[var(--color-primary)]" />
-            跟进提醒
-          </h3>
-          <div className="space-y-2">
-            {followUps.map((item) => {
-              const app = item.app;
-              return (
-                <div
-                  key={app.id}
-                  className={`flex items-center justify-between p-3 rounded-[var(--radius-sm)] ${
-                    item.urgency === "urgent" || item.urgency === "overdue"
-                      ? "bg-amber-50 dark:bg-amber-950/20"
-                      : "bg-[var(--color-primary-muted)]"
-                  }`}
-                >
-                  <div className="flex items-center gap-3">
-                    <Clock size={16} className="text-[var(--color-muted)]" />
-                    <div>
-                      <p className="text-sm font-medium text-[var(--color-text)]">{app.company}</p>
-                      <p className="text-xs text-[var(--color-muted)]">
-                        {app.role} · 已过 {item.daysSince} 天
-                      </p>
+            {reportError && (
+              <p role="alert" className="text-sm text-red-600 mt-3">
+                {reportError}
+              </p>
+            )}
+            {report && (
+              <section aria-label="AI 周报结果" className="mt-4 space-y-3">
+                <p className="text-xs text-[var(--color-muted)]">
+                  周报周期：{formatInstant(report.period.start)} 至 {formatInstant(report.period.end)}（北京时间）
+                </p>
+                <dl className="grid grid-cols-2 gap-2 sm:grid-cols-3 text-sm">
+                  {WEEK_METRICS.map(([key, label]) => (
+                    <div key={key}>
+                      <dt className="text-[var(--color-muted)]">{label}</dt>
+                      <dd className="font-bold">{report.stats[key]}</dd>
                     </div>
-                  </div>
-                  <div className="text-right">
-                    <span className={`text-xs px-2 py-0.5 rounded-[var(--radius-sm)] ${
-                      item.urgency === "urgent" || item.urgency === "overdue"
-                        ? "bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-200"
-                        : "bg-[var(--color-primary-muted)] text-[var(--color-text-soft)]"
-                    }`}>
-                      {item.level}
+                  ))}
+                </dl>
+                <p className="text-sm whitespace-pre-wrap">{report.aiCommentary}</p>
+                <p className="text-sm text-[var(--color-muted)]">{report.encouragement}</p>
+              </section>
+            )}
+          </PaperCard>
+
+          {followups.length > 0 && (
+            <PaperCard padding="md">
+              <h2 className="font-bold mb-3 flex items-center gap-2">
+                <Bell size={18} />
+                跟进提醒（所选记录日期范围）
+              </h2>
+              <ul className="space-y-2">
+                {followups.map((entry) => (
+                  <li
+                    key={entry.num}
+                    className="flex flex-wrap justify-between gap-2 rounded-[var(--radius-sm)] bg-[var(--color-primary-muted)] p-3 text-sm"
+                  >
+                    <span>
+                      {entry.company} · {entry.role} · 已过 {entry.daysSinceApplication} 天
                     </span>
-                    <p className="text-xs text-[var(--color-muted)] mt-0.5">{item.action}</p>
-                  </div>
-                </div>
-              );
-            })}
+                    <span>
+                      {URGENCY_LABELS[entry.urgency]}
+                      {entry.nextFollowupDate ? ` · 建议日期 ${entry.nextFollowupDate}` : ""}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </PaperCard>
+          )}
+        </>
+      )}
+
+      {perceptionState === "ready" && perception && (
+        <PaperCard padding="md">
+          <h2 className="font-bold mb-3 flex items-center gap-2">
+            <Shield size={16} />
+            信任特征感知（独立近30天）
+          </h2>
+          <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+            {PERCEPTION_METRICS.map((metric) => (
+              <div key={metric} className="rounded-[var(--radius-sm)] border border-[var(--color-border)] p-3">
+                <p className="text-xs text-[var(--color-muted)]">{PERCEPTION_LABELS[metric]}</p>
+                <p className="text-lg font-bold">{perception.totals[metric] ?? 0}</p>
+              </div>
+            ))}
           </div>
+          {perception.daily.length > 0 ? (
+            <div className="h-44 mt-4">
+              <ResponsiveContainer width="100%" height="100%">
+                <LineChart
+                  data={Array.from(new Set(perception.daily.map((item) => item.day)))
+                    .sort()
+                    .map((day) => {
+                      const row: Record<string, string | number> = { day };
+                      for (const metric of PERCEPTION_METRICS)
+                        row[metric] =
+                          perception.daily.find((item) => item.day === day && item.metric === metric)?.count || 0;
+                      return row;
+                    })}
+                >
+                  <XAxis dataKey="day" tick={{ fontSize: 10 }} />
+                  <YAxis allowDecimals={false} />
+                  <ReTooltip />
+                  <Legend />
+                  {PERCEPTION_METRICS.map((metric, index) => (
+                    <Line
+                      key={metric}
+                      dataKey={metric}
+                      name={PERCEPTION_LABELS[metric]}
+                      stroke={PERCEPTION_COLORS[index]}
+                      dot={false}
+                    />
+                  ))}
+                </LineChart>
+              </ResponsiveContainer>
+            </div>
+          ) : (
+            <p className="text-xs text-[var(--color-muted)] mt-3">近30天暂无感知事件记录。</p>
+          )}
         </PaperCard>
+      )}
+      {perceptionState === "unavailable" && (
+        <p className="text-xs text-[var(--color-muted)]">信任特征感知暂时不可用，不影响投递统计的独立加载。</p>
       )}
     </div>
   );

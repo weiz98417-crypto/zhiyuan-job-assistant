@@ -35,7 +35,7 @@ export function normalizeStatus(raw: string): string {
     .toLowerCase()
     .replace(/\s+\d{4}-\d{2}-\d{2}.*$/, "")
     .trim();
-  return STATUS_ALIASES[clean] || clean;
+  return Object.hasOwn(STATUS_ALIASES, clean) ? STATUS_ALIASES[clean] : clean;
 }
 
 // --- Cadence configuration ---
@@ -152,37 +152,6 @@ export function classifyOutcome(status: string): Outcome {
   return "pending";
 }
 
-// --- Funnel analysis ---
-export interface FunnelStage {
-  stage: string;
-  count: number;
-  rate: number;
-}
-
-const FUNNEL_STAGES = ["evaluated", "applied", "responded", "interview", "offer"] as const;
-
-export function computeFunnel(
-  statuses: string[],
-  stageOrder: string[] = [...FUNNEL_STAGES]
-): FunnelStage[] {
-  return stageOrder.map((stage, idx) => {
-    const stageIdx = stageOrder.indexOf(stage);
-    const count = statuses.filter((s) => {
-      const appIdx = stageOrder.indexOf(normalizeStatus(s));
-      return appIdx >= stageIdx;
-    }).length;
-    const prevCount =
-      idx > 0
-        ? statuses.filter((s) => {
-            const prevStageIdx = stageOrder.indexOf(stageOrder[idx - 1]);
-            return stageOrder.indexOf(normalizeStatus(s)) >= prevStageIdx;
-          }).length
-        : count;
-    const rate = prevCount > 0 ? Math.round((count / prevCount) * 100) : 100;
-    return { stage, count, rate };
-  });
-}
-
 // --- Follow-up cadence analysis ---
 export interface CadenceInput {
   num: number;
@@ -198,9 +167,10 @@ const ACTIONABLE_STATUSES = ["applied", "responded", "interview"];
 
 export function analyzeFollowUps(
   apps: CadenceInput[],
-  cadence: CadenceConfig = DEFAULT_CADENCE
+  cadence: CadenceConfig = DEFAULT_CADENCE,
+  asOf: Date = new Date(),
 ): { metadata: Record<string, number>; entries: FollowUpEntry[] } {
-  const now = new Date(new Date().toISOString().split("T")[0]);
+  const now = new Date(asOf.toISOString().split("T")[0]);
   const entries: FollowUpEntry[] = [];
 
   for (const app of apps) {
