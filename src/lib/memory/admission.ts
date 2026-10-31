@@ -246,10 +246,9 @@ export async function expirePendingMemoryCandidates(userId?: string, now = new D
 
 export async function listMemoryCandidates(userId: string): Promise<MemoryCandidate[]> {
   await assertMemoryGateOpen("read");
-  await expirePendingMemoryCandidates(userId);
   const result = await getPostgresPool().query(
     `SELECT * FROM memory_admission_candidates
-     WHERE user_id = $1 AND status = 'pending'
+     WHERE user_id = $1 AND status = 'pending' AND expires_at > NOW()
      ORDER BY created_at DESC`,
     [userId],
   );

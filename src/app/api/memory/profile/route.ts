@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { requireAuthenticated } from "@/lib/security/auth-guards";
+import { AuthGuardError, requireAuthenticated } from "@/lib/security/auth-guards";
 import { getProfileBlocks, upsertProfileBlock } from "@/lib/memory/fact-ledger";
 
 export async function GET(request: Request) {
@@ -8,7 +8,7 @@ export async function GET(request: Request) {
     const topic = new URL(request.url).searchParams.get("topic") || undefined;
     return NextResponse.json({ success: true, data: await getProfileBlocks({ userId: user.userId }, topic, "user", { includeReviewDue: true }) });
   } catch (error) {
-    return handleError(error);
+    return handleError(error, true);
   }
 }
 
@@ -43,9 +43,12 @@ export async function PATCH(request: Request) {
   }
 }
 
-function handleError(error: unknown) {
+function handleError(error: unknown, reading = false) {
   const message = error instanceof Error ? error.message : String(error);
-  if (message.includes("authenticated") || message.includes("token")) return NextResponse.json({ success: false, error: "Unauthorized" }, { status: 401 });
-  console.error("[memory/profile] failed:", error);
-  return NextResponse.json({ success: false, error: "Memory profile operation failed" }, { status: 500 });
+  if (error instanceof AuthGuardError) return NextResponse.json({ success: false, error: error.status === 401 ? "Unauthorized" : "Forbidden" }, { status: error.status });
+  if (["Not authenticated", "Invalid or expired token", "Token has been revoked"].includes(message)) return NextResponse.json({ success: false, error: "Unauthorized" }, { status: 401 });
+  const code = error && typeof error === "object" && "code" in error && typeof error.code === "string" && /^[A-Z0-9]{5}$/.test(error.code) ? error.code : "unknown";
+  console.error("[memory/profile] failed:", code);
+  if (reading) return NextResponse.json({ success: false, code: "memory_read_unavailable", error: "Memory profile read temporarily unavailable" }, { status: 503 });
+  return NextResponse.json({ success: false, code: "memory_operation_failed", error: "Memory profile operation failed" }, { status: 500 });
 }

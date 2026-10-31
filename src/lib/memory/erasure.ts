@@ -189,12 +189,17 @@ export async function confirmMemoryErasure(userId: string, requestId: number): P
     await client.query("BEGIN");
     try {
       const result = await client.query(
-        `SELECT target_type, target_id, target_hash, status, scope_json
+        `SELECT target_type, target_id, target_hash, status, scope_json, confirmed_at
          FROM memory_erasure_requests WHERE id=$1 AND user_id=$2 FOR UPDATE`,
         [requestId, userId],
       );
       const row = result.rows[0];
       if (!row) throw new Error("Memory erasure request not found");
+      if (row.status === "cancelled") throw new Error("Memory erasure request was cancelled");
+      if (row.status !== "pending_confirmation" && row.status !== "completed"
+        && (!["pending", "failed"].includes(String(row.status)) || !row.confirmed_at)) {
+        throw new Error("Memory erasure request has not been confirmed");
+      }
       if (row.status === "pending_confirmation") {
         const target = await readErasureTarget(
           client,
@@ -295,7 +300,7 @@ async function executeMemoryErasure(userId: string, requestId: number): Promise<
   try {
     const execution = await withPostgresClient(async (client) => {
       const requestResult = await client.query(
-        `SELECT target_type, target_id, status, scope_json, completed_layers_json
+        `SELECT target_type, target_id, status, scope_json, completed_layers_json, confirmed_at
          FROM memory_erasure_requests WHERE id=$1 AND user_id=$2`,
         [requestId, userId],
       );
@@ -303,6 +308,9 @@ async function executeMemoryErasure(userId: string, requestId: number): Promise<
       if (!request) throw new Error("Memory erasure request not found");
       if (String(request.status) === "cancelled") throw new Error("Memory erasure request was cancelled");
       if (String(request.status) === "completed") return null;
+      if (!["pending", "failed"].includes(String(request.status)) || !request.confirmed_at) {
+        throw new Error("Memory erasure request has not been confirmed");
+      }
       return {
         targetType: request.target_type as MemoryErasureTargetType,
         targetId: Number(request.target_id),
@@ -353,7 +361,7 @@ async function executeMemoryErasure(userId: string, requestId: number): Promise<
     await withPostgresClient((client) => client.query(
        `UPDATE memory_erasure_requests
         SET status='failed', last_error=$3
-        WHERE id=$1 AND user_id=$2 AND status <> 'completed'`,
+        WHERE id=$1 AND user_id=$2 AND status IN ('pending', 'failed') AND confirmed_at IS NOT NULL`,
       [requestId, userId, error instanceof Error ? error.message.slice(0, 500) : String(error).slice(0, 500)],
     )).catch(() => undefined);
     throw error;
@@ -489,17 +497,11 @@ async function executePostgresErasureLayer(
           [userId, target.canonicalText],
         );
       }
-      await client.query(
-        `UPDATE memory_entities e
-         SET summary = COALESCE((
-           SELECT string_agg(f.canonical_text, '; ' ORDER BY f.valid_at DESC, f.id DESC)
-           FROM memory_entity_facts ef
-           JOIN memory_facts f ON f.id = ef.fact_id AND f.user_id = e.user_id
-           WHERE ef.entity_id = e.id AND f.invalid_at IS NULL
-         ), ''), updated_at=NOW()
-         WHERE e.user_id=$1`,
-        [userId],
-      );
+      const { rebuildEntitySummary } = await import("@/lib/memory/fact-ledger");
+      const entities = await client.query("SELECT id FROM memory_entities WHERE user_id=$1", [userId]);
+      for (const entity of entities.rows) {
+        await rebuildEntitySummary(client, userId, Number(entity.id));
+      }
       if (target) {
         await client.query(
           `DELETE FROM memory_admission_candidates

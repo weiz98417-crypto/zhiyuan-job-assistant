@@ -380,7 +380,7 @@ async function linkFactToEntities(
   }
 }
 
-async function rebuildEntitySummary(
+export async function rebuildEntitySummary(
   client: { query: (text: string, values?: unknown[]) => Promise<{ rows: Array<Record<string, unknown>> }> },
   userId: string,
   entityId: number,
@@ -389,7 +389,11 @@ async function rebuildEntitySummary(
     `SELECT f.canonical_text
      FROM memory_entity_facts ef
      JOIN memory_facts f ON f.id = ef.fact_id AND f.user_id = $1
+     JOIN memory_entities entity ON entity.id = ef.entity_id AND entity.user_id = f.user_id AND entity.partition = f.partition
+     JOIN memory_episodes e ON e.id = f.source_episode_id AND e.user_id = f.user_id
      WHERE ef.entity_id = $2 AND f.invalid_at IS NULL
+       AND ${memorySourcePresenceSql("e")}
+       AND NOT ${memoryFactSuppressionSql("f", "e")}
      ORDER BY f.valid_at DESC, f.id DESC
      LIMIT 12`,
     [userId, entityId],
@@ -434,16 +438,22 @@ export async function recordFact(
       await assertFactReadableForPrincipal(principal, candidate.partition, options.agentId!, options.client);
       return [{ factId: Number(receipt.result_fact_id), decision: receipt.decision as FactDecision, decisionId: Number(receipt.id) }];
     }
-    const existing = await listOpenFacts(principal, {
+    // Conflict resolution must see retained rows hidden by erasure governance.
+    // Hiding them here would attempt ADD against the open-fact unique index.
+    const conflictInput = {
       partition: candidate.currentPreference ? undefined : candidate.partition,
       subject: candidate.subject,
+      predicate: candidate.predicate,
       agentId: options.agentId,
       limit: 10,
       client,
-    });
-    const operations = options.useLlmDecision === false
+    };
+    const existing = await readOpenFacts(principal, conflictInput, true);
+    const visible = options.useLlmDecision === false ? [] : await listOpenFacts(principal, conflictInput);
+    // Suppressed content is for local conflict resolution only, never model input.
+    const operations = options.useLlmDecision === false || existing.some(fact => !visible.some(item => item.id === fact.id))
       ? decideFactOperationsDeterministic(existing, candidate)
-      : await decideFactOperations(existing, candidate);
+      : await decideFactOperations(visible, candidate);
     return writeFactOperations(principal, operations, { ...options, client });
   };
   if (options.client) return execute(options.client);
@@ -466,6 +476,14 @@ export async function listOpenFacts(
   principal: ExecutionPrincipal,
   input: { partition?: string; subject?: string; limit?: number; agentId?: string; client?: PoolClient } = {},
 ): Promise<ExistingFact[]> {
+  return readOpenFacts(principal, input, false);
+}
+
+async function readOpenFacts(
+  principal: ExecutionPrincipal,
+  input: { partition?: string; subject?: string; predicate?: string; limit?: number; agentId?: string; client?: PoolClient },
+  forDecision: boolean,
+): Promise<ExistingFact[]> {
   assertPrincipal(principal);
   await assertGate("read", input.client);
   const agentId = input.agentId || "user";
@@ -474,22 +492,17 @@ export async function listOpenFacts(
   const readablePartitions = await listReadablePartitionsForPrincipal(principal, agentId, input.client);
   if (!readablePartitions.length) throw new Error(`Agent ${agentId} has no readable memory partitions`);
   const result = await pool.query(
-    `SELECT id, partition, subject, predicate, canonical_text, valid_at, confidence
-     FROM memory_facts
-     WHERE user_id = $1 AND invalid_at IS NULL
-       AND ($2::text IS NULL OR partition = $2)
-       AND ($3::text IS NULL OR subject = $3)
-       AND partition = ANY($5::text[])
-       AND NOT EXISTS (
-         SELECT 1
-         FROM memory_erasure_suppressions s
-         JOIN memory_erasure_requests r ON r.id = s.request_id AND r.user_id = s.user_id
-         WHERE s.user_id = memory_facts.user_id AND s.lifted_at IS NULL
-           AND EXISTS (SELECT 1 FROM jsonb_array_elements_text(r.scope_json->'factIds') AS erased_fact(value) WHERE erased_fact.value = memory_facts.id::text)
-       )
-     ORDER BY importance DESC, valid_at DESC
+    `SELECT f.id, f.partition, f.subject, f.predicate, f.canonical_text, f.valid_at, f.confidence
+     FROM memory_facts f
+     LEFT JOIN memory_episodes e ON e.id=f.source_episode_id AND e.user_id=f.user_id
+     WHERE f.user_id = $1 AND f.invalid_at IS NULL
+       AND ($2::text IS NULL OR f.partition = $2)
+       AND ($3::text IS NULL OR f.subject = $3)
+       AND f.partition = ANY($5::text[])
+       ${forDecision ? "" : `AND ${memorySourcePresenceSql("e")} AND NOT ${memoryFactSuppressionSql("f", "e")}`}
+     ORDER BY CASE WHEN f.predicate=$6 THEN 0 ELSE 1 END, f.importance DESC, f.valid_at DESC
      LIMIT $4`,
-    [principal.userId, input.partition ?? null, input.subject ?? null, input.limit ?? 20, readablePartitions],
+    [principal.userId, input.partition ?? null, input.subject ?? null, input.limit ?? 20, readablePartitions, input.predicate ?? null],
   );
   return result.rows.map((row) => ({
     id: Number(row.id),

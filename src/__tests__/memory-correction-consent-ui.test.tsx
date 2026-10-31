@@ -10,13 +10,15 @@ describe("memory correction purpose consent", () => {
   it.each([false, true])("only resubmits the exact correction after explicit purpose consent: %s", async consent => {
     const requests: Array<Record<string, unknown>> = [];
     const facts = [{ id: 7, canonicalText: "我希望建议简短", subject: "job_search", predicate: "profile_preference", partition: "core", sourceType: "user_explicit_memory", sourceId: "fixture", validAt: "2026-10-14T00:00:00Z" }];
+    let corrected = false;
     vi.stubGlobal("fetch", vi.fn(async (resource: string, options?: RequestInit) => {
-      if (resource === "/api/memory/candidates") {
-        return new Response(JSON.stringify({ success: true, data: { facts, candidates: [], discovery: { enabled: true, noticeAcknowledged: true } } }), { status: 200 });
+      if (resource.startsWith("/api/memory/candidates?")) {
+        return new Response(JSON.stringify({ success: true, data: { facts: corrected ? [{ ...facts[0], id: 8, canonicalText: "我期望30K", partition: "private" }] : facts, candidates: [], discovery: { enabled: true, noticeAcknowledged: true } } }), { status: 200 });
       }
       if (resource === "/api/memory/correction") {
         const body = JSON.parse(String(options?.body)) as Record<string, unknown>;
         requests.push(body);
+        corrected = body.confirmedJobUse === true;
         return body.confirmedJobUse === true
           ? new Response(JSON.stringify({ success: true, data: { recorded: [{ factId: 8, decision: "UPDATE" }] } }), { status: 200 })
           : new Response(JSON.stringify({ success: false, code: "sensitive_job_use_confirmation_required" }), { status: 422 });
@@ -40,9 +42,10 @@ describe("memory correction purpose consent", () => {
     const candidates = [1, 2].map(id => ({ id, canonicalText: `待确认事实${id}`, sensitivity: "none", sourceType: "conversation_message", sourceId: `candidate-${id}`, expiresAt: "2026-11-14T00:00:00Z" }));
     const facts = Array.from({ length: 7 }, (_, index) => ({ id: index + 10, canonicalText: `已确认事实${index}`, subject: "job_search", predicate: "profile_preference", partition: "private", sourceType: "user_explicit_memory", sourceId: `fact-${index}`, validAt: "2026-10-14T00:00:00Z" }));
     const requests: string[] = [];
+    let recovered = false;
     vi.stubGlobal("fetch", vi.fn(async (resource: string) => {
       requests.push(resource);
-      return requests.length === 1
+      return !recovered
         ? new Response(JSON.stringify({ success: false, error: "Memory operation failed" }), { status: 503 })
         : new Response(JSON.stringify({ success: true, data: { facts, candidates, discovery: { enabled: true, noticeAcknowledged: true } } }), { status: 200 });
     }));
@@ -54,6 +57,7 @@ describe("memory correction purpose consent", () => {
     expect(screen.queryByText("暂无可显示的私人事实。")).toBeNull();
     expect(screen.queryByRole("button", { name: "确认记住" })).toBeNull();
     expect(screen.queryByRole("button", { name: "纠正" })).toBeNull();
+    recovered = true;
     fireEvent.click(screen.getByRole("button", { name: "重试读取记忆" }));
     await screen.findByText("待确认候选（2）");
     await screen.findByText("已生效事实（7）");
@@ -61,6 +65,6 @@ describe("memory correction purpose consent", () => {
     expect(screen.getAllByRole("button", { name: "纠正" })).toHaveLength(7);
     expect(screen.getByText("已确认事实6")).toBeTruthy();
     expect(screen.getByText("分区：private · 来源：user_explicit_memory / fact-6")).toBeTruthy();
-    expect(requests).toEqual(["/api/memory/candidates", "/api/memory/candidates"]);
+    expect(requests).toEqual(["candidates", "facts", "discovery", "candidates", "facts", "discovery"].map(section => `/api/memory/candidates?section=${section}`));
   });
 });

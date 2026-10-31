@@ -12,10 +12,10 @@ import { memoryContentHash } from "@/lib/memory/erasure";
 import type { FactCandidate } from "@/lib/memory/fact-ledger";
 
 function unavailable() {
-  return NextResponse.json({ success: false, error: "PostgreSQL memory is not configured" }, { status: 503 });
+  return NextResponse.json({ success: false, code: "memory_read_unavailable", error: "PostgreSQL memory is not configured" }, { status: 503 });
 }
 
-function errorResponse(error: unknown) {
+function errorResponse(error: unknown, reading = false) {
   const message = error instanceof Error ? error.message : String(error);
   if (message === "Not authenticated" || message === "Invalid or expired token" || message === "Token has been revoked") {
     return NextResponse.json({ success: false, error: "Unauthorized" }, { status: 401 });
@@ -27,10 +27,12 @@ function errorResponse(error: unknown) {
     return NextResponse.json({ success: false, error: message }, { status: 409 });
   }
   if (message === "job-seeking use confirmation required") {
-    return NextResponse.json({ success: false, error: message }, { status: 400 });
+    return NextResponse.json({ success: false, code: "sensitive_job_use_confirmation_required", error: message }, { status: 422 });
   }
-  console.error("[memory/candidates] failed:", message);
-  return NextResponse.json({ success: false, error: "Memory operation failed" }, { status: 500 });
+  const code = error && typeof error === "object" && "code" in error && typeof error.code === "string" && /^[A-Z0-9]{5}$/.test(error.code) ? error.code : "unknown";
+  console.error("[memory/candidates] failed:", code);
+  if (reading) return NextResponse.json({ success: false, code: "memory_read_unavailable", error: "Memory read temporarily unavailable" }, { status: 503 });
+  return NextResponse.json({ success: false, code: "memory_operation_failed", error: "Memory operation failed" }, { status: 500 });
 }
 
 function parseFact(value: unknown): FactCandidate | null {
@@ -50,11 +52,21 @@ function parseFact(value: unknown): FactCandidate | null {
   };
 }
 
-export async function GET() {
+export async function GET(request?: Request) {
   try {
     const user = await getCurrentUser();
     await verifyTokenVersion(user);
     if (getDatabaseDriver() !== "postgres" || !isPostgresConfigured()) return unavailable();
+    const section = request ? new URL(request.url).searchParams.get("section") : null;
+    if (section && !["candidates", "facts", "discovery"].includes(section)) {
+      return NextResponse.json({ success: false, error: "Invalid memory section" }, { status: 400 });
+    }
+    if (section === "facts") return NextResponse.json({ success: true, data: { facts: await listActiveMemoryFacts(user.userId) } });
+    if (section === "candidates") {
+      const candidates = await listMemoryCandidates(user.userId);
+      return NextResponse.json({ success: true, data: { candidates: candidates.map(candidate => ({ ...candidate, canonicalText: candidate.fact.canonicalText })) } });
+    }
+    if (section === "discovery") return NextResponse.json({ success: true, data: { discovery: await getMemoryDiscoveryState(user.userId) } });
     const [candidates, facts, discovery] = await Promise.all([
       listMemoryCandidates(user.userId),
       listActiveMemoryFacts(user.userId),
@@ -69,7 +81,7 @@ export async function GET() {
       },
     });
   } catch (error) {
-    return errorResponse(error);
+    return errorResponse(error, true);
   }
 }
 
@@ -124,6 +136,11 @@ export async function PATCH(request: Request) {
     const result = await resolveMemoryCandidate(user.userId, id, body.action, {
       confirmedJobUse: body.confirmedJobUse === true,
     });
+    if (result.candidate.status !== (body.action === "confirm" ? "confirmed" : "rejected")) {
+      return NextResponse.json({ success: false, code: "memory_candidate_action_conflict", error: body.action === "confirm"
+        ? "候选已被拒绝，未确认生效。请核对当前记忆状态。"
+        : "候选已确认生效，不能再以拒绝候选处理。", data: result }, { status: 409 });
+    }
     return NextResponse.json({ success: true, data: result });
   } catch (error) {
     return errorResponse(error);

@@ -36,7 +36,10 @@ export async function POST(request: Request) {
     if (message === "sensitive_job_use_confirmation_required") {
       return NextResponse.json({ success: false, code: message, error: "这条纠正包含求职敏感信息，需要确认仅用于求职筛选和建议。" }, { status: 422 });
     }
-    console.error("[memory/correction] failed:", message);
-    return NextResponse.json({ success: false, error: "Memory correction failed" }, { status: 500 });
+    const sqlState = error && typeof error === "object" && "code" in error && typeof error.code === "string" && /^[A-Z0-9]{5}$/.test(error.code)
+      ? error.code : "unknown";
+    console.error("[memory/correction] failed:", sqlState);
+    const unavailable = message.startsWith("Memory ") && message.includes(" gate is closed");
+    return NextResponse.json({ success: false, code: unavailable ? "memory_write_unavailable" : "memory_correction_failed", error: unavailable ? "Memory correction is temporarily unavailable" : "Memory correction failed" }, { status: unavailable ? 503 : 500 });
   }
 }

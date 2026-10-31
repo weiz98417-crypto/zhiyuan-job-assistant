@@ -3,6 +3,7 @@ import type { ExecutionPrincipal } from "@/lib/agent/runtime/durable-agent-run";
 import { getPostgresPool, withPostgresClient } from "@/lib/postgres";
 import { recordEpisode, writeFactOperations, type FactCandidate, type RecordedFact } from "@/lib/memory/fact-ledger";
 import { containsForbiddenMemoryContent, containsSalaryMemoryContent, containsSensitiveJobMemoryContent } from "@/lib/memory/admission";
+import { memoryFactSuppressionSql, memorySourcePresenceSql } from "@/lib/memory/erasure-sql";
 
 export async function correctMemoryFact(
   principal: ExecutionPrincipal,
@@ -26,11 +27,17 @@ export async function correctMemoryFact(
   return withPostgresClient(async (client) => {
     await client.query("BEGIN");
     try {
+      const gate = (await client.query("SELECT state FROM memory_runtime_gates WHERE gate_name='read'")).rows[0];
+      if (gate?.state !== "open") throw new Error("Memory read gate is closed");
       const targetResult = await client.query(
-        `SELECT partition, subject, predicate, canonical_text, object_json, invalid_at, superseded_by
-         FROM memory_facts
-         WHERE id=$1 AND user_id=$2
-         FOR UPDATE`,
+        `SELECT f.partition, f.subject, f.predicate, f.canonical_text, f.object_json, f.invalid_at, f.superseded_by
+         FROM memory_facts f
+         JOIN memory_episodes e ON e.id=f.source_episode_id AND e.user_id=f.user_id
+         WHERE f.id=$1 AND f.user_id=$2
+           AND ${memorySourcePresenceSql("e")}
+           AND NOT ${memoryFactSuppressionSql("f", "e")}
+           AND EXISTS (SELECT 1 FROM memory_partitions p WHERE p.user_id=f.user_id AND p.partition=f.partition AND 'user'=ANY(p.readable_agents))
+         FOR UPDATE OF f`,
         [input.targetFactId, principal.userId],
       );
       const target = targetResult.rows[0] as { partition: string; subject: string; predicate: string; canonical_text: string; object_json: Record<string, unknown>; invalid_at: Date | null; superseded_by: string | null } | undefined;
@@ -58,13 +65,16 @@ export async function correctMemoryFact(
           `SELECT d.source_episode_id
            FROM memory_fact_decisions d
            JOIN memory_episodes e ON e.id=d.source_episode_id AND e.user_id=d.user_id
-           JOIN memory_facts f ON f.id=d.result_fact_id AND f.user_id=d.user_id
+           JOIN memory_facts f ON f.id=d.result_fact_id AND f.user_id=d.user_id AND f.source_episode_id=e.id
            WHERE d.user_id=$1 AND d.target_fact_id=$2 AND d.result_fact_id=$3
              AND d.decision='UPDATE' AND d.agent_id='profile'
              AND e.source_type='user_correction' AND e.content_json=$4::jsonb
              AND f.canonical_text=$5 AND f.object_json=$6::jsonb
              AND f.partition=$7 AND f.subject=$8 AND f.predicate=$9
-             AND f.decision_id=d.id AND f.invalid_at IS NULL`,
+             AND f.decision_id=d.id AND f.invalid_at IS NULL
+             AND ${memorySourcePresenceSql("e")}
+             AND NOT ${memoryFactSuppressionSql("f", "e")}
+             AND EXISTS (SELECT 1 FROM memory_partitions p WHERE p.user_id=f.user_id AND p.partition=f.partition AND 'user'=ANY(p.readable_agents))`,
           [principal.userId, input.targetFactId, target.superseded_by, JSON.stringify(content),
             canonicalText, JSON.stringify(candidate.object), candidate.partition, candidate.subject, candidate.predicate],
         );

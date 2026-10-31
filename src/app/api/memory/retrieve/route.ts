@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/auth";
+import { isAuthenticationError } from "@/lib/security/auth-guards";
 import { normalizeMemorySourceFilters, type MemorySourceFilter } from "@/lib/memory/vector-memory";
 import { enforceAgentMemoryPolicy } from "@/lib/agent/memory-context";
 import { resolveAgentMemoryPolicy } from "@/lib/agent/memory-policy";
@@ -25,13 +26,10 @@ const ALLOWED_FILTERS = new Set([
 export async function POST(request: Request) {
   try {
     const user = await getCurrentUser();
-    const body = await request.json().catch(() => ({})) as {
-      query?: string;
-      sourceTypes?: string[];
-      limit?: number;
-      task?: string;
-      agentId?: string;
-    };
+    const body: unknown = await request.json().catch(() => null);
+    if (!isRetrieveBody(body)) {
+      return NextResponse.json({ success: false, error: "Invalid memory retrieval request" }, { status: 400 });
+    }
 
     const trustedContext = resolveTrustedAgentContext(request);
     if ((body.task?.trim() || body.agentId?.trim()) && !trustedContext) {
@@ -40,10 +38,7 @@ export async function POST(request: Request) {
     const task = trustedContext?.task;
     const agentId = trustedContext?.agentId || "user";
 
-    const query = (body.query || "").trim();
-    if (!query) {
-      return NextResponse.json({ success: false, error: "query is required" }, { status: 400 });
-    }
+    const query = body.query.trim();
 
     const policy = resolveAgentMemoryPolicy(task);
     const requestedSourceTypes = normalizeMemorySourceFilters(normalizeSourceTypes(body.sourceTypes));
@@ -72,6 +67,9 @@ export async function POST(request: Request) {
       sourceTypes,
       limit: Math.min(body.limit || policy.semanticTopK, policy.maxSemanticSnippets),
     });
+    if (governed.warnings.some(warning => ["facts:unavailable", "profile:unavailable", "provenance:unavailable"].includes(warning))) {
+      return memoryUnavailableResponse();
+    }
     const enforced = enforceAgentMemoryPolicy({
       policy,
       agentId,
@@ -95,13 +93,17 @@ export async function POST(request: Request) {
       },
     });
   } catch (error: unknown) {
-    const message = error instanceof Error ? error.message : String(error);
-    if (message === "Not authenticated") {
+    if (isAuthenticationError(error)) {
       return NextResponse.json({ success: false, error: "Unauthorized" }, { status: 401 });
     }
-    console.error("[memory/retrieve] failed:", message);
-    return NextResponse.json({ success: false, error: message }, { status: 500 });
+    const databaseCode = (error as { code?: unknown } | null)?.code;
+    console.error("[memory/retrieve] unavailable:", typeof databaseCode === "string" && /^[0-9A-Z]{5}$/.test(databaseCode) ? databaseCode : "MEMORY_RETRIEVAL_UNAVAILABLE");
+    return memoryUnavailableResponse();
   }
+}
+
+function memoryUnavailableResponse() {
+  return NextResponse.json({ success: false, error: "Memory retrieval is temporarily unavailable. Please retry.", code: "MEMORY_RETRIEVAL_UNAVAILABLE", retryable: true }, { status: 503 });
 }
 
 function resolveTrustedAgentContext(request: Request): { agentId: string; task?: string } | null {
@@ -119,4 +121,23 @@ function normalizeSourceTypes(sourceTypes: string[] | undefined): MemorySourceFi
   return sourceTypes
     .map((item) => item.trim())
     .filter((item): item is MemorySourceFilter => ALLOWED_FILTERS.has(item));
+}
+
+interface RetrieveBody {
+  query: string;
+  sourceTypes?: string[];
+  limit?: number;
+  task?: string;
+  agentId?: string;
+}
+
+function isRetrieveBody(value: unknown): value is RetrieveBody {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const body = value as Record<string, unknown>;
+  return typeof body.query === "string" && body.query.trim().length > 0
+    && (body.task === undefined || typeof body.task === "string")
+    && (body.agentId === undefined || typeof body.agentId === "string")
+    && (body.limit === undefined || (typeof body.limit === "number" && Number.isSafeInteger(body.limit) && body.limit > 0))
+    && (body.sourceTypes === undefined || (Array.isArray(body.sourceTypes)
+      && body.sourceTypes.every(item => typeof item === "string")));
 }
