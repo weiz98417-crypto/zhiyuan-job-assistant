@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState, type CSSProperties } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { ExternalLink, Loader2 } from "lucide-react";
 import MarkdownRenderer from "@/components/MarkdownRenderer";
 import { isFivePointScore } from "@/lib/score-scale";
@@ -65,6 +65,23 @@ export function AnalystCanvas({
   onMaximize?: () => void;
   maximized?: boolean;
 }) {
+  const canvasRef = useRef<HTMLElement>(null);
+  const closeRef = useRef(onClose);
+  const visible = payload !== null;
+  useEffect(() => { closeRef.current = onClose; }, [onClose]);
+  useEffect(() => {
+    if (!visible) return;
+    const origin = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const canvas = canvasRef.current;
+    canvas?.querySelector<HTMLButtonElement>('button[title="收起分析面"]')?.focus();
+    return () => {
+      window.setTimeout(() => {
+        if (document.querySelector('[data-testid="analyst-canvas"]')) return;
+        if (origin?.isConnected && origin !== document.body) origin.focus();
+        else document.querySelector<HTMLTextAreaElement>('textarea:not([disabled])')?.focus();
+      }, 0);
+    };
+  }, [visible]);
   const [reportBlocks, setReportBlocks] = useState<Record<string, unknown>>(() => payload?.blocks || {});
   const [detailState, setDetailState] = useState<"idle" | "loading" | "ready" | "error">(
     payload?.blocks && Object.keys(payload.blocks).length > 0 ? "ready" : "idle",
@@ -111,6 +128,24 @@ export function AnalystCanvas({
   const reportHref = payload.reportNum ? `/evaluate/reports?report=${encodeURIComponent(String(payload.reportNum))}` : "/evaluate/reports";
   return (
     <aside
+      ref={canvasRef}
+      tabIndex={-1}
+      onKeyDown={(event) => {
+        if (event.defaultPrevented) return;
+        if (event.key === "Escape") {
+          event.preventDefault();
+          event.stopPropagation();
+          closeRef.current();
+        }
+        if (event.key === "Tab" && (maximized || window.innerWidth < 1024)) {
+          const controls = Array.from(event.currentTarget.querySelectorAll<HTMLElement>('button:not([disabled]), a[href], summary, input:not([disabled]), textarea:not([disabled]), [tabindex="0"]'))
+            .filter(element => element.getClientRects().length > 0);
+          const first = controls[0];
+          const last = controls.at(-1);
+          if (event.shiftKey && document.activeElement === first && last) { event.preventDefault(); last.focus(); }
+          if (!event.shiftKey && document.activeElement === last && first) { event.preventDefault(); first.focus(); }
+        }
+      }}
       data-testid="analyst-canvas"
       /* 样张 v2 任务 2.3:窄屏以覆盖层呈现;lg+ 保持行内双面画布(默认 40% 宽) */
       className="pointer-events-auto fixed inset-0 z-40 flex min-w-0 flex-col lg:static lg:z-auto lg:w-full lg:border-l"

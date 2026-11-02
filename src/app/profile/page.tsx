@@ -288,8 +288,9 @@ export default function ProfilePage() {
   const scoreLevel = getCompetitivenessLevel(marketScore || 0);
 
   // Dimension breakdown (derived)
-  const skillAvgProficiency = hasSkills
-    ? Math.round(skills.reduce((sum, s) => sum + (s.proficiency || 50), 0) / skills.length)
+  const measuredSkills = skills.filter(skill => isPercentageScore(skill.proficiency));
+  const skillAvgProficiency = measuredSkills.length
+    ? Math.round(measuredSkills.reduce((sum, skill) => sum + skill.proficiency, 0) / measuredSkills.length)
     : 0;
   const marketDemandScore = marketFit?.topArchetypes?.length ? Math.min(100, marketFit.topArchetypes.length * 30) : 0;
   const industryMatchScore = hasIndustryPrefs ? Math.min(100, Object.keys(preferences.industry).length * 20) : 0;
@@ -415,11 +416,11 @@ export default function ProfilePage() {
                   <div className="mt-1 h-1.5 rounded-full bg-[var(--color-divider)] overflow-hidden">
                     <div
                       className="h-full rounded-full bg-[var(--color-primary)] transition-all"
-                      style={{ width: `${s.proficiency || 50}%` }}
+                      style={{ width: `${isPercentageScore(s.proficiency) ? s.proficiency : 0}%` }}
                     />
                   </div>
                 </div>
-                <span className="text-xs text-[var(--color-muted)] w-8 text-right tabular-nums">{s.proficiency || 50}</span>
+                <span className="text-xs text-[var(--color-muted)] w-8 text-right tabular-nums">{isPercentageScore(s.proficiency) ? s.proficiency : "未知"}</span>
               </div>
             ))}
           </div>

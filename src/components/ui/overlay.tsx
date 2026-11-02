@@ -19,6 +19,30 @@ const Dialog = DialogPrimitive.Root;
 const DialogTrigger = DialogPrimitive.Trigger;
 const DialogClose = DialogPrimitive.Close;
 
+function useOverlayFocus(onCloseAutoFocus?: (event: Event) => void, onOpenAutoFocus?: (event: Event) => void) {
+  const origin = React.useRef<HTMLElement | null>(typeof document !== "undefined" && document.activeElement instanceof HTMLElement ? document.activeElement : null);
+  const restoreFocus = (event: Event) => {
+    onCloseAutoFocus?.(event);
+    if (event.defaultPrevented) return;
+    const target = origin.current;
+    if (target?.isConnected && target !== document.body) {
+      event.preventDefault();
+      target.focus();
+      return;
+    }
+    const fallback = Array.from(document.querySelectorAll<HTMLElement>('main button:not([disabled]), main a[href], main input:not([disabled]), main textarea:not([disabled]), button[aria-label="打开命令面板"]'))
+      .find(element => element.getClientRects().length > 0);
+    if (fallback) { event.preventDefault(); fallback.focus(); }
+  };
+  return {
+    onOpenAutoFocus(event: Event) {
+      origin.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      onOpenAutoFocus?.(event);
+    },
+    onCloseAutoFocus: restoreFocus,
+  };
+}
+
 const DialogOverlay = React.forwardRef<
   React.ComponentRef<typeof DialogPrimitive.Overlay>,
   React.ComponentPropsWithoutRef<typeof DialogPrimitive.Overlay>
@@ -37,7 +61,9 @@ const DialogContent = React.forwardRef<
     /** 抽屉形态:side=left/right 从边缘滑出;默认居中模态。 */
     side?: "left" | "right" | "top";
   }
->(({ className, children, side, ...props }, ref) => (
+>(({ className, children, side, ...props }, ref) => {
+  const focusEvents = useOverlayFocus(props.onCloseAutoFocus, props.onOpenAutoFocus);
+  return (
   <DialogPrimitive.Portal>
     <DialogOverlay />
     <DialogPrimitive.Content
@@ -50,6 +76,7 @@ const DialogContent = React.forwardRef<
         className,
       )}
       {...props}
+      {...focusEvents}
     >
       {children}
       <DialogPrimitive.Close
@@ -60,7 +87,8 @@ const DialogContent = React.forwardRef<
       </DialogPrimitive.Close>
     </DialogPrimitive.Content>
   </DialogPrimitive.Portal>
-));
+  );
+});
 DialogContent.displayName = "DialogContent";
 
 function DialogHeader({ className, ...props }: React.HTMLAttributes<HTMLDivElement>) {
@@ -100,9 +128,11 @@ const AlertDialogCancel = AlertDialogPrimitive.Cancel;
 const AlertDialogContent = React.forwardRef<
   React.ComponentRef<typeof AlertDialogPrimitive.Content>,
   React.ComponentPropsWithoutRef<typeof AlertDialogPrimitive.Content>
->(({ className, ...props }, ref) => (
+>(({ className, ...props }, ref) => {
+  const focusEvents = useOverlayFocus(props.onCloseAutoFocus, props.onOpenAutoFocus);
+  return (
   <AlertDialogPrimitive.Portal>
-    <DialogOverlay />
+    <AlertDialogPrimitive.Overlay className="fixed inset-0 z-50 bg-black/40" />
     <AlertDialogPrimitive.Content
       ref={ref}
       className={cn(
@@ -110,9 +140,11 @@ const AlertDialogContent = React.forwardRef<
         className,
       )}
       {...props}
+      {...focusEvents}
     />
   </AlertDialogPrimitive.Portal>
-));
+  );
+});
 AlertDialogContent.displayName = "AlertDialogContent";
 
 const AlertDialogTitle = React.forwardRef<

@@ -20,6 +20,8 @@ export interface CommandPaletteSession {
 interface CommandPaletteProps {
   open: boolean;
   onClose: () => void;
+  onRestoreFocus?: () => void;
+  error?: string;
   onNewChat: () => void;
   onSelectSession: (id: number) => void;
   /** 未传时面板不展示会话分组(全局唤起场景由外壳负责数据)。 */
@@ -38,7 +40,7 @@ const WORKBENCHES: Array<{ label: string; href: string }> = [
   { label: "JD 库", href: "/evaluate/jds" },
 ];
 
-export default function CommandPalette({ open, onClose, onNewChat, onSelectSession, sessions }: CommandPaletteProps) {
+export default function CommandPalette({ open, onClose, onRestoreFocus, onNewChat, onSelectSession, sessions, error }: CommandPaletteProps) {
   const router = useRouter();
   const [query, setQuery] = useState("");
   const [activeIndex, setActiveIndex] = useState(0);
@@ -62,7 +64,7 @@ export default function CommandPalette({ open, onClose, onNewChat, onSelectSessi
         hint: "工作台",
         run: () => router.push(page.href),
       })),
-      ...(sessions ?? []).slice(0, 12).map((session) => ({
+      ...(sessions ?? []).map((session) => ({
         key: `session:${session.id}`,
         label: session.title || "新对话",
         hint: "切换旅程",
@@ -90,6 +92,7 @@ export default function CommandPalette({ open, onClose, onNewChat, onSelectSessi
   return (
     <Dialog open={open} onOpenChange={(next) => { if (!next) onClose(); }}>
       <DialogContent
+        onCloseAutoFocus={(event) => { if (onRestoreFocus) { event.preventDefault(); onRestoreFocus(); } }}
         aria-label="命令面板"
         className="top-[14vh]! translate-y-0! z-[60]! w-[calc(100%-2rem)]! max-w-lg! overflow-hidden p-0!"
       >
@@ -98,6 +101,7 @@ export default function CommandPalette({ open, onClose, onNewChat, onSelectSessi
           <Search size={15} className="text-[var(--color-muted)]" />
           <input
             ref={inputRef}
+            aria-label="搜索工作台、对话或操作"
             value={query}
             onChange={(event) => setQuery(event.target.value)}
             onKeyDown={(event) => {
@@ -120,6 +124,7 @@ export default function CommandPalette({ open, onClose, onNewChat, onSelectSessi
           <kbd className="rounded border border-[var(--color-border)] px-1.5 py-0.5 text-[10px] text-[var(--color-muted)]">Esc</kbd>
         </div>
         <div className="max-h-[46vh] overflow-y-auto p-1.5">
+          {error && <p role="alert" className="px-3 py-2 text-xs text-red-500">{error}</p>}
           {items.length === 0 && (
             <div className="px-3 py-6 text-center text-xs text-[var(--color-muted)]">没有匹配的命令</div>
           )}
@@ -128,7 +133,7 @@ export default function CommandPalette({ open, onClose, onNewChat, onSelectSessi
               key={command.key}
               type="button"
               onMouseEnter={() => setActiveIndex(index)}
-              onClick={runActive}
+              onClick={() => { onClose(); command.run(); }}
               className={`flex w-full items-center gap-2.5 rounded-[var(--radius-sm)] px-3 py-2 text-left text-sm ${
                 index === activeIndex
                   ? "bg-[var(--color-primary-soft)] text-[var(--color-primary-hover)] dark:text-[var(--color-primary)]"

@@ -1,13 +1,14 @@
 "use client";
 
 import type { ProfileSkill } from "@/types";
+import { isPercentageScore } from "@/lib/score-scale";
 
 interface SkillRadarProps {
   skills: ProfileSkill[];
 }
 
 export default function SkillRadar({ skills }: SkillRadarProps) {
-  const displayed = skills.slice(0, 8); // max 8 vertices
+  const displayed = skills.filter(skill => isPercentageScore(skill.proficiency)).slice(0, 8);
   const n = displayed.length;
   if (n < 3) {
     return (

@@ -669,7 +669,9 @@ export function normalizeSkillClaim(input: SkillClaimInput, defaultSource: Skill
   if (!hasKnownAlias && !hasTechShape && !hasSkillSuffix) return null;
 
   const evidenceBoost = hasSelfEvidence(evidence) ? 0.18 : 0;
-  const finalConfidence = Math.max(confidence, hasKnownAlias ? 0.62 : 0.5) + evidenceBoost;
+  const finalConfidence = typeof input.confidence === "number" && Number.isFinite(input.confidence)
+    ? confidence
+    : Math.max(confidence, hasKnownAlias ? 0.62 : 0.5) + evidenceBoost;
   if (finalConfidence < 0.6) return null;
 
   return {

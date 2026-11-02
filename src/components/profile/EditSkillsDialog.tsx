@@ -4,6 +4,7 @@ import { useState, useEffect } from "react";
 import { Plus, Trash2, Lock, Unlock } from "lucide-react";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/overlay";
 import type { ProfileSkill } from "@/types";
+import { isPercentageScore } from "@/lib/score-scale";
 
 interface Props {
   open: boolean;
@@ -48,13 +49,13 @@ export default function EditSkillsDialog({ open, skills, onClose, onSaved }: Pro
 
   const updateName = (i: number, name: string) => {
     const next = [...entries];
-    next[i] = { ...next[i], name, dirty: true };
+    next[i] = { ...next[i], name, source: "manual", dirty: true };
     setEntries(next);
   };
 
   const updateProficiency = (i: number, proficiency: number) => {
     const next = [...entries];
-    next[i] = { ...next[i], proficiency, dirty: true };
+    next[i] = { ...next[i], proficiency, source: "manual", dirty: true };
     setEntries(next);
   };
 
@@ -80,12 +81,13 @@ export default function EditSkillsDialog({ open, skills, onClose, onSaved }: Pro
               name: entry.name,
               proficiency: entry.proficiency,
               evidence: entry.evidence,
-              source: entry.dirty ? ("manual" as const) : (entry.source || ("auto" as const)),
+              source: entry.source || ("auto" as const),
             })),
           },
         }),
       });
-      if (res.ok) {
+      const payload = await res.json().catch(() => null);
+      if (res.ok && payload?.success) {
         onSaved();
         onClose();
       } else {
@@ -110,13 +112,16 @@ export default function EditSkillsDialog({ open, skills, onClose, onSaved }: Pro
             <div key={i} className="p-3 rounded-lg border border-[var(--color-divider)] space-y-2">
               <div className="flex items-center gap-2">
                 <input
-                  className="flex-1 px-3 py-1.5 rounded border border-[var(--color-divider)] bg-[var(--color-surface)] text-sm"
+                  className="min-w-0 flex-1 px-3 py-1.5 rounded border border-[var(--color-divider)] bg-[var(--color-surface)] text-sm"
+                  aria-label={"技能名称 " + (i + 1)}
                   placeholder="技能名称"
                   value={skill.name}
                   onChange={(e) => updateName(i, e.target.value)}
                 />
                 <button
                   onClick={() => toggleLock(i)}
+                  aria-label={(skill.source === "manual" ? "解锁 " : "锁定 ") + skill.name}
+                  aria-pressed={skill.source === "manual"}
                   className={`p-1.5 rounded ${skill.source === "manual" ? "text-[var(--color-primary)]" : "text-[var(--color-muted)]"}`}
                   title={skill.source === "manual" ? "已锁定 — 点击解锁" : "未锁定 — 点击锁定"}
                 >
@@ -128,16 +133,18 @@ export default function EditSkillsDialog({ open, skills, onClose, onSaved }: Pro
                     <button onClick={cancelDelete} className="px-2 py-1 text-xs text-[var(--color-muted)] rounded hover:bg-[var(--color-bg-alt)]">取消</button>
                   </div>
                 ) : (
-                  <button onClick={() => removeSkill(i)} className="p-1.5 text-[var(--color-muted)] hover:text-red-500">
+                  <button aria-label={"删除技能 " + skill.name} onClick={() => removeSkill(i)} className="p-1.5 text-[var(--color-muted)] hover:text-red-500">
                     <Trash2 size={14} />
                   </button>
                 )}
               </div>
 
               <div className="flex items-center gap-3">
-                <span className="text-xs text-[var(--color-muted)] w-10 text-right">{skill.proficiency}%</span>
+                <span className="text-xs text-[var(--color-muted)] w-10 text-right">{isPercentageScore(skill.proficiency) ? skill.proficiency + "%" : "未知"}</span>
                 <input
-                  type="range" min={0} max={100} value={skill.proficiency}
+                  type="range" min={0} max={100} value={isPercentageScore(skill.proficiency) ? skill.proficiency : 0}
+                  aria-valuetext={isPercentageScore(skill.proficiency) ? skill.proficiency + "%" : "未知"}
+                  aria-label={skill.name + " 熟练度"}
                   onChange={(e) => updateProficiency(i, Number(e.target.value))}
                   className="flex-1 h-1.5 rounded-full appearance-none bg-[var(--color-divider)] accent-[var(--color-primary)]"
                 />
@@ -150,7 +157,7 @@ export default function EditSkillsDialog({ open, skills, onClose, onSaved }: Pro
             <Plus size={14} /> 添加技能
           </button>
 
-          {error && <p className="text-sm text-red-500">{error}</p>}
+          {error && <p role="alert" className="text-sm text-red-500">{error}</p>}
         </div>
 
         <div className="flex justify-end gap-3 px-6 py-4 border-t border-[var(--color-divider)]">

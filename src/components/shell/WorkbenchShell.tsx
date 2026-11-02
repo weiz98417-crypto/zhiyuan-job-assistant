@@ -56,6 +56,7 @@ import { createPortal } from "react-dom";
 import { motion } from "framer-motion";
 import { ToastProvider } from "@/lib/use-toast";
 import BrandLogo from "@/components/brand/BrandLogo";
+import { assertBrowserOwner, requireBrowserOwner } from "@/lib/browser-owner";
 interface PaletteSession { id: number; title: string; }
 
 interface UserInfo {
@@ -202,29 +203,55 @@ export default function WorkbenchShell({ children }: { children: ReactNode }) {
   // ⌘K 命令面板(全局);会话数据在打开时获取
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [paletteSessions, setPaletteSessions] = useState<PaletteSession[] | undefined>(undefined);
+  const [paletteError, setPaletteError] = useState("");
+  const paletteRequest = useRef<AbortController | null>(null);
+  const paletteOrigin = useRef<HTMLElement | null>(null);
+  const closePalette = useCallback(() => {
+    paletteRequest.current?.abort();
+    setPaletteOpen(false);
+  }, []);
   const openPalette = useCallback(() => {
+    const owner = requireBrowserOwner();
+    paletteOrigin.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    paletteRequest.current?.abort();
+    const controller = new AbortController();
+    paletteRequest.current = controller;
     setPaletteSessions(undefined);
+    setPaletteError("");
     setPaletteOpen(true);
-    fetch("/api/sessions", { cache: "no-store" })
-      .then((r) => (r.ok ? r.json() : null))
-      .then((json) => setPaletteSessions(
-        json?.success && Array.isArray(json.data)
-          ? json.data.filter((s: { id?: unknown; title?: unknown }) => typeof s.id === "number").map((s: { id: number; title?: unknown }) => ({ id: s.id, title: typeof s.title === "string" ? s.title : "新对话" }))
-          : [],
-      ))
-      .catch(() => setPaletteSessions([]));
+    void fetch("/api/sessions", { cache: "no-store", signal: controller.signal })
+      .then(async (response) => {
+        const json = await response.json();
+        if (!response.ok || !json?.success || !Array.isArray(json.data)) throw new Error("对话读取失败，请重新打开搜索重试。");
+        assertBrowserOwner(owner);
+        if (controller.signal.aborted) return;
+        const sessions = json.data.flatMap((session: { id?: unknown; title?: unknown }) => {
+          const id = typeof session.id === "number" ? session.id
+            : typeof session.id === "string" && /^[1-9]\d*$/.test(session.id) ? Number(session.id) : NaN;
+          return Number.isSafeInteger(id) && id > 0 ? [{ id, title: typeof session.title === "string" ? session.title : "新对话" }] : [];
+        });
+        setPaletteSessions(sessions);
+      })
+      .catch(() => {
+        if (controller.signal.aborted) return;
+        try { assertBrowserOwner(owner); } catch { return; }
+        setPaletteSessions([]);
+        setPaletteError("对话读取失败，请重新打开搜索重试。");
+      });
   }, []);
 
+  useEffect(() => () => paletteRequest.current?.abort(), []);
   useEffect(() => {
     const handler = (event: KeyboardEvent) => {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
         event.preventDefault();
-        setPaletteOpen((open) => !open);
+        if (paletteOpen) closePalette();
+        else openPalette();
       }
     };
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
-  }, []);
+  }, [paletteOpen, openPalette, closePalette]);
 
   useEffect(() => {
     fetch('/api/users/me')
@@ -255,10 +282,16 @@ export default function WorkbenchShell({ children }: { children: ReactNode }) {
   const paletteElement = (
     <CommandPalette
       open={paletteOpen}
-      onClose={() => setPaletteOpen(false)}
+      onClose={closePalette}
+      onRestoreFocus={() => {
+        const target = paletteOrigin.current;
+        if (target?.isConnected) target.focus();
+        else document.querySelector<HTMLButtonElement>('button[aria-label="⌘K 唤起命令面板"]')?.focus();
+      }}
       onNewChat={() => router.push("/agent?newSession=1")}
       onSelectSession={(id) => router.push(`/agent?sessionId=${id}`)}
       sessions={paletteSessions}
+      error={paletteError}
     />
   );
 

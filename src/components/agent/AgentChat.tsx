@@ -110,6 +110,11 @@ function AgentChatSession({
   const [draftLoaded, setDraftLoaded] = useState(false);
   const [draftError, setDraftError] = useState("");
   const [sendErrors, setSendErrors] = useState<Record<string, string>>({});
+  const [fileFeedback, setFileFeedback] = useState<string[]>([]);
+  const [filesLoading, setFilesLoading] = useState(false);
+  const fileQueue = useRef(Promise.resolve());
+  const sending = useRef(false);
+  const [sendPending, setSendPending] = useState(false);
   const hasRealChat = messages.some((m) => m.role === "user");
   // 语音教练(spec 39)在所有 agent 会话出现(2026-10-06 用户决策:对话无处不在);
   // 最新教练消息 useMemo 免每渲染全量倒扫
@@ -133,20 +138,38 @@ function AgentChatSession({
   }, [draftKey, owner]);
 
   /* ── 附件 ── */
-  const addFiles = useCallback(async (files: File[]) => {
-    const newItems: PendingImage[] = [];
-    for (const file of files) {
-      if (!VALID_FILE_TYPES.includes(file.type)) continue;
-      if (file.size > 5 * 1024 * 1024) continue;
-      if (newItems.length >= MAX_IMAGES) break;
-      const id = `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-      const base64 = await toBase64(file);
-      const previewUrl = file.type === "application/pdf" ? "" : base64;
-      newItems.push({ id, base64, previewUrl, name: file.name, size: file.size, type: file.type });
-    }
-    if (newItems.length === 0) return;
-    updateDraft(draftKey, (current) => ({ ...current, images: [...current.images, ...newItems].slice(0, MAX_IMAGES) }));
-  }, [draftKey, updateDraft]);
+  const addFiles = useCallback((files: File[]) => {
+    fileQueue.current = fileQueue.current.then(async () => {
+      if (!activeRef.current || isRunning || sending.current) return;
+      try { assertBrowserOwner(owner); } catch { return; }
+      setFilesLoading(true);
+      const feedback: string[] = [];
+      for (const file of files) {
+        if (!activeRef.current) return;
+        try { assertBrowserOwner(owner); } catch { return; }
+        if (!VALID_FILE_TYPES.includes(file.type)) { feedback.push(file.name + "：不支持此格式，请选择 PNG、JPEG、WebP 或 PDF。"); continue; }
+        if (file.size > 5 * 1024 * 1024) { feedback.push(file.name + "：超过 5 MB，未添加。"); continue; }
+        if (file.size === 0) { feedback.push(file.name + "：文件为空，未添加。"); continue; }
+        if (draftRef.current.images.length >= MAX_IMAGES) { feedback.push(file.name + "：最多添加 5 个文件，未添加。"); continue; }
+        try {
+          const base64 = await toBase64(file);
+          if (!activeRef.current) return;
+          assertBrowserOwner(owner);
+          const item: PendingImage = { id: crypto.randomUUID(), base64, previewUrl: file.type === "application/pdf" ? "" : base64, name: file.name, size: file.size, type: file.type };
+          updateDraft(draftKey, (current) => ({ ...current, images: [...current.images, item] }));
+          feedback.push(file.name + "：已添加。");
+        } catch {
+          if (!activeRef.current) return;
+          try { assertBrowserOwner(owner); } catch { return; }
+          feedback.push(file.name + "：读取失败，未添加，请重试。");
+        }
+      }
+      setFileFeedback(feedback);
+    }).finally(() => {
+      if (activeRef.current) setFilesLoading(false);
+    });
+    return fileQueue.current;
+  }, [draftKey, updateDraft, owner, isRunning]);
 
   // Ctrl+V 粘贴截图(与旧壳一致:body 或输入框为落点)
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
@@ -180,13 +203,27 @@ function AgentChatSession({
     convertMessage: (message) => message,
     onNew: async (message: AppendMessage) => {
       const { content, images } = appendMessageToSubmission(message);
+      await submitMessage(content, images);
+    },
+    onCancel: async () => {
+      onStop?.();
+    },
+  });
+
+  async function submitMessage(content: string, images: string[] = []): Promise<void> {
+      if (sending.current || filesLoading || isRunning || !conversationReady || !draftLoaded) return;
+      assertBrowserOwner(owner);
       // adapter 经 useExternalStoreRuntime 的 setAdapter effect 与最新渲染保持同步,
       // 闭包读到的 draft 即当次提交可见的附件。
-      const attachments = draft.images;
+      const attachments = draftRef.current.images;
+      if (!content.trim() && images.length === 0 && attachments.length === 0) return;
+      sending.current = true;
+      setSendPending(true);
       const outgoingImages = [...images, ...attachments.map((item) => item.base64)];
       const outgoingInput = content;
       const outgoingEvalPlaceholder = draft.evalPlaceholder;
       updateDraft(draftKey, () => EMPTY_CHAT_DRAFT);
+      runtime.thread.composer.setText("");
       setSendErrors((current) => ({ ...current, [draftKey]: "" }));
       try {
         await onSend(content, outgoingImages.length > 0 ? outgoingImages : undefined);
@@ -204,13 +241,11 @@ function AgentChatSession({
           runtime.thread.composer.setText(draftRef.current.input);
           setSendErrors((current) => ({ ...current, [draftKey]: "消息发送失败，内容已保留，请重试。" }));
         }
+      } finally {
+        sending.current = false;
+        if (activeRef.current) setSendPending(false);
       }
-    },
-    onCancel: async () => {
-      onStop?.();
-    },
-    // 任务 2.3:不注册 onEdit/onReload/分支回调 —— durable Run 不可变。
-  });
+  }
 
   useEffect(() => {
     activeRef.current = true;
@@ -301,12 +336,14 @@ function AgentChatSession({
                 updateDraft(draftKey, (current) => ({ ...current, images: current.images.filter((item) => item.id !== id) }))
               }
               streaming={streaming}
-              disabled={!conversationReady || !draftLoaded}
+              disabled={!conversationReady || !draftLoaded || filesLoading || sendPending}
+              onSendAttachments={() => { void submitMessage(runtime.thread.composer.getState().text); }}
               onStop={onStop}
               maxAttachments={MAX_IMAGES}
               evalPlaceholder={draft.evalPlaceholder}
               textareaRef={textareaRef}
             />
+            {fileFeedback.length > 0 && <div role="status" aria-label="附件添加结果" className="max-h-24 overflow-y-auto break-words px-4 text-xs text-[var(--color-muted)]">{fileFeedback.map((message, index) => <p key={index}>{message}</p>)}</div>}
             {sendErrors[draftKey] && <p role="alert" className="mt-1 text-xs text-red-600">{sendErrors[draftKey]}</p>}
             {draftError && <p role="alert" className="mt-1 text-xs text-red-600">{draftError}</p>}
           </div>

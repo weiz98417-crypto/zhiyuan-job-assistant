@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   Ban,
@@ -14,6 +14,7 @@ import {
   X,
 } from "lucide-react";
 import { useToast } from "@/lib/use-toast";
+import { AlertDialog, AlertDialogContent, AlertDialogTitle, AlertDialogDescription, AlertDialogAction, AlertDialogCancel } from "@/components/ui/overlay";
 
 interface UsageSummary {
   total: number;
@@ -113,7 +114,7 @@ interface MemoryGovernanceData {
 }
 
 const EMPTY_DATA: MemoryGovernanceData = {
-  driver: "sqlite",
+  driver: "postgres",
   vectorStoreAvailable: false,
   health: {
     referencesTotal: 0,
@@ -232,6 +233,7 @@ export default function AdminMemoryPage() {
         <button
           type="button"
           onClick={() => loadData()}
+          data-memory-refresh
           disabled={loading}
           className="inline-flex items-center gap-2 rounded-[var(--radius-sm)] border border-[var(--color-border)] px-3 py-2 text-sm text-[var(--color-text)] hover:bg-[var(--color-divider)] disabled:opacity-50"
         >
@@ -294,7 +296,7 @@ export default function AdminMemoryPage() {
 
         <Section title="Embedding 健康队列" count={data.queues.embeddingHealth.length}>
           {!data.vectorStoreAvailable ? (
-            <EmptyState text="当前使用 SQLite，向量内部治理在切换 Postgres + pgvector 后启用。" />
+            <EmptyState text="向量治理暂不可用，请检查 PostgreSQL 与 pgvector 的连接状态。" />
           ) : data.queues.embeddingHealth.length === 0 ? (
             <EmptyState text="暂无失败或长期 pending 的 embedding。" />
           ) : (
@@ -490,8 +492,37 @@ function ReferenceActions({
   busyId: string | null;
   onAction: (id: number, action: string, scope: "reference" | "memory") => Promise<void>;
 }) {
+  const [confirmation, setConfirmation] = useState<GovernanceReference | null>(null);
+  const origin = useRef<HTMLElement | null>(null);
+  const restoreFocus = () => {
+    const target = origin.current;
+    if (target?.isConnected) target.focus();
+    else document.querySelector<HTMLButtonElement>("[data-memory-refresh]")?.focus();
+  };
+  const targetUnchanged = confirmation && confirmation.id === item.id
+    && confirmation.name === item.name && confirmation.ownerUserId === item.ownerUserId
+    && confirmation.updatedAt === item.updatedAt && confirmation.status === item.status
+    && confirmation.visibility === item.visibility;
   return (
     <div className="flex flex-wrap gap-1">
+      <AlertDialog open={confirmation !== null} onOpenChange={(open) => { if (!open) setConfirmation(null); }}>
+        <AlertDialogContent onCloseAutoFocus={(event) => { event.preventDefault(); restoreFocus(); }}>
+          <AlertDialogTitle>删除参考材料</AlertDialogTitle>
+          <AlertDialogDescription>
+            {confirmation?.name} · ID {confirmation?.id} · {confirmation?.ownerLabel}（{confirmation?.ownerUserId || "未知归属"}）。
+            确认处理这份材料？已有引用时会改为停用，保留历史证据。
+          </AlertDialogDescription>
+          {!targetUnchanged && <p role="alert">材料已变化，请取消并重新选择。</p>}
+          <div className="flex justify-end gap-2">
+            <AlertDialogCancel>取消</AlertDialogCancel>
+            <AlertDialogAction disabled={!targetUnchanged || busyId !== null} onClick={() => {
+              if (targetUnchanged && confirmation) void onAction(confirmation.id, "delete_reference", "reference").then(() => {
+                window.setTimeout(restoreFocus, 0);
+              });
+            }}>确认删除</AlertDialogAction>
+          </div>
+        </AlertDialogContent>
+      </AlertDialog>
       {(item.visibility === "team_pending" || item.status === "pending") && (
         <>
           <IconButton label="批准" busy={busyId === `reference:${item.id}:approve_reference`} onClick={() => onAction(item.id, "approve_reference", "reference")}>
@@ -514,7 +545,7 @@ function ReferenceActions({
           <Ban size={13} />
         </IconButton>
       )}
-      <IconButton label="删除" danger busy={busyId === `reference:${item.id}:delete_reference`} onClick={() => onAction(item.id, "delete_reference", "reference")}>
+      <IconButton label="删除" danger busy={busyId !== null} onClick={() => { origin.current = document.activeElement instanceof HTMLElement ? document.activeElement : null; setConfirmation({ ...item }); }}>
         <Trash2 size={13} />
       </IconButton>
     </div>

@@ -1,9 +1,9 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowRight, RefreshCw, Target } from "lucide-react";
 import { PaperCard, WarmButton } from "@/components/design";
-import { getAllJDs } from "@/lib/jd-storage";
+import { assertBrowserOwner, requireBrowserOwner } from "@/lib/browser-owner";
 import { createSession } from "@/lib/agent/sessions";
 import {
   buildInterviewPlanSnapshot,
@@ -26,30 +26,43 @@ export default function InterviewLaunchPanel() {
   const [focusAreas, setFocusAreas] = useState("");
   const [allowFollowUps, setAllowFollowUps] = useState(true);
   const [loading, setLoading] = useState(false);
+  const [materialsLoading, setMaterialsLoading] = useState(true);
+  const [materialError, setMaterialError] = useState("");
+  const [owner] = useState(requireBrowserOwner);
+  const refreshVersion = useRef(0);
+  const startPending = useRef(false);
 
   const refresh = async () => {
-    let allJds = await getAllJDs();
+    if (startPending.current) return;
+    const version = ++refreshVersion.current;
+    setMaterialsLoading(true);
+    setMaterialError("");
     try {
       const res = await fetch("/api/data/jds", { cache: "no-store" });
-      if (res.ok) {
-        const json = await res.json();
-        if (json.success && Array.isArray(json.data)) {
-          allJds = json.data;
-        }
+      const json = await res.json().catch(() => null);
+      if (!res.ok || !json?.success || !Array.isArray(json.data)) throw new Error("岗位素材读取失败，请刷新素材重试。");
+      const normalizedJds = normalizeInterviewJDs(json.data);
+      const serverCV = await loadCVDataFromServer();
+      assertBrowserOwner(owner);
+      if (version !== refreshVersion.current) return;
+      const text = serverCV ? getCVFullTextFromData(serverCV) : "";
+      setJds(normalizedJds);
+      setCvText(text);
+      setSelectedJdId((current) => (
+        resolveSelectedInterviewJD(normalizedJds, current)?.id
+        || normalizedJds[0]?.id
+        || ""
+      ));
+    } catch (error) {
+      if (version !== refreshVersion.current) return;
+      try { assertBrowserOwner(owner); } catch { return; }
+      setCvText("");
+      setMaterialError(error instanceof Error ? error.message : "素材读取失败，请重试。");
+    } finally {
+      if (version === refreshVersion.current) {
+        try { assertBrowserOwner(owner); setMaterialsLoading(false); } catch {}
       }
-    } catch {
-      /* keep local fallback */
     }
-    const normalizedJds = normalizeInterviewJDs(allJds);
-    const serverCV = await loadCVDataFromServer();
-    const text = serverCV ? getCVFullTextFromData(serverCV) : "";
-    setJds(normalizedJds);
-    setCvText(text);
-    setSelectedJdId((current) => (
-      resolveSelectedInterviewJD(normalizedJds, current)?.id
-      || normalizedJds[0]?.id
-      || ""
-    ));
   };
 
   useEffect(() => {
@@ -58,6 +71,7 @@ export default function InterviewLaunchPanel() {
     window.addEventListener("focus", onFocus);
     document.addEventListener("visibilitychange", onFocus);
     return () => {
+      refreshVersion.current++;
       window.removeEventListener("focus", onFocus);
       document.removeEventListener("visibilitychange", onFocus);
     };
@@ -70,7 +84,10 @@ export default function InterviewLaunchPanel() {
   );
 
   const startMockInterview = async () => {
-    if (!selectedJd) return;
+    if (!selectedJd || materialsLoading || materialError || !cvText.trim() || startPending.current) return;
+    try { assertBrowserOwner(owner); } catch { return; }
+    startPending.current = true;
+    const version = refreshVersion.current;
     setLoading(true);
     try {
       const snapshot = buildInterviewPlanSnapshot({
@@ -86,9 +103,17 @@ export default function InterviewLaunchPanel() {
         title: interviewTitleFromPlan(snapshot),
         interviewState: createInterviewState(snapshot),
       });
-      window.open(`/agent?sessionId=${sessionId}`, "_self");
+      assertBrowserOwner(owner);
+      if (version === refreshVersion.current) window.open(`/agent?sessionId=${sessionId}`, "_self");
+    } catch {
+      if (version !== refreshVersion.current) return;
+      try { assertBrowserOwner(owner); } catch { return; }
+      setMaterialError("面试启动失败，请刷新素材后重试。");
     } finally {
-      setLoading(false);
+      startPending.current = false;
+      if (version === refreshVersion.current) {
+        try { assertBrowserOwner(owner); setLoading(false); } catch {}
+      }
     }
   };
 
@@ -104,6 +129,7 @@ export default function InterviewLaunchPanel() {
           </div>
           <button
             onClick={refresh}
+            disabled={materialsLoading || loading}
             className="inline-flex items-center gap-1 text-xs text-[var(--color-muted)] hover:text-[var(--color-text)]"
           >
             <RefreshCw size={12} />
@@ -111,6 +137,7 @@ export default function InterviewLaunchPanel() {
           </button>
         </div>
 
+        {materialError && <p role="alert" className="text-sm text-red-500">{materialError}</p>}
         <div className="grid gap-3 md:grid-cols-2">
           <label className="space-y-1.5">
             <span className="text-xs text-[var(--color-muted)]">选择 JD</span>
@@ -194,10 +221,10 @@ export default function InterviewLaunchPanel() {
               当前简历
             </div>
             <p className="text-sm font-medium text-[var(--color-text)]">
-              {cvText.trim() ? "已读取当前简历" : "简历为空"}
+              {materialsLoading ? "正在读取素材…" : materialError ? "简历尚未读取" : cvText.trim() ? "已读取当前简历" : "简历为空"}
             </p>
             <p className="mt-1 text-xs text-[var(--color-muted)] line-clamp-3">
-              {cvText.trim() || "请先在简历管理页补全简历，再开始真实模拟。"}
+              {materialError ? "请刷新素材，读取成功后再开始。" : cvText.trim() || "请先在简历管理页补全简历，再开始真实模拟。"}
             </p>
           </div>
         </div>
@@ -206,7 +233,7 @@ export default function InterviewLaunchPanel() {
           <p className="text-xs text-[var(--color-muted)]">
             这会冻结本次 JD / 简历快照，之后的改动只影响下一场。
           </p>
-          <WarmButton onClick={startMockInterview} disabled={!selectedJd || loading}>
+          <WarmButton onClick={startMockInterview} disabled={!selectedJd || loading || materialsLoading || !!materialError || !cvText.trim()}>
             <ArrowRight size={14} className="mr-1.5" />
             {loading ? "启动中..." : "开始模拟"}
           </WarmButton>

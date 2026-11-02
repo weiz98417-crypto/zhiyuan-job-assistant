@@ -35,7 +35,7 @@ import {
 } from "@/components/design";
 import { AlertDialog, AlertDialogContent, AlertDialogTitle, AlertDialogDescription } from "@/components/ui/overlay";
 import { loadCvTargetReports } from "@/lib/cv-report-options";
-import { ownerLocalStorage } from "@/lib/browser-owner";
+import { ownerLocalStorage, requireBrowserOwner, assertBrowserOwner } from "@/lib/browser-owner";
 import {
   loadCVData,
   loadCVDataFromServer,
@@ -174,6 +174,8 @@ export default function CVPage() {
   const [showPreview, setShowPreview] = useState(false);
   const [selectedTemplate, setSelectedTemplate] = useState("clean");
   const [mounted, setMounted] = useState(false);
+  const [cvLoadError, setCvLoadError] = useState("");
+  const [cvLoadAttempt, setCvLoadAttempt] = useState(0);
   const [pdfLoading, setPdfLoading] = useState(false);
   const [activeOptimizeSection, setActiveOptimizeSection] = useState<string | null>(null);
   const [flashSectionId, setFlashSectionId] = useState<string | null>(null);
@@ -404,7 +406,12 @@ export default function CVPage() {
   const versionMenuRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
+    let cancelled = false;
+    const owner = requireBrowserOwner();
     async function load() {
+      setMounted(false);
+      setCvLoadError("");
+      try {
       const [reps, serverCV] = await Promise.all([
         loadCvTargetReports().catch((error: unknown) => {
           setCvImportError(error instanceof Error ? error.message : "目标报告加载失败");
@@ -412,6 +419,8 @@ export default function CVPage() {
         }),
         loadCVDataFromServer(),
       ]);
+      assertBrowserOwner(owner);
+      if (cancelled) return;
       setReports(reps);
       if (serverCV) {
         setCVData(serverCV);
@@ -420,10 +429,19 @@ export default function CVPage() {
           .sort((left, right) => right.createdAt.localeCompare(left.createdAt))[0];
         if (latestPending) setPendingImport({ versionId: latestPending.id, coverageRatio: null });
       }
-      setMounted(true);
+      } catch {
+        if (cancelled) return;
+        try { assertBrowserOwner(owner); } catch { return; }
+        setCvLoadError("简历读取失败，请重试；尚未加载服务器简历。");
+      } finally {
+        if (!cancelled) {
+          try { assertBrowserOwner(owner); setMounted(true); } catch {}
+        }
+      }
     }
     load();
-  }, []);
+    return () => { cancelled = true; };
+  }, [cvLoadAttempt]);
 
   useEffect(() => {
     const active = cvData.versions[cvData.activeVersion];
@@ -727,6 +745,7 @@ export default function CVPage() {
   }
 
   const versionIds = Object.keys(cvData.versions);
+  if (cvLoadError) return <div role="alert" className="space-y-3"><p>{cvLoadError}</p><WarmButton onClick={() => setCvLoadAttempt(current => current + 1)}>重试读取简历</WarmButton></div>;
   const activeVersion = cvData.versions[cvData.activeVersion];
 
   return (

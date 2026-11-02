@@ -28,6 +28,7 @@ interface AgentComposerProps {
   attachments: ComposerAttachment[];
   onAddFiles: (files: File[]) => void;
   onRemoveAttachment: (id: string) => void;
+  onSendAttachments: () => void;
   /** 运行中(含流尾)显示停止按钮,与旧壳一致以 streaming 为准。 */
   streaming: boolean;
   disabled?: boolean;
@@ -42,6 +43,7 @@ export function AgentComposer({
   attachments,
   onAddFiles,
   onRemoveAttachment,
+  onSendAttachments,
   streaming,
   disabled = false,
   onStop,
@@ -51,6 +53,7 @@ export function AgentComposer({
 }: AgentComposerProps) {
   const aui = useAui();
   const isRunning = useAuiState((s) => s.thread.isRunning);
+  const text = useAuiState((s) => s.composer.text);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   return (
@@ -91,13 +94,17 @@ export function AgentComposer({
       )}
 
       {/* 样张 v2 Composer:圆角单行白瓷条 + 朱砂圆角发送钮 */}
-      <ComposerPrimitive.Root className="flex items-center gap-3 rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface)] px-4 py-2.5 focus-within:border-[var(--color-primary)]">
+      <ComposerPrimitive.Root onSubmit={(event) => {
+        if (disabled || isRunning) { event.preventDefault(); return; }
+        if (attachments.length > 0) { event.preventDefault(); onSendAttachments(); }
+      }} className="flex items-center gap-3 rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface)] px-4 py-2.5 focus-within:border-[var(--color-primary)]">
         <button
           type="button"
           onClick={() => fileInputRef.current?.click()}
           disabled={disabled || isRunning || attachments.length >= maxAttachments}
           className="flex-shrink-0 w-7 h-7 rounded-[var(--radius-sm)] border border-dashed flex items-center justify-center transition-all border-[var(--color-divider)] hover:border-[var(--color-primary)] disabled:opacity-30 disabled:cursor-not-allowed"
           title="上传截图或PDF简历"
+          aria-label="上传截图或PDF简历"
         >
           <Plus size={14} className="text-[var(--color-muted)]" />
         </button>
@@ -118,6 +125,7 @@ export function AgentComposer({
         <ComposerPrimitive.Input
           ref={textareaRef as React.Ref<HTMLTextAreaElement>}
           submitOnEnter={true}
+          aria-label="消息内容"
           disabled={disabled}
           rows={1}
           placeholder={
@@ -129,7 +137,7 @@ export function AgentComposer({
                 ? "粘贴 JD 文本或链接..."
                 : "继续对话…"
           }
-          className="flex-1 bg-transparent text-sm text-[var(--color-text)] placeholder:text-[var(--color-muted)] focus:outline-none resize-none disabled:opacity-50 font-[var(--font-body)]"
+          className="min-w-0 max-h-[min(10rem,25dvh)] overflow-y-auto flex-1 bg-transparent text-sm text-[var(--color-text)] placeholder:text-[var(--color-muted)] focus:outline-none resize-none disabled:opacity-50 font-[var(--font-body)]"
         />
         {streaming ? (
           <button
@@ -148,11 +156,13 @@ export function AgentComposer({
           >
             <Square size={15} />
           </button>
+        ) : attachments.length > 0 ? (
+          <button type="submit" disabled={disabled || isRunning} aria-label="发送消息" title="发送消息" className="ml-auto flex-shrink-0 w-9 h-9 rounded-xl flex items-center justify-center bg-[var(--zhusha)] text-white disabled:opacity-40"><Send size={15} /></button>
         ) : (
-          <ComposerPrimitive.Send asChild>
+          <ComposerPrimitive.Send asChild disabled={disabled || isRunning || !text.trim()}>
             <button
               type="submit"
-              disabled={disabled}
+              disabled={disabled || isRunning || !text.trim()}
               aria-label="发送消息"
               title="发送消息"
               className="ml-auto flex-shrink-0 w-9 h-9 rounded-xl flex items-center justify-center bg-[var(--zhusha)] text-white transition-colors hover:bg-[var(--zhusha-deep)] disabled:opacity-40"

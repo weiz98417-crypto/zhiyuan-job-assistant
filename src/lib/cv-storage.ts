@@ -80,18 +80,14 @@ export function loadCVData(): CVData {
 }
 
 export async function loadCVDataFromServer(): Promise<CVData | null> {
-  try {
-    const storage = ownerLocalStorage();
-    const res = await fetch("/api/cv/data", { cache: "no-store" });
-    if (!res.ok) return null;
-    const json = await res.json();
-    if (!json.success) return null;
-    const data = normalizeCVData(json.data);
-    storage.setItem(STORAGE_KEY, JSON.stringify(data));
-    return data;
-  } catch {
-    return null;
-  }
+  const storage = ownerLocalStorage();
+  const res = await fetch("/api/cv/data", { cache: "no-store" });
+  if (!res.ok) throw new Error("简历读取失败，请刷新素材重试。");
+  const json = await res.json().catch(() => null);
+  if (!json?.success) throw new Error("简历读取失败，请刷新素材重试。");
+  const data = normalizeCVData(json.data);
+  storage.setItem(STORAGE_KEY, JSON.stringify(data));
+  return data;
 }
 
 export async function saveCVData(data: CVData, baseData?: CVData): Promise<CVData> {
