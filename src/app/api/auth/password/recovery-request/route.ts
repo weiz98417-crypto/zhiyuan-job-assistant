@@ -14,8 +14,16 @@ const ACCEPTED_RESPONSE = {
 
 export async function POST(request: NextRequest) {
   try {
-    const body = await request.json().catch(() => ({}));
-    const account = typeof body.account === 'string' ? body.account.trim() : '';
+    let body: unknown;
+    try {
+      body = await request.json();
+    } catch {
+      body = {};
+    }
+    const account = body && typeof body === 'object' && !Array.isArray(body)
+      && typeof (body as Record<string, unknown>).account === 'string'
+      ? (body as Record<string, string>).account.trim()
+      : '';
     if (account.length < 2 || account.length > 320) {
       return NextResponse.json(
         { error: '请输入有效的用户名或邮箱', code: 'RECOVERY_ACCOUNT_REQUIRED' },

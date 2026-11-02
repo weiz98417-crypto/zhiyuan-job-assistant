@@ -73,6 +73,10 @@ CLI scripts that previously wrote Markdown/TSV files are deprecated. Use `fronte
 
 ## The Rule
 
+Explicit user-requested recovery is the sole exception to the legacy-file read prohibition: authenticated `/api/data/import` may read only files listed in an operator-maintained `config/cli-import-manifest.json`, with version `1`, exact owner ID, and SHA-256 for each relative file path. Manifest and sources must resolve inside the application root. Missing ownership, a different owner, changed bytes, or an unsupported path must deny the read. This permission does not apply to ordinary profile or Agent reads, which use the current owner's PostgreSQL records.
+
+The existing Settings import creates a local account-scoped working copy and explicitly reports that it does not upload to PostgreSQL. It is not evidence of server migration or durable server persistence. Cloud import remains a separate authenticated transaction and readback requirement; no automatic legacy ownership or file deletion is permitted.
+
 **If a file is in the User Layer, no update process may read, modify, or delete it.**
 
 **If a file is in the System Layer, it can be safely replaced with the latest version from the upstream repo.**

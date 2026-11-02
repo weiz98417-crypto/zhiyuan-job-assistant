@@ -48,6 +48,8 @@ describe("browser account isolation", () => {
     expect(await importApplicationsMarkdown(document("Second"))).toEqual({ added: 2, duplicated: 0, invalid: 1 });
     expect(await importApplicationsMarkdown(document("Second"))).toEqual({ added: 0, duplicated: 2, invalid: 1 });
     expect(await db.applications.count()).toBe(2);
+    expect(await importApplicationsMarkdown(document("Renamed duplicate ID"))).toEqual({ added: 0, duplicated: 2, invalid: 1 });
+    expect(await db.applications.count()).toBe(2);
     await expect(importApplicationsMarkdown("broken document")).rejects.toThrow("表头");
     expect(await db.applications.count()).toBe(2);
   });

@@ -4,6 +4,7 @@
 import type { Application } from "@/types";
 import { STATUS_LABELS } from "@/types";
 import { isFivePointScore } from "@/lib/score-scale";
+import { requireBrowserOwner } from "@/lib/browser-owner";
 
 /** Export applications to applications.md markdown table format */
 export function exportApplicationsMD(applications: Application[]): string {
@@ -29,6 +30,7 @@ export function exportApplicationsMD(applications: Application[]): string {
 
 /** Create a downloadable blob and trigger download */
 export function downloadAsFile(content: string, filename: string) {
+  requireBrowserOwner();
   const blob = new Blob([content], { type: "text/markdown;charset=utf-8" });
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");

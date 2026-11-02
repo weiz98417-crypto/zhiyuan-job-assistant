@@ -1,6 +1,5 @@
 import { existsSync, readFileSync } from "node:fs";
 import { extname, isAbsolute, normalize, resolve, sep } from "node:path";
-import yaml from "js-yaml";
 import {
   getDataRepositories,
   type ApplicationListFilters,
@@ -229,13 +228,20 @@ export class AgentReadService {
     };
   }
 
-  getProfileDnaSummary(_principal: ExecutionPrincipal): string {
-    assertAgentSourceRead("profile", "AgentReadService.getProfileDnaSummary", _principal.userId);
-    const filePath = resolve(process.cwd(), "config", "profile.yml");
-    if (!existsSync(filePath)) return "";
-    const config = yaml.load(readFileSync(filePath, "utf-8"));
-    if (!config || typeof config !== "object" || Array.isArray(config)) return "";
-    return formatProfileDna(config as Record<string, unknown>);
+  async getProfileDnaSummary(principal: ExecutionPrincipal): Promise<string> {
+    const profile = await this.getProfile(principal);
+    if (!profile) return "";
+    const data = profile.data;
+    const goals = profile.goals;
+    return formatProfileDna({
+      candidate: { full_name: data.fullName || data.full_name, location: data.location },
+      target_roles: { primary: parseArray(goals.targetRoles).flatMap(value => {
+        const role = parseObject(value);
+        return typeof role.role === "string" ? [role.role] : typeof role.name === "string" ? [role.name] : [];
+      }) },
+      compensation: { target_monthly_salary_min: data.salaryMinK, target_monthly_salary_max: data.salaryMaxK },
+      deal_breakers: goals.dealBreakers,
+    });
   }
 
   async getReferenceResume(

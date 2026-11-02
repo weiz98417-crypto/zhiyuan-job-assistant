@@ -2,6 +2,8 @@
 
 import { useState } from 'react';
 import AuthHero from '@/components/auth/AuthHero';
+import { isValidDisplayName } from '@/lib/security/display-name';
+import { validatePassword } from '@/lib/security/password-policy';
 
 export default function RegisterPage() {
   const [username, setUsername] = useState('');
@@ -10,6 +12,7 @@ export default function RegisterPage() {
   const [email, setEmail] = useState('');
   const [error, setError] = useState('');
   const [success, setSuccess] = useState(false);
+  const [successMessage, setSuccessMessage] = useState('');
   const [loading, setLoading] = useState(false);
   const [fieldErrors, setFieldErrors] = useState<Record<string, boolean>>({});
 
@@ -20,13 +23,16 @@ export default function RegisterPage() {
     setFieldErrors({});
 
     const fe: Record<string, boolean> = {};
-    if (!username.trim()) fe.username = true;
-    if (!displayName.trim()) fe.displayName = true;
-    if (!password.trim() || password.length < 6) fe.password = true;
+    if (!/^[a-zA-Z][a-zA-Z0-9_-]{3,19}$/.test(username.trim())) fe.username = true;
+    if (!isValidDisplayName(displayName)) fe.displayName = true;
+    const passwordPolicy = validatePassword(password, { username: username.trim(), email: email.trim() });
+    if (!passwordPolicy.ok) fe.password = true;
 
     if (Object.keys(fe).length > 0) {
       setFieldErrors(fe);
-      setError('请填写所有必填字段（密码至少6位）');
+      setError(fe.username ? '用户名需以字母开头，长度 4-20 位'
+        : fe.displayName ? '显示名须为 1–64 个可见字符，不能包含控制字符'
+        : !passwordPolicy.ok ? passwordPolicy.message : '请检查注册信息');
       return;
     }
 
@@ -45,6 +51,7 @@ export default function RegisterPage() {
       const data = await res.json();
       if (!res.ok) { setError(data.error || '注册失败'); setLoading(false); return; }
       setSuccess(true);
+      setSuccessMessage(data.message || '注册成功，等待管理员审批');
       setLoading(false);
     } catch {
       setError('网络错误，请稍后重试');
@@ -67,9 +74,9 @@ export default function RegisterPage() {
     { key: 'username', label: '用户名', value: username, setter: setUsername,
       placeholder: '字母开头，4-20位', autoComplete: 'username', type: 'text' },
     { key: 'displayName', label: '显示名', value: displayName, setter: setDisplayName,
-      placeholder: '你的真实姓名或昵称', autoComplete: 'name', type: 'text' },
+      placeholder: '姓名或昵称，1–64 个字符', autoComplete: 'name', type: 'text' },
     { key: 'password', label: '密码', value: password, setter: setPassword,
-      placeholder: '至少 6 位', autoComplete: 'new-password', type: 'password' },
+      placeholder: '至少 12 位；首位管理员至少 16 位', autoComplete: 'new-password', type: 'password' },
     { key: 'email', label: '邮箱', value: email, setter: setEmail,
       placeholder: 'name@company.com', autoComplete: 'email', type: 'email', optional: true },
   ] as const;
@@ -103,7 +110,7 @@ export default function RegisterPage() {
                 <p style={{
                   fontSize: '0.85rem', color: 'var(--color-success)', fontWeight: 500, marginBottom: 12,
                 }}>
-                  注册成功！等待管理员审批后即可登录。
+                  {successMessage}
                 </p>
                 <a href="/login" style={{
                   color: 'var(--color-primary)', fontSize: '0.82rem',
@@ -125,7 +132,7 @@ export default function RegisterPage() {
 
                 {fields.map((f, i) => (
                   <div key={f.key} style={{ marginBottom: i < fields.length - 1 ? 16 : 24 }}>
-                    <label style={{
+                    <label htmlFor={`register-${f.key}`} style={{
                       display: 'block', fontSize: '0.8rem', fontWeight: 500,
                       color: 'var(--color-text)', marginBottom: 7,
                     }}>
@@ -135,6 +142,7 @@ export default function RegisterPage() {
                       )}
                     </label>
                     <input
+                      id={`register-${f.key}`}
                       type={f.type}
                       value={f.value}
                       onChange={(e) => f.setter(e.target.value)}

@@ -12,8 +12,24 @@ import { recordAuthSecuritySubsystemFailure } from '@/lib/security/auth-security
 
 export async function POST(request: NextRequest) {
   try {
-    const { username, password } = await request.json();
-    if (!username || !password) {
+    let body: unknown;
+    try {
+      body = await request.json();
+    } catch {
+      return NextResponse.json(
+        { error: '请求格式无效', code: 'LOGIN_INVALID_JSON' },
+        { status: 400 },
+      );
+    }
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+      return NextResponse.json(
+        { error: '请求格式无效', code: 'LOGIN_INVALID_BODY' },
+        { status: 400 },
+      );
+    }
+    const { username, password } = body as Record<string, unknown>;
+    if (typeof username !== 'string' || typeof password !== 'string'
+      || !username.trim() || !password) {
       return NextResponse.json(
         { error: '用户名和密码不能为空', code: 'LOGIN_FIELDS_REQUIRED' },
         { status: 400 },
@@ -56,7 +72,7 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const valid = await comparePassword(String(password), user.password_hash);
+    const valid = await comparePassword(password, user.password_hash);
     if (!valid) {
       await limiter.recordFailure(loginIdentity);
       await repos.securityEvents.append({

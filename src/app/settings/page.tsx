@@ -8,10 +8,14 @@ import { PageHeading } from "@/components/ui/workbench-primitives";
 import LegacyBrowserRecovery from "@/components/settings/LegacyBrowserRecovery";
 import Skeleton from "@/components/design/Skeleton";
 import { captureOwnerDatabase, clearLocalBusinessData } from "@/lib/db";
-import { assertBrowserOwner, ownerLocalStorage, requireBrowserOwner } from "@/lib/browser-owner";
+import { assertBrowserOwner, ownerLocalStorage, ownerStoragePrefix, requireBrowserOwner } from "@/lib/browser-owner";
 import { exportApplicationsMD, downloadAsFile } from "@/lib/exporters";
 import { importApplicationsMarkdown } from "@/lib/application-import";
-import type { UserProfile, ApplicationStatus, EvaluationScores } from "@/types";
+import { mapCliProfile } from "@/lib/settings-cli-import";
+import { recognizedApplicationStatus } from "@/lib/application-status";
+import { parseReportMD } from "@/lib/parsers";
+import { STATUS_LABELS, type ApplicationStatus } from "@/types";
+import type { UserProfile, EvaluationScores } from "@/types";
 
 const DEFAULT_PROFILE: UserProfile = {
   fullName: "", email: "", phone: "", location: "",
@@ -30,8 +34,15 @@ export default function SettingsPage() {
   const [profileError, setProfileError] = useState("");
   const [clearing, setClearing] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
-  const browserStorage = useMemo(() => ownerLocalStorage(), []);
-  const db = useMemo(() => captureOwnerDatabase(), []);
+  const owner = useMemo(() => requireBrowserOwner(), []);
+  const browserStorage = useMemo(() => ownerLocalStorage(owner), [owner]);
+  const db = useMemo(() => captureOwnerDatabase(owner), [owner]);
+  const ownerIsCurrent = () => {
+    try { assertBrowserOwner(owner); return true; } catch { return false; }
+  };
+  const scheduleImportStatusClear = (delay: number) => {
+    setTimeout(() => { if (ownerIsCurrent()) setImportStatus(null); }, delay);
+  };
 
   useEffect(() => {
     const stored = browserStorage.getItem("zhiyuan-profile");
@@ -58,6 +69,7 @@ export default function SettingsPage() {
   }, [browserStorage]);
 
   const saveNewsSettings = async (companies: string[], interval: string) => {
+    if (!ownerIsCurrent()) return;
     setTargetCompanies(companies);
     setRefreshInterval(interval);
     const settings = { targetCompanies: companies, refreshInterval: interval };
@@ -77,7 +89,7 @@ export default function SettingsPage() {
         }),
       });
     } catch { /* non-critical */ }
-    setNewsSaving(false);
+    if (ownerIsCurrent()) setNewsSaving(false);
   };
 
   const addCompany = () => {
@@ -93,6 +105,7 @@ export default function SettingsPage() {
   };
 
   const saveProfile = (p: UserProfile) => {
+    if (!ownerIsCurrent()) return;
     setProfile(p);
     if (!Number.isFinite(p.salaryMinK) || !Number.isFinite(p.salaryMaxK) || p.salaryMinK < 0 || p.salaryMaxK < 0 || p.salaryMinK > p.salaryMaxK) {
       setProfileError("薪资区间须为非负数，且最低薪资不能高于最高薪资；无效值未保存。");
@@ -103,154 +116,215 @@ export default function SettingsPage() {
   };
 
   const exportAllData = async () => {
-    const owner = requireBrowserOwner();
-    const apps = await db.applications.toArray();
-    assertBrowserOwner(owner);
-    downloadAsFile(exportApplicationsMD(apps), "applications.md");
+    try {
+      assertBrowserOwner(owner);
+      const apps = await db.applications.toArray();
+      assertBrowserOwner(owner);
+      downloadAsFile(exportApplicationsMD(apps), "applications.md");
+    } catch (failure) {
+      if (ownerIsCurrent()) setImportStatus(failure instanceof Error ? failure.message : "导出失败，请重试。");
+    }
   };
 
   const importData = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
     try {
-      const owner = requireBrowserOwner();
+      assertBrowserOwner(owner);
       const text = await file.text();
       assertBrowserOwner(owner);
       if (file.name.endsWith(".md")) {
         const { added, duplicated, invalid } = await importApplicationsMarkdown(text);
+        assertBrowserOwner(owner);
         setImportStatus("新增 " + added + " 条，重复 " + duplicated + " 条，无效 " + invalid + " 条投递记录");
       } else {
         setImportStatus("暂不支持此文件格式，请使用 applications.md；没有写入数据。");
       }
-    } catch (failure) { setImportStatus(failure instanceof Error ? failure.message : "导入失败，没有写入数据。"); }
-    setTimeout(() => setImportStatus(null), 3000);
-    if (fileRef.current) fileRef.current.value = "";
+    } catch (failure) { if (ownerIsCurrent()) setImportStatus(failure instanceof Error ? failure.message : "导入失败，没有写入数据。"); }
+    scheduleImportStatusClear(3000);
+    if (ownerIsCurrent() && fileRef.current) fileRef.current.value = "";
   };
 
   const importFromCLI = async () => {
+    if (!ownerIsCurrent()) return;
     setCliImporting(true);
     setImportStatus(null);
+    let profileWritten = false;
+    let profileBefore: string | null = null;
+    let importedProfileValue: UserProfile | null = null;
     try {
+      assertBrowserOwner(owner);
       const res = await fetch("/api/data/import");
-      if (!res.ok) throw new Error("API 请求失败");
-      const result = await res.json();
-
-      if (!result.success || !result.data) {
-        throw new Error(result.error || "导入失败");
+      assertBrowserOwner(owner);
+      const result = await res.json().catch(() => null);
+      assertBrowserOwner(owner);
+      if (!res.ok || !result?.success || !result.data) {
+        const safeCodes = new Set(["CLI_IMPORT_OWNERSHIP_REQUIRED", "CLI_IMPORT_OWNER_MISMATCH", "CLI_IMPORT_SOURCE_CHANGED", "CLI_IMPORT_INVALID_PROFILE"]);
+        throw new Error(safeCodes.has(result?.code) && typeof result?.error === "string" ? result.error : "CLI 资料暂时不可用，请稍后重试。");
       }
 
-      const { applications, reports, profile: cliProfile, summary } = result.data;
+      if (result.data.ownerId !== owner.ownerId) {
+        throw new Error("账号已变更，已阻止导入其他账号的 CLI 资料");
+      }
+
+      const { applications, reports, profile: cliProfile } = result.data;
       let importedApps = 0;
       let importedReports = 0;
+      let duplicatedApps = 0;
+      let duplicatedReports = 0;
+      let invalidProfile = false;
+      let importedProfile = 0;
+      let duplicatedProfile = 0;
+      let invalidApps = Number(result.data.invalidApplications) || 0;
+      let invalidReports = 0;
 
-      // Bulk insert applications with dedup
-      if (applications && applications.length > 0) {
-        for (const app of applications) {
-          const exists = await db.applications
+      const validApps = (applications || []).flatMap((app: Record<string, unknown>) => {
+        const rawScore = String(app.score ?? "").trim().replace(/^\*+|\*+$/g, "");
+        const score = ["N/A", "DUP", "待复核"].includes(rawScore.toUpperCase()) ? 0
+          : typeof app.score === "number" ? app.score : Number(rawScore.split("/")[0]);
+        const status = recognizedApplicationStatus(app.status)
+          ?? (typeof app.status === "string" ? Object.entries(STATUS_LABELS).find(([, label]) => label === app.status)?.[0] as ApplicationStatus | undefined : undefined);
+        const num = Number(app.num);
+        if (!Number.isSafeInteger(num) || num < 0 || !Number.isFinite(score) || score < 0 || score > 5
+          || !status || typeof app.company !== "string" || !app.company.trim() || typeof app.role !== "string" || !app.role.trim()) {
+          invalidApps++;
+          return [];
+        }
+        return [{
+          num,
+          date: typeof app.date === "string" ? app.date : "",
+          company: app.company.trim(),
+          role: app.role.trim(),
+          score,
+          status,
+          pdfGenerated: app.pdf === "✅",
+          reportPath: typeof app.report === "string" ? app.report.match(/\]\(([^)]+)\)/)?.[1] ?? app.report : "",
+          notes: typeof app.notes === "string" ? app.notes : "",
+          createdAt: new Date(),
+          updatedAt: new Date(),
+        }];
+      });
+
+      const validReports = (reports || []).flatMap((report: Record<string, unknown>) => {
+        const reportNum = Number(report.reportNum);
+        const header = report.header && typeof report.header === "object" ? report.header as Record<string, unknown> : {};
+        const headerValue = (...names: string[]) => names.map(name => header[name]).find(value => value !== undefined);
+        const rawScore = headerValue("overallScore", "Score", "score");
+        const overallScore = Number(typeof rawScore === "string" ? rawScore.split("/")[0] : rawScore);
+        if (!Number.isSafeInteger(reportNum) || reportNum <= 0 || rawScore === undefined || !Number.isFinite(overallScore) || overallScore < 0 || overallScore > 5) {
+          invalidReports++;
+          return [];
+        }
+        const emptyScores: EvaluationScores = { a: 0, b: 0, c: 0, d: 0, e: 0, f: 0, g: "" };
+        const parsed = typeof report.rawContent === "string" ? parseReportMD(report.rawContent) : {};
+        return [{
+          reportNum,
+          date: typeof headerValue("date", "Date", "日期") === "string" ? String(headerValue("date", "Date", "日期")) : "",
+          company: typeof headerValue("company", "Company", "公司") === "string" && String(headerValue("company", "Company", "公司")).trim() ? String(headerValue("company", "Company", "公司")).trim() : "未知",
+          role: typeof headerValue("role", "Role", "岗位") === "string" && String(headerValue("role", "Role", "岗位")).trim() ? String(headerValue("role", "Role", "岗位")).trim() : "未知",
+          archetype: typeof headerValue("archetype", "Archetype") === "string" ? String(headerValue("archetype", "Archetype")) : "",
+          overallScore,
+          legitimacy: typeof headerValue("legitimacy", "Legitimacy", "合法性") === "string" ? String(headerValue("legitimacy", "Legitimacy", "合法性")) : "不确定",
+          scores: parsed.scores ?? emptyScores,
+          blocks: parsed.blocks ?? { a: "", b: "", c: "", d: "", e: "", f: "", g: "" },
+          keywords: parsed.keywords ?? [],
+          url: parsed.url,
+          createdAt: new Date(),
+        }];
+      });
+
+      if (cliProfile && Object.keys(cliProfile).length > 0) {
+        profileBefore = browserStorage.getItem("zhiyuan-profile");
+        if (!profileBefore) {
+          importedProfileValue = mapCliProfile(cliProfile, DEFAULT_PROFILE);
+          if (importedProfileValue) {
+            browserStorage.setItem("zhiyuan-profile", JSON.stringify(importedProfileValue));
+            profileWritten = true;
+            if (browserStorage.getItem("zhiyuan-profile") !== JSON.stringify(importedProfileValue)) throw new Error("画像读回不一致");
+            importedProfile = 1;
+          } else invalidProfile = true;
+        } else duplicatedProfile = 1;
+      }
+
+      await db.transaction("rw", db.applications, db.reports, async () => {
+        assertBrowserOwner(owner);
+        const beforeApps = await db.applications.count();
+        const beforeReports = await db.reports.count();
+        for (const app of validApps) {
+          const sameNumber = await db.applications.where("num").equals(app.num).first();
+          const exists = sameNumber || await db.applications
             .where({ company: app.company as string, role: app.role as string })
             .first();
           if (!exists) {
-            await db.applications.add({
-              num: (app.num as number) || 0,
-              date: (app.date as string) || "",
-              company: (app.company as string) || "",
-              role: (app.role as string) || "",
-              score: parseFloat(app.score as string) || 0,
-              status: ((app.status as string) || "evaluated") as ApplicationStatus,
-              pdfGenerated: (app.pdf as string) === "✅",
-              reportPath: (app.report as string) || "",
-              notes: (app.notes as string) || "",
-              createdAt: new Date(),
-              updatedAt: new Date(),
-            });
+            await db.applications.add({ ...app });
             importedApps++;
-          }
+          } else duplicatedApps++;
+          assertBrowserOwner(owner);
         }
-      }
-
-      // Import reports if available
-      if (reports && reports.length > 0) {
-        for (const report of reports) {
+        for (const report of validReports) {
           const exists = await db.reports.where({ reportNum: report.reportNum as number }).first();
           if (!exists) {
-            const emptyScores: EvaluationScores = { a: 0, b: 0, c: 0, d: 0, e: 0, f: 0, g: "" };
             await db.reports.add({
-              reportNum: report.reportNum as number,
-              date: (report.header?.date as string) || "",
-              company: (report.header?.company as string) || "未知",
-              role: (report.header?.role as string) || "未知",
-              archetype: (report.header?.archetype as string) || "",
-              overallScore: parseFloat(report.header?.overallScore as string) || 0,
-              legitimacy: report.header?.legitimacy as string || "不确定",
-              scores: emptyScores,
-              blocks: { a: "", b: "", c: "", d: "", e: "", f: "", g: "" },
-              keywords: [],
-              createdAt: new Date(),
+              ...report,
             });
             importedReports++;
-          }
+          } else duplicatedReports++;
+          assertBrowserOwner(owner);
         }
-      }
+        const [appCount, reportCount] = await Promise.all([db.applications.count(), db.reports.count()]);
+        if (appCount !== beforeApps + importedApps || reportCount !== beforeReports + importedReports) throw new Error("导入读回数量不一致，已回滚");
+        assertBrowserOwner(owner);
+      });
 
-      // Import profile from CLI if available and not already set locally
-      if (cliProfile && Object.keys(cliProfile).length > 0) {
-        const stored = browserStorage.getItem("zhiyuan-profile");
-        if (!stored) {
-          const mapped: UserProfile = {
-            ...DEFAULT_PROFILE,
-            fullName: (cliProfile.full_name as string) || (cliProfile.name as string) || "",
-            email: (cliProfile.email as string) || "",
-            location: (cliProfile.location as string) || "",
-            linkedin: (cliProfile.linkedin as string) || "",
-            github: (cliProfile.github as string) || "",
-            portfolioUrl: (cliProfile.portfolio_url as string) || "",
-            targetRoles: typeof cliProfile.target_roles === "string"
-              ? (cliProfile.target_roles as string).split(",").map((s: string) => ({
-                  name: s.trim(),
-                  level: "",
-                  fit: "adjacent" as const,
-                }))
-              : DEFAULT_PROFILE.targetRoles,
-            headline: (cliProfile.headline as string) || "",
-            salaryMinK: parseInt(cliProfile.salary_min_k as string) || 0,
-            salaryMaxK: parseInt(cliProfile.salary_max_k as string) || 0,
-          };
-          saveProfile(mapped);
-        }
-      }
+      assertBrowserOwner(owner);
+      if (importedProfileValue) setProfile(importedProfileValue);
 
       const parts: string[] = [];
-      if (importedApps > 0) parts.push(`${importedApps} 条投递记录`);
-      if (importedReports > 0) parts.push(`${importedReports} 份报告`);
+      if (applications?.length || invalidApps > 0) parts.push(`投递：新增 ${importedApps}，重复 ${duplicatedApps}，无效 ${invalidApps}`);
+      if (reports?.length) parts.push(`报告：新增 ${importedReports}，重复 ${duplicatedReports}，无效 ${invalidReports}`);
+      if (invalidProfile) parts.push("画像无效 1，未写入");
+      if (importedProfile || duplicatedProfile) parts.push(`画像：新增 ${importedProfile}，重复 ${duplicatedProfile}，无效 0`);
       if (parts.length > 0) {
-        setImportStatus(`从 CLI 成功导入 ${parts.join("、")}`);
+        setImportStatus(importedApps > 0 || importedReports > 0
+          ? `从 CLI 完成导入 ${parts.join("、")}`
+          : `CLI 导入完成：${parts.join("、")}`);
       } else if (result.data.hasData) {
         setImportStatus("数据已存在，无需重复导入");
       } else {
         setImportStatus("CLI 端暂无数据。请先运行 CLI 系统生成数据文件。");
       }
     } catch (err: unknown) {
+      if (profileWritten) {
+        const profileKey = ownerStoragePrefix(owner.ownerId) + "zhiyuan-profile";
+        if (localStorage.getItem(profileKey) === JSON.stringify(importedProfileValue)) {
+          if (profileBefore === null) localStorage.removeItem(profileKey);
+          else localStorage.setItem(profileKey, profileBefore);
+        }
+      }
+      if (!ownerIsCurrent()) return;
       const message = err instanceof Error ? err.message : "未知错误";
       setImportStatus(`CLI 导入失败：${message}。请确保 CLI 系统已运行过。`);
     } finally {
-      setCliImporting(false);
-      setTimeout(() => setImportStatus(null), 5000);
+      if (ownerIsCurrent()) setCliImporting(false);
+      scheduleImportStatusClear(5000);
     }
   };
 
   const clearAll = async () => {
+    if (!ownerIsCurrent()) return;
     if (clearing || !confirm("确定清除当前账号的全部浏览器本地资料？云端资料和隔离保留的旧缓存不会删除。建议先导出备份。")) return;
     setClearing(true);
     try {
       await clearLocalBusinessData();
+      assertBrowserOwner(owner);
       setProfile(DEFAULT_PROFILE);
       setTargetCompanies([]);
       setRefreshInterval("6h");
       setImportStatus("当前账号的本地资料已清除，云端资料保持不变。");
     } catch (failure) {
-      setImportStatus(failure instanceof Error ? failure.message : "本地资料清除失败，请重试");
+      if (ownerIsCurrent()) setImportStatus(failure instanceof Error ? failure.message : "本地资料清除失败，请重试");
     } finally {
-      setClearing(false);
+      if (ownerIsCurrent()) setClearing(false);
     }
   };
 
@@ -417,12 +491,12 @@ export default function SettingsPage() {
           <div className="grid grid-cols-2 gap-4">
             <div>
               <label className="block text-xs text-[var(--color-muted)] mb-1">最低 (K)</label>
-              <input type="number" value={profile.salaryMinK || ""} onChange={(e) => saveProfile({ ...profile, salaryMinK: Number(e.target.value) })}
+              <input type="number" value={profile.salaryMinK ?? ""} onChange={(e) => saveProfile({ ...profile, salaryMinK: Number(e.target.value) })}
                 className="w-full p-2 bg-[var(--color-bg)] border border-[var(--color-border)] rounded-[var(--radius-sm)] text-sm focus:outline-none focus:border-[var(--color-primary)]" />
             </div>
             <div>
               <label className="block text-xs text-[var(--color-muted)] mb-1">最高 (K)</label>
-              <input type="number" value={profile.salaryMaxK || ""} onChange={(e) => saveProfile({ ...profile, salaryMaxK: Number(e.target.value) })}
+              <input type="number" value={profile.salaryMaxK ?? ""} onChange={(e) => saveProfile({ ...profile, salaryMaxK: Number(e.target.value) })}
                 className="w-full p-2 bg-[var(--color-bg)] border border-[var(--color-border)] rounded-[var(--radius-sm)] text-sm focus:outline-none focus:border-[var(--color-primary)]" />
             </div>
           </div>
@@ -534,7 +608,7 @@ export default function SettingsPage() {
             <WarmButton variant="ghost" size="sm" onClick={clearAll} disabled={clearing}><Trash2 size={16} className="mr-1.5" />{clearing ? "清除中…" : "清除本地数据"}</WarmButton>
           </div>
           {importStatus && <p className="text-xs mt-3 bg-[var(--color-primary-muted)] px-3 py-2 rounded-[var(--radius-sm)]">{importStatus}</p>}
-          <p className="text-xs text-[var(--color-muted)] mt-3">浏览器本地资料按账号隔离。清除仅作用于当前账号，云端数据保留。无归属旧缓存已隔离保留，需证明归属后恢复。「从 CLI 导入」读取当前账号可访问的资料；文件导入支持 applications.md。</p>
+          <p className="text-xs text-[var(--color-muted)] mt-3">浏览器本地资料按账号隔离。清除仅作用于当前账号，云端数据保留。无归属旧缓存已隔离保留，需证明归属后恢复。「从 CLI 导入」只接收已核验归属的资料；与 applications.md 文件导入一样，仅保存到当前账号浏览器，不会写入云端。</p>
           <LegacyBrowserRecovery />
         </PaperCard>
       </section>

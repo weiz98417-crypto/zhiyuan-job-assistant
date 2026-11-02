@@ -1,5 +1,6 @@
 import type { ToolDefinition, ToolExecutionContext, ToolResult } from "../types";
 import { markdownToSafeHtml, escapeHtmlText } from "@/lib/server-markdown";
+import { assertBrowserOwner, requireBrowserOwner } from "@/lib/browser-owner";
 
 const MIME: Record<string, string> = {
   md: "text/markdown",
@@ -96,31 +97,40 @@ async function handler(params: Record<string, unknown>, context?: ToolExecutionC
 
   // Browser context: Blob download
   if (typeof window !== "undefined" && typeof document !== "undefined") {
-    const blobContent = ext === "html" ? wrapHtmlDoc(filename as string, bodyContent) : rawContent;
-    const bytes = new TextEncoder().encode(blobContent);
-    const hash = await sha256Hex(bytes);
-    const mime = MIME[ext] || MIME.md;
-    const blob = new Blob([blobContent], { type: mime });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = fullName;
-    a.click();
-    URL.revokeObjectURL(url);
-
-    // Also sync raw markdown to server (server does its own md→html conversion)
-    let serverReadBackVerified = false;
     try {
-      const res = await fetch("/api/export-file", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ content: rawContent, filename, format: ext }),
-      });
-      const json = await res.json().catch(() => ({}));
-      serverReadBackVerified = res.ok && json.success === true && json.data?.readBackVerified === true;
-    } catch { /* non-critical */ }
+      const owner = requireBrowserOwner();
+      const blobContent = ext === "html" ? wrapHtmlDoc(filename as string, bodyContent) : rawContent;
+      const bytes = new TextEncoder().encode(blobContent);
+      const hash = await sha256Hex(bytes);
+      assertBrowserOwner(owner);
+      const mime = MIME[ext] || MIME.md;
+      const blob = new Blob([blobContent], { type: mime });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = fullName;
+      a.click();
+      URL.revokeObjectURL(url);
 
-    return { success: true, data: { filename: fullName, size: bytes.byteLength, sha256: hash, downloaded: true, readBackVerified: Boolean(hash), serverReadBackVerified } };
+      // Also sync raw markdown to server (server does its own md→html conversion)
+      let serverReadBackVerified = false;
+      try {
+        assertBrowserOwner(owner);
+        const res = await fetch("/api/export-file", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ content: rawContent, filename, format: ext }),
+        });
+        const json = await res.json().catch(() => ({}));
+        assertBrowserOwner(owner);
+        serverReadBackVerified = res.ok && json.success === true && json.data?.readBackVerified === true;
+      } catch { /* non-critical */ }
+
+      assertBrowserOwner(owner);
+      return { success: true, data: { filename: fullName, size: bytes.byteLength, sha256: hash, downloaded: true, readBackVerified: Boolean(hash), serverReadBackVerified } };
+    } catch (error) {
+      return { success: false, data: null, error: error instanceof Error ? error.message : "导出失败", errorCategory: "policy_denied", recoverable: false };
+    }
   }
 
   // Server context: save to output/ via API

@@ -1116,8 +1116,8 @@ function createPostgresUserRepository(): DataRepositories["users"] {
       await withPostgresClient((client) => client.query("UPDATE users SET role = 'superadmin', status = 'active' WHERE id = $1", [id]));
     },
     async verifyTokenVersion(userId, tokenVersion) {
-      const row = await withPostgresClient(async (client) => one<{ token_version: number }>(await client.query("SELECT token_version FROM users WHERE id = $1", [userId])));
-      return Boolean(row && Number(row.token_version) === tokenVersion);
+      const row = await withPostgresClient(async (client) => one<{ token_version: number; status: string }>(await client.query("SELECT token_version,status FROM users WHERE id = $1", [userId])));
+      return Boolean(row && row.status === "active" && Number(row.token_version) === tokenVersion);
     },
     async updateStatus(id, status, approvedBy) {
       return withPostgresClient(async (client) => one<UserRecord>(await client.query(`

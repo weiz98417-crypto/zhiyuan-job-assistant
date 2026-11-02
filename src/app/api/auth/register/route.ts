@@ -3,21 +3,30 @@ import crypto from 'crypto';
 import { hashPassword } from '@/lib/auth';
 import { getDataRepositories } from '@/lib/data-repositories';
 import { validatePassword } from '@/lib/security/password-policy';
+import { isValidDisplayName } from '@/lib/security/display-name';
 
 export async function POST(request: NextRequest) {
   try {
-    const { username, password, displayName, email } = await request.json();
-
-    if (!username || !password || !displayName) {
+    const body: unknown = await request.json().catch(() => null);
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+      return NextResponse.json({ error: '注册信息格式无效' }, { status: 400 });
+    }
+    const { username, password, displayName, email } = body as Record<string, unknown>;
+    if (typeof username !== 'string' || typeof password !== 'string' || typeof displayName !== 'string'
+      || (email !== undefined && typeof email !== 'string')) {
       return NextResponse.json({ error: '用户名、密码和显示名不能为空' }, { status: 400 });
     }
 
-    const normalizedUsername = String(username).trim();
-    const normalizedEmail = String(email || '').trim();
+    const normalizedUsername = username.trim();
+    const normalizedDisplayName = displayName.trim();
+    if (!isValidDisplayName(normalizedDisplayName)) {
+      return NextResponse.json({ error: '显示名须为 1–64 个可见字符，不能包含控制字符' }, { status: 400 });
+    }
+    const normalizedEmail = (email || '').trim();
     if (!/^[a-zA-Z][a-zA-Z0-9_-]{3,19}$/.test(normalizedUsername)) {
       return NextResponse.json({ error: '用户名需以字母开头，长度 4-20 位' }, { status: 400 });
     }
-    const rawPassword = String(password);
+    const rawPassword = password;
     const passwordPolicy = validatePassword(rawPassword, {
       username: normalizedUsername,
       email: normalizedEmail,
@@ -58,7 +67,7 @@ export async function POST(request: NextRequest) {
       id: crypto.randomUUID(),
       username: normalizedUsername,
       passwordHash: await hashPassword(rawPassword),
-      displayName: String(displayName).trim(),
+      displayName: normalizedDisplayName,
       email: normalizedEmail,
       role: isFirstAdmin ? 'superadmin' : 'member',
       status: isFirstAdmin ? 'active' : 'pending',

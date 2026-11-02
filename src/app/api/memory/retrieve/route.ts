@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { getCurrentUser } from "@/lib/auth";
+import { getCurrentUser, verifyTokenVersion } from "@/lib/auth";
 import { isAuthenticationError } from "@/lib/security/auth-guards";
 import { normalizeMemorySourceFilters, type MemorySourceFilter } from "@/lib/memory/vector-memory";
 import { enforceAgentMemoryPolicy } from "@/lib/agent/memory-context";
@@ -26,6 +26,7 @@ const ALLOWED_FILTERS = new Set([
 export async function POST(request: Request) {
   try {
     const user = await getCurrentUser();
+    await verifyTokenVersion(user);
     const body: unknown = await request.json().catch(() => null);
     if (!isRetrieveBody(body)) {
       return NextResponse.json({ success: false, error: "Invalid memory retrieval request" }, { status: 400 });

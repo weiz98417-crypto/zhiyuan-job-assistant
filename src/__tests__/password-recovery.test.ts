@@ -115,6 +115,16 @@ describe('public password recovery request', () => {
     expect(passwordRecoveryRequests.submitForUser).not.toHaveBeenCalled();
   });
 
+  it.each([
+    new NextRequest('https://example.test/api/auth/password/recovery-request', { method: 'POST', body: 'null' }),
+    new NextRequest('https://example.test/api/auth/password/recovery-request', { method: 'POST', body: '[]' }),
+    new NextRequest('https://example.test/api/auth/password/recovery-request', { method: 'POST', body: '{' }),
+  ])('rejects malformed recovery bodies without a server error', async request => {
+    const response = await requestRecovery(request);
+    expect(response.status).toBe(400);
+    expect(passwordRecoveryRequests.submitForUser).not.toHaveBeenCalled();
+  });
+
   it('fails closed when the production recovery limiter is unavailable', async () => {
     limiter.consume.mockRejectedValue(new PasswordRecoveryRateLimitUnavailableError('redis unavailable'));
 

@@ -10,7 +10,7 @@ export async function getSecurityRedisClient(): Promise<RedisClientType> {
   const url = process.env.REDIS_URL?.trim();
   if (!url) throw new Error('REDIS_URL is required for authentication security');
 
-  const client = createClient({ url });
+  const client = createClient({ url, socket: { connectTimeout: 2_000, reconnectStrategy: false }, disableOfflineQueue: true });
   client.on('error', (error) => {
     console.error('[security/redis]', error instanceof Error ? error.message : error);
   });

@@ -105,6 +105,7 @@ export async function getCurrentUser(): Promise<JWTPayload> {
   const payload = await verifyToken(token);
   if (!payload) throw new Error('Invalid or expired token');
   await assertSelectedDatabaseReady();
+  await verifyTokenVersion(payload);
   return payload;
 }
 

@@ -1,16 +1,20 @@
 import { NextResponse } from "next/server";
-import { getCurrentUser } from "@/lib/auth";
-import fs from "fs";
+import { AuthGuardError, requireAuthenticated } from "@/lib/security/auth-guards";
+import { CliImportError, readOwnedCliFiles } from "@/lib/server/owned-cli-files";
 import path from "path";
-
-const PROJECT_ROOT = path.join(process.cwd());
+import yaml from "js-yaml";
 
 function parseApplications(content: string) {
   const apps: Record<string, unknown>[] = [];
   const lines = content.split("\n");
+  let inTable = false;
+  let invalidApplications = 0;
 
   for (const line of lines) {
-    const match = line.match(/^\|\s*(\d+)\s*\|\s*(\S+)\s*\|\s*(.+?)\s*\|(.+?)\|(.+?)\|(.+?)\|(.+?)\|(.+?)\|(.+?)\|$/);
+    const row = line.trim();
+    if (row.includes("Date") && row.includes("Company") && row.startsWith("|")) { inTable = true; continue; }
+    if (!inTable || !row.startsWith("|") || /^\|[\s:|\-]+\|$/.test(row)) continue;
+    const match = row.match(/^\|\s*(\d+)\s*\|\s*(\S+)\s*\|\s*(.+?)\s*\|(.+?)\|(.+?)\|(.+?)\|(.+?)\|(.+?)\|(.+?)\|$/);
     if (match) {
       apps.push({
         num: parseInt(match[1]),
@@ -23,10 +27,10 @@ function parseApplications(content: string) {
         report: match[8].trim(),
         notes: match[9].trim(),
       });
-    }
+    } else invalidApplications++;
   }
 
-  return apps;
+  return { applications: apps, invalidApplications };
 }
 
 function parseReport(filename: string, content: string) {
@@ -48,99 +52,63 @@ function parseReport(filename: string, content: string) {
     filename,
     reportNum,
     header,
-    rawContent: content.slice(0, 10000),
+    rawContent: content,
   };
 }
 
 function parseProfileYml(content: string): Record<string, unknown> {
-  const profile: Record<string, unknown> = {};
-  let currentKey = "";
-
-  for (const line of content.split("\n")) {
-    const topMatch = line.match(/^(\w[\w_]*):\s*(.*)$/);
-    if (topMatch) {
-      currentKey = topMatch[1];
-      const val = topMatch[2].trim();
-      if (val && val !== "''" && val !== '""') {
-        profile[currentKey] = val.replace(/^['"]|['"]$/g, "");
-      }
-      continue;
-    }
-
-    if (currentKey) {
-      const nestedMatch = line.match(/^\s{2}(\w[\w_]*):\s*(.*)$/);
-      if (nestedMatch) {
-        const nestedKey = nestedMatch[1];
-        const nestedVal = nestedMatch[2].trim();
-        if (nestedVal && nestedVal !== "''" && nestedVal !== '""') {
-          if (!profile[currentKey] || typeof profile[currentKey] !== "object") {
-            profile[currentKey] = {};
-          }
-          (profile[currentKey] as Record<string, unknown>)[nestedKey] = nestedVal.replace(/^['"]|['"]$/g, "");
-        }
-      }
-    }
-  }
-
-  return profile;
+  let profile: unknown;
+  try { profile = yaml.load(content, { schema: yaml.JSON_SCHEMA }); }
+  catch { throw new CliImportError(409, "CLI_IMPORT_INVALID_PROFILE", "CLI 画像 YAML 格式无效，原文件已保留，请修正后重新核验清单。"); }
+  if (!profile || typeof profile !== "object" || Array.isArray(profile)) throw new CliImportError(409, "CLI_IMPORT_INVALID_PROFILE", "CLI 画像必须是字段对象，原文件已保留。");
+  return profile as Record<string, unknown>;
 }
 
 export async function GET() {
   try {
-    let user;
-    try { user = await getCurrentUser(); } catch { return NextResponse.json({ success: false, error: "Unauthorized" }, { status: 401 }); }
+    const user = await requireAuthenticated();
+    const files = readOwnedCliFiles(user.userId);
 
     // Read applications.md
     let applications: Record<string, unknown>[] = [];
-    const appsPath = path.join(PROJECT_ROOT, "data", "applications.md");
-    if (fs.existsSync(appsPath)) {
-      applications = parseApplications(fs.readFileSync(appsPath, "utf-8"));
+    let invalidApplications = 0;
+    const applicationsMarkdown = files.get("data/applications.md");
+    if (applicationsMarkdown) {
+      const parsed = parseApplications(applicationsMarkdown);
+      applications = parsed.applications;
+      invalidApplications = parsed.invalidApplications;
     }
 
     // Read reports/*.md
     const reports: Record<string, unknown>[] = [];
-    const reportsDir = path.join(PROJECT_ROOT, "reports");
-    if (fs.existsSync(reportsDir)) {
-      const files = fs.readdirSync(reportsDir).filter((f) => f.endsWith(".md"));
-      for (const file of files) {
-        const content = fs.readFileSync(path.join(reportsDir, file), "utf-8");
-        reports.push(parseReport(file, content));
-      }
-    }
+    for (const [name, content] of files) if (name.startsWith("reports/")) reports.push(parseReport(path.basename(name), content));
 
     // Read config/profile.yml
     let profile: Record<string, unknown> = {};
-    const profilePath = path.join(PROJECT_ROOT, "config", "profile.yml");
-    if (fs.existsSync(profilePath)) {
-      profile = parseProfileYml(fs.readFileSync(profilePath, "utf-8"));
-    }
+    const profileYaml = files.get("config/profile.yml");
+    if (profileYaml) profile = parseProfileYml(profileYaml);
 
-    // Read cv.md
-    let cvContent = "";
-    const cvPath = path.join(PROJECT_ROOT, "cv.md");
-    if (fs.existsSync(cvPath)) {
-      cvContent = fs.readFileSync(cvPath, "utf-8");
-    }
-
-    const hasData = applications.length > 0 || reports.length > 0 || Object.keys(profile).length > 0;
+    const hasData = applications.length > 0 || invalidApplications > 0 || reports.length > 0 || Object.keys(profile).length > 0;
 
     return NextResponse.json({
       success: true,
       data: {
+        ownerId: user.userId,
         applications,
+        invalidApplications,
         reports,
         profile,
-        cv: cvContent || null,
         hasData,
         summary: `找到 ${applications.length} 条申请、${reports.length} 份报告、${Object.keys(profile).length} 个配置项`,
       },
     });
   } catch (error: unknown) {
-    const message = error instanceof Error ? error.message : "未知错误";
-    console.error("Data import API error:", message);
+    if (error instanceof AuthGuardError) return NextResponse.json({ success: false, error: "Unauthorized" }, { status: error.status });
+    if (error instanceof CliImportError) return NextResponse.json({ success: false, code: error.code, error: error.message }, { status: error.status });
+    console.error("[data/import] unavailable");
     return NextResponse.json(
-      { success: false, error: `读取数据失败: ${message}` },
-      { status: 500 },
+      { success: false, error: "CLI 资料读取暂不可用，请稍后重试。" },
+      { status: 503 },
     );
   }
 }

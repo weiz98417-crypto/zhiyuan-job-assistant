@@ -10,14 +10,18 @@ export async function importApplicationsMarkdown(markdown: string): Promise<{ ad
   let added = 0;
   let duplicated = 0;
   await database.transaction("rw", database.applications, async () => {
+    const before = await database.applications.count();
     for (const application of parsed.applications) {
-      const exists = await database.applications.where({ company: application.company, role: application.role }).first();
+      assertBrowserOwner(owner);
+      const exists = await database.applications.where("num").equals(application.num).first()
+        || await database.applications.where({ company: application.company, role: application.role }).first();
       if (exists) duplicated++;
       else {
         await database.applications.add(application);
         added++;
       }
     }
+    if (await database.applications.count() !== before + added) throw new Error("导入读回数量不一致，已回滚");
     assertBrowserOwner(owner);
   });
   return { added, duplicated, invalid: parsed.invalidRows };

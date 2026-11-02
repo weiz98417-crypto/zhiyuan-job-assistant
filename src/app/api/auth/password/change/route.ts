@@ -22,8 +22,24 @@ export async function POST(request: NextRequest) {
     const payload = await getCurrentUser();
     await verifyTokenVersion(payload);
 
-    const { currentPassword, newPassword } = await request.json();
-    if (!currentPassword || !newPassword) {
+    let body: unknown;
+    try {
+      body = await request.json();
+    } catch {
+      return NextResponse.json(
+        { error: '请求格式无效', code: 'PASSWORD_INVALID_JSON' },
+        { status: 400 },
+      );
+    }
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+      return NextResponse.json(
+        { error: '请求格式无效', code: 'PASSWORD_INVALID_BODY' },
+        { status: 400 },
+      );
+    }
+    const { currentPassword, newPassword } = body as Record<string, unknown>;
+    if (typeof currentPassword !== 'string' || typeof newPassword !== 'string'
+      || !currentPassword || !newPassword) {
       return NextResponse.json(
         { error: '当前密码和新密码不能为空', code: 'PASSWORD_FIELDS_REQUIRED' },
         { status: 400 },
@@ -39,7 +55,7 @@ export async function POST(request: NextRequest) {
 
     const requestId = crypto.randomUUID();
     const currentPasswordMatches = await comparePassword(
-      String(currentPassword),
+      currentPassword,
       user.password_hash,
     );
     if (!currentPasswordMatches) {
@@ -62,7 +78,7 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const nextPassword = String(newPassword);
+    const nextPassword = newPassword;
     const passwordPolicy = validatePassword(nextPassword, {
       username: user.username,
       email: String(user.email || ''),
