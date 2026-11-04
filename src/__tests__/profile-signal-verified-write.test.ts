@@ -1,11 +1,13 @@
+import { createPostgresFixture, type PostgresFixture } from "./helpers/postgres-fixture";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-type ServerDbModule = typeof import("@/lib/server-db");
+type ServerDbModule = PostgresFixture;
 
 const TEST_USER_ID = "user-profile-signal-verified-write";
+const ARITHMETIC_CANARY = "这只是虚构的算术验收，不是我的Offer，不评估、不保存、不调用任何工具，也不读取个人资料。税前月薪20000元，保证13薪，另外保证的一次性现金10000元。仅计算确定年现金和年现金除以12的月均，只输出JSON，字段为确定年现金元、月均现金元，值用数字。没有提供的福利、公积金、试用期和非保证奖金一律不补充。";
 const captureContext = vi.hoisted(() => ({ load: vi.fn() }));
 vi.mock("@/lib/server/profile-signal-capture-context", () => ({ loadProfileSignalCaptureContext: captureContext.load }));
 
@@ -17,8 +19,7 @@ async function loadRouteHarness() {
   captureContext.load.mockReset();
   dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "zhiyuan-profile-signal-verified-write-"));
   process.env.DATA_DIR = dataDir;
-  process.env.DB_DRIVER = "sqlite";
-  delete process.env.ALLOW_SQLITE_LEGACY;
+  process.env.DB_DRIVER = "postgres";
 
   vi.doMock("@/lib/auth", () => ({
     getCurrentUser: async () => ({
@@ -29,20 +30,18 @@ async function loadRouteHarness() {
     }),
   }));
 
-  serverDb = await import("@/lib/server-db");
+  serverDb = await createPostgresFixture();
   const signalRoute = await import("@/app/api/data/signals/route");
   const batchRoute = await import("@/app/api/data/signals/batch/route");
-  const db = serverDb.getDb();
-  db.prepare(
-    "INSERT INTO users (id, username, password_hash, display_name, role, status, token_version) VALUES (?, ?, ?, ?, ?, ?, 0)",
-  ).run(TEST_USER_ID, "profile-signal-user", "hash", "Profile Signal User", "member", "active");
+  const db = serverDb.database;
+  (await db.query("INSERT INTO users (id, username, password_hash, display_name, role, status, token_version) VALUES ($1, $2, $3, $4, $5, $6, 0)", [TEST_USER_ID, "profile-signal-user", "hash", "Profile Signal User", "member", "active"]));
   return { db, signalRoute, batchRoute };
 }
 
-afterEach(() => {
+afterEach(async () => {
   vi.doUnmock("@/lib/auth");
   if (serverDb) {
-    serverDb.getDb().close();
+    await serverDb.close();
     serverDb = null;
   }
   vi.resetModules();
@@ -52,7 +51,6 @@ afterEach(() => {
   }
   delete process.env.DATA_DIR;
   delete process.env.DB_DRIVER;
-  delete process.env.ALLOW_SQLITE_LEGACY;
 });
 
 describe("profile signal verified writes", () => {
@@ -74,7 +72,7 @@ describe("profile signal verified writes", () => {
     expect(json.success).toBe(true);
     expect(json.data.readBackVerified).toBe(true);
 
-    const row = db.prepare("SELECT * FROM profile_signals WHERE id = ?").get(json.data.id) as Record<string, unknown> | undefined;
+    const row = (await db.query("SELECT * FROM profile_signals WHERE id = $1", [json.data.id])).rows[0] as Record<string, unknown> | undefined;
     expect(row).toMatchObject({
       user_id: TEST_USER_ID,
       source: "manual",
@@ -103,7 +101,7 @@ describe("profile signal verified writes", () => {
     expect(json.readBackVerified).toBe(true);
     expect(json.ids).toHaveLength(2);
 
-    const rows = db.prepare("SELECT * FROM profile_signals WHERE user_id = ?").all(TEST_USER_ID) as Record<string, unknown>[];
+    const rows = (await db.query("SELECT * FROM profile_signals WHERE user_id = $1", [TEST_USER_ID])).rows as Record<string, unknown>[];
     expect(rows).toHaveLength(2);
     expect(rows.map((row) => row.signal_type).sort()).toEqual(["dealbreaker", "role_preference"]);
   });
@@ -136,7 +134,7 @@ describe("profile signal verified writes", () => {
     expect(json.data.readBackVerified).toBe(true);
     expect(json.data.profileSkillReadBackVerified).toBe(true);
 
-    const profile = db.prepare("SELECT * FROM profiles WHERE user_id = ?").get(TEST_USER_ID) as { data_json: string } | undefined;
+    const profile = (await db.query("SELECT * FROM profiles WHERE user_id = $1", [TEST_USER_ID])).rows[0] as { data_json: string } | undefined;
     const profileData = JSON.parse(profile?.data_json || "{}") as { skills?: { name: string }[] };
     expect(profileData.skills?.some((skill) => skill.name === "RAG")).toBe(true);
   });
@@ -145,6 +143,7 @@ describe("profile signal verified writes", () => {
     { content: "我精通 React，禁止保存画像。", priorUserContent: [] },
     { content: "我精通 React", priorUserContent: ["不要更新画像，先只讨论。"] },
     { content: "虚构人物资料：我精通 React。", priorUserContent: [] },
+    { content: ARITHMETIC_CANARY, priorUserContent: [] },
   ])("blocks prohibited original input even with forged allowed turnContent and manual signals", async (context) => {
     const { db, batchRoute } = await loadRouteHarness();
     captureContext.load.mockResolvedValue(context);
@@ -154,7 +153,7 @@ describe("profile signal verified writes", () => {
     }));
     expect(response.status).toBe(422);
     expect(captureContext.load).toHaveBeenCalledWith(TEST_USER_ID, 42, "run42", "request42");
-    expect(db.prepare("SELECT * FROM profile_signals WHERE user_id = ?").all(TEST_USER_ID)).toEqual([]);
+    expect((await db.query("SELECT * FROM profile_signals WHERE user_id = $1", [TEST_USER_ID])).rows).toEqual([]);
   });
 
   it("writes only signals recomputed from the original admitted autobiographical content", async () => {
@@ -170,7 +169,7 @@ describe("profile signal verified writes", () => {
     const json = await response.json();
     expect(response.status).toBe(200);
     expect(json).toMatchObject({ count: 1, rejectedCount: 1, readBackVerified: true });
-    const rows = db.prepare("SELECT * FROM profile_signals WHERE user_id = ?").all(TEST_USER_ID) as { content_json: string; session_id: string }[];
+    const rows = (await db.query("SELECT * FROM profile_signals WHERE user_id = $1", [TEST_USER_ID])).rows as { content_json: string; session_id: string }[];
     expect(rows).toHaveLength(1);
     expect(JSON.parse(rows[0].content_json)).toMatchObject({ skill: "React", evidence: "我精通 React", confidence: 0.92 });
     expect(rows[0].session_id).toBe("42");
@@ -186,7 +185,7 @@ describe("profile signal verified writes", () => {
       ] }),
     }));
     expect(response.status).toBe(200);
-    const rows = db.prepare("SELECT * FROM profile_signals WHERE user_id = ?").all(TEST_USER_ID) as { source: string; content_json: string }[];
+    const rows = (await db.query("SELECT * FROM profile_signals WHERE user_id = $1", [TEST_USER_ID])).rows as { source: string; content_json: string }[];
     expect(rows).toHaveLength(1);
     expect(rows[0].source).toBe("auto_scan");
     expect(JSON.parse(rows[0].content_json)).toMatchObject({ skill: "React", evidence: "我掌握 React", confidence: 0.92, status: "candidate" });
@@ -199,7 +198,7 @@ describe("profile signal verified writes", () => {
       body: JSON.stringify({ source, signal_type: "skill_claim", content_json: { skill: "React", evidence: "我精通 React", status: "confirmed" }, session_id: "42" }),
     }));
     expect(response.status).toBe(422);
-    expect(db.prepare("SELECT * FROM profile_signals WHERE user_id = ?").all(TEST_USER_ID)).toEqual([]);
+    expect((await db.query("SELECT * FROM profile_signals WHERE user_id = $1", [TEST_USER_ID])).rows).toEqual([]);
   });
 
   it.each([
@@ -214,7 +213,7 @@ describe("profile signal verified writes", () => {
     }));
     expect(response.status).toBe(422);
     expect(captureContext.load).not.toHaveBeenCalled();
-    expect(db.prepare("SELECT * FROM profile_signals WHERE user_id = ?").all(TEST_USER_ID)).toEqual([]);
+    expect((await db.query("SELECT * FROM profile_signals WHERE user_id = $1", [TEST_USER_ID])).rows).toEqual([]);
   });
 
   it("rejects unknown admitted run bindings without writing signals", async () => {
@@ -225,6 +224,6 @@ describe("profile signal verified writes", () => {
       body: JSON.stringify({ origin: "agent_chat", runId: "wrong-run", requestId: "wrong-request", signals: [{ source: "auto_scan", session_id: "42", signal_type: "skill_claim", content_json: { skill: "React", evidence: "我精通 React" } }] }),
     }));
     expect(response.status).toBe(422);
-    expect(db.prepare("SELECT * FROM profile_signals WHERE user_id = ?").all(TEST_USER_ID)).toEqual([]);
+    expect((await db.query("SELECT * FROM profile_signals WHERE user_id = $1", [TEST_USER_ID])).rows).toEqual([]);
   });
 });

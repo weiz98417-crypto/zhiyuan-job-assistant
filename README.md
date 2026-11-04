@@ -2,7 +2,7 @@
 
 [简体中文](README.cn.md) · [Documentation](docs/README.md) · [Release history](src/app/changelog/release-notes.ts)
 
-![Version](https://img.shields.io/badge/release-0.13.3-b74432)
+![Version](https://img.shields.io/badge/release-0.14.0-b74432)
 ![Next.js](https://img.shields.io/badge/Next.js-16-black)
 ![React](https://img.shields.io/badge/React-19-61dafb)
 ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-pgvector-4169e1)
@@ -12,14 +12,15 @@ Zhiyuan is a self-hosted AI job search workspace for the Chinese market. It conn
 
 Start with the daily journal to turn saved opportunities into today's next action: prepare for an interview, follow up on an application, or act on an evaluated JD.
 
-## Current release: 0.13.3
+## Current release: 0.14.0
 
-The October 14, 2026 release (Asia/Shanghai) is `0.13.3`. The default GitHub branch is `master`; `VERSION` and `package.json` record the application version. Pushing a branch and deploying production are separate operations; the deployment receipt records the actual production switch.
+Version `0.14.0` was deployed on November 3, 2026 at 22:36 (Asia/Shanghai) from a verified working-tree snapshot. The default GitHub branch is `master`; `VERSION` and `package.json` record the application version. The [0.14.0 deployment receipt](docs/releases/0.14.0-deployment.md) records the deployed source, validation scope, and remaining acceptance work. Deployment does not establish that GitHub is synchronized.
 
 This patch delivers verified slices of the E2E remediation: account isolation, conversation recovery, governed Agent collaboration, interview evidence, career positioning, personal memory, and unknown Offer terms. The full 67-issue / 392-case acceptance program remains in progress; these changes do not establish complete acceptance. Real historical user records require evidence and confirmation before repair.
 
 | Release | Highlights |
 | --- | --- |
+| 0.14.0 | PostgreSQL-only server storage, source-bound job workflows, durable cross-goal admission, research Worker fencing, chat/attachment/voice recovery, and Next.js route compatibility. |
 | 0.13.3 | Account isolation, context recovery, governed handoffs, interview evidence, memory consent/source checks, and unknown Offer conditions. |
 | 0.13.2 | Daily journal visual update: dark kite artwork, two notebook illustrations, and a stage-node opportunity journey. |
 | 0.13.1 | Today focus, prioritized action queue, progress summary, responsive layouts, and loading/error/empty states. |
@@ -102,7 +103,7 @@ flowchart LR
 | Main model | DeepSeek `deepseek-flash` for text, evaluation, and image recognition. |
 | Voice | Xiaomi MiMo `mimo-v2.5-asr` / `mimo-v2.5-tts`; default voice 白桦. |
 | Authoritative storage | PostgreSQL with pgvector; Redis for authentication rate limits/security. |
-| Historical storage | Legacy SQLite compatibility/migration code remains; PostgreSQL is the production database. Browser IndexedDB holds selected local data. |
+| Browser cache | IndexedDB stores account-scoped projections; PostgreSQL owns all durable server data. |
 | Memory | PostgreSQL fact/evidence stores, Mastra session memory, optional OpenAI-compatible embeddings. |
 | Import and export | pdf-parse, Mammoth, optional MinerU, Playwright Chromium, shared PDF/export services. |
 | Validation | Vitest, TypeScript, deterministic Agent/capability evals, Promptfoo, optional live/visual checks. |
@@ -239,16 +240,15 @@ Application rollback preserves the database and shared artifacts. See the [deplo
 
 ## Database migration
 
-SQLite remains a migration source and compatibility/archive path. Migrating historical data is separate from starting a new PostgreSQL database:
+The server supports PostgreSQL only. Legacy local database access, synchronization, archive readers and migration commands have been removed. Existing disk files remain untouched and are no longer read by the application.
 
 ```bash
-npm run migrate:postgres -- --dry-run --default-owner <user-id> --report reports/postgres-migration-dry-run.md
-npm run migrate:postgres -- --apply --default-owner <user-id> --report reports/postgres-migration-apply.md
-npm run check:postgres-migration -- --default-owner <user-id> --report reports/postgres-migration-verify.md
-npm run check:postgres-cutover
+npm run check:postgres
+npm run check:postgres-cutover -- --strict
+npm run backup:postgres
 ```
 
-Replace `<user-id>` with a real existing owner ID before running. Verify source and target and back up before applying. Memory-ledger migration has separate backup and governance requirements; follow [PostgreSQL migration](docs/POSTGRES_MIGRATION.md) and [memory release gates](docs/agent-system-specs/13-memory-migration-and-release-gates.md).
+For a new environment, provision PostgreSQL/pgvector and apply `src/lib/postgres-schema.sql`. Restore from PostgreSQL backups using the [operations runbook](docs/POSTGRES_MIGRATION.md).
 
 ## Repository map
 

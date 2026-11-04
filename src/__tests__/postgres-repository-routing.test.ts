@@ -6,14 +6,11 @@ describe("Postgres repository routing", () => {
     vi.restoreAllMocks();
   });
 
-  it("routes CV/session/report/JD writes through Postgres repositories without touching SQLite", async () => {
+  it("routes CV/session/report/JD writes through Postgres repositories with the selected PostgreSQL connection", async () => {
     const queries: string[] = [];
     const query = vi.fn(async (sql: string) => {
       queries.push(sql);
       return { rows: [{ id: 101 }], rowCount: 1 };
-    });
-    const getDb = vi.fn(() => {
-      throw new Error("SQLite getDb should not be called in postgres mode");
     });
 
     vi.doMock("@/lib/postgres", () => ({
@@ -22,7 +19,6 @@ describe("Postgres repository routing", () => {
       bootstrapPostgresSchema: vi.fn(),
       withPostgresClient: async (fn: (client: { query: typeof query }) => Promise<unknown>) => fn({ query }),
     }));
-    vi.doMock("@/lib/server-db", () => ({ getDb }));
 
     const { getDataRepositories } = await import("@/lib/data-repositories");
     const repos = getDataRepositories();
@@ -49,8 +45,6 @@ describe("Postgres repository routing", () => {
       body: "JD body",
       keywords_json: "[]",
     }, "user-1");
-
-    expect(getDb).not.toHaveBeenCalled();
     expect(queries.join("\n")).toContain("INSERT INTO cv_data");
     expect(queries.join("\n")).toContain("INSERT INTO sessions");
     expect(queries.join("\n")).toContain("INSERT INTO reports");

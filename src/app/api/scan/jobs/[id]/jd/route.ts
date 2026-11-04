@@ -8,7 +8,7 @@ import {
   markScanJobViewedForUser,
   updateScanJobErrorForUser,
 } from "@/lib/scan-data";
-import type { JDRow } from "@/lib/server-db";
+import type { JDRow } from "@/lib/server-data-types";
 import { assertReadableJDPage, isJDVerificationPage, JD_VERIFICATION_PAGE_ERROR } from "@/lib/server/jd-page-validation";
 
 const FETCH_TIMEOUT_MS = 10_000;

@@ -4,6 +4,7 @@ import { bindTaskProgram, getTaskProgram, type TaskProgramBinding } from "@/lib/
 import type { IntentConstraints } from "@/lib/agent/intent-constraints";
 import type { ContextReadScope } from "@/lib/agent/context-read-scope";
 import { isConversationalOperation, operationNeedsSource, type TaskOperationPlan } from "@/lib/agent/task-operation";
+import { readApplicationOfferFollowup } from "@/lib/agent/offer-handoff";
 
 export type AgentTaskType =
   | "general_chat"
@@ -39,6 +40,7 @@ export interface AgentTaskContract {
   successCriteria: string[];
   validators: string[];
   routing?: {
+    goalHandoff?: import("@/lib/agent/runtime/goal-handoff-admission").GoalHandoff;
     contextReadScope?: ContextReadScope;
     contractPolicy?: string | null;
     memoryTask?: string | null;
@@ -316,6 +318,11 @@ export function inferCompletedCriteriaFromToolResult(
   const data = isRecord(signals.data) ? signals.data : {};
   const uiPayload = signals.uiPayload || {};
   const verifiedReadBack = hasVerifiedReadBack(signals.verifiedAction);
+  const applicationFollowup = readApplicationOfferFollowup(contract.target);
+  if (applicationFollowup && signals.toolName === "get_application_context"
+    && isRecord(data.application) && data.application.id === applicationFollowup.applicationId) {
+    completed.add("application context bound");
+  }
   if (signals.toolName === "log_rejection_notice" && contract.writeScope?.includes("memory_candidate")
     && data.ledgerStatus === "pending_confirmation" && typeof data.candidateId === "number" && data.candidateId > 0) {
     completed.add("pending memory candidate created");

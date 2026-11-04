@@ -2,7 +2,7 @@
 
 [English](README.md) · [文档目录](docs/README.md) · [版本记录](src/app/changelog/release-notes.ts)
 
-![Version](https://img.shields.io/badge/release-0.13.3-b74432)
+![Version](https://img.shields.io/badge/release-0.14.0-b74432)
 ![Next.js](https://img.shields.io/badge/Next.js-16-black)
 ![React](https://img.shields.io/badge/React-19-61dafb)
 ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-pgvector-4169e1)
@@ -12,14 +12,15 @@
 
 从“今日手账”开始，把已保存的机会转化为当天的行动：准备面试、跟进投递，或推进已经评估的 JD。
 
-## 当前发布：0.13.3
+## 当前发布：0.14.0
 
-**2026 年 10 月 14 日（北京时间）**发布版本为 `0.13.3`。GitHub 默认主干是 `master`，应用版本以 `VERSION` 和 `package.json` 为准。推送代码与生产部署是两个独立操作，实际生产切换以部署回执为准。
+**2026 年 11 月 3 日 22:36（北京时间）**已部署 `0.14.0`。本次运行内容来自校验过的工作区快照，GitHub 默认主干是 `master`；应用版本以 `VERSION` 和 `package.json` 为准，部署身份、验证范围与剩余验收见 [0.14.0 部署回执](docs/releases/0.14.0-deployment.md)。生产部署不代表 GitHub 已同步。
 
 本补丁交付 E2E 整改中已验证的账号隔离、上下文恢复、Agent 协作、面试证据、职业定位、个人记忆和 Offer 未知条件切片。67 项问题与完整 392 项验收仍在继续，不能据此认定全量通过；历史真实用户记录按证据清单确认后处理。
 
 | 版本 | 主要变化 |
 | --- | --- |
+| 0.14.0 | 服务端统一 PostgreSQL、求职业务来源绑定、跨目标独立任务确认、研究 Worker 接管边界、对话/附件/语音恢复与 Next.js 路由兼容。 |
 | 0.13.3 | 账号隔离、上下文恢复、受控交接、面试证据、记忆用途确认与来源核验、Offer 未知条件。 |
 | 0.13.2 | 今日手账视觉升级：深色纸鸢舞台、两张手账插画、节点式机会旅程。 |
 | 0.13.1 | 今日焦点、按优先级排列的行动队列、求职进展摘要、响应式布局，以及加载、错误与空态。 |
@@ -102,7 +103,7 @@ flowchart LR
 | 主模型 | DeepSeek `deepseek-flash`，用于文本、评估与图片识别。 |
 | 语音 | 小米 MiMo `mimo-v2.5-asr` / `mimo-v2.5-tts`，默认音色“白桦”。 |
 | 权威存储 | PostgreSQL + pgvector；Redis 承担认证限流与安全功能。 |
-| 兼容存储 | SQLite 本地兼容、归档与迁移源；部分本地数据使用浏览器 IndexedDB。 |
+| 浏览器缓存 | IndexedDB 只保存账号隔离的本地投影；服务端持久化统一使用 PostgreSQL。 |
 | 记忆 | PostgreSQL 事实与证据存储、Mastra 会话记忆、可选 OpenAI 兼容向量服务。 |
 | 导入与导出 | pdf-parse、Mammoth、可选 MinerU、Playwright Chromium、统一 PDF/导出服务。 |
 | 验证 | Vitest、TypeScript、确定性 Agent/能力 eval、Promptfoo、可选真实调用与视觉检查。 |
@@ -117,7 +118,7 @@ flowchart LR
 - AI 功能需要 DeepSeek API Key；语音功能另需 MiMo Key。
 - PDF 渲染和浏览器扫描需要 Playwright Chromium；扫描文档提取可选装 MinerU。
 
-SQLite 可用于兼容和部分本地数据路径，但不能替代当前持久化 Agent 所需的 PostgreSQL。只运行 `npm run dev` 不足以执行 Agent 任务。
+持久化 Agent 必须连接 PostgreSQL 并启动 Worker；只运行 `npm run dev` 不足以执行 Agent 任务。
 
 ### 1. 安装与配置
 
@@ -239,16 +240,15 @@ bash /root/zhiyuan-job-assistant/current/deploy/agent-runtime/rollback.sh \
 
 ## 数据迁移
 
-SQLite 保留为迁移源与兼容/归档路径。迁移历史数据与初始化新 PostgreSQL 数据库是独立操作：
+服务端仅支持 PostgreSQL，已移除旧本地数据库、同步、兼容读取和迁移命令。已有磁盘文件由维护者保留，应用不再读取。
 
 ```bash
-npm run migrate:postgres -- --dry-run --default-owner <user-id> --report reports/postgres-migration-dry-run.md
-npm run migrate:postgres -- --apply --default-owner <user-id> --report reports/postgres-migration-apply.md
-npm run check:postgres-migration -- --default-owner <user-id> --report reports/postgres-migration-verify.md
-npm run check:postgres-cutover
+npm run check:postgres
+npm run check:postgres-cutover -- --strict
+npm run backup:postgres
 ```
 
-执行前将 `<user-id>` 替换为真实的已有用户 ID，核对源库和目标库并备份。记忆账本迁移另有备份证据与治理要求，详见 [PostgreSQL 迁移](docs/POSTGRES_MIGRATION.md) 和 [记忆迁移发布门禁](docs/agent-system-specs/13-memory-migration-and-release-gates.md)。
+初始化新环境时先部署 PostgreSQL/pgvector，再应用 `src/lib/postgres-schema.sql`；恢复使用 PostgreSQL 备份，参见 [运维手册](docs/POSTGRES_MIGRATION.md)。
 
 ## 目录结构
 

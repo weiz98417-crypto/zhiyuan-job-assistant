@@ -18,7 +18,7 @@ This skill runs the operational improvement loop for Zhiyuan Job Assistant. The 
 - Repo root: the repository that contains this skill, normally the current working directory for the loop
 - Runtime: Next.js 16, React 19, LAN service on port `3000`
 - Current database target: PostgreSQL with pgvector through `DB_DRIVER=postgres` and `DATABASE_URL`
-- SQLite status: fallback, migration source, or archive only
+- Server storage: PostgreSQL only; former fallback, migration and archive-reading paths are removed
 - Agent Chat subagents: general, JD evaluation, resume, interview, profile, offer
 - Tool surface: query tools, action tools, interview tools, and MCP shim tools governed by metadata
 - MCP status: project has an MCP manager and `/api/agent/mcp/call`, but current configured servers are external query-oriented only; no PostgreSQL/read-only database MCP connector is configured yet

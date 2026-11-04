@@ -1,3 +1,4 @@
+import { createPostgresFixture, type PostgresFixture } from "./helpers/postgres-fixture";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import fs from "node:fs";
 import os from "node:os";
@@ -6,18 +7,16 @@ import { buildCareerPositioningArtifact, buildCareerPositioningFallback, type Po
 
 const USER_ID = "positioning-source-user";
 let directory: string | undefined;
-let database: typeof import("@/lib/server-db") | undefined;
+let database: PostgresFixture | undefined;
 
 async function harness() {
   vi.resetModules();
   directory = fs.mkdtempSync(path.join(os.tmpdir(), "positioning-source-"));
   vi.stubEnv("DATA_DIR", directory);
-  vi.stubEnv("DB_DRIVER", "sqlite");
-  vi.stubEnv("ALLOW_SQLITE_LEGACY", "");
+  vi.stubEnv("DB_DRIVER", "postgres");
   vi.doMock("@/lib/auth", () => ({ getCurrentUser: async () => ({ userId: USER_ID }) }));
-  database = await import("@/lib/server-db");
-  database.getDb().prepare("INSERT INTO users (id, username, password_hash, display_name, role, status) VALUES (?, ?, ?, ?, 'member', 'active')")
-    .run(USER_ID, USER_ID, "fixture-hash", "Source User");
+  database = await createPostgresFixture();
+  (await database.database.query("INSERT INTO users (id, username, password_hash, display_name, role, status) VALUES ($1, $2, $3, $4, 'member', 'active')", [USER_ID, USER_ID, "fixture-hash", "Source User"]));
   const repositories = (await import("@/lib/data-repositories")).getDataRepositories();
   const messages: PositioningMessage[] = [
     { role: "user", itemId: "goal", content: "我想做AI产品" },
@@ -32,8 +31,8 @@ async function harness() {
   return { repositories, messages, conversationId, confirmCareerPositioning };
 }
 
-afterEach(() => {
-  database?.getDb().close();
+afterEach(async () => {
+  await database?.close();
   database = undefined;
   vi.doUnmock("@/lib/auth");
   vi.unstubAllEnvs();

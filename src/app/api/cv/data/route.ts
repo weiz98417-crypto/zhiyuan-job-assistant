@@ -3,7 +3,7 @@ import { getCurrentUser } from "@/lib/auth";
 import { CvWriteConflictError, getDataRepositories } from "@/lib/data-repositories";
 import { getAgentReadService } from "@/lib/agent/runtime/agent-read-service";
 
-export async function GET(request?: Request) {
+export async function GET(request: Request) {
   try {
     const user = await getCurrentUser();
     const includeSource = request ? new URL(request.url).searchParams.get("includeSource") === "1" : false;

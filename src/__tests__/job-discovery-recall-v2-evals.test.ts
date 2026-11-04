@@ -1,3 +1,7 @@
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { JobDiscoveryZeroResultStrategyCard } from "@/components/agent/AgentDomainCards";
+import { createScanWorkerFixture } from "./helpers/scan-worker-fixture";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
@@ -42,22 +46,22 @@ describe("job discovery recall v2 evals - boundary", () => {
 });
 
 describe("job discovery recall v2 evals - regression", () => {
-  it("R1 low-recall scans fall back before true zero", () => {
-    const worker = source("scripts/scan-worker.mjs");
+  it("R1 low-recall scans fall back before true zero", async () => {
+      const scenario = await createScanWorkerFixture([{ title: "AI产品经理", company: "授权公司", url: "https://jobs.example.com/one" }]);
+      const result = await scenario.run();
+      expect(scenario.fallback).toHaveBeenCalledOnce();
+      expect(result.status).toMatchObject({ status: "done", jobsNew: 1, companiesTotal: 1 });
+      expect(result.status?.companies).toContainEqual(expect.objectContaining({ name: "BOSS直聘", status: "empty", attempted: 1 }));
+    });
 
-    expect(worker).toContain("SCAN_MIN_RESULTS_BEFORE_FALLBACK");
-    expect(worker).toContain("jobsNew < SCAN_MIN_RESULTS_BEFORE_FALLBACK");
-    expect(worker).toContain("BOSS/Zhaopin/Liepin/51job/search-index leads");
-  });
-
-  it("R2 zero-result scans expose a strategy card in Agent Chat", () => {
-    const worker = source("scripts/scan-worker.mjs");
-    const chat = source("src/components/agent/AgentDomainCards.tsx");
-
-    expect(worker).toContain("zero_result_strategy");
-    expect(chat).toContain("function JobDiscoveryZeroResultStrategyCard");
-    expect(chat).toContain("0 结果策略卡");
-    expect(chat).toContain("BOSS直聘、智联招聘、猎聘、前程无忧、国内搜索索引");
-    expect(chat).toContain("用大模型产品经理、AIGC 产品经理、智能体产品经理、AI 应用产品经理");
-  });
+  it("R2 zero-result scans expose a strategy card in Agent Chat", async () => {
+      const scenario = await createScanWorkerFixture();
+      const result = await scenario.run({ minResultsBeforeFallback: 0 });
+      expect(result.status).toMatchObject({ status: "done", jobsNew: 0 });
+      expect(result.status?.companies).toContainEqual(expect.objectContaining({ name: "zero_result_strategy" }));
+      const html = renderToStaticMarkup(createElement(JobDiscoveryZeroResultStrategyCard, { snapshot: result.status!, onSend: async () => {} }));
+      expect(html).toContain("授权公司");
+      expect(html).not.toContain("智联招聘");
+      expect(html).toContain("0 结果策略卡");
+    });
 });

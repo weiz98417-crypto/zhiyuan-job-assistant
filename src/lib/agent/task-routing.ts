@@ -17,6 +17,7 @@ import {
 } from "@/lib/agent/guided-session-state";
 import { isLegalTaskTransition } from "@/lib/agent/task-journey";
 import { requestsPendingRejectionCandidate } from "@/lib/agent/pending-memory-intent";
+import { readApplicationOfferFollowup } from "@/lib/agent/offer-handoff";
 import {
   detectNegatedWriteIntent,
   hasProfileWriteIntent,
@@ -165,6 +166,10 @@ export function routeAgentTask(input: {
   const nonSemanticInput = isNonSemanticInput(content);
   const negatedWriteTarget = detectNegatedWriteIntent(content);
   const envelopeAuditPrefix = (input.envelopeAudit || []).join("|");
+
+  if (readApplicationOfferFollowup(content)) {
+    return buildRouteDecision({ taskType: "offer_evaluation", auditSummary: "application_offer_followup" });
+  }
 
   if (negatedWriteTarget && !input.envelopeTask) {
     if (requestsPendingRejectionCandidate(content)) return buildRouteDecision({ taskType: "general_chat", auditSummary: "intent:rejection_pending:no_canonical_write" });

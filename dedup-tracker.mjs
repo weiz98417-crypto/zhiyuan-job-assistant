@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * DEPRECATED — SQLite UNIQUE constraint replaces this script.
+ * DEPRECATED — PostgreSQL UNIQUE constraint replaces this script.
  * dedup-tracker.mjs — Remove duplicate entries from applications.md
  *
  * Groups by normalized company + fuzzy role match.

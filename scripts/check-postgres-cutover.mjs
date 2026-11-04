@@ -8,17 +8,13 @@ dotenv.config();
 
 function parseArgs(argv) {
   const args = {
-    sqlitePath: undefined,
     databaseUrl: process.env.DATABASE_URL || "",
-    defaultOwner: process.env.MIGRATION_DEFAULT_OWNER || "",
     strict: false,
   };
 
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index];
-    if (arg === "--sqlite") args.sqlitePath = readValue(argv, ++index, arg);
-    else if (arg === "--database-url") args.databaseUrl = readValue(argv, ++index, arg);
-    else if (arg === "--default-owner") args.defaultOwner = readValue(argv, ++index, arg);
+    if (arg === "--database-url") args.databaseUrl = readValue(argv, ++index, arg);
     else if (arg === "--strict") args.strict = true;
     else if (arg === "--help" || arg === "-h") {
       printHelp();
@@ -42,9 +38,7 @@ function printHelp() {
   node scripts/check-postgres-cutover.mjs [options]
 
 Options:
-  --sqlite <path>          SQLite archive database. Defaults to data/zhiyuan.db.
   --database-url <url>     PostgreSQL target. Defaults to DATABASE_URL.
-  --default-owner <id>     Default owner for legacy private rows during verification.
   --strict                Exit non-zero when any cutover gate fails.
 `);
 }
@@ -52,9 +46,7 @@ Options:
 async function main() {
   const args = parseArgs(process.argv.slice(2));
   const report = await runPostgresCutoverCheck({
-    sqlitePath: args.sqlitePath,
     databaseUrl: args.databaseUrl,
-    defaultOwner: args.defaultOwner,
   });
   console.log(formatCutoverReport(report));
   if (args.strict && !report.ok) process.exitCode = 1;

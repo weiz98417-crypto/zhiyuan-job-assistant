@@ -107,6 +107,7 @@ describe("FIX-17 actual composer drafts", () => {
     fireEvent.change(document.querySelector('input[type="file"]')!, {
       target: { files: [new File(["%PDF-old"], "old.pdf", { type: "application/pdf" })] },
     });
+    await waitFor(() => expect(typeof finishRead).toBe("function"));
     view.rerender(chat(112));
     await waitFor(() => expect((screen.getByRole("textbox") as HTMLTextAreaElement).disabled).toBe(false));
     view.rerender(chat(111));

@@ -1,3 +1,5 @@
+import { createCompanyScope } from "../../lib/scan/company-scope.mjs";
+import { createScanWorkerFixture } from "./helpers/scan-worker-fixture";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
@@ -8,19 +10,12 @@ function source(file: string): string {
 }
 
 describe("job discovery recall v3 evals - baseline", () => {
-  it("B1 persists source-level scan observability across schema and worker paths", () => {
-    const schema = source("src/lib/postgres-schema.sql");
-    const serverDb = source("src/lib/server-db.ts");
-    const worker = source("scripts/scan-worker.mjs");
-    const scanData = source("src/lib/scan-data.ts");
-
-    expect(schema).toContain("CREATE TABLE IF NOT EXISTS scan_source_runs");
-    expect(serverDb).toContain("CREATE TABLE IF NOT EXISTS scan_source_runs");
-    expect(worker).toContain("recordSourceRun(scanId, userId");
-    expect(scanData).toContain("FROM scan_source_runs WHERE scan_id");
-    expect(scanData).toContain("parsed");
-    expect(scanData).toContain("deduped");
-  });
+  it("B1 persists source-level scan observability across PostgreSQL and Worker readback", async () => {
+      const scenario = await createScanWorkerFixture([{ title: "AI产品经理", company: "授权公司", url: "https://jobs.example.com/source" }]);
+      const result = await scenario.run({ minResultsBeforeFallback: 0 });
+      expect(result.status?.companies).toEqual([expect.objectContaining({ name: "授权公司", status: "done", parsed: 1, matched: 1, inserted: 1, deduped: 0 })]);
+      expect(result.jobs).toEqual([expect.objectContaining({ source_name: "授权公司", source_type: "company_portal", verification_status: "verified_jd" })]);
+    });
 
   it("B2 exposes source, verification and match metadata on Discover and Agent cards", () => {
     const discover = source("src/app/discover/page.tsx");
@@ -68,16 +63,11 @@ describe("job discovery recall v3 evals - boundary", () => {
     expect(expanded.negative).toEqual(["实习", "销售"]);
   });
 
-  it("E3 strips WAF and captcha pollution instead of saving it as JD detail", () => {
-    const fallback = source("lib/scan/job-board-fallback.mjs");
-    const worker = source("scripts/scan-worker.mjs");
-
-    expect(fallback).toContain("looksBlockedText");
-    expect(fallback).toContain("CF_APP_WAF");
-    expect(fallback).toContain("verification_status: \"blocked_detail\"");
-    expect(worker).toContain("cleanSnippet(job)");
-    expect(worker).toContain("verificationStatusForJob(job)");
-  });
+  it("E3 strips WAF and captcha pollution instead of saving it as JD detail", async () => {
+      const scenario = await createScanWorkerFixture([{ title: "AI产品经理", company: "授权公司", url: "https://jobs.example.com/waf", jd_snippet: "CF_APP_WAF captcha 安全验证" }]);
+      const result = await scenario.run({ minResultsBeforeFallback: 0 });
+      expect(result.jobs).toEqual([expect.objectContaining({ jd_snippet: "", verification_status: "blocked_detail" })]);
+    });
 });
 
 describe("job discovery recall v3 evals - regression", () => {
@@ -90,34 +80,24 @@ describe("job discovery recall v3 evals - regression", () => {
     expect(fallback).toContain("finalizeSourceJobs");
   });
 
-  it("R2 adds Hangzhou company seeds for local AI product-manager recall", () => {
-    const worker = source("scripts/scan-worker.mjs");
+  it("R2 city filters do not add companies outside the authorized scope", () => {
+      const scope = createCompanyScope([{ name: "授权公司", careers_url: "https://careers.example.com", ats_type: "custom" }, { name: "恒生电子", careers_url: "https://other.example.com", ats_type: "custom" }], ["授权公司"]);
+      expect(scope.companies.map((company: { name: string }) => company.name)).toEqual(["授权公司"]);
+    });
 
-    expect(worker).toContain("HANGZHOU_SEED_COMPANIES");
-    expect(worker).toContain("同花顺");
-    expect(worker).toContain("恒生电子");
-    expect(worker).toContain("海康威视");
-    expect(worker).toContain("withHangzhouSeeds(await loadPortals");
-  });
+  it("R3 preserves the authorized total through fallback and terminal readback", async () => {
+      const scenario = await createScanWorkerFixture();
+      const result = await scenario.run();
+      expect(scenario.fallback).toHaveBeenCalledOnce();
+      expect(result.status).toMatchObject({ status: "done", companiesTotal: 1, companiesDone: 1 });
+      expect(result.status?.companyScope.companies).toHaveLength(1);
+    });
 
-  it("R3 updates the visible scan total after location-specific seeds are added", () => {
-    const worker = source("scripts/scan-worker.mjs");
-
-    expect(worker).toContain("updateCompaniesTotal(scanId, companiesTotal)");
-    expect(worker).toContain("SET companies_total = ?");
-    expect(worker).toContain("SET companies_total = $1");
-    expect(worker).toContain("await store.updateCompaniesTotal(scanId, filtered.length)");
-  });
-
-  it("R4 migrates and restores source-run observability as user-private data", () => {
-    const repositories = source("src/lib/data-repositories.ts");
-    const migration = source("scripts/lib/sqlite-postgres-migration.mjs");
-    const restore = source("scripts/restore-postgres.mjs");
-
-    expect(repositories).toContain('"scan_source_runs"');
-    expect(migration).toContain('table("scan_source_runs", { userOwned: true, jsonColumns: ["metrics_json"] })');
-    expect(migration).toContain('jsonColumns: ["source_metadata_json"]');
-    expect(restore.indexOf('"scan_queue"')).toBeLessThan(restore.indexOf('"scan_source_runs"'));
-    expect(restore.indexOf('"scan_source_runs"')).toBeLessThan(restore.indexOf('"scan_jobs"'));
-  });
+  it("R4 keeps source-run observability in the private PostgreSQL restore and erasure inventory", () => {
+      const repositories = source("src/lib/data-repositories.ts");
+      const restore = source("scripts/restore-postgres.mjs");
+      expect(repositories).toContain('"scan_source_runs"');
+      expect(restore.indexOf('"scan_queue"')).toBeLessThan(restore.indexOf('"scan_source_runs"'));
+      expect(restore.indexOf('"scan_source_runs"')).toBeLessThan(restore.indexOf('"scan_jobs"'));
+    });
 });

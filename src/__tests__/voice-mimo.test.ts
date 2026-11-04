@@ -17,6 +17,10 @@ import { GET as configRoute } from "@/app/api/interview/voice/config/route";
 import { encodeWavBuffer, encodeWav16k } from "@/lib/voice/wav-encode";
 import { splitIntoSentences } from "@/lib/voice/sentence-split";
 
+function audibleWavBase64(): string {
+  return Buffer.from(encodeWavBuffer(new Float32Array([0.25, -0.25, 0.5, -0.5]), 16_000)).toString("base64");
+}
+
 function jsonRequest(body: unknown): Request {
   return new Request("http://localhost:3000/api/x", { method: "POST", body: JSON.stringify(body) });
 }
@@ -82,13 +86,23 @@ describe("voice tts 路由", () => {
 describe("voice asr 路由", () => {
   it("载荷形状:data URL + language=zh;转写文本透传", async () => {
     fetchMock.mockResolvedValue({ ok: true, status: 200, json: async () => ({ choices: [{ message: { content: " 你好,面试官 " } }] }) });
-    const res = await asrRoute(jsonRequest({ audioBase64: "UklJRg==", format: "wav" }));
+    const audioBase64 = audibleWavBase64();
+    const res = await asrRoute(jsonRequest({ audioBase64, format: "wav" }));
     const body = await res.json();
     expect(body).toEqual({ success: true, data: { text: "你好,面试官" } });
     const sent = JSON.parse(String(fetchMock.mock.calls[0][1].body));
     expect(sent.model).toBe("mimo-v2.5-asr");
     expect(sent.asr_options).toEqual({ language: "zh" });
-    expect(sent.messages[0].content[0].input_audio).toMatchObject({ format: "wav", data: "data:audio/wav;base64,UklJRg==" });
+    expect(sent.messages[0].content[0].input_audio.data).toBe("data:audio/wav;base64," + audioBase64);
+  });
+
+  it("拒绝零 PCM、低噪和损坏 WAV，不调用上游 ASR", async () => {
+    const silent = Buffer.from(encodeWavBuffer(new Float32Array(160), 16_000)).toString("base64");
+    const quiet = Buffer.from(encodeWavBuffer(new Float32Array(160).fill(0.0001), 16_000)).toString("base64");
+    expect((await asrRoute(jsonRequest({ audioBase64: silent, format: "wav" }))).status).toBe(400);
+    expect((await asrRoute(jsonRequest({ audioBase64: quiet, format: "wav" }))).status).toBe(400);
+    expect((await asrRoute(jsonRequest({ audioBase64: "UklJRg==", format: "wav" }))).status).toBe(400);
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it("无 key → 503;空音频 → 400", async () => {

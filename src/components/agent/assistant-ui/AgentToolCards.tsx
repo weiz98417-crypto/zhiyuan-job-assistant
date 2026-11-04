@@ -38,6 +38,7 @@ import {
 
 import { FileText as FileTextIconRaw } from "lucide-react";
 import { InterviewScoreCard, RejectionParseCard } from "./InterviewTrustCards";
+import { GoalHandoffCard } from "./GoalHandoffCard";
 
 function FileTextIcon() {
   return <FileTextIconRaw size={14} className="text-[var(--color-primary)]" />;
@@ -111,6 +112,9 @@ export function AgentToolCardOverride({ toolName, result }: ToolCallMessagePartP
     return <div className={COMPACT_AGENT_CARD_CLASS}><AgentDelegationCard payload={payload} /></div>;
   }
   if (payload?.type === "handoff_denied" || payload?.type === "delegation_denied") {
+    if (payload.admissionRequired === true && payload.handoffId && payload.runId) {
+      return <div className={COMPACT_AGENT_CARD_CLASS}><GoalHandoffCard payload={payload} /></div>;
+    }
     return (
       <div className={COMPACT_AGENT_CARD_CLASS}>
         <div className="flex items-center gap-2 px-3 py-2 rounded-xl text-xs" style={{ background: "var(--surface-soft)", color: "var(--muted)" }}>

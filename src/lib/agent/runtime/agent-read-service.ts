@@ -4,7 +4,7 @@ import {
   getDataRepositories,
   type ApplicationListFilters,
 } from "@/lib/data-repositories";
-import type { AppRow, JDRow, ReferenceResumeRow, ReferenceResumeSummary, ReportRow } from "@/lib/server-db";
+import type { AppRow, JDRow, ReferenceResumeRow, ReferenceResumeSummary, ReportRow } from "@/lib/server-data-types";
 import type { ExecutionPrincipal } from "@/lib/agent/runtime/durable-agent-run";
 import { redactReferenceResumeText } from "@/lib/reference-resume-vector";
 import { sanitizeDealBreakers } from "@/lib/profile-skill-quality";

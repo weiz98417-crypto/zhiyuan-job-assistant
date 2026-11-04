@@ -28,7 +28,7 @@ export interface AgentPromptContext {
   currentMessages: { role: string; content: string }[];
   /** Agent-specific knowledge injection text */
   agentKnowledge: string;
-  /** Claude Agent recent evaluation activity (from SQLite) */
+  /** Claude Agent recent evaluation activity (from PostgreSQL) */
   claudeAgentActivity?: string;
 }
 

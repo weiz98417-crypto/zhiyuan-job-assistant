@@ -1,3 +1,4 @@
+import { createPostgresFixture, type PostgresFixture } from "./helpers/postgres-fixture";
 import { afterEach, expect, it, vi } from "vitest";
 import fs from "node:fs";
 import os from "node:os";
@@ -5,27 +6,25 @@ import path from "node:path";
 import { createHash } from "node:crypto";
 
 let dataDir: string | null = null;
-let serverDb: typeof import("@/lib/server-db") | null = null;
+let serverDb: PostgresFixture | null = null;
 let ownerId = "recovery-owner-A";
 
 async function harness() {
   vi.resetModules();
   dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "zhiyuan-browser-recovery-"));
   vi.stubEnv("DATA_DIR", dataDir);
-  vi.stubEnv("DB_DRIVER", "sqlite");
-  vi.stubEnv("ALLOW_SQLITE_LEGACY", "");
+  vi.stubEnv("DB_DRIVER", "postgres");
   vi.stubEnv("JWT_SECRET", "browser-recovery-isolated-fixture-signing-secret");
   vi.doMock("@/lib/auth", () => ({
     getCurrentUser: async () => ({ userId: ownerId, tokenVersion: 0 }),
     verifyTokenVersion: async () => {
-      const user = serverDb!.getDb().prepare("SELECT token_version FROM users WHERE id = ?").get(ownerId) as { token_version: number };
+      const user = (await serverDb!.database.query("SELECT token_version FROM users WHERE id = $1", [ownerId])).rows[0] as { token_version: number };
       if (user.token_version !== 0) throw new Error("Token has been revoked");
     },
   }));
-  serverDb = await import("@/lib/server-db");
+  serverDb = await createPostgresFixture();
   for (const userId of ["recovery-owner-A", "recovery-owner-B"]) {
-    serverDb.getDb().prepare("INSERT INTO users (id, username, password_hash, display_name, role, status) VALUES (?, ?, ?, ?, ?, ?)")
-      .run(userId, userId, "fixture-hash", userId, "member", "active");
+    (await serverDb.database.query("INSERT INTO users (id, username, password_hash, display_name, role, status) VALUES ($1, $2, $3, $4, $5, $6)", [userId, userId, "fixture-hash", userId, "member", "active"]));
   }
   const repositories = (await import("@/lib/data-repositories")).getDataRepositories();
   await repositories.cv.upsert("recovery-owner-A", { activeVersion: "v1", versions: { v1: { sections: [{ id: "summary", content: "A_VERIFIED_CV" }] } } });
@@ -34,8 +33,8 @@ async function harness() {
   return { POST, repositories };
 }
 
-afterEach(() => {
-  serverDb?.getDb().close();
+afterEach(async () => {
+  await serverDb?.close();
   serverDb = null;
   vi.doUnmock("@/lib/auth");
   vi.unstubAllEnvs();
@@ -84,7 +83,7 @@ it("rejects forged, other-owner and stale recovery proofs without changing eithe
 
 it("rejects a revoked session before issuing a browser ownership proof", async () => {
   const { POST } = await harness();
-  serverDb!.getDb().prepare("UPDATE users SET token_version = 1 WHERE id = ?").run(ownerId);
+  (await serverDb!.database.query("UPDATE users SET token_version = 1 WHERE id = $1", [ownerId]));
   const response = await POST(new Request("http://localhost/api/users/me/browser-recovery", {
     method: "POST", headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ operation: "preview", contentHash: "0".repeat(64) }),

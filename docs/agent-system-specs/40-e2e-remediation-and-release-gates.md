@@ -25,6 +25,10 @@ Depends on: 已确认的 Run Admission、Run Continuation、Task Program、Conve
 
 历史数据处理采用只读扫描 → 受影响清单 → 分级批准 → 可逆 patch → 独立读回。无 owner 的旧浏览器缓存停止业务读取并隔离保留；只有 owner、服务端同步标识和内容 hash 均匹配才自动迁移。非终态旧 Agent Run 按 ADR-0029 保留原 runId、conversation 绑定和原始输入，在同一 Run 内基于持久证据重建；缺少可验证事实时先读回或请求用户重新确认，仍无法补验则安全暂停并保留迁移记录，不伪造完成。真实用户的错误 Offer 条件、错源参考材料和污染面试记录逐条确认，无法证明的只标记 `needs_review`。
 
+## 2026-10-20 Maintenance Addendum
+
+Version 0.13.3 is deployed, while the original 67 issues and 392-case acceptance remain open. The [post-rerun repair task plan](../testing/e2e-repair-task-plan-2026-10-20.md) now governs subsequent maintenance batches, with all 279 expansion templates assigned separately. It supersedes the historical B0–B5 schedule for future maintenance releases; it does not retroactively pass the original release gates. Each maintenance release switches one coherent Web/Worker build under `worker_all`, preserving the single execution owner required by ADR-0022. Source, owner, consent, factuality and independent read-back requirements below remain mandatory. Full closure requires all applicable original and expansion instances to pass.
+
 ## User Stories
 
 1. As a job seeker, I want my interview control instruction to pause or resume the session, so that it is never recorded as an answer to the current interview question.

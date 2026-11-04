@@ -36,7 +36,7 @@ The `0.10.7` decisions remain `ADR-0023` through `ADR-0025`. The decisions intro
 
 | Document | Use it for |
 | --- | --- |
-| [POSTGRES_MIGRATION.md](POSTGRES_MIGRATION.md) | SQLite to PostgreSQL migration runbook. |
+| [POSTGRES_MIGRATION.md](POSTGRES_MIGRATION.md) | PostgreSQL-only setup, checks, backup and rollback. |
 | [MEMORY_EVALS.md](MEMORY_EVALS.md) | Long-term memory evals and embedding smoke checks. |
 | [agent-interaction-review.md](agent-interaction-review.md) | Root-cause notes for Agent output/routing regressions. |
 | [../deploy/agent-runtime/README.md](../deploy/agent-runtime/README.md) | Alibaba Cloud PM2 Worker release, shared artifact directory, preflight, rollback, and alerts. |
@@ -60,7 +60,7 @@ The `docs/evolution/` files describe product modules and earlier design decision
 Implementation plans live under `openspec/changes/`. This PR includes plans for:
 
 - PostgreSQL + pgvector foundation.
-- SQLite to PostgreSQL migration.
+- PostgreSQL-only storage ([ADR-0047](adr/0047-postgres-only-server-storage.md)); historical migration plans are retained as records.
 - Server data repository cutover.
 - Vector long-term memory.
 - Agent memory integration.

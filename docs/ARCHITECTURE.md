@@ -1,6 +1,6 @@
 # Architecture
 
-This document describes the current Zhiyuan web application architecture. The old CLI-first `career-ops` pipeline still informs some scripts and docs, but the runtime product is now a Next.js app with server-side agents, multi-user data access, screenshot intake, PostgreSQL/pgvector memory, and SQLite fallback/archive support.
+This document describes the current Zhiyuan web application architecture. The old CLI-first `career-ops` pipeline still informs some scripts and docs, but the runtime product is now a Next.js app with server-side agents, multi-user data access, screenshot intake, and PostgreSQL/pgvector storage.
 
 ## System Overview
 
@@ -32,7 +32,7 @@ src/lib
   |-- agent/        Orchestrator, registry, tools, policies
   |-- memory/       Vector memory, eval harness, governance
   |-- data-repositories.ts
-  |-- server-db.ts
+  |-- server-data-types.ts
   |-- postgres.ts
 ```
 
@@ -144,16 +144,15 @@ Launch / bind materials
 
 ## Data Layer
 
-The data layer has two runtime drivers. The current LAN deployment uses PostgreSQL/pgvector; SQLite remains for local fallback, migration, and archive reads.
+PostgreSQL with pgvector is the only supported server database in production, local development and integration tests. See [ADR-0047](adr/0047-postgres-only-server-storage.md).
 
 | Driver | Status | Usage |
 | --- | --- | --- |
 | PostgreSQL | Production and current LAN runtime | Repository-backed business data, durable Run state, Tool Attempts, checkpoints, outbox, reviews, and pgvector memory. |
-| SQLite | Fallback/archive | Local lightweight mode, migration source, and readonly archive path. |
 
-`src/lib/data-repositories.ts` is the canonical data access layer for server routes that need to work across both drivers. It delegates to PostgreSQL when `DB_DRIVER=postgres`; otherwise it can use SQLite fallback.
+`src/lib/data-repositories.ts` is the canonical business data access layer. `DATABASE_URL` is required; omitted `DB_DRIVER` selects PostgreSQL, and other drivers fail explicitly.
 
-`src/lib/server-db.ts` still provides direct SQLite helpers and migrations for fallback/archive scenarios. It throws when `DB_DRIVER=postgres` unless `ALLOW_SQLITE_LEGACY=readonly`, which helps reveal routes that still need repository conversion.
+Former local database adapters, schemas, migration and Turso synchronization scripts are removed. Existing files on disk are preserved. `check:postgres-cutover` rejects reintroduced runtime imports without an allowlist. Browser IndexedDB remains an account-scoped cache, not the server source of truth.
 
 ## Long-Term Memory
 
@@ -197,7 +196,7 @@ Scripts support setup, database checks, migration, memory backfill, profile clea
 OpenSpec changes under `openspec/changes/` document the implementation plan for each major capability. Completed work in this PR includes:
 
 - PostgreSQL + pgvector foundation.
-- SQLite to PostgreSQL migration tooling.
+- PostgreSQL-only storage; former migration tooling is retired.
 - Server data repository cutover.
 - Vector long-term memory store.
 - Agent integration with long-term memory.

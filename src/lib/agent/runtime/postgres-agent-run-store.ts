@@ -45,6 +45,33 @@ export class PostgresAgentRunStore implements AgentRunStore {
         }
         await lockProfileCaptureScope(client, principal.userId, command.conversationId);
 
+        if (command.goalHandoffFrom) {
+          const source = await client.query("SELECT * FROM agent_runs WHERE id=$1 AND user_id=$2 FOR UPDATE",
+            [command.goalHandoffFrom.runId, principal.userId]);
+          const current = source.rows[0] && normalizeRun(source.rows[0]);
+          if (!current || current.conversationId !== command.conversationId
+            || current.snapshotVersion !== command.goalHandoffFrom.snapshotVersion
+            || !["waiting_user", "paused"].includes(current.status)) throw new Error("交接来源状态已变更，请重新确认");
+          const unsafe = await client.query(`SELECT 1 WHERE EXISTS (
+              SELECT 1 FROM agent_run_gates WHERE run_id=$1 AND status='pending' AND risk IN ('high','critical')
+            ) OR EXISTS (
+              SELECT 1 FROM agent_tool_attempts WHERE run_id=$1
+                AND (effect_state IN ('unknown','applied') OR status IN ('running','reconciling'))
+            )`, [current.id]);
+          if (unsafe.rows[0]) throw new Error("当前动作尚未到达安全切换点，请先核对结果或处理待审批动作");
+          const other = await client.query(`SELECT 1 FROM agent_runs WHERE user_id=$1 AND session_id=$2 AND id<>$3
+            AND parent_run_id IS NULL AND status IN ('queued','running','waiting_user','recovering','verifying','cancel_requested') LIMIT 1`,
+          [principal.userId, command.conversationId, current.id]);
+          if (other.rows[0]) throw new Error("会话已有其他活动任务，请重新确认交接");
+          if (current.status !== "paused") {
+            const paused = await client.query(`UPDATE agent_runs SET status='paused', owner_id=NULL, lease_expires_at=NULL,
+              snapshot_version=snapshot_version+1, event_sequence=event_sequence+1, updated_at=now() WHERE id=$1 RETURNING event_sequence`, [current.id]);
+            await insertEventAndOutbox(client, { runId: current.id, userId: principal.userId,
+              sequence: Number(paused.rows[0].event_sequence), type: "run.paused",
+              payload: { requestId: command.requestId, reason: "confirmed_goal_handoff" } });
+          }
+        }
+
         const id = randomUUID();
         const parent = command.parentRunId
           ? await client.query(
@@ -401,16 +428,25 @@ export class PostgresAgentRunStore implements AgentRunStore {
     principal: ExecutionPrincipal,
     runId: string,
     requestId: string,
+    parentFence?: import("./durable-agent-run").ResearchParentFence,
   ): Promise<AgentRunSnapshot> {
     return this.withClient(async (client) => {
       await client.query("BEGIN");
       try {
+        if (parentFence) {
+          // Lock parent before child, matching parent-cancellation traversal.
+          const parent = await client.query(`SELECT id FROM agent_runs WHERE id=$1 AND user_id=$2
+            AND owner_id=$3 AND fencing_token=$4 AND status IN ('running','recovering')
+            AND lease_expires_at>now() FOR UPDATE`, [parentFence.runId, principal.userId, parentFence.workerId, parentFence.fencingToken]);
+          if (!parent.rows[0]) throw new Error("Stale research parent owner");
+        }
         const selected = await client.query(
           "SELECT * FROM agent_runs WHERE id = $1 AND user_id = $2 FOR UPDATE",
           [runId, principal.userId],
         );
         if (!selected.rows[0]) throw new Error("Agent Run not found");
         const current = normalizeRun(selected.rows[0]);
+        if (parentFence && current.parentRunId !== parentFence.runId) throw new Error("Research parent does not own this child");
         const duplicate = await client.query(
           "SELECT 1 FROM agent_run_inputs WHERE user_id = $1 AND request_id = $2",
           [principal.userId, requestId],

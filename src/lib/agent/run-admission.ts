@@ -24,6 +24,7 @@ import { requestsReadOnlyOfferFacts } from "@/lib/agent/runtime/run-read-only-of
 import { resolveContextReadScope } from "@/lib/agent/context-read-scope";
 import { resolveTaskOperation } from "@/lib/agent/task-operation";
 import { buildResumeEditProposalActionPlan } from "@/lib/agent/resume-save-guard";
+import { readApplicationOfferFollowup } from "@/lib/agent/offer-handoff";
 
 export type AgentRunAdmissionKind =
   | "continue_current_run"
@@ -266,6 +267,9 @@ export function createServerOwnedContract(
   intentConstraints: IntentConstraints = deriveIntentConstraints(target),
 ): AgentTaskContract {
   route = specializeResumeEditRoute(route, target);
+  const applicationFollowup = taskType === "offer_evaluation" && readApplicationOfferFollowup(target);
+  if (applicationFollowup) intentConstraints = { ...intentConstraints, writePolicy: "forbidden",
+    noProfileWrite: true, noResumeWrite: true, noReferenceResumeWrite: true };
   const requiresClarification = route.requiresClarification;
   const validArtifacts: Array<{ artifactId: string; kind: ArtifactKind; version: string; hash: string }> = (journeyArtifacts || [])
     .filter((artifact) => artifact.artifactId && artifact.kind && artifact.version && artifact.hash && !artifact.stale)
@@ -287,11 +291,13 @@ export function createServerOwnedContract(
     resumeEditMode,
     successCriteria: requiresClarification
       ? ["clarification question asked"]
+      : applicationFollowup ? ["application context bound", "operation response generated"]
       : draftOnly
         ? ["draft generated", "draft read-back verification passes"]
         : undefined,
     validators: requiresClarification
       ? ["user_intent_clarification"]
+      : applicationFollowup ? ["application_owner_and_id", "source_grounded_response", "read_only"]
       : draftOnly
         ? ["draft_read_back"]
         : undefined,

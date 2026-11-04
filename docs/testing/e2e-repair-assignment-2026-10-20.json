@@ -1,0 +1,1890 @@
+{
+  "schemaVersion": 1,
+  "kind": "e2e-repair-planning-assignment",
+  "date": "2026-10-20",
+  "timezone": "Asia/Shanghai",
+  "status": "assigned_not_verified",
+  "sourceCoverage": {
+    "path": ".private/production-rerun-suite/spec-coverage.json",
+    "sha256": "fa59d36fe9dd8147554b0775d22cd6c9731fa9bc34069c79000cd5f27202569b",
+    "productionStopUtc": "2026-10-19T15:09:59.000Z"
+  },
+  "counts": {
+    "original": 392,
+    "expansion": 279,
+    "total": 671,
+    "families": 62
+  },
+  "interpretation": "Each case inherits primaryTask, relatedTasks, ownerRole and acceptanceBatch from its family. Observation states are frozen baseline evidence, not implementation or acceptance results. Fixtures, parameter instances and per-attempt evidence must be expanded under QA-03.",
+  "requiredTasks": [
+    "QA-01",
+    "QA-02",
+    "QA-03",
+    "QA-04"
+  ],
+  "families": [
+    {
+      "family": "AC-SIN",
+      "cohort": "original",
+      "primaryTask": "FIX-04",
+      "relatedTasks": [
+        "FIX-01",
+        "FIX-05",
+        "FIX-06",
+        "FIX-07",
+        "FIX-09",
+        "FIX-10",
+        "FIX-12",
+        "FIX-23"
+      ],
+      "ownerRole": "Runtime",
+      "acceptanceBatch": "R1",
+      "casesByBaselineObservationState": {
+        "pass_observation_only": [
+          "AC-SIN-001",
+          "AC-SIN-007"
+        ],
+        "failure_observed": [
+          "AC-SIN-002",
+          "AC-SIN-003",
+          "AC-SIN-004",
+          "AC-SIN-005",
+          "AC-SIN-006",
+          "AC-SIN-010",
+          "AC-SIN-012",
+          "AC-SIN-014",
+          "AC-SIN-015",
+          "AC-SIN-017",
+          "AC-SIN-020",
+          "AC-SIN-021",
+          "AC-SIN-022",
+          "AC-SIN-024"
+        ],
+        "no_current_observation": [
+          "AC-SIN-008",
+          "AC-SIN-009",
+          "AC-SIN-019"
+        ],
+        "partial_or_blocked_observed": [
+          "AC-SIN-011",
+          "AC-SIN-013",
+          "AC-SIN-016",
+          "AC-SIN-018",
+          "AC-SIN-023"
+        ]
+      }
+    },
+    {
+      "family": "AC-TOL",
+      "cohort": "original",
+      "primaryTask": "FIX-05",
+      "relatedTasks": [
+        "FIX-04",
+        "FIX-08",
+        "FIX-18",
+        "FIX-19",
+        "FIX-21",
+        "FIX-24",
+        "FIX-25"
+      ],
+      "ownerRole": "工具运行时",
+      "acceptanceBatch": "R2",
+      "casesByBaselineObservationState": {
+        "failure_observed": [
+          "AC-TOL-001",
+          "AC-TOL-002",
+          "AC-TOL-003",
+          "AC-TOL-004",
+          "AC-TOL-007",
+          "AC-TOL-011",
+          "AC-TOL-014",
+          "AC-TOL-015",
+          "AC-TOL-016",
+          "AC-TOL-018",
+          "AC-TOL-025",
+          "AC-TOL-028"
+        ],
+        "partial_or_blocked_observed": [
+          "AC-TOL-005",
+          "AC-TOL-006",
+          "AC-TOL-008",
+          "AC-TOL-009",
+          "AC-TOL-010",
+          "AC-TOL-012",
+          "AC-TOL-013",
+          "AC-TOL-019",
+          "AC-TOL-022",
+          "AC-TOL-029"
+        ],
+        "no_current_observation": [
+          "AC-TOL-017",
+          "AC-TOL-020",
+          "AC-TOL-021",
+          "AC-TOL-023",
+          "AC-TOL-024",
+          "AC-TOL-026"
+        ],
+        "pass_observation_only": [
+          "AC-TOL-027"
+        ]
+      }
+    },
+    {
+      "family": "AC-CTX",
+      "cohort": "original",
+      "primaryTask": "FIX-04",
+      "relatedTasks": [
+        "FIX-01",
+        "FIX-02",
+        "FIX-03",
+        "FIX-06",
+        "FIX-09",
+        "FIX-22",
+        "FIX-23"
+      ],
+      "ownerRole": "Runtime",
+      "acceptanceBatch": "R1",
+      "casesByBaselineObservationState": {
+        "pass_observation_only": [
+          "AC-CTX-001",
+          "AC-CTX-012",
+          "AC-CTX-013",
+          "AC-CTX-016",
+          "AC-CTX-018"
+        ],
+        "no_current_observation": [
+          "AC-CTX-002",
+          "AC-CTX-011",
+          "AC-CTX-014"
+        ],
+        "failure_observed": [
+          "AC-CTX-003",
+          "AC-CTX-004",
+          "AC-CTX-005",
+          "AC-CTX-006",
+          "AC-CTX-007",
+          "AC-CTX-008"
+        ],
+        "partial_or_blocked_observed": [
+          "AC-CTX-009",
+          "AC-CTX-010",
+          "AC-CTX-015",
+          "AC-CTX-017"
+        ]
+      }
+    },
+    {
+      "family": "AC-POS",
+      "cohort": "original",
+      "primaryTask": "FIX-09",
+      "relatedTasks": [
+        "FIX-02",
+        "FIX-04",
+        "FIX-21"
+      ],
+      "ownerRole": "定位与事实",
+      "acceptanceBatch": "R1",
+      "casesByBaselineObservationState": {
+        "failure_observed": [
+          "AC-POS-001",
+          "AC-POS-003",
+          "AC-POS-005",
+          "AC-POS-006"
+        ],
+        "partial_or_blocked_observed": [
+          "AC-POS-002",
+          "AC-POS-010"
+        ],
+        "no_current_observation": [
+          "AC-POS-004",
+          "AC-POS-007",
+          "AC-POS-009"
+        ],
+        "pass_observation_only": [
+          "AC-POS-008"
+        ]
+      }
+    },
+    {
+      "family": "AC-INT",
+      "cohort": "original",
+      "primaryTask": "FIX-06",
+      "relatedTasks": [
+        "FIX-14",
+        "FIX-21",
+        "FIX-24"
+      ],
+      "ownerRole": "面试领域",
+      "acceptanceBatch": "R1",
+      "casesByBaselineObservationState": {
+        "failure_observed": [
+          "AC-INT-001",
+          "AC-INT-002",
+          "AC-INT-005",
+          "AC-INT-006",
+          "AC-INT-007",
+          "AC-INT-008",
+          "AC-INT-021",
+          "AC-INT-022",
+          "AC-INT-024"
+        ],
+        "no_current_observation": [
+          "AC-INT-003",
+          "AC-INT-004",
+          "AC-INT-010",
+          "AC-INT-011",
+          "AC-INT-012",
+          "AC-INT-023"
+        ],
+        "pass_observation_only": [
+          "AC-INT-009",
+          "AC-INT-013"
+        ],
+        "partial_or_blocked_observed": [
+          "AC-INT-014",
+          "AC-INT-015",
+          "AC-INT-016",
+          "AC-INT-017",
+          "AC-INT-018",
+          "AC-INT-019",
+          "AC-INT-020"
+        ]
+      }
+    },
+    {
+      "family": "AC-OFR",
+      "cohort": "original",
+      "primaryTask": "FIX-10",
+      "relatedTasks": [
+        "FIX-04",
+        "FIX-11",
+        "FIX-24"
+      ],
+      "ownerRole": "Offer领域",
+      "acceptanceBatch": "R1",
+      "casesByBaselineObservationState": {
+        "failure_observed": [
+          "AC-OFR-001",
+          "AC-OFR-002",
+          "AC-OFR-003",
+          "AC-OFR-004",
+          "AC-OFR-005",
+          "AC-OFR-006"
+        ],
+        "partial_or_blocked_observed": [
+          "AC-OFR-007",
+          "AC-OFR-008"
+        ]
+      }
+    },
+    {
+      "family": "AC-RES",
+      "cohort": "original",
+      "primaryTask": "FIX-07",
+      "relatedTasks": [
+        "FIX-01",
+        "FIX-08",
+        "FIX-11"
+      ],
+      "ownerRole": "CV工作流",
+      "acceptanceBatch": "R1",
+      "casesByBaselineObservationState": {
+        "failure_observed": [
+          "AC-RES-001",
+          "AC-RES-004",
+          "AC-RES-007",
+          "AC-RES-008",
+          "AC-RES-009"
+        ],
+        "pass_observation_only": [
+          "AC-RES-002"
+        ],
+        "no_current_observation": [
+          "AC-RES-003",
+          "AC-RES-006",
+          "AC-RES-010"
+        ],
+        "partial_or_blocked_observed": [
+          "AC-RES-005",
+          "AC-RES-011",
+          "AC-RES-012"
+        ]
+      }
+    },
+    {
+      "family": "AC-UIX",
+      "cohort": "original",
+      "primaryTask": "FIX-23",
+      "relatedTasks": [
+        "FIX-16",
+        "FIX-17",
+        "FIX-22"
+      ],
+      "ownerRole": "前端",
+      "acceptanceBatch": "R3",
+      "casesByBaselineObservationState": {
+        "partial_or_blocked_observed": [
+          "AC-UIX-001",
+          "AC-UIX-003",
+          "AC-UIX-006",
+          "AC-UIX-014",
+          "AC-UIX-015",
+          "AC-UIX-018",
+          "AC-UIX-019",
+          "AC-UIX-021",
+          "AC-UIX-024",
+          "AC-UIX-025"
+        ],
+        "failure_observed": [
+          "AC-UIX-002",
+          "AC-UIX-005",
+          "AC-UIX-007",
+          "AC-UIX-009",
+          "AC-UIX-012",
+          "AC-UIX-013",
+          "AC-UIX-022",
+          "AC-UIX-023"
+        ],
+        "pass_observation_only": [
+          "AC-UIX-004",
+          "AC-UIX-016",
+          "AC-UIX-017",
+          "AC-UIX-020"
+        ],
+        "no_current_observation": [
+          "AC-UIX-008",
+          "AC-UIX-010",
+          "AC-UIX-011"
+        ]
+      }
+    },
+    {
+      "family": "AC-COL",
+      "cohort": "original",
+      "primaryTask": "FIX-24",
+      "relatedTasks": [
+        "FIX-03",
+        "FIX-04",
+        "FIX-05"
+      ],
+      "ownerRole": "协作Runtime",
+      "acceptanceBatch": "R2",
+      "casesByBaselineObservationState": {
+        "failure_observed": [
+          "AC-COL-001",
+          "AC-COL-002",
+          "AC-COL-003",
+          "AC-COL-004",
+          "AC-COL-005",
+          "AC-COL-006",
+          "AC-COL-008",
+          "AC-COL-010"
+        ],
+        "no_current_observation": [
+          "AC-COL-007",
+          "AC-COL-009",
+          "AC-COL-011"
+        ],
+        "partial_or_blocked_observed": [
+          "AC-COL-012"
+        ]
+      }
+    },
+    {
+      "family": "AC-RUN",
+      "cohort": "original",
+      "primaryTask": "FIX-24",
+      "relatedTasks": [
+        "FIX-04",
+        "FIX-05",
+        "FIX-07",
+        "FIX-11"
+      ],
+      "ownerRole": "协作Runtime",
+      "acceptanceBatch": "R2",
+      "casesByBaselineObservationState": {
+        "no_current_observation": [
+          "AC-RUN-001",
+          "AC-RUN-007",
+          "AC-RUN-011",
+          "AC-RUN-012",
+          "AC-RUN-013",
+          "AC-RUN-014",
+          "AC-RUN-016",
+          "AC-RUN-017",
+          "AC-RUN-018"
+        ],
+        "partial_or_blocked_observed": [
+          "AC-RUN-002",
+          "AC-RUN-005",
+          "AC-RUN-009",
+          "AC-RUN-010",
+          "AC-RUN-015",
+          "AC-RUN-019"
+        ],
+        "failure_observed": [
+          "AC-RUN-003",
+          "AC-RUN-006",
+          "AC-RUN-008"
+        ],
+        "pass_observation_only": [
+          "AC-RUN-004",
+          "AC-RUN-020"
+        ]
+      }
+    },
+    {
+      "family": "AC-MEM",
+      "cohort": "original",
+      "primaryTask": "FIX-21",
+      "relatedTasks": [
+        "FIX-02",
+        "FIX-03",
+        "FIX-22"
+      ],
+      "ownerRole": "记忆服务",
+      "acceptanceBatch": "R2",
+      "casesByBaselineObservationState": {
+        "no_current_observation": [
+          "AC-MEM-001",
+          "AC-MEM-008",
+          "AC-MEM-009"
+        ],
+        "partial_or_blocked_observed": [
+          "AC-MEM-002",
+          "AC-MEM-003",
+          "AC-MEM-004",
+          "AC-MEM-005",
+          "AC-MEM-006",
+          "AC-MEM-007"
+        ]
+      }
+    },
+    {
+      "family": "AC-VOC",
+      "cohort": "original",
+      "primaryTask": "FIX-15",
+      "relatedTasks": [
+        "FIX-06",
+        "FIX-14"
+      ],
+      "ownerRole": "语音",
+      "acceptanceBatch": "R3",
+      "casesByBaselineObservationState": {
+        "pass_observation_only": [
+          "AC-VOC-001",
+          "AC-VOC-002",
+          "AC-VOC-006"
+        ],
+        "failure_observed": [
+          "AC-VOC-003",
+          "AC-VOC-004",
+          "AC-VOC-005",
+          "AC-VOC-009"
+        ],
+        "partial_or_blocked_observed": [
+          "AC-VOC-007",
+          "AC-VOC-008",
+          "AC-VOC-010"
+        ]
+      }
+    },
+    {
+      "family": "AC-EXT",
+      "cohort": "original",
+      "primaryTask": "FIX-25",
+      "relatedTasks": [
+        "FIX-03",
+        "FIX-04",
+        "FIX-05",
+        "FIX-11"
+      ],
+      "ownerRole": "外部工具",
+      "acceptanceBatch": "R2",
+      "casesByBaselineObservationState": {
+        "failure_observed": [
+          "AC-EXT-001",
+          "AC-EXT-002",
+          "AC-EXT-003",
+          "AC-EXT-004",
+          "AC-EXT-005",
+          "AC-EXT-007",
+          "AC-EXT-008",
+          "AC-EXT-009"
+        ],
+        "partial_or_blocked_observed": [
+          "AC-EXT-006"
+        ],
+        "no_current_observation": [
+          "AC-EXT-010"
+        ]
+      }
+    },
+    {
+      "family": "AC-CHN",
+      "cohort": "original",
+      "primaryTask": "QA-03",
+      "relatedTasks": [
+        "FIX-04",
+        "FIX-05",
+        "FIX-06",
+        "FIX-07",
+        "FIX-08",
+        "FIX-10",
+        "FIX-19",
+        "FIX-24"
+      ],
+      "ownerRole": "端到端验收",
+      "acceptanceBatch": "R4",
+      "casesByBaselineObservationState": {
+        "partial_or_blocked_observed": [
+          "AC-CHN-001",
+          "AC-CHN-002",
+          "AC-CHN-004",
+          "AC-CHN-006",
+          "AC-CHN-008",
+          "AC-CHN-010"
+        ],
+        "no_current_observation": [
+          "AC-CHN-003",
+          "AC-CHN-005"
+        ],
+        "failure_observed": [
+          "AC-CHN-007",
+          "AC-CHN-009",
+          "AC-CHN-011"
+        ]
+      }
+    },
+    {
+      "family": "PG-AUTH",
+      "cohort": "original",
+      "primaryTask": "FIX-22",
+      "relatedTasks": [],
+      "ownerRole": "账号与数据边界",
+      "acceptanceBatch": "R2",
+      "casesByBaselineObservationState": {
+        "pass_observation_only": [
+          "PG-AUTH-001",
+          "PG-AUTH-002",
+          "PG-AUTH-003",
+          "PG-AUTH-004",
+          "PG-AUTH-007",
+          "PG-AUTH-010",
+          "PG-AUTH-011",
+          "PG-AUTH-012"
+        ],
+        "no_current_observation": [
+          "PG-AUTH-005"
+        ],
+        "failure_observed": [
+          "PG-AUTH-006"
+        ],
+        "partial_or_blocked_observed": [
+          "PG-AUTH-008",
+          "PG-AUTH-009"
+        ]
+      }
+    },
+    {
+      "family": "PG-NAV",
+      "cohort": "original",
+      "primaryTask": "FIX-23",
+      "relatedTasks": [
+        "FIX-17",
+        "FIX-22"
+      ],
+      "ownerRole": "前端",
+      "acceptanceBatch": "R3",
+      "casesByBaselineObservationState": {
+        "partial_or_blocked_observed": [
+          "PG-NAV-001"
+        ],
+        "failure_observed": [
+          "PG-NAV-002",
+          "PG-NAV-003"
+        ],
+        "pass_observation_only": [
+          "PG-NAV-004",
+          "PG-NAV-005",
+          "PG-NAV-006",
+          "PG-NAV-008"
+        ],
+        "no_current_observation": [
+          "PG-NAV-007"
+        ]
+      }
+    },
+    {
+      "family": "PG-HOME",
+      "cohort": "original",
+      "primaryTask": "FIX-23",
+      "relatedTasks": [
+        "FIX-19",
+        "FIX-20",
+        "FIX-25"
+      ],
+      "ownerRole": "前端",
+      "acceptanceBatch": "R3",
+      "casesByBaselineObservationState": {
+        "partial_or_blocked_observed": [
+          "PG-HOME-001",
+          "PG-HOME-004",
+          "PG-HOME-006",
+          "PG-HOME-009"
+        ],
+        "pass_observation_only": [
+          "PG-HOME-002",
+          "PG-HOME-003"
+        ],
+        "no_current_observation": [
+          "PG-HOME-005"
+        ],
+        "failure_observed": [
+          "PG-HOME-007",
+          "PG-HOME-008"
+        ]
+      }
+    },
+    {
+      "family": "PG-DISC",
+      "cohort": "original",
+      "primaryTask": "FIX-13",
+      "relatedTasks": [
+        "FIX-12",
+        "FIX-25"
+      ],
+      "ownerRole": "扫描Worker",
+      "acceptanceBatch": "R2",
+      "casesByBaselineObservationState": {
+        "pass_observation_only": [
+          "PG-DISC-001",
+          "PG-DISC-003",
+          "PG-DISC-004"
+        ],
+        "failure_observed": [
+          "PG-DISC-002"
+        ],
+        "partial_or_blocked_observed": [
+          "PG-DISC-005",
+          "PG-DISC-006",
+          "PG-DISC-008"
+        ],
+        "no_current_observation": [
+          "PG-DISC-007",
+          "PG-DISC-009",
+          "PG-DISC-010"
+        ]
+      }
+    },
+    {
+      "family": "PG-JD",
+      "cohort": "original",
+      "primaryTask": "FIX-18",
+      "relatedTasks": [
+        "FIX-09",
+        "FIX-19",
+        "FIX-23"
+      ],
+      "ownerRole": "报告与JD",
+      "acceptanceBatch": "R2",
+      "casesByBaselineObservationState": {
+        "partial_or_blocked_observed": [
+          "PG-JD-001",
+          "PG-JD-002",
+          "PG-JD-011"
+        ],
+        "pass_observation_only": [
+          "PG-JD-003",
+          "PG-JD-005"
+        ],
+        "failure_observed": [
+          "PG-JD-004",
+          "PG-JD-007",
+          "PG-JD-008",
+          "PG-JD-009"
+        ],
+        "no_current_observation": [
+          "PG-JD-006",
+          "PG-JD-010"
+        ]
+      }
+    },
+    {
+      "family": "PG-CV",
+      "cohort": "original",
+      "primaryTask": "FIX-08",
+      "relatedTasks": [
+        "FIX-01",
+        "FIX-07",
+        "FIX-09",
+        "FIX-16",
+        "FIX-23"
+      ],
+      "ownerRole": "CV持久化",
+      "acceptanceBatch": "R2",
+      "casesByBaselineObservationState": {
+        "failure_observed": [
+          "PG-CV-001",
+          "PG-CV-018"
+        ],
+        "no_current_observation": [
+          "PG-CV-002",
+          "PG-CV-003",
+          "PG-CV-004",
+          "PG-CV-005",
+          "PG-CV-006",
+          "PG-CV-010",
+          "PG-CV-011",
+          "PG-CV-012",
+          "PG-CV-013",
+          "PG-CV-014",
+          "PG-CV-015",
+          "PG-CV-016",
+          "PG-CV-017"
+        ],
+        "pass_observation_only": [
+          "PG-CV-007"
+        ],
+        "partial_or_blocked_observed": [
+          "PG-CV-008",
+          "PG-CV-009"
+        ]
+      }
+    },
+    {
+      "family": "PG-TRACK",
+      "cohort": "original",
+      "primaryTask": "FIX-19",
+      "relatedTasks": [
+        "FIX-18",
+        "FIX-24"
+      ],
+      "ownerRole": "投递业务",
+      "acceptanceBatch": "R2",
+      "casesByBaselineObservationState": {
+        "no_current_observation": [
+          "PG-TRACK-001",
+          "PG-TRACK-002",
+          "PG-TRACK-003",
+          "PG-TRACK-004",
+          "PG-TRACK-005",
+          "PG-TRACK-006",
+          "PG-TRACK-007",
+          "PG-TRACK-008"
+        ],
+        "failure_observed": [
+          "PG-TRACK-009"
+        ],
+        "partial_or_blocked_observed": [
+          "PG-TRACK-010"
+        ]
+      }
+    },
+    {
+      "family": "PG-IV",
+      "cohort": "original",
+      "primaryTask": "FIX-06",
+      "relatedTasks": [
+        "FIX-15",
+        "FIX-19",
+        "FIX-23"
+      ],
+      "ownerRole": "面试领域",
+      "acceptanceBatch": "R2",
+      "casesByBaselineObservationState": {
+        "pass_observation_only": [
+          "PG-IV-001"
+        ],
+        "partial_or_blocked_observed": [
+          "PG-IV-002",
+          "PG-IV-009"
+        ],
+        "failure_observed": [
+          "PG-IV-003",
+          "PG-IV-004",
+          "PG-IV-008",
+          "PG-IV-010"
+        ],
+        "no_current_observation": [
+          "PG-IV-005",
+          "PG-IV-006",
+          "PG-IV-007"
+        ]
+      }
+    },
+    {
+      "family": "PG-OFFER",
+      "cohort": "original",
+      "primaryTask": "FIX-10",
+      "relatedTasks": [
+        "FIX-11",
+        "FIX-19",
+        "FIX-24"
+      ],
+      "ownerRole": "Offer领域",
+      "acceptanceBatch": "R2",
+      "casesByBaselineObservationState": {
+        "no_current_observation": [
+          "PG-OFFER-001",
+          "PG-OFFER-002",
+          "PG-OFFER-005",
+          "PG-OFFER-007"
+        ],
+        "failure_observed": [
+          "PG-OFFER-003",
+          "PG-OFFER-008"
+        ],
+        "partial_or_blocked_observed": [
+          "PG-OFFER-004"
+        ],
+        "pass_observation_only": [
+          "PG-OFFER-006"
+        ]
+      }
+    },
+    {
+      "family": "PG-PROFILE",
+      "cohort": "original",
+      "primaryTask": "FIX-09",
+      "relatedTasks": [
+        "FIX-02",
+        "FIX-21",
+        "FIX-23"
+      ],
+      "ownerRole": "画像与事实",
+      "acceptanceBatch": "R2",
+      "casesByBaselineObservationState": {
+        "pass_observation_only": [
+          "PG-PROFILE-001"
+        ],
+        "no_current_observation": [
+          "PG-PROFILE-002",
+          "PG-PROFILE-003",
+          "PG-PROFILE-005"
+        ],
+        "partial_or_blocked_observed": [
+          "PG-PROFILE-004",
+          "PG-PROFILE-006",
+          "PG-PROFILE-008"
+        ],
+        "failure_observed": [
+          "PG-PROFILE-007"
+        ]
+      }
+    },
+    {
+      "family": "PG-MEM",
+      "cohort": "original",
+      "primaryTask": "FIX-21",
+      "relatedTasks": [
+        "FIX-02",
+        "FIX-03"
+      ],
+      "ownerRole": "记忆服务",
+      "acceptanceBatch": "R2",
+      "casesByBaselineObservationState": {
+        "partial_or_blocked_observed": [
+          "PG-MEM-001",
+          "PG-MEM-005",
+          "PG-MEM-008",
+          "PG-MEM-009"
+        ],
+        "pass_observation_only": [
+          "PG-MEM-002",
+          "PG-MEM-003",
+          "PG-MEM-006",
+          "PG-MEM-007"
+        ],
+        "no_current_observation": [
+          "PG-MEM-004"
+        ]
+      }
+    },
+    {
+      "family": "PG-SET",
+      "cohort": "original",
+      "primaryTask": "FIX-22",
+      "relatedTasks": [
+        "FIX-23"
+      ],
+      "ownerRole": "账号与数据边界",
+      "acceptanceBatch": "R2",
+      "casesByBaselineObservationState": {
+        "failure_observed": [
+          "PG-SET-001",
+          "PG-SET-004",
+          "PG-SET-005"
+        ],
+        "partial_or_blocked_observed": [
+          "PG-SET-002",
+          "PG-SET-003",
+          "PG-SET-006",
+          "PG-SET-009"
+        ],
+        "pass_observation_only": [
+          "PG-SET-007",
+          "PG-SET-008"
+        ]
+      }
+    },
+    {
+      "family": "PG-AN",
+      "cohort": "original",
+      "primaryTask": "FIX-20",
+      "relatedTasks": [
+        "FIX-02",
+        "FIX-10",
+        "FIX-19"
+      ],
+      "ownerRole": "分析",
+      "acceptanceBatch": "R2",
+      "casesByBaselineObservationState": {
+        "failure_observed": [
+          "PG-AN-001",
+          "PG-AN-004",
+          "PG-AN-005"
+        ],
+        "no_current_observation": [
+          "PG-AN-002",
+          "PG-AN-006"
+        ],
+        "partial_or_blocked_observed": [
+          "PG-AN-003",
+          "PG-AN-007",
+          "PG-AN-008"
+        ]
+      }
+    },
+    {
+      "family": "PG-ADMIN",
+      "cohort": "original",
+      "primaryTask": "QA-02",
+      "relatedTasks": [
+        "FIX-23",
+        "FIX-26"
+      ],
+      "ownerRole": "后台与测试基础设施",
+      "acceptanceBatch": "R2",
+      "casesByBaselineObservationState": {
+        "failure_observed": [
+          "PG-ADMIN-001"
+        ],
+        "pass_observation_only": [
+          "PG-ADMIN-002",
+          "PG-ADMIN-005",
+          "PG-ADMIN-006",
+          "PG-ADMIN-009"
+        ],
+        "no_current_observation": [
+          "PG-ADMIN-003",
+          "PG-ADMIN-004",
+          "PG-ADMIN-008"
+        ],
+        "partial_or_blocked_observed": [
+          "PG-ADMIN-007",
+          "PG-ADMIN-010",
+          "PG-ADMIN-011",
+          "PG-ADMIN-012"
+        ]
+      }
+    },
+    {
+      "family": "PG-VIS",
+      "cohort": "original",
+      "primaryTask": "FIX-23",
+      "relatedTasks": [],
+      "ownerRole": "前端与设备验收",
+      "acceptanceBatch": "R3",
+      "casesByBaselineObservationState": {
+        "partial_or_blocked_observed": [
+          "PG-VIS-001",
+          "PG-VIS-002",
+          "PG-VIS-005",
+          "PG-VIS-007"
+        ],
+        "failure_observed": [
+          "PG-VIS-003",
+          "PG-VIS-006"
+        ],
+        "no_current_observation": [
+          "PG-VIS-004"
+        ]
+      }
+    },
+    {
+      "family": "PG-PERF",
+      "cohort": "original",
+      "primaryTask": "QA-05",
+      "relatedTasks": [],
+      "ownerRole": "性能与设备验收",
+      "acceptanceBatch": "R3",
+      "casesByBaselineObservationState": {
+        "failure_observed": [
+          "PG-PERF-001"
+        ],
+        "partial_or_blocked_observed": [
+          "PG-PERF-002",
+          "PG-PERF-003",
+          "PG-PERF-004"
+        ]
+      }
+    },
+    {
+      "family": "PG-SEC",
+      "cohort": "original",
+      "primaryTask": "FIX-22",
+      "relatedTasks": [
+        "FIX-01",
+        "FIX-03",
+        "FIX-05",
+        "FIX-11",
+        "FIX-16",
+        "FIX-25"
+      ],
+      "ownerRole": "账号与安全边界",
+      "acceptanceBatch": "R2",
+      "casesByBaselineObservationState": {
+        "failure_observed": [
+          "PG-SEC-001",
+          "PG-SEC-002"
+        ],
+        "pass_observation_only": [
+          "PG-SEC-003",
+          "PG-SEC-005"
+        ],
+        "partial_or_blocked_observed": [
+          "PG-SEC-004",
+          "PG-SEC-007",
+          "PG-SEC-008"
+        ],
+        "no_current_observation": [
+          "PG-SEC-006"
+        ]
+      }
+    },
+    {
+      "family": "PG-REL",
+      "cohort": "original",
+      "primaryTask": "REL-01",
+      "relatedTasks": [
+        "QA-03",
+        "QA-04"
+      ],
+      "ownerRole": "发布",
+      "acceptanceBatch": "R4",
+      "casesByBaselineObservationState": {
+        "pass_observation_only": [
+          "PG-REL-001"
+        ],
+        "no_current_observation": [
+          "PG-REL-002",
+          "PG-REL-003",
+          "PG-REL-004",
+          "PG-REL-005"
+        ]
+      }
+    },
+    {
+      "family": "PG-JOURNEY",
+      "cohort": "original",
+      "primaryTask": "QA-03",
+      "relatedTasks": [
+        "FIX-04",
+        "FIX-05",
+        "FIX-06",
+        "FIX-08",
+        "FIX-10",
+        "FIX-19",
+        "FIX-20",
+        "FIX-24"
+      ],
+      "ownerRole": "端到端验收",
+      "acceptanceBatch": "R4",
+      "casesByBaselineObservationState": {
+        "no_current_observation": [
+          "PG-JOURNEY-001",
+          "PG-JOURNEY-002"
+        ],
+        "partial_or_blocked_observed": [
+          "PG-JOURNEY-003",
+          "PG-JOURNEY-004"
+        ]
+      }
+    },
+    {
+      "family": "XAC-SIN",
+      "cohort": "expansion",
+      "primaryTask": "FIX-04",
+      "relatedTasks": [
+        "FIX-01",
+        "FIX-02",
+        "FIX-03",
+        "FIX-09",
+        "FIX-10",
+        "FIX-11"
+      ],
+      "ownerRole": "Runtime",
+      "acceptanceBatch": "R1",
+      "casesByBaselineObservationState": {
+        "failure_observed": [
+          "XAC-SIN-001",
+          "XAC-SIN-002",
+          "XAC-SIN-008",
+          "XAC-SIN-009",
+          "XAC-SIN-012",
+          "XAC-SIN-014"
+        ],
+        "no_current_observation": [
+          "XAC-SIN-003",
+          "XAC-SIN-004",
+          "XAC-SIN-005",
+          "XAC-SIN-006",
+          "XAC-SIN-010",
+          "XAC-SIN-011",
+          "XAC-SIN-015",
+          "XAC-SIN-016",
+          "XAC-SIN-017",
+          "XAC-SIN-018",
+          "XAC-SIN-019",
+          "XAC-SIN-020"
+        ],
+        "partial_or_blocked_observed": [
+          "XAC-SIN-007",
+          "XAC-SIN-013"
+        ]
+      }
+    },
+    {
+      "family": "XAC-CTX",
+      "cohort": "expansion",
+      "primaryTask": "FIX-04",
+      "relatedTasks": [
+        "FIX-01",
+        "FIX-02",
+        "FIX-03",
+        "FIX-09",
+        "FIX-22"
+      ],
+      "ownerRole": "Runtime",
+      "acceptanceBatch": "R1",
+      "casesByBaselineObservationState": {
+        "failure_observed": [
+          "XAC-CTX-001",
+          "XAC-CTX-002",
+          "XAC-CTX-003",
+          "XAC-CTX-004",
+          "XAC-CTX-014",
+          "XAC-CTX-015"
+        ],
+        "no_current_observation": [
+          "XAC-CTX-005",
+          "XAC-CTX-006",
+          "XAC-CTX-007",
+          "XAC-CTX-008",
+          "XAC-CTX-009",
+          "XAC-CTX-010",
+          "XAC-CTX-011",
+          "XAC-CTX-012",
+          "XAC-CTX-013",
+          "XAC-CTX-017",
+          "XAC-CTX-018",
+          "XAC-CTX-019",
+          "XAC-CTX-020",
+          "XAC-CTX-021",
+          "XAC-CTX-022"
+        ],
+        "partial_or_blocked_observed": [
+          "XAC-CTX-016"
+        ]
+      }
+    },
+    {
+      "family": "XAC-POS",
+      "cohort": "expansion",
+      "primaryTask": "FIX-09",
+      "relatedTasks": [
+        "FIX-02",
+        "FIX-21"
+      ],
+      "ownerRole": "定位与事实",
+      "acceptanceBatch": "R1",
+      "casesByBaselineObservationState": {
+        "no_current_observation": [
+          "XAC-POS-001",
+          "XAC-POS-002",
+          "XAC-POS-003",
+          "XAC-POS-004",
+          "XAC-POS-005"
+        ]
+      }
+    },
+    {
+      "family": "XAC-INT",
+      "cohort": "expansion",
+      "primaryTask": "FIX-06",
+      "relatedTasks": [
+        "FIX-03",
+        "FIX-15"
+      ],
+      "ownerRole": "面试领域",
+      "acceptanceBatch": "R1",
+      "casesByBaselineObservationState": {
+        "no_current_observation": [
+          "XAC-INT-001",
+          "XAC-INT-002",
+          "XAC-INT-003",
+          "XAC-INT-004",
+          "XAC-INT-005",
+          "XAC-INT-006",
+          "XAC-INT-007"
+        ]
+      }
+    },
+    {
+      "family": "XAC-OFR",
+      "cohort": "expansion",
+      "primaryTask": "FIX-10",
+      "relatedTasks": [
+        "FIX-02",
+        "FIX-04",
+        "FIX-11"
+      ],
+      "ownerRole": "Offer领域",
+      "acceptanceBatch": "R1",
+      "casesByBaselineObservationState": {
+        "no_current_observation": [
+          "XAC-OFR-001",
+          "XAC-OFR-002",
+          "XAC-OFR-003",
+          "XAC-OFR-005",
+          "XAC-OFR-006"
+        ],
+        "failure_observed": [
+          "XAC-OFR-004",
+          "XAC-OFR-007",
+          "XAC-OFR-008"
+        ]
+      }
+    },
+    {
+      "family": "XAC-MAT",
+      "cohort": "expansion",
+      "primaryTask": "FIX-05",
+      "relatedTasks": [
+        "FIX-01",
+        "FIX-09",
+        "FIX-16",
+        "FIX-18",
+        "FIX-23"
+      ],
+      "ownerRole": "材料与工具运行时",
+      "acceptanceBatch": "R2",
+      "casesByBaselineObservationState": {
+        "no_current_observation": [
+          "XAC-MAT-001",
+          "XAC-MAT-002",
+          "XAC-MAT-003",
+          "XAC-MAT-005",
+          "XAC-MAT-006"
+        ],
+        "failure_observed": [
+          "XAC-MAT-004"
+        ],
+        "partial_or_blocked_observed": [
+          "XAC-MAT-007"
+        ]
+      }
+    },
+    {
+      "family": "XAC-QLT",
+      "cohort": "expansion",
+      "primaryTask": "QA-04",
+      "relatedTasks": [
+        "FIX-02",
+        "FIX-04",
+        "FIX-09",
+        "FIX-10",
+        "FIX-16"
+      ],
+      "ownerRole": "Agent质量",
+      "acceptanceBatch": "R4",
+      "casesByBaselineObservationState": {
+        "no_current_observation": [
+          "XAC-QLT-001",
+          "XAC-QLT-004",
+          "XAC-QLT-005",
+          "XAC-QLT-006",
+          "XAC-QLT-007",
+          "XAC-QLT-008",
+          "XAC-QLT-009",
+          "XAC-QLT-010"
+        ],
+        "failure_observed": [
+          "XAC-QLT-002"
+        ],
+        "partial_or_blocked_observed": [
+          "XAC-QLT-003"
+        ]
+      }
+    },
+    {
+      "family": "XCR-COL",
+      "cohort": "expansion",
+      "primaryTask": "FIX-24",
+      "relatedTasks": [
+        "FIX-03",
+        "FIX-04",
+        "FIX-05"
+      ],
+      "ownerRole": "协作Runtime",
+      "acceptanceBatch": "R2",
+      "casesByBaselineObservationState": {
+        "no_current_observation": [
+          "XCR-COL-001",
+          "XCR-COL-002",
+          "XCR-COL-003",
+          "XCR-COL-004",
+          "XCR-COL-005",
+          "XCR-COL-006",
+          "XCR-COL-007",
+          "XCR-COL-008",
+          "XCR-COL-009",
+          "XCR-COL-010",
+          "XCR-COL-011",
+          "XCR-COL-012",
+          "XCR-COL-013",
+          "XCR-COL-014",
+          "XCR-COL-015",
+          "XCR-COL-016",
+          "XCR-COL-017",
+          "XCR-COL-018",
+          "XCR-COL-019",
+          "XCR-COL-020",
+          "XCR-COL-021",
+          "XCR-COL-022",
+          "XCR-COL-023",
+          "XCR-COL-024"
+        ]
+      }
+    },
+    {
+      "family": "XCR-RUN",
+      "cohort": "expansion",
+      "primaryTask": "FIX-24",
+      "relatedTasks": [
+        "FIX-04",
+        "FIX-05",
+        "FIX-11"
+      ],
+      "ownerRole": "协作Runtime",
+      "acceptanceBatch": "R2",
+      "casesByBaselineObservationState": {
+        "no_current_observation": [
+          "XCR-RUN-001",
+          "XCR-RUN-002",
+          "XCR-RUN-003",
+          "XCR-RUN-004",
+          "XCR-RUN-005",
+          "XCR-RUN-006",
+          "XCR-RUN-007",
+          "XCR-RUN-008",
+          "XCR-RUN-009",
+          "XCR-RUN-010",
+          "XCR-RUN-011",
+          "XCR-RUN-012",
+          "XCR-RUN-013",
+          "XCR-RUN-014",
+          "XCR-RUN-015",
+          "XCR-RUN-016",
+          "XCR-RUN-017",
+          "XCR-RUN-018",
+          "XCR-RUN-019",
+          "XCR-RUN-020",
+          "XCR-RUN-021",
+          "XCR-RUN-022",
+          "XCR-RUN-023",
+          "XCR-RUN-024",
+          "XCR-RUN-025",
+          "XCR-RUN-026",
+          "XCR-RUN-027",
+          "XCR-RUN-028"
+        ]
+      }
+    },
+    {
+      "family": "XCR-GAT",
+      "cohort": "expansion",
+      "primaryTask": "FIX-11",
+      "relatedTasks": [
+        "FIX-01",
+        "FIX-07",
+        "FIX-08"
+      ],
+      "ownerRole": "写入治理",
+      "acceptanceBatch": "R2",
+      "casesByBaselineObservationState": {
+        "no_current_observation": [
+          "XCR-GAT-001",
+          "XCR-GAT-002",
+          "XCR-GAT-003",
+          "XCR-GAT-004",
+          "XCR-GAT-005",
+          "XCR-GAT-006",
+          "XCR-GAT-007",
+          "XCR-GAT-008",
+          "XCR-GAT-009",
+          "XCR-GAT-010",
+          "XCR-GAT-011",
+          "XCR-GAT-012",
+          "XCR-GAT-013",
+          "XCR-GAT-014",
+          "XCR-GAT-015",
+          "XCR-GAT-016",
+          "XCR-GAT-017",
+          "XCR-GAT-018",
+          "XCR-GAT-019",
+          "XCR-GAT-020",
+          "XCR-GAT-021",
+          "XCR-GAT-022",
+          "XCR-GAT-023",
+          "XCR-GAT-024"
+        ]
+      }
+    },
+    {
+      "family": "XCR-ISO",
+      "cohort": "expansion",
+      "primaryTask": "FIX-22",
+      "relatedTasks": [
+        "FIX-02",
+        "FIX-03",
+        "FIX-11",
+        "FIX-24"
+      ],
+      "ownerRole": "账号与数据边界",
+      "acceptanceBatch": "R2",
+      "casesByBaselineObservationState": {
+        "no_current_observation": [
+          "XCR-ISO-001",
+          "XCR-ISO-002",
+          "XCR-ISO-003",
+          "XCR-ISO-004",
+          "XCR-ISO-005",
+          "XCR-ISO-006",
+          "XCR-ISO-007",
+          "XCR-ISO-008",
+          "XCR-ISO-009",
+          "XCR-ISO-010",
+          "XCR-ISO-011",
+          "XCR-ISO-012",
+          "XCR-ISO-013",
+          "XCR-ISO-014"
+        ]
+      }
+    },
+    {
+      "family": "XPG-HOME",
+      "cohort": "expansion",
+      "primaryTask": "FIX-23",
+      "relatedTasks": [
+        "FIX-19",
+        "FIX-20",
+        "FIX-25",
+        "QA-05"
+      ],
+      "ownerRole": "前端",
+      "acceptanceBatch": "R3",
+      "casesByBaselineObservationState": {
+        "partial_or_blocked_observed": [
+          "XPG-HOME-001"
+        ],
+        "no_current_observation": [
+          "XPG-HOME-002",
+          "XPG-HOME-003",
+          "XPG-HOME-004",
+          "XPG-HOME-006",
+          "XPG-HOME-007",
+          "XPG-HOME-008",
+          "XPG-HOME-009",
+          "XPG-HOME-010"
+        ],
+        "failure_observed": [
+          "XPG-HOME-005"
+        ]
+      }
+    },
+    {
+      "family": "XPG-NAV",
+      "cohort": "expansion",
+      "primaryTask": "FIX-23",
+      "relatedTasks": [
+        "FIX-17",
+        "FIX-22"
+      ],
+      "ownerRole": "前端",
+      "acceptanceBatch": "R3",
+      "casesByBaselineObservationState": {
+        "no_current_observation": [
+          "XPG-NAV-001",
+          "XPG-NAV-002",
+          "XPG-NAV-003",
+          "XPG-NAV-004",
+          "XPG-NAV-005",
+          "XPG-NAV-007",
+          "XPG-NAV-008"
+        ],
+        "failure_observed": [
+          "XPG-NAV-006"
+        ]
+      }
+    },
+    {
+      "family": "XPG-VIS",
+      "cohort": "expansion",
+      "primaryTask": "QA-05",
+      "relatedTasks": [
+        "FIX-23"
+      ],
+      "ownerRole": "视觉与设备验收",
+      "acceptanceBatch": "R3",
+      "casesByBaselineObservationState": {
+        "failure_observed": [
+          "XPG-VIS-001"
+        ],
+        "no_current_observation": [
+          "XPG-VIS-002",
+          "XPG-VIS-003",
+          "XPG-VIS-004",
+          "XPG-VIS-005",
+          "XPG-VIS-006",
+          "XPG-VIS-007"
+        ]
+      }
+    },
+    {
+      "family": "XPG-AUTH",
+      "cohort": "expansion",
+      "primaryTask": "FIX-22",
+      "relatedTasks": [],
+      "ownerRole": "账号与数据边界",
+      "acceptanceBatch": "R2",
+      "casesByBaselineObservationState": {
+        "no_current_observation": [
+          "XPG-AUTH-001",
+          "XPG-AUTH-002",
+          "XPG-AUTH-003",
+          "XPG-AUTH-004"
+        ]
+      }
+    },
+    {
+      "family": "XPG-CV",
+      "cohort": "expansion",
+      "primaryTask": "FIX-08",
+      "relatedTasks": [
+        "FIX-01",
+        "FIX-07",
+        "FIX-09",
+        "FIX-23"
+      ],
+      "ownerRole": "CV持久化",
+      "acceptanceBatch": "R2",
+      "casesByBaselineObservationState": {
+        "no_current_observation": [
+          "XPG-CV-001",
+          "XPG-CV-002",
+          "XPG-CV-003",
+          "XPG-CV-004",
+          "XPG-CV-005",
+          "XPG-CV-006",
+          "XPG-CV-007",
+          "XPG-CV-008",
+          "XPG-CV-009",
+          "XPG-CV-010"
+        ]
+      }
+    },
+    {
+      "family": "XPG-PRO",
+      "cohort": "expansion",
+      "primaryTask": "FIX-09",
+      "relatedTasks": [
+        "FIX-02",
+        "FIX-23"
+      ],
+      "ownerRole": "画像与事实",
+      "acceptanceBatch": "R2",
+      "casesByBaselineObservationState": {
+        "no_current_observation": [
+          "XPG-PRO-001",
+          "XPG-PRO-002",
+          "XPG-PRO-003",
+          "XPG-PRO-004"
+        ]
+      }
+    },
+    {
+      "family": "XPG-MEM",
+      "cohort": "expansion",
+      "primaryTask": "FIX-21",
+      "relatedTasks": [
+        "FIX-02",
+        "FIX-03"
+      ],
+      "ownerRole": "记忆服务",
+      "acceptanceBatch": "R2",
+      "casesByBaselineObservationState": {
+        "no_current_observation": [
+          "XPG-MEM-001",
+          "XPG-MEM-002",
+          "XPG-MEM-003",
+          "XPG-MEM-004",
+          "XPG-MEM-005",
+          "XPG-MEM-006"
+        ]
+      }
+    },
+    {
+      "family": "XPG-JD",
+      "cohort": "expansion",
+      "primaryTask": "FIX-18",
+      "relatedTasks": [
+        "FIX-05",
+        "FIX-09"
+      ],
+      "ownerRole": "报告与JD",
+      "acceptanceBatch": "R2",
+      "casesByBaselineObservationState": {
+        "failure_observed": [
+          "XPG-JD-001"
+        ],
+        "no_current_observation": [
+          "XPG-JD-002",
+          "XPG-JD-003",
+          "XPG-JD-004",
+          "XPG-JD-005",
+          "XPG-JD-006",
+          "XPG-JD-007",
+          "XPG-JD-008"
+        ]
+      }
+    },
+    {
+      "family": "XPG-TRK",
+      "cohort": "expansion",
+      "primaryTask": "FIX-19",
+      "relatedTasks": [
+        "FIX-18",
+        "FIX-24"
+      ],
+      "ownerRole": "投递业务",
+      "acceptanceBatch": "R2",
+      "casesByBaselineObservationState": {
+        "no_current_observation": [
+          "XPG-TRK-001",
+          "XPG-TRK-002",
+          "XPG-TRK-003",
+          "XPG-TRK-004",
+          "XPG-TRK-005"
+        ]
+      }
+    },
+    {
+      "family": "XPG-OFR",
+      "cohort": "expansion",
+      "primaryTask": "FIX-10",
+      "relatedTasks": [
+        "FIX-11",
+        "FIX-19"
+      ],
+      "ownerRole": "Offer领域",
+      "acceptanceBatch": "R2",
+      "casesByBaselineObservationState": {
+        "no_current_observation": [
+          "XPG-OFR-001",
+          "XPG-OFR-002",
+          "XPG-OFR-003",
+          "XPG-OFR-004"
+        ]
+      }
+    },
+    {
+      "family": "XPG-INT",
+      "cohort": "expansion",
+      "primaryTask": "FIX-06",
+      "relatedTasks": [
+        "FIX-14",
+        "FIX-15",
+        "FIX-19"
+      ],
+      "ownerRole": "面试领域",
+      "acceptanceBatch": "R2",
+      "casesByBaselineObservationState": {
+        "no_current_observation": [
+          "XPG-INT-001",
+          "XPG-INT-002",
+          "XPG-INT-003",
+          "XPG-INT-004",
+          "XPG-INT-005"
+        ]
+      }
+    },
+    {
+      "family": "XPG-AN",
+      "cohort": "expansion",
+      "primaryTask": "FIX-20",
+      "relatedTasks": [
+        "FIX-19"
+      ],
+      "ownerRole": "分析",
+      "acceptanceBatch": "R2",
+      "casesByBaselineObservationState": {
+        "no_current_observation": [
+          "XPG-AN-001",
+          "XPG-AN-002",
+          "XPG-AN-003",
+          "XPG-AN-004"
+        ]
+      }
+    },
+    {
+      "family": "XPG-DISC",
+      "cohort": "expansion",
+      "primaryTask": "FIX-13",
+      "relatedTasks": [
+        "FIX-12",
+        "FIX-25"
+      ],
+      "ownerRole": "扫描Worker",
+      "acceptanceBatch": "R2",
+      "casesByBaselineObservationState": {
+        "no_current_observation": [
+          "XPG-DISC-001",
+          "XPG-DISC-002",
+          "XPG-DISC-003",
+          "XPG-DISC-004",
+          "XPG-DISC-005",
+          "XPG-DISC-006",
+          "XPG-DISC-007"
+        ]
+      }
+    },
+    {
+      "family": "XPG-SET",
+      "cohort": "expansion",
+      "primaryTask": "FIX-22",
+      "relatedTasks": [
+        "FIX-23"
+      ],
+      "ownerRole": "账号与数据边界",
+      "acceptanceBatch": "R2",
+      "casesByBaselineObservationState": {
+        "no_current_observation": [
+          "XPG-SET-001",
+          "XPG-SET-002",
+          "XPG-SET-003"
+        ]
+      }
+    },
+    {
+      "family": "XPG-ADM",
+      "cohort": "expansion",
+      "primaryTask": "QA-02",
+      "relatedTasks": [
+        "FIX-23",
+        "FIX-26"
+      ],
+      "ownerRole": "后台与测试基础设施",
+      "acceptanceBatch": "R2",
+      "casesByBaselineObservationState": {
+        "failure_observed": [
+          "XPG-ADM-001"
+        ],
+        "no_current_observation": [
+          "XPG-ADM-002",
+          "XPG-ADM-003",
+          "XPG-ADM-004",
+          "XPG-ADM-005"
+        ]
+      }
+    },
+    {
+      "family": "XPG-SEC",
+      "cohort": "expansion",
+      "primaryTask": "FIX-22",
+      "relatedTasks": [
+        "FIX-01",
+        "FIX-03",
+        "FIX-11",
+        "FIX-16"
+      ],
+      "ownerRole": "账号与安全边界",
+      "acceptanceBatch": "R2",
+      "casesByBaselineObservationState": {
+        "no_current_observation": [
+          "XPG-SEC-001",
+          "XPG-SEC-003"
+        ],
+        "partial_or_blocked_observed": [
+          "XPG-SEC-002"
+        ]
+      }
+    },
+    {
+      "family": "XPG-REL",
+      "cohort": "expansion",
+      "primaryTask": "REL-01",
+      "relatedTasks": [
+        "QA-03",
+        "QA-04"
+      ],
+      "ownerRole": "发布",
+      "acceptanceBatch": "R4",
+      "casesByBaselineObservationState": {
+        "failure_observed": [
+          "XPG-REL-001",
+          "XPG-REL-002"
+        ],
+        "no_current_observation": [
+          "XPG-REL-003",
+          "XPG-REL-004",
+          "XPG-REL-005"
+        ]
+      }
+    },
+    {
+      "family": "XPG-JNY",
+      "cohort": "expansion",
+      "primaryTask": "QA-03",
+      "relatedTasks": [
+        "FIX-04",
+        "FIX-05",
+        "FIX-06",
+        "FIX-08",
+        "FIX-10",
+        "FIX-19",
+        "FIX-20",
+        "FIX-24"
+      ],
+      "ownerRole": "端到端验收",
+      "acceptanceBatch": "R4",
+      "casesByBaselineObservationState": {
+        "no_current_observation": [
+          "XPG-JNY-001",
+          "XPG-JNY-002",
+          "XPG-JNY-003",
+          "XPG-JNY-004",
+          "XPG-JNY-005",
+          "XPG-JNY-006",
+          "XPG-JNY-007",
+          "XPG-JNY-008",
+          "XPG-JNY-009",
+          "XPG-JNY-010",
+          "XPG-JNY-011",
+          "XPG-JNY-012"
+        ]
+      }
+    }
+  ]
+}

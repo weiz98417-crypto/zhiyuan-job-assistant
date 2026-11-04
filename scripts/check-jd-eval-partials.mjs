@@ -1,8 +1,6 @@
-import fs from "node:fs";
-import path from "node:path";
+
 import { createHash } from "node:crypto";
 import { pathToFileURL } from "node:url";
-import Database from "better-sqlite3";
 import dotenv from "dotenv";
 import { Pool } from "pg";
 
@@ -11,8 +9,7 @@ dotenv.config();
 
 function parseArgs(argv) {
   const args = {
-    driver: (process.env.DB_DRIVER || "sqlite").trim().toLowerCase() === "postgres" ? "postgres" : "sqlite",
-    sqlitePath: process.env.SQLITE_PATH || path.join(process.cwd(), "data", "zhiyuan.db"),
+    driver: (process.env.DB_DRIVER || "postgres").trim().toLowerCase(),
     databaseUrl: process.env.DATABASE_URL || "",
     repair: false,
     createCandidates: false,
@@ -20,7 +17,6 @@ function parseArgs(argv) {
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index];
     if (arg === "--driver") args.driver = readValue(argv, ++index, arg);
-    else if (arg === "--sqlite") args.sqlitePath = readValue(argv, ++index, arg);
     else if (arg === "--database-url") args.databaseUrl = readValue(argv, ++index, arg);
     else if (arg === "--repair") args.repair = true;
     else if (arg === "--create-candidates") args.createCandidates = true;
@@ -31,7 +27,7 @@ function parseArgs(argv) {
       throw new Error(`Unknown argument: ${arg}`);
     }
   }
-  if (!["sqlite", "postgres"].includes(args.driver)) throw new Error("--driver must be sqlite or postgres");
+  if (args.driver !== "postgres") throw new Error("Only PostgreSQL is supported");
   return args;
 }
 
@@ -46,8 +42,7 @@ function printHelp() {
   node scripts/check-jd-eval-partials.mjs [options]
 
 Options:
-  --driver sqlite|postgres  Defaults to DB_DRIVER or sqlite.
-  --sqlite <path>           SQLite database path. Defaults to data/zhiyuan.db.
+  --driver postgres         PostgreSQL is required.
   --database-url <url>      PostgreSQL connection. Defaults to DATABASE_URL.
   --repair                  Link only safe existing JD candidates to orphan reports.
   --create-candidates       Add orphan reports to agent_eval_candidates for review.
@@ -164,55 +159,6 @@ export async function upsertPartialWriteEvalCandidates(client, candidates) {
   return saved;
 }
 
-function runSqlite(args) {
-  if (!fs.existsSync(args.sqlitePath)) throw new Error(`SQLite database not found: ${args.sqlitePath}`);
-  const db = new Database(args.sqlitePath);
-  try {
-    const orphans = db.prepare(`
-      SELECT
-        r.report_num,
-        r.user_id,
-        r.company,
-        r.role,
-        (
-          SELECT j.id
-          FROM jds j
-          WHERE COALESCE(j.user_id, '') = COALESCE(r.user_id, '')
-            AND j.company = r.company
-            AND j.role = r.role
-            AND LENGTH(j.body) >= 50
-            AND (j.report_id IS NULL OR j.report_id = 0)
-          ORDER BY j.id DESC
-          LIMIT 1
-        ) AS candidate_jd_id
-      FROM reports r
-      LEFT JOIN jds linked
-        ON linked.report_id = r.report_num
-        AND COALESCE(linked.user_id, '') = COALESCE(r.user_id, '')
-      WHERE linked.id IS NULL
-      ORDER BY r.report_num DESC
-    `).all();
-    let repaired = 0;
-    if (args.repair) {
-      const tx = db.transaction(() => {
-        for (const row of orphans) {
-          if (!row.candidate_jd_id) continue;
-          const result = db.prepare("UPDATE jds SET report_id = ? WHERE id = ? AND (report_id IS NULL OR report_id = 0)")
-            .run(row.report_num, row.candidate_jd_id);
-          repaired += result.changes;
-        }
-      });
-      tx();
-    }
-    if (args.createCandidates) {
-      throw new Error("--create-candidates requires --driver postgres because agent_eval_candidates is a durable Postgres review queue.");
-    }
-    return { driver: "sqlite", orphans, repaired, evalCandidatesCreated: 0 };
-  } finally {
-    db.close();
-  }
-}
-
 async function runPostgres(args) {
   if (!args.databaseUrl) throw new Error("DATABASE_URL is not configured.");
   const pool = new Pool({
@@ -280,7 +226,7 @@ async function runPostgres(args) {
 
 async function main() {
   const args = parseArgs(process.argv.slice(2));
-  const result = args.driver === "postgres" ? await runPostgres(args) : runSqlite(args);
+  const result = await runPostgres(args);
   printReport(result);
   if (result.orphans.length && !args.repair) {
     console.log("");

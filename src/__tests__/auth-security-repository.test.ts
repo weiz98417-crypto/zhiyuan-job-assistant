@@ -1,10 +1,12 @@
+import { createPostgresFixture, type PostgresFixture } from "./helpers/postgres-fixture";
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
 
 let repositories: Awaited<ReturnType<typeof loadRepositories>>;
-let database: import('better-sqlite3').Database;
+let fixture: PostgresFixture;
+let database: PostgresFixture["database"];
 
 async function loadRepositories() {
   const { getDataRepositories } = await import('@/lib/data-repositories');
@@ -12,12 +14,11 @@ async function loadRepositories() {
 }
 
 beforeAll(async () => {
-  process.env.DB_DRIVER = 'sqlite';
+  fixture = await createPostgresFixture();
   process.env.DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'zhiyuan-auth-security-'));
 
   repositories = await loadRepositories();
-  const { getDb } = await import('@/lib/server-db');
-  database = getDb();
+  database = fixture.database;
 
   await repositories.users.create({
     id: 'user-1',
@@ -39,8 +40,8 @@ beforeAll(async () => {
   });
 });
 
-afterAll(() => {
-  database.close();
+afterAll(async () => {
+  await fixture.close();
 });
 
 describe('authentication security repository', () => {
@@ -67,14 +68,12 @@ describe('authentication security repository', () => {
       password_hash: 'new-hash',
       token_version: 1,
       password_changed_by: 'user-1',
-      must_change_password: 0,
+      must_change_password: false,
     });
     expect(user?.password_changed_at).toBeTruthy();
     expect(user?.last_security_event_at).toBeTruthy();
 
-    const event = database.prepare(
-      'SELECT * FROM auth_security_events WHERE id = ?',
-    ).get('event-1') as Record<string, unknown>;
+    const event = (await database.query('SELECT * FROM auth_security_events WHERE id = $1', ['event-1'])).rows[0] as Record<string, unknown>;
     expect(event).toMatchObject({
       event_type: 'password_change',
       actor_user_id: 'user-1',
@@ -131,9 +130,7 @@ describe('authentication security repository', () => {
       token_version: 0,
     });
 
-    const event = database.prepare(
-      'SELECT * FROM auth_security_events WHERE id = ?',
-    ).get('event-last-superadmin') as Record<string, unknown>;
+    const event = (await database.query('SELECT * FROM auth_security_events WHERE id = $1', ['event-last-superadmin'])).rows[0] as Record<string, unknown>;
     expect(event).toMatchObject({
       outcome: 'failure',
       reason_code: 'LAST_ACTIVE_SUPERADMIN',
@@ -205,9 +202,7 @@ describe('authentication security repository', () => {
       },
     });
 
-    const row = database.prepare(
-      'SELECT metadata_json FROM auth_security_events WHERE id = ?',
-    ).get('event-redaction') as { metadata_json: string };
+    const row = (await database.query('SELECT metadata_json FROM auth_security_events WHERE id = $1', ['event-redaction'])).rows[0] as { metadata_json: string };
     expect(row.metadata_json).toContain('verifying redaction');
     expect(row.metadata_json).toContain('[REDACTED]');
     expect(row.metadata_json).not.toContain('MustNeverPersist');
@@ -302,19 +297,15 @@ describe('authentication security repository', () => {
     await expect(repositories.passwordRecoveryRequests.listPending()).resolves.toEqual([]);
     await expect(repositories.users.findById('user-1')).resolves.toMatchObject({
       password_hash: 'temporary-hash',
-      must_change_password: 1,
+      must_change_password: true,
       password_changed_by: 'owner-1',
     });
-    expect(database.prepare(
-      'SELECT status, resolved_by, resolution FROM password_recovery_requests WHERE id = ?',
-    ).get('recovery-1')).toMatchObject({
+    expect((await database.query('SELECT status, resolved_by, resolution FROM password_recovery_requests WHERE id = $1', ['recovery-1'])).rows[0]).toMatchObject({
       status: 'completed',
       resolved_by: 'owner-1',
       resolution: 'temporary_password_issued',
     });
-    expect(database.prepare(
-      'SELECT event_type, outcome FROM auth_security_events WHERE id = ?',
-    ).get('event-recovery-completed')).toEqual({
+    expect((await database.query('SELECT event_type, outcome FROM auth_security_events WHERE id = $1', ['event-recovery-completed'])).rows[0]).toEqual({
       event_type: 'admin_password_reset',
       outcome: 'success',
     });
@@ -345,9 +336,7 @@ describe('authentication security repository', () => {
       password_hash: before?.password_hash,
       token_version: before?.token_version,
     });
-    expect(database.prepare(
-      'SELECT id FROM auth_security_events WHERE id = ?',
-    ).get('event-missing-recovery')).toBeUndefined();
+    expect((await database.query('SELECT id FROM auth_security_events WHERE id = $1', ['event-missing-recovery'])).rows[0]).toBeUndefined();
   });
 
   it('does not resolve an ambiguous unverified email to an arbitrary account', async () => {

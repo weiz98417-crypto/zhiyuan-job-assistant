@@ -32,7 +32,7 @@ const child = spawn(process.execPath, [path.resolve("node_modules/next/dist/bin/
   env: { ...process.env, DB_DRIVER: "postgres", DATABASE_URL: fixture.connectionString, JWT_SECRET: fixture.jwtSecret,
     CSRF_SECRET: fixture.jwtSecret, AUTH_RATE_LIMIT_SECRET: fixture.jwtSecret, REDIS_URL: fixture.redisUrl,
     APP_ORIGIN: "http://127.0.0.1:" + port, AUTH_COOKIE_SECURE: "false",
-    DATA_DIR: path.join(directory, "data-" + fixtureIdentity), ALLOW_SQLITE_LEGACY: "", DEEPSEEK_API_KEY: "", MIMO_API_KEY: "",
+    DATA_DIR: path.join(directory, "data-" + fixtureIdentity), DEEPSEEK_API_KEY: "", MIMO_API_KEY: "",
     MEMORY_EMBEDDING_PROVIDER: "disabled", NEXT_TELEMETRY_DISABLED: "1" },
 });
 for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, () => child.kill("SIGTERM"));

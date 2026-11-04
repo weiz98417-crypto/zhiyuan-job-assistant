@@ -1,9 +1,10 @@
+import { createPostgresFixture, type PostgresFixture } from "./helpers/postgres-fixture";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-type ServerDbModule = typeof import("@/lib/server-db");
+type ServerDbModule = PostgresFixture;
 type DiscoveryJdRoute = typeof import("@/app/api/scan/jobs/[id]/jd/route");
 type DataJdsRoute = typeof import("@/app/api/data/jds/route");
 
@@ -16,8 +17,7 @@ async function loadRouteHarness() {
   vi.resetModules();
   dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "zhiyuan-discovery-save-"));
   process.env.DATA_DIR = dataDir;
-  process.env.DB_DRIVER = "sqlite";
-  delete process.env.ALLOW_SQLITE_LEGACY;
+  process.env.DB_DRIVER = "postgres";
 
   vi.doMock("@/lib/auth", () => ({
     getCurrentUser: async () => ({
@@ -28,22 +28,20 @@ async function loadRouteHarness() {
     }),
   }));
 
-  serverDb = await import("@/lib/server-db");
+  serverDb = await createPostgresFixture();
   const route = await import("@/app/api/scan/jobs/[id]/jd/route");
   const dataJdsRoute = await import("@/app/api/data/jds/route");
-  const db = serverDb.getDb();
-  db.prepare(
-    "INSERT INTO users (id, username, password_hash, display_name, role, status, token_version) VALUES (?, ?, ?, ?, ?, ?, 0)",
-  ).run(TEST_USER_ID, "discovery-save-user", "hash", "Discovery Save User", "member", "active");
-  db.prepare("INSERT INTO scan_queue (id, user_id, status) VALUES (?, ?, ?)").run("scan-save-1", TEST_USER_ID, "done");
+  const db = serverDb.database;
+  (await db.query("INSERT INTO users (id, username, password_hash, display_name, role, status, token_version) VALUES ($1, $2, $3, $4, $5, $6, 0) RETURNING id", [TEST_USER_ID, "discovery-save-user", "hash", "Discovery Save User", "member", "active"]));
+  (await db.query("INSERT INTO scan_queue (id, user_id, status) VALUES ($1, $2, $3) RETURNING id", ["scan-save-1", TEST_USER_ID, "done"]));
   return { db, route, dataJdsRoute };
 }
 
-afterEach(() => {
+afterEach(async () => {
   vi.unstubAllGlobals();
   vi.doUnmock("@/lib/auth");
   if (serverDb) {
-    serverDb.getDb().close();
+    await serverDb.close();
     serverDb = null;
   }
   vi.resetModules();
@@ -53,10 +51,9 @@ afterEach(() => {
   }
   delete process.env.DATA_DIR;
   delete process.env.DB_DRIVER;
-  delete process.env.ALLOW_SQLITE_LEGACY;
 });
 
-function insertScanJob(db: ServerDbModule extends { getDb: () => infer T } ? T : never, overrides: Partial<{
+async function insertScanJob(db: PostgresFixture["database"], overrides: Partial<{
   company: string;
   title: string;
   url: string;
@@ -66,11 +63,11 @@ function insertScanJob(db: ServerDbModule extends { getDb: () => infer T } ? T :
   const title = overrides.title || "AI 产品经理";
   const url = overrides.url || "https://jobs.example.com/detail/ai-product-manager";
   const dedupKey = overrides.dedupKey || `scan-job-${Date.now()}-${Math.random()}`;
-  const result = db.prepare(`
+  const result = (await db.query(`
     INSERT INTO scan_jobs (scan_id, user_id, company, title, url, location, department, jd_snippet, status, dedup_key)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-  `).run("scan-save-1", TEST_USER_ID, company, title, url, "深圳", "产品部", "", "viewed", dedupKey);
-  return Number(result.lastInsertRowid);
+    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+   RETURNING id`, ["scan-save-1", TEST_USER_ID, company, title, url, "深圳", "产品部", "", "viewed", dedupKey]));
+  return Number(result.rows[0].id);
 }
 
 async function postSave(route: DiscoveryJdRoute, jobId: number, body: Record<string, unknown>) {
@@ -85,7 +82,7 @@ async function postSave(route: DiscoveryJdRoute, jobId: number, body: Record<str
 describe("Discovery save-from-JD API", () => {
   it("does not offer or save a 51job verification page as JD body", async () => {
     const { db, route } = await loadRouteHarness();
-    const jobId = insertScanJob(db, { url: "https://jobs.51job.com/example/123" });
+    const jobId = await insertScanJob(db, { url: "https://jobs.51job.com/example/123" });
     const challengeHtml = `<html><head><title>滑动验证页面</title></head><body><main>请完成滑动验证，拖动滑块到最右侧后继续访问。${"验证后即可查看职位详情。".repeat(20)}</main></body></html>`;
     vi.stubGlobal("fetch", vi.fn(async () => new Response(challengeHtml, {
       status: 200,
@@ -107,7 +104,7 @@ describe("Discovery save-from-JD API", () => {
 
     const stalePreviewSave = await postSave(route, jobId, { jdBody: "请完成滑动验证，拖动滑块到最右侧后继续访问。".repeat(5) });
     expect(stalePreviewSave.status).toBe(422);
-    const stored = db.prepare("SELECT COUNT(*) AS count FROM jds WHERE user_id = ?").get(TEST_USER_ID) as { count: number };
+    const stored = (await db.query("SELECT COUNT(*) AS count FROM jds WHERE user_id = $1", [TEST_USER_ID])).rows[0] as { count: number };
     expect(stored.count).toBe(0);
   });
 
@@ -151,14 +148,14 @@ describe("Discovery save-from-JD API", () => {
     expect(updateJson.jdReadBackVerified).toBe(true);
     expect(updateJson.data.role).toBe("高级 AI 产品经理");
 
-    const jd = db.prepare("SELECT * FROM jds WHERE id = ?").get(createJson.id) as { role: string; body: string } | undefined;
+    const jd = (await db.query("SELECT * FROM jds WHERE id = $1", [createJson.id])).rows[0] as { role: string; body: string } | undefined;
     expect(jd?.role).toBe("高级 AI 产品经理");
     expect(jd?.body).toContain("多智能体经验");
   });
 
   it("creates a discovery-sourced JD and marks the scan job saved", async () => {
     const { db, route, dataJdsRoute } = await loadRouteHarness();
-    const jobId = insertScanJob(db);
+    const jobId = await insertScanJob(db);
     const jdBody = "岗位职责：负责 AI 产品规划、需求拆解、Agent 场景落地和跨团队项目推进。任职要求：熟悉 LLM 应用、数据分析和产品交付。";
 
     const response = await postSave(route, jobId, {
@@ -174,8 +171,8 @@ describe("Discovery save-from-JD API", () => {
     expect(json.reused).toBe(false);
     expect(json.jdId).toBeGreaterThan(0);
 
-    const jd = db.prepare("SELECT * FROM jds WHERE id = ?").get(json.jdId) as { source_type: string; source_url: string; body: string } | undefined;
-    const job = db.prepare("SELECT jd_id, status, last_error FROM scan_jobs WHERE id = ?").get(jobId) as { jd_id: number; status: string; last_error: string };
+    const jd = (await db.query("SELECT * FROM jds WHERE id = $1", [json.jdId])).rows[0] as { source_type: string; source_url: string; body: string } | undefined;
+    const job = (await db.query("SELECT jd_id, status, last_error FROM scan_jobs WHERE id = $1", [jobId])).rows[0] as { jd_id: number; status: string; last_error: string };
     expect(jd?.source_type).toBe("discovery");
     expect(jd?.source_url).toBe("https://jobs.example.com/detail/ai-product-manager");
     expect(jd?.body).toBe(jdBody);
@@ -192,11 +189,11 @@ describe("Discovery save-from-JD API", () => {
   it("reuses an existing discovery JD and marks the scan job evaluating", async () => {
     const { db, route } = await loadRouteHarness();
     const url = "https://jobs.example.com/detail/agent-product-manager";
-    const existingJdId = db.prepare(`
+    const existingJdId = (await db.query(`
       INSERT INTO jds (company, role, source_type, source_url, body, keywords_json)
-      VALUES (?, ?, ?, ?, ?, ?)
-    `).run("杭州样例智能", "Agent 产品经理", "discovery", url, "已有 JD 正文：负责 Agent 产品规划、LLM 应用落地和数据分析。", "[]").lastInsertRowid;
-    const jobId = insertScanJob(db, {
+      VALUES ($1, $2, $3, $4, $5, $6)
+     RETURNING id`, ["杭州样例智能", "Agent 产品经理", "discovery", url, "已有 JD 正文：负责 Agent 产品规划、LLM 应用落地和数据分析。", "[]"])).rows[0].id;
+    const jobId = await insertScanJob(db, {
       company: "杭州样例智能",
       title: "Agent 产品经理",
       url,
@@ -216,7 +213,7 @@ describe("Discovery save-from-JD API", () => {
     expect(json.reused).toBe(true);
     expect(json.jdId).toBe(Number(existingJdId));
 
-    const job = db.prepare("SELECT jd_id, status, last_error FROM scan_jobs WHERE id = ?").get(jobId) as { jd_id: number; status: string; last_error: string };
+    const job = (await db.query("SELECT jd_id, status, last_error FROM scan_jobs WHERE id = $1", [jobId])).rows[0] as { jd_id: number; status: string; last_error: string };
     expect(job.jd_id).toBe(Number(existingJdId));
     expect(job.status).toBe("evaluating");
     expect(job.last_error).toBe("");

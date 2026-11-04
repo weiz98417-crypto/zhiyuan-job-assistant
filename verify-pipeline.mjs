@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * DEPRECATED — SQLite SELECT queries replace this script.
+ * DEPRECATED — PostgreSQL SELECT queries replace this script.
  * verify-pipeline.mjs — Health check for career-ops pipeline integrity
  *
  * Checks:

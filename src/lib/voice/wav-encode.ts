@@ -7,6 +7,17 @@
 
 export const TARGET_SAMPLE_RATE = 16_000;
 
+export function encodeWavChunks16k(chunks: Float32Array[], sourceSampleRate: number): Blob {
+  const length = chunks.reduce((total, chunk) => total + chunk.length, 0);
+  const mono = new Float32Array(length);
+  let offset = 0;
+  for (const chunk of chunks) {
+    mono.set(chunk, offset);
+    offset += chunk.length;
+  }
+  return encodeWav16k([mono], sourceSampleRate);
+}
+
 /** Float32 PCM(任意采样率,可多声道)→ 16kHz 单声道 WAV Blob。 */
 export function encodeWav16k(channels: Float32Array[], sourceSampleRate: number): Blob {
   const mono = downmix(channels);

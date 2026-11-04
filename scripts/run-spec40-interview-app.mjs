@@ -17,7 +17,7 @@ const modelEnvironment = realModel
 if (realModel && !modelEnvironment.DEEPSEEK_API_KEY?.trim()) throw new Error("Real interview model credentials are not configured");
 const environment = {
   ...process.env, ...modelEnvironment, DB_DRIVER: "postgres", DATABASE_URL: fixture.connectionString, JWT_SECRET: fixture.jwtSecret,
-  DATA_DIR: path.join(directory, "data"), AGENT_RUNTIME_MODE: "worker_all", ALLOW_SQLITE_LEGACY: "",
+  DATA_DIR: path.join(directory, "data"), AGENT_RUNTIME_MODE: "worker_all",
   DEEPSEEK_API_KEY: modelEnvironment.DEEPSEEK_API_KEY || "", MIMO_API_KEY: modelEnvironment.MIMO_API_KEY || "", NEXT_TELEMETRY_DISABLED: "1",
   AGENT_WORKER_CONCURRENCY: "1", AGENT_WORKER_ID: "spec40-interview-external-worker",
   AGENT_WORKER_POLL_MS: "100", AGENT_WORKER_ATTEMPT_DEADLINE_MS: realModel ? "240000" : "45000",

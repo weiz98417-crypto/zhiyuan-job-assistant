@@ -430,7 +430,9 @@ export class GovernedToolAttemptExecutor {
       });
       return { attempt, runDirective: "recover", observation };
     }
-    const status: ToolAttemptStatus = result.success ? "succeeded" : "failed";
+    const awaitsGoalAdmission = input.toolName === "transfer_to_agent"
+      && result.errorCategory === "need_user_input" && result.uiPayload?.admissionRequired === true;
+    const status: ToolAttemptStatus = awaitsGoalAdmission ? "waiting_user" : result.success ? "succeeded" : "failed";
     const attempt = await this.store.finishAttempt(begun.attempt.id, {
       workerId: input.workerId,
       fencingToken: input.fencingToken,
@@ -443,7 +445,7 @@ export class GovernedToolAttemptExecutor {
     });
     return {
       attempt,
-      runDirective: result.success ? "continue" : "recover",
+      runDirective: awaitsGoalAdmission ? "wait_user" : result.success ? "continue" : "recover",
       observation: null,
     };
   }

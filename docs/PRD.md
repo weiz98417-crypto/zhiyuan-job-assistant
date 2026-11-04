@@ -6,6 +6,8 @@
 > 适用范围：`zhiyuan-job-assistant-master` Web 应用、Agent Chat、PostgreSQL/pgvector 数据层、复盘治理与优化 Loop  
 > 参考粒度：对齐《PRD-智辅化学-Agent产品需求文档》的模块拆解、边界、Agent、工具、数据、API、失败模式和 eval 颗粒度
 
+> 2026-10-28 存储约定更新：依 [ADR-0047](adr/0047-postgres-only-server-storage.md)，SQLite/Turso 的 fallback、迁移及归档运行实现全部退役，开发、测试与部署统一 PostgreSQL + pgvector。本文后续保留的旧路径/模块清单属于原版本历史描述，不是当前可执行操作；当前运维见 [PostgreSQL 操作说明](POSTGRES_MIGRATION.md)。
+
 ---
 
 ## 目录
@@ -50,7 +52,7 @@
 | 子 Agent | 6 个：`general`、`evaluate`、`resume`、`interview`、`profile`、`offer` |
 | 工具数量 | 48 个注册工具：15 query、26 action、2 interview、5 MCP shim |
 | 当前 LAN 数据库 | PostgreSQL + pgvector，通过 `DB_DRIVER=postgres` 启用 |
-| SQLite 角色 | fallback、迁移源、归档读取；不是当前 LAN 主运行库 |
+| 服务端存储边界 | PostgreSQL-only；无本地数据库回退，历史磁盘文件仅保留 |
 | 长期记忆 | 优秀简历向量记忆、通用 memory items/chunks、反馈晋升、管理员治理 |
 | 复盘治理 | Agent Run 台账、Agent Run Review、Eval 候选队列 |
 | 自动化优化 | 有 loop skill、STATE.md、automation 设计；官方 cron 健康与 fallback runner 仍需持续验证 |

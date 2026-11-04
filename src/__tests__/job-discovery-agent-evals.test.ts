@@ -1,3 +1,4 @@
+import { createPostgresFixture, type PostgresFixture } from "./helpers/postgres-fixture";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import fs from "node:fs";
 import os from "node:os";
@@ -14,7 +15,7 @@ type ScanPortalsRawData = {
   createdScan?: boolean;
 };
 
-type ServerDbModule = typeof import("@/lib/server-db");
+type ServerDbModule = PostgresFixture;
 
 const TEST_USER_ID = "user-job-discovery-agent-evals";
 
@@ -33,19 +34,16 @@ async function loadDbHarness() {
   vi.resetModules();
   dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "zhiyuan-job-discovery-evals-"));
   process.env.DATA_DIR = dataDir;
-  process.env.DB_DRIVER = "sqlite";
-  delete process.env.ALLOW_SQLITE_LEGACY;
-  serverDb = await import("@/lib/server-db");
-  const db = serverDb.getDb();
-  db.prepare(
-    "INSERT INTO users (id, username, password_hash, display_name, role, status, token_version) VALUES (?, ?, ?, ?, ?, ?, 0)",
-  ).run(TEST_USER_ID, "job-discovery-eval-user", "hash", "Job Discovery Eval User", "member", "active");
+  process.env.DB_DRIVER = "postgres";
+  serverDb = await createPostgresFixture();
+  const db = serverDb.database;
+  (await db.query("INSERT INTO users (id, username, password_hash, display_name, role, status, token_version) VALUES ($1, $2, $3, $4, $5, $6, 0)", [TEST_USER_ID, "job-discovery-eval-user", "hash", "Job Discovery Eval User", "member", "active"]));
   return { db };
 }
 
-afterEach(() => {
+afterEach(async () => {
   if (serverDb) {
-    serverDb.getDb().close();
+    await serverDb.close();
     serverDb = null;
   }
   vi.resetModules();
@@ -55,7 +53,6 @@ afterEach(() => {
   }
   delete process.env.DATA_DIR;
   delete process.env.DB_DRIVER;
-  delete process.env.ALLOW_SQLITE_LEGACY;
 });
 
 describe("job discovery agent evals - baseline", () => {
@@ -79,7 +76,7 @@ describe("job discovery agent evals - baseline", () => {
     if (!result.success) return;
     expect(result.scanId).toBeTruthy();
     expect(result.readBack.scanId).toBe(result.scanId);
-    const row = db.prepare("SELECT id, user_id, status FROM scan_queue WHERE id = ?").get(result.scanId) as { id: string; user_id: string; status: string };
+    const row = (await db.query("SELECT id, user_id, status FROM scan_queue WHERE id = $1", [result.scanId])).rows[0] as { id: string; user_id: string; status: string };
     expect(row).toMatchObject({ id: result.scanId, user_id: TEST_USER_ID, status: "pending" });
   });
 
@@ -169,7 +166,7 @@ describe("job discovery agent evals - boundary", () => {
     if (!first.success || !second.success) return;
     expect(second.conflict).toBe(true);
     expect(second.scanId).toBe(first.scanId);
-    const count = db.prepare("SELECT COUNT(*) AS count FROM scan_queue WHERE user_id = ? AND status IN ('pending','running')").get(TEST_USER_ID) as { count: number };
+    const count = (await db.query("SELECT COUNT(*) AS count FROM scan_queue WHERE user_id = $1 AND status IN ('pending','running')", [TEST_USER_ID])).rows[0] as { count: number };
     expect(count.count).toBe(1);
   });
 
@@ -180,7 +177,7 @@ describe("job discovery agent evals - boundary", () => {
     const result = await startJobDiscoveryRunForUser(TEST_USER_ID, { titleKeywords: ["AI 产品经理"] });
 
     expect(result.success).toBe(true);
-    const jdCount = db.prepare("SELECT COUNT(*) AS count FROM jds WHERE user_id = ?").get(TEST_USER_ID) as { count: number };
+    const jdCount = (await db.query("SELECT COUNT(*) AS count FROM jds WHERE user_id = $1", [TEST_USER_ID])).rows[0] as { count: number };
     expect(jdCount.count).toBe(0);
   });
 

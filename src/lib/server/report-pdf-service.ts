@@ -7,7 +7,7 @@ import {
   type ExportArtifactRecord,
 } from "@/lib/server/export-artifact-service";
 import { markdownToSafeHtml } from "@/lib/server-markdown";
-import type { ReportRow } from "@/lib/server-db";
+import type { ReportRow } from "@/lib/server-data-types";
 import { formatFivePointScore } from "@/lib/score-scale";
 import { reportPdfSource } from "@/lib/server/report-pdf-source";
 import { readReportContent, readReportKeywords, validReportNumber } from "@/lib/report-content";

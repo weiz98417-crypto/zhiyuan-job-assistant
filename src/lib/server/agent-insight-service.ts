@@ -2,7 +2,7 @@ import type { ExecutionPrincipal } from "@/lib/agent/runtime/durable-agent-run";
 import { getAgentReadService } from "@/lib/agent/runtime/agent-read-service";
 import { assembleAgentMemoryContext } from "@/lib/agent/memory-context";
 import { getDataRepositories } from "@/lib/data-repositories";
-import type { ReportRow } from "@/lib/server-db";
+import type { ReportRow } from "@/lib/server-data-types";
 import { fivePointScoreOrZero, isPercentageScore } from "@/lib/score-scale";
 
 export async function getPipelineHealthForUser(

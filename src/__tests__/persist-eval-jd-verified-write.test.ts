@@ -1,9 +1,10 @@
+import { createPostgresFixture, type PostgresFixture } from "./helpers/postgres-fixture";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-type ServerDbModule = typeof import("@/lib/server-db");
+type ServerDbModule = PostgresFixture;
 
 const TEST_USER_ID = "user-persist-eval-jd";
 
@@ -14,8 +15,7 @@ async function loadRouteHarness() {
   vi.resetModules();
   dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "zhiyuan-persist-eval-jd-"));
   process.env.DATA_DIR = dataDir;
-  process.env.DB_DRIVER = "sqlite";
-  delete process.env.ALLOW_SQLITE_LEGACY;
+  process.env.DB_DRIVER = "postgres";
 
   vi.doMock("@/lib/auth", () => ({
     getCurrentUser: async () => ({
@@ -26,19 +26,17 @@ async function loadRouteHarness() {
     }),
   }));
 
-  serverDb = await import("@/lib/server-db");
+  serverDb = await createPostgresFixture();
   const route = await import("@/app/api/agent/persist-eval/route");
-  const db = serverDb.getDb();
-  db.prepare(
-    "INSERT INTO users (id, username, password_hash, display_name, role, status, token_version) VALUES (?, ?, ?, ?, ?, ?, 0)",
-  ).run(TEST_USER_ID, "persist-eval-user", "hash", "Persist Eval User", "member", "active");
+  const db = serverDb.database;
+  (await db.query("INSERT INTO users (id, username, password_hash, display_name, role, status, token_version) VALUES ($1, $2, $3, $4, $5, $6, 0)", [TEST_USER_ID, "persist-eval-user", "hash", "Persist Eval User", "member", "active"]));
   return { db, route };
 }
 
-afterEach(() => {
+afterEach(async () => {
   vi.doUnmock("@/lib/auth");
   if (serverDb) {
-    serverDb.getDb().close();
+    await serverDb.close();
     serverDb = null;
   }
   vi.resetModules();
@@ -48,7 +46,6 @@ afterEach(() => {
   }
   delete process.env.DATA_DIR;
   delete process.env.DB_DRIVER;
-  delete process.env.ALLOW_SQLITE_LEGACY;
 });
 
 describe("persist-eval JD verified write", () => {
@@ -79,7 +76,7 @@ describe("persist-eval JD verified write", () => {
     expect(json.reportReadBackVerified).toBe(true);
     expect(json.jdReadBackVerified).toBe(true);
 
-    const report = db.prepare("SELECT * FROM reports WHERE report_num = ?").get(json.reportNum) as { company: string; role: string; overall_score: number; blocks_json: string } | undefined;
+    const report = (await db.query("SELECT * FROM reports WHERE report_num = $1", [json.reportNum])).rows[0] as { company: string; role: string; overall_score: number; blocks_json: string } | undefined;
     expect(report).toMatchObject({
       company: "深圳评估科技",
       role: "AI 产品经理",
@@ -87,7 +84,7 @@ describe("persist-eval JD verified write", () => {
     });
     expect(report?.blocks_json).toContain("匹配 AI 产品方向");
 
-    const jd = db.prepare("SELECT * FROM jds WHERE id = ?").get(json.jdId) as { company: string; role: string; body: string; report_id: number } | undefined;
+    const jd = (await db.query("SELECT * FROM jds WHERE id = $1", [json.jdId])).rows[0] as { company: string; role: string; body: string; report_id: number } | undefined;
     expect(jd).toMatchObject({
       company: "深圳评估科技",
       role: "AI 产品经理",
@@ -166,11 +163,6 @@ describe("persist-eval JD verified write", () => {
         username: "persist-eval-user",
         role: "member",
         tokenVersion: 0,
-      }),
-    }));
-    vi.doMock("@/lib/server-db", () => ({
-      getDb: vi.fn(() => {
-        throw new Error("SQLite should not be used in postgres mode");
       }),
     }));
     vi.doMock("@/lib/postgres", () => ({
@@ -275,11 +267,6 @@ describe("persist-eval JD verified write", () => {
         username: "persist-eval-user",
         role: "member",
         tokenVersion: 0,
-      }),
-    }));
-    vi.doMock("@/lib/server-db", () => ({
-      getDb: vi.fn(() => {
-        throw new Error("SQLite should not be used in postgres mode");
       }),
     }));
     vi.doMock("@/lib/postgres", () => ({

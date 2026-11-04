@@ -16,7 +16,10 @@ import { ResearchDelegationService } from "@/lib/agent/runtime/research-delegati
 import { PostgresRunContextSource } from "@/lib/agent/runtime/postgres-run-context-source";
 
 const fixture = vi.hoisted(() => ({ runtime: null as DurableAgentRunService | null, executor: null as GovernedToolAttemptExecutor | null }));
-vi.mock("@/lib/agent/runtime/runtime-factory", () => ({ getDurableAgentRuntime: () => fixture.runtime }));
+vi.mock("@/lib/agent/runtime/runtime-factory", () => ({
+  getDurableAgentRuntime: () => fixture.runtime,
+  isDurableAgentRuntimeAvailable: () => true,
+}));
 vi.mock("@/lib/agent/runtime/governed-tool-runtime", () => ({ executeGovernedRuntimeTool: (input: GovernedRuntimeToolInput) =>
   fixture.executor!.execute({ ...input, idempotencyKey: input.requestId }) }));
 
@@ -62,7 +65,11 @@ describe.skipIf(!connectionString)("Spec40 isolated PostgreSQL collaboration que
       const parent = await runtime.createRun(principal, { requestId: randomUUID(), conversationId: null,
         taskType: "general_chat", agentId: "general", input: { content: "fixture parent" },
         contract: createAgentTaskContract({ taskType: "general_chat", target: "fixture parent" }) });
-      const claimed = (await runtime.claimNextRun({ workerId: "pg-negative-parent" }))!;
+      const claimed = await vi.waitFor(async () => {
+        const candidate = await runtime.claimNextRun({ workerId: "pg-negative-parent" });
+        expect(candidate).not.toBeNull();
+        return candidate!;
+      });
       const child = await runtime.createRun(principal, { requestId: randomUUID(), conversationId: null,
         taskType: scenario === "write-child" ? "resume_edit" : "delegated_research", agentId: "general",
         input: { content: "fixture child" }, parentRunId: parent.run.id,
@@ -124,6 +131,46 @@ describe.skipIf(!connectionString)("Spec40 isolated PostgreSQL collaboration que
     await pool.query("UPDATE agent_tool_attempts SET result_json=$2::jsonb WHERE id=$1",
       [refs[0].id, JSON.stringify({ success: true, data: null, llmSummary: "来源A已经变更" })]);
     expect((await service.prepare(params, context)).delegationId).not.toBe(before.delegationId);
+  });
+
+  it("does not let a displaced parent Worker cancel the research child adopted by its successor", async () => {
+    const runtime = new DurableAgentRunService(new PostgresAgentRunStore(withClient));
+    const principal = { userId: fixtureOwner };
+    const content = "请委派 general 专家研究星河公司的经营风险。";
+    const created = await runtime.createRun(principal, { requestId: randomUUID(), conversationId: null,
+      taskType: "general_chat", agentId: "general", input: { content },
+      contract: createAgentTaskContract({ taskType: "general_chat", target: content }) });
+    const parent = await vi.waitFor(async () => {
+      const candidate = await runtime.claimNextRun({ workerId: "displaced-parent" });
+      expect(candidate?.id).toBe(created.run.id);
+      return candidate!;
+    });
+    await runtime.saveCheckpoint({ runId: parent.id, workerId: parent.ownerId!, fencingToken: parent.fencingToken,
+      boundary: "before_delegation", context: { conversationMessages: [{ id: "takeover-source", role: "user", content }] },
+      plan: {}, budgets: {}, factRefs: [] });
+    const params = { target_agent_id: "general", goal: "星河公司的经营风险", dependency: "required" };
+    const context = { principal, runId: parent.id, workerId: parent.ownerId!, fencingToken: parent.fencingToken,
+      allowlist: ["delegate_research", "web_search"] };
+    const oldExecution = new ResearchDelegationService(runtime, 2_000).execute(params, context);
+    await vi.waitUntil(async () => (await pool.query("SELECT 1 FROM agent_runs WHERE parent_run_id=$1", [created.run.id])).rowCount === 1);
+    await pool.query("UPDATE agent_runs SET lease_expires_at=now()-interval '1 second' WHERE id=$1", [parent.id]);
+    const successor = (await runtime.claimNextRun({ workerId: "successor-parent" }))!;
+    expect(successor).toMatchObject({ id: parent.id, fencingToken: parent.fencingToken + 1 });
+    expect(await oldExecution).toMatchObject({ success: false });
+    const [child] = (await runtime.listRuns(principal)).filter((run) => run.parentRunId === parent.id);
+    expect(child.status).toBe("queued");
+    const findings = { schema: "research-findings/v1", findings: "可靠材料不足，不作安全判断。", keyPoints: [],
+      sourceArtifactIds: ["takeover-source"], limitations: ["缺少企业公告。"] };
+    const resumed = new ResearchDelegationService(runtime, 2_000).execute(params, { ...context,
+      workerId: successor.ownerId!, fencingToken: successor.fencingToken });
+    const childResult = await new AgentWorker({ workerId: "takeover-child", runtime,
+      engine: new DurableOrchestratorExecutionEngine({ runtime, researchLoop: async function* () {
+        yield { type: "text", content: JSON.stringify(findings) }; yield { type: "done" };
+      } }) }).runOnce();
+    expect(childResult).toMatchObject({ id: child.id, status: "succeeded" });
+    expect(await resumed).toMatchObject({ success: true, data: { childRunId: child.id, findings: findings.findings } });
+    expect((await pool.query("SELECT 1 FROM agent_runs WHERE parent_run_id=$1", [parent.id])).rowCount).toBe(1);
+    expect((await runtime.listEvents(principal, child.id, 0)).some((event) => event.type === "run.cancel_requested")).toBe(false);
   });
 
   it("queues a real child, reads an owned entity under its independent Worker fence, and lets the parent consume one structured result", async () => {

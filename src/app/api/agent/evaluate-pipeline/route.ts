@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/auth";
 import { getDataRepositories } from "@/lib/data-repositories";
-import type { AppRow, ReportRow } from "@/lib/server-db";
+import type { AppRow, ReportRow } from "@/lib/server-data-types";
 import { isFivePointScore } from "@/lib/score-scale";
 import { AgentWriteAuthorizationError, assertInteractiveWriteRequest } from "@/lib/server/agent-write-authorization";
 

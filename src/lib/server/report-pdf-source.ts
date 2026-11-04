@@ -1,4 +1,4 @@
-import type { ReportRow } from "@/lib/server-db";
+import type { ReportRow } from "@/lib/server-data-types";
 import type { ExportArtifactSource } from "@/lib/server/export-artifact-service";
 import { hashToolInput } from "@/lib/agent/runtime/tool-attempt-identity";
 

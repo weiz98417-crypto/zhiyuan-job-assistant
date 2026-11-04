@@ -1,9 +1,10 @@
+import { createPostgresFixture, type PostgresFixture } from "./helpers/postgres-fixture";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-type ServerDbModule = typeof import("@/lib/server-db");
+type ServerDbModule = PostgresFixture;
 
 let dataDir: string | null = null;
 let serverDb: ServerDbModule | null = null;
@@ -12,15 +13,17 @@ async function loadServerDb() {
   vi.resetModules();
   dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "zhiyuan-jd-dedup-"));
   process.env.DATA_DIR = dataDir;
-  process.env.DB_DRIVER = "sqlite";
-  delete process.env.ALLOW_SQLITE_LEGACY;
-  serverDb = await import("@/lib/server-db");
-  return serverDb;
+  process.env.DB_DRIVER = "postgres";
+  serverDb = await createPostgresFixture();
+  const repositories = (await import("@/lib/data-repositories")).getDataRepositories();
+  await repositories.users.create({ id: "dedup-owner", username: "dedup-owner", passwordHash: "synthetic", displayName: "Dedup", email: "", role: "member", status: "active" });
+  return { insertJD: (jd: import("@/lib/server-data-types").JDRow) => repositories.jds.insert(jd, "dedup-owner"),
+    findReusableJD: (input: { source_url?: string; body?: string }) => repositories.jds.findReusable(input, "dedup-owner") };
 }
 
-afterEach(() => {
+afterEach(async () => {
   if (serverDb) {
-    serverDb.getDb().close();
+    await serverDb.close();
     serverDb = null;
   }
   vi.resetModules();
@@ -30,13 +33,12 @@ afterEach(() => {
   }
   delete process.env.DATA_DIR;
   delete process.env.DB_DRIVER;
-  delete process.env.ALLOW_SQLITE_LEGACY;
 });
 
 describe("JD deduplication", () => {
   it("reuses an existing JD by source URL before checking body text", async () => {
     const { findReusableJD, insertJD } = await loadServerDb();
-    const jdId = insertJD({
+    const jdId = await insertJD({
       company: "深圳样例科技",
       role: "AI 产品经理",
       source_type: "discovery",
@@ -45,12 +47,12 @@ describe("JD deduplication", () => {
       keywords_json: "[]",
     });
 
-    const reusable = findReusableJD({
+    const reusable = await findReusableJD({
       source_url: "https://jobs.example.com/detail/ai-pm",
       body: "这是一段不同的手动粘贴正文，URL 命中时仍应优先复用已有 JD。",
     });
 
-    expect(reusable?.id).toBe(jdId);
+    expect(Number(reusable?.id)).toBe(jdId);
     expect(reusable?.company).toBe("深圳样例科技");
   });
 
@@ -62,7 +64,7 @@ describe("JD deduplication", () => {
       "任职要求:",
       "熟悉 LLM 应用、数据分析和跨团队项目推进。",
     ].join("\n");
-    const jdId = insertJD({
+    const jdId = await insertJD({
       company: "杭州样例智能",
       role: "Agent 产品经理",
       source_type: "discovery",
@@ -71,12 +73,12 @@ describe("JD deduplication", () => {
       keywords_json: "[]",
     });
 
-    const reusable = findReusableJD({
+    const reusable = await findReusableJD({
       source_url: "https://jobs.example.com/detail/agent-pm-new",
       body: " 岗位职责:   负责 AI 产品规划 和 Agent 场景落地。 任职要求: 熟悉 LLM 应用、数据分析和跨团队项目推进。 ",
     });
 
-    expect(reusable?.id).toBe(jdId);
+    expect(Number(reusable?.id)).toBe(jdId);
     expect(reusable?.role).toBe("Agent 产品经理");
   });
 });

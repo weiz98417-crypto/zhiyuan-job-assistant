@@ -1,7 +1,6 @@
 import type { PoolClient } from "pg";
 import { randomUUID } from "node:crypto";
 import { cvWriteToken } from "@/lib/resume/cv-snapshot";
-import { getDb } from "@/lib/server-db";
 import { normalizeOfferBonusUnit, nullableOfferBoolean, nullableOfferNumber } from "@/lib/offer-conditions";
 import {
   bootstrapPostgresSchema,
@@ -38,7 +37,6 @@ import type {
 } from "@/lib/server-data-types";
 import { normalizeApplicationStatus } from "@/lib/application-status";
 import { applicationInteger, ApplicationInputError } from "@/lib/application-validation";
-import { assertAgentWriteAllowed } from "@/lib/server/agent-write-authorization";
 import type {
   ResumeChunkRecord,
   ResumeDocumentRecord,
@@ -51,6 +49,7 @@ import type { CVData } from "@/types";
 import { stableContentHash } from "@/lib/agent/verified-action";
 import { sanitizeAuditMetadata } from "@/lib/security/audit-metadata";
 import { guardAgentRepositoryWrites } from "@/lib/server/agent-write-repositories";
+import { assertAgentWriteAllowed } from "@/lib/server/agent-write-authorization";
 
 type AnyRow = Record<string, unknown>;
 
@@ -435,30 +434,6 @@ export interface DataRepositories {
   };
 }
 
-function insertSqliteAuthSecurityEvent(
-  db: ReturnType<typeof getDb>,
-  event: AuthSecurityEventInput,
-): void {
-  db.prepare(`
-    INSERT INTO auth_security_events (
-      id, event_type, actor_user_id, target_user_id, actor_role, outcome,
-      reason_code, request_id, source_ip, user_agent, metadata_json
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-  `).run(
-    event.id,
-    event.eventType,
-    event.actorUserId || null,
-    event.targetUserId || null,
-    event.actorRole || null,
-    event.outcome,
-    event.reasonCode || null,
-    event.requestId,
-    event.sourceIp || null,
-    event.userAgent || null,
-    JSON.stringify(sanitizeAuditMetadata(event.metadata)),
-  );
-}
-
 function mapAuthSecurityEventRow(row: AnyRow): AuthSecurityEventRecord {
   let metadata: Record<string, unknown> = {};
   if (typeof row.metadata_json === 'string') {
@@ -525,8 +500,8 @@ async function insertPostgresAuthSecurityEvent(
 }
 
 export function getDataRepositories(): DataRepositories {
-  const driver = getDatabaseDriver();
-  return guardAgentRepositoryWrites(driver === "postgres" ? createPostgresRepositories() : createSqliteRepositories());
+  getDatabaseDriver();
+  return guardAgentRepositoryWrites(createPostgresRepositories());
 }
 
 let selectedDatabaseReady: { driver: DatabaseDriver; promise: Promise<void> } | null = null;
@@ -541,485 +516,6 @@ export async function assertSelectedDatabaseReady(): Promise<void> {
     selectedDatabaseReady = { driver, promise };
   }
   await selectedDatabaseReady.promise;
-}
-
-function createSqliteRepositories(): DataRepositories {
-  return {
-    driver: "sqlite",
-    async assertReady() {
-      getDb().prepare("SELECT 1").get();
-    },
-    users: {
-      async findByUsername(username) {
-        return getDb().prepare("SELECT * FROM users WHERE username = ?").get(username) as UserRecord | undefined;
-      },
-      async findByUsernameOrEmail(identifier) {
-        const db = getDb();
-        const username = db.prepare(`
-          SELECT * FROM users WHERE lower(username) = lower(?) LIMIT 1
-        `).get(identifier) as UserRecord | undefined;
-        if (username) return username;
-        const emailMatches = db.prepare(`
-          SELECT * FROM users
-          WHERE email <> '' AND lower(email) = lower(?)
-          LIMIT 2
-        `).all(identifier) as UserRecord[];
-        return emailMatches.length === 1 ? emailMatches[0] : undefined;
-      },
-      async findById(id) {
-        return getDb().prepare("SELECT * FROM users WHERE id = ?").get(id) as UserRecord | undefined;
-      },
-      async list(status) {
-        const sql = status ? "SELECT * FROM users WHERE status = ? ORDER BY created_at DESC" : "SELECT * FROM users ORDER BY created_at DESC";
-        const rows = status ? getDb().prepare(sql).all(status) : getDb().prepare(sql).all();
-        return rows as UserRecord[];
-      },
-      async countActiveAdmins() {
-        return Number((getDb().prepare("SELECT COUNT(*) as cnt FROM users WHERE status = 'active' AND role IN ('admin', 'superadmin')").get() as { cnt: number }).cnt);
-      },
-      async create(input) {
-        getDb().prepare(`
-          INSERT INTO users (id, username, password_hash, display_name, email, role, status, token_version)
-          VALUES (?, ?, ?, ?, ?, ?, ?, 0)
-        `).run(input.id, input.username, input.passwordHash, input.displayName, input.email, input.role, input.status);
-      },
-      async updateLastLogin(id) {
-        getDb().prepare("UPDATE users SET last_login_at = datetime('now') WHERE id = ?").run(id);
-      },
-      async activateFirstAdmin(id) {
-        getDb().prepare("UPDATE users SET role = 'superadmin', status = 'active' WHERE id = ?").run(id);
-      },
-      async verifyTokenVersion(userId, tokenVersion) {
-        const user = getDb().prepare("SELECT token_version FROM users WHERE id = ?").get(userId) as { token_version: number } | undefined;
-        return Boolean(user && user.token_version === tokenVersion);
-      },
-      async updateStatus(id, status, approvedBy) {
-        getDb().prepare(`
-          UPDATE users SET status = ?, token_version = token_version + 1,
-          approved_at = datetime('now'), approved_by = ?
-          WHERE id = ?
-        `).run(status, approvedBy, id);
-        return this.findById(id);
-      },
-      async updateStatusWithAudit(input) {
-        const db = getDb();
-        const update = db.transaction((): SecureUserMutationResult => {
-          const target = db.prepare("SELECT * FROM users WHERE id = ?").get(input.userId) as UserRecord | undefined;
-          if (!target) {
-            insertSqliteAuthSecurityEvent(db, {
-              ...input.event, outcome: 'failure', reasonCode: 'TARGET_NOT_FOUND',
-            });
-            return { ok: false, reason: 'TARGET_NOT_FOUND' };
-          }
-          if (
-            target.role === 'superadmin' &&
-            target.status === 'active' &&
-            input.status !== 'active'
-          ) {
-            const count = Number((db.prepare(`
-              SELECT COUNT(*) AS count FROM users
-              WHERE role = 'superadmin' AND status = 'active'
-            `).get() as { count: number }).count);
-            if (count <= 1) {
-              insertSqliteAuthSecurityEvent(db, {
-                ...input.event, outcome: 'failure', reasonCode: 'LAST_ACTIVE_SUPERADMIN',
-              });
-              db.prepare("UPDATE users SET last_security_event_at = datetime('now') WHERE id = ?").run(input.userId);
-              return { ok: false, reason: 'LAST_ACTIVE_SUPERADMIN' };
-            }
-          }
-          db.prepare(`
-            UPDATE users
-            SET status = ?, token_version = token_version + 1,
-                approved_at = datetime('now'), approved_by = ?,
-                last_security_event_at = datetime('now')
-            WHERE id = ?
-          `).run(input.status, input.approvedBy, input.userId);
-          insertSqliteAuthSecurityEvent(db, input.event);
-          const user = db.prepare("SELECT * FROM users WHERE id = ?").get(input.userId) as UserRecord;
-          return { ok: true, user };
-        });
-        return update();
-      },
-      async updateRole(id, role) {
-        getDb().prepare("UPDATE users SET role = ?, token_version = token_version + 1 WHERE id = ?").run(role, id);
-        return this.findById(id);
-      },
-      async updateRoleWithAudit(input) {
-        const db = getDb();
-        const update = db.transaction((): SecureUserMutationResult => {
-          const target = db.prepare(
-            "SELECT * FROM users WHERE id = ?",
-          ).get(input.userId) as UserRecord | undefined;
-          if (!target) {
-            insertSqliteAuthSecurityEvent(db, {
-              ...input.event,
-              outcome: 'failure',
-              reasonCode: 'TARGET_NOT_FOUND',
-            });
-            return { ok: false, reason: 'TARGET_NOT_FOUND' };
-          }
-
-          if (
-            target.role === 'superadmin' &&
-            target.status === 'active' &&
-            input.role !== 'superadmin'
-          ) {
-            const count = Number((db.prepare(`
-              SELECT COUNT(*) AS count
-              FROM users
-              WHERE role = 'superadmin' AND status = 'active'
-            `).get() as { count: number }).count);
-            if (count <= 1) {
-              insertSqliteAuthSecurityEvent(db, {
-                ...input.event,
-                outcome: 'failure',
-                reasonCode: 'LAST_ACTIVE_SUPERADMIN',
-              });
-              db.prepare(
-                "UPDATE users SET last_security_event_at = datetime('now') WHERE id = ?",
-              ).run(input.userId);
-              return { ok: false, reason: 'LAST_ACTIVE_SUPERADMIN' };
-            }
-          }
-
-          db.prepare(`
-            UPDATE users
-            SET role = ?, token_version = token_version + 1,
-                last_security_event_at = datetime('now')
-            WHERE id = ?
-          `).run(input.role, input.userId);
-          insertSqliteAuthSecurityEvent(db, input.event);
-          const user = db.prepare("SELECT * FROM users WHERE id = ?").get(input.userId) as UserRecord;
-          return { ok: true, user };
-        });
-        return update();
-      },
-      async resetPassword(id, passwordHash) {
-        return getDb().prepare("UPDATE users SET password_hash = ?, token_version = token_version + 1 WHERE id = ?").run(passwordHash, id).changes > 0;
-      },
-      async resetPasswordWithAudit(input) {
-        const db = getDb();
-        const reset = db.transaction(() => {
-          const result = db.prepare(`
-            UPDATE users
-            SET password_hash = ?,
-                token_version = token_version + 1,
-                password_changed_at = datetime('now'),
-                password_changed_by = ?,
-                must_change_password = 1,
-                last_security_event_at = datetime('now')
-            WHERE id = ?
-          `).run(input.passwordHash, input.changedBy, input.userId);
-          if (result.changes === 0) return false;
-          insertSqliteAuthSecurityEvent(db, input.event);
-          return true;
-        });
-        return reset();
-      },
-      async changeOwnPassword(input) {
-        const db = getDb();
-        const change = db.transaction(() => {
-          const result = db.prepare(`
-            UPDATE users
-            SET password_hash = ?,
-                token_version = token_version + 1,
-                password_changed_at = datetime('now'),
-                password_changed_by = ?,
-                must_change_password = 0,
-                last_security_event_at = datetime('now')
-            WHERE id = ?
-          `).run(input.passwordHash, input.changedBy, input.userId);
-          if (result.changes === 0) return false;
-          insertSqliteAuthSecurityEvent(db, input.event);
-          return true;
-        });
-        return change();
-      },
-      async deleteWithAudit(input) {
-        const db = getDb();
-        const remove = db.transaction((): SecureUserDeleteResult => {
-          const target = db.prepare("SELECT * FROM users WHERE id = ?").get(input.userId) as UserRecord | undefined;
-          if (!target) {
-            insertSqliteAuthSecurityEvent(db, {
-              ...input.event, outcome: 'failure', reasonCode: 'TARGET_NOT_FOUND',
-            });
-            return { ok: false, reason: 'TARGET_NOT_FOUND' };
-          }
-          if (target.role === 'superadmin' && target.status === 'active') {
-            const count = Number((db.prepare(`
-              SELECT COUNT(*) AS count FROM users
-              WHERE role = 'superadmin' AND status = 'active'
-            `).get() as { count: number }).count);
-            if (count <= 1) {
-              insertSqliteAuthSecurityEvent(db, {
-                ...input.event, outcome: 'failure', reasonCode: 'LAST_ACTIVE_SUPERADMIN',
-              });
-              db.prepare("UPDATE users SET last_security_event_at = datetime('now') WHERE id = ?").run(input.userId);
-              return { ok: false, reason: 'LAST_ACTIVE_SUPERADMIN' };
-            }
-          }
-          for (const table of USER_PRIVATE_TABLES) {
-            try { db.prepare(`DELETE FROM ${table} WHERE user_id = ?`).run(input.userId); } catch { /* old databases may omit tables */ }
-          }
-          insertSqliteAuthSecurityEvent(db, input.event);
-          db.prepare("DELETE FROM users WHERE id = ?").run(input.userId);
-          return { ok: true, username: target.username };
-        });
-        return remove();
-      },
-      async deleteCascade(id) {
-        const db = getDb();
-        const tx = db.transaction(() => {
-          for (const table of USER_PRIVATE_TABLES) {
-            try { db.prepare(`DELETE FROM ${table} WHERE user_id = ?`).run(id); } catch { /* table may not exist in old db */ }
-          }
-          return db.prepare("DELETE FROM users WHERE id = ?").run(id).changes > 0;
-        });
-        return tx();
-      },
-    },
-    securityEvents: {
-      async append(event) {
-        const db = getDb();
-        const append = db.transaction(() => {
-          insertSqliteAuthSecurityEvent(db, event);
-          const userId = event.targetUserId || event.actorUserId;
-          if (userId) {
-            db.prepare(
-              "UPDATE users SET last_security_event_at = datetime('now') WHERE id = ?",
-            ).run(userId);
-          }
-        });
-        append();
-      },
-      async list(filters) {
-        const where: string[] = [];
-        const params: unknown[] = [];
-        const add = (column: string, value?: string) => {
-          if (!value) return;
-          where.push(`${column} = ?`);
-          params.push(value);
-        };
-        add('event_type', filters.eventType);
-        add('outcome', filters.outcome);
-        add('actor_user_id', filters.actorUserId);
-        add('target_user_id', filters.targetUserId);
-        const clause = where.length ? ` WHERE ${where.join(' AND ')}` : '';
-        const db = getDb();
-        const total = Number((db.prepare(
-          `SELECT COUNT(*) AS count FROM auth_security_events${clause}`,
-        ).get(...params) as { count: number }).count);
-        const rows = db.prepare(`
-          SELECT * FROM auth_security_events${clause}
-          ORDER BY created_at DESC, id DESC
-          LIMIT ? OFFSET ?
-        `).all(...params, filters.limit, filters.offset) as AnyRow[];
-        return { events: rows.map(mapAuthSecurityEventRow), total };
-      },
-    },
-    passwordRecoveryRequests: createSqlitePasswordRecoveryRepository(),
-    cv: {
-      async getSnapshot(userId) {
-        const db = getDb();
-        return db.transaction(() => ({
-          cv: db.prepare("SELECT data_json, write_revision FROM cv_data WHERE user_id = ?").get(userId) as CvDataRecord | undefined,
-          activeDocument: db.prepare("SELECT * FROM resume_documents WHERE user_id = ? AND status = 'active' ORDER BY activated_at DESC, created_at DESC LIMIT 1").get(userId) as ResumeDocumentRecord | undefined,
-          reservedVersionIds: (db.prepare("SELECT version_id FROM resume_documents WHERE user_id = ?").all(userId) as { version_id: string }[]).map((document) => document.version_id),
-        }))();
-      },
-      async get(userId) {
-        return getDb().prepare("SELECT data_json, write_revision FROM cv_data WHERE user_id = ?").get(userId) as CvDataRecord | undefined;
-      },
-      async upsert(userId, data) {
-        data = prepareCvWrite(data);
-        const dataJson = JSON.stringify(data || {});
-        const db = getDb();
-        db.transaction(() => {
-          const existing = db.prepare("SELECT id FROM cv_data WHERE user_id = ?").get(userId);
-          if (existing) db.prepare("UPDATE cv_data SET data_json = ?, write_revision = ?, updated_at = datetime('now') WHERE user_id = ?").run(dataJson, randomUUID(), userId);
-          else db.prepare("INSERT INTO cv_data (user_id, data_json, write_revision, updated_at) VALUES (?, ?, ?, datetime('now'))").run(userId, dataJson, randomUUID());
-          syncSqliteResumeDocumentProjection(db, userId, data);
-        })();
-      },
-      async upsertIfCurrent(userId, data, expectation) {
-        data = prepareCvWrite(data);
-        const dataJson = JSON.stringify(data || {});
-        const db = getDb();
-        db.transaction(() => {
-          const current = db.prepare("SELECT data_json, write_revision FROM cv_data WHERE user_id = ?").get(userId) as CvDataRecord | undefined;
-          assertCvWriteExpectation(current?.data_json, expectation, current?.write_revision);
-          const reserved = (db.prepare("SELECT version_id FROM resume_documents WHERE user_id = ?").all(userId) as { version_id: string }[]).map((document) => document.version_id);
-          assertCvVersionIdsAvailable(data, current, reserved);
-          if (current) db.prepare("UPDATE cv_data SET data_json = ?, write_revision = ?, updated_at = datetime('now') WHERE user_id = ?").run(dataJson, randomUUID(), userId);
-          else db.prepare("INSERT INTO cv_data (user_id, data_json, write_revision, updated_at) VALUES (?, ?, ?, datetime('now'))").run(userId, dataJson, randomUUID());
-          syncSqliteResumeDocumentProjection(db, userId, data);
-        })();
-      },
-    },
-    resumeDocuments: createSqliteResumeDocumentRepository(),
-    resumeDrafts: createSqliteResumeDraftRepository(),
-    resumeEditProposals: createSqliteResumeEditProposalRepository(),
-    applications: {
-      async list(filters, userId) {
-        let sql = "SELECT * FROM applications WHERE user_id = ?";
-        const params: unknown[] = [userId];
-        if (filters.id) { sql += " AND id = ?"; params.push(filters.id); }
-        if (filters.reportNum) { sql += " AND (num = ? OR report_path LIKE ?)"; params.push(filters.reportNum, `%${String(filters.reportNum).padStart(3, "0")}%`); }
-        if (filters.jdId) { sql += " AND jd_id = ?"; params.push(filters.jdId); }
-        if (filters.status) { sql += " AND lower(status) = ?"; params.push(normalizeApplicationStatus(filters.status)); }
-        if (filters.company) { sql += " AND company LIKE ?"; params.push(`%${filters.company}%`); }
-        if (filters.role) { sql += " AND role LIKE ?"; params.push(`%${filters.role}%`); }
-        if (typeof filters.score_min === "number" && Number.isFinite(filters.score_min)) { sql += " AND score >= ?"; params.push(filters.score_min); }
-        if (filters.date_from) { sql += " AND date >= ?"; params.push(filters.date_from); }
-        sql += " ORDER BY num DESC";
-        if (filters.limit) { sql += " LIMIT ?"; params.push(filters.limit); }
-        if (filters.offset) { sql += " OFFSET ?"; params.push(filters.offset); }
-        return (getDb().prepare(sql).all(...params) as AppRow[]).map(normalizeApplicationRecord);
-      },
-      async get(id, userId) {
-        const row = getDb().prepare("SELECT * FROM applications WHERE id = ? AND user_id = ?").get(id, userId) as AppRow | undefined;
-        return row ? normalizeApplicationRecord(row) : undefined;
-      },
-      async upsert(app, userId) {
-        const payload = normalizeApplicationPayload(app);
-        const existing = getDb().prepare("SELECT id FROM applications WHERE user_id = ? AND lower(company) = lower(?) AND lower(role) = lower(?)").get(userId, payload.company, payload.role) as { id: number } | undefined;
-        if (existing) {
-          getDb().prepare(`
-            UPDATE applications SET num=@num, date=@date, score=@score, status=@status, pdf_generated=@pdf_generated,
-              report_path=@report_path, notes=@notes, jd_id=COALESCE(@jd_id, jd_id),
-              source_url=COALESCE(NULLIF(@source_url, ''), source_url),
-              metadata_json=@metadata_json, updated_at=datetime('now')
-            WHERE id=@id AND user_id=@user_id
-          `).run({ ...payload, id: existing.id, user_id: userId });
-          const updated = await this.get(existing.id, userId);
-          if (!updated) throw new Error("Application upsert read-back failed");
-          return updated;
-        }
-        const result = getDb().prepare(`
-          INSERT INTO applications (user_id, num, date, company, role, score, status, pdf_generated, report_path, notes, jd_id, source_url, metadata_json, updated_at)
-          VALUES (@user_id, @num, @date, @company, @role, @score, @status, @pdf_generated, @report_path, @notes, @jd_id, @source_url, @metadata_json, datetime('now'))
-          ON CONFLICT(user_id, company, role) DO UPDATE SET
-            score=excluded.score, status=excluded.status, report_path=excluded.report_path,
-            notes=excluded.notes, jd_id=COALESCE(excluded.jd_id, applications.jd_id),
-            source_url=COALESCE(NULLIF(excluded.source_url, ''), applications.source_url),
-            metadata_json=excluded.metadata_json, updated_at=datetime('now')
-        `).run({ ...payload, user_id: userId });
-        const id = Number(result.lastInsertRowid) || (getDb().prepare("SELECT id FROM applications WHERE user_id = ? AND lower(company) = lower(?) AND lower(role) = lower(?)").get(userId, payload.company, payload.role) as { id: number } | undefined)?.id;
-        const saved = id ? await this.get(id, userId) : undefined;
-        if (!saved) throw new Error("Application upsert read-back failed");
-        return saved;
-      },
-      async updateStatus(id, status, userId, note) {
-        const normalized = normalizeApplicationStatus(status);
-        getDb().prepare("UPDATE applications SET status = ?, notes = COALESCE(NULLIF(?, ''), notes), updated_at = datetime('now') WHERE id = ? AND user_id = ?")
-          .run(normalized, note || "", id, userId);
-        return this.get(id, userId);
-      },
-      async insertEvent(event, userId) {
-        const payload = normalizeApplicationEventPayload(event);
-        const result = getDb().prepare(`
-          INSERT INTO application_events (user_id, application_id, event_type, from_status, to_status, note, source, metadata_json)
-          VALUES (@user_id, @application_id, @event_type, @from_status, @to_status, @note, @source, @metadata_json)
-        `).run({ ...payload, user_id: userId });
-        const row = getDb().prepare("SELECT * FROM application_events WHERE id = ? AND user_id = ?").get(Number(result.lastInsertRowid), userId) as ApplicationEventRow | undefined;
-        if (!row) throw new Error("Application event read-back failed");
-        return normalizeApplicationEventRecord(row);
-      },
-      async listEvents(applicationId, userId) {
-        return (getDb().prepare("SELECT * FROM application_events WHERE application_id = ? AND user_id = ? ORDER BY created_at DESC, id DESC").all(applicationId, userId) as ApplicationEventRow[])
-          .map(normalizeApplicationEventRecord);
-      },
-    },
-    reports: {
-      async list(userId) {
-        return userId
-          ? getDb().prepare("SELECT * FROM reports WHERE user_id = ? ORDER BY report_num DESC").all(userId) as ReportRow[]
-          : getDb().prepare("SELECT * FROM reports ORDER BY report_num DESC").all() as ReportRow[];
-      },
-      async get(reportNum, userId) {
-        const sql = userId ? "SELECT * FROM reports WHERE report_num = ? AND user_id = ?" : "SELECT * FROM reports WHERE report_num = ?";
-        const params = userId ? [reportNum, userId] : [reportNum];
-        return getDb().prepare(sql).get(...params) as ReportRow | undefined;
-      },
-      async upsert(report, userId) {
-        getDb().prepare(`
-          INSERT INTO reports (user_id, report_num, date, company, role, archetype, overall_score, legitimacy, blocks_json, keywords_json, source_hash)
-          VALUES (@userId, @report_num, @date, @company, @role, @archetype, @overall_score, @legitimacy, @blocks_json, @keywords_json, @source_hash)
-          ON CONFLICT(report_num) DO UPDATE SET
-            date=excluded.date, company=excluded.company, role=excluded.role, archetype=excluded.archetype,
-            overall_score=excluded.overall_score, legitimacy=excluded.legitimacy,
-            blocks_json=excluded.blocks_json, keywords_json=excluded.keywords_json,
-            source_hash=excluded.source_hash
-        `).run({ ...report, source_hash: report.source_hash || "", userId: userId || null });
-      },
-      async updateMetadata(reportNum, next, userId) {
-        const report = await this.get(reportNum, userId);
-        if (!report) return undefined;
-        const db = getDb();
-        const tx = db.transaction(() => {
-          db.prepare(`
-            UPDATE reports SET company = @company, role = @role, archetype = @archetype,
-              legitimacy = @legitimacy, keywords_json = @keywords_json
-            WHERE report_num = @report_num ${userId ? "AND user_id = @user_id" : ""}
-          `).run({ ...next, report_num: reportNum, user_id: userId });
-          db.prepare("UPDATE applications SET company = @company, role = @role, updated_at = datetime('now') WHERE company = @oldCompany AND role = @oldRole")
-            .run({ company: next.company, role: next.role, oldCompany: report.company, oldRole: report.role });
-          db.prepare("UPDATE jds SET company = @company, role = @role WHERE report_id = @report_num")
-            .run({ company: next.company, role: next.role, report_num: reportNum });
-        });
-        tx();
-        return this.get(reportNum, userId);
-      },
-      async delete(reportNum, userId) {
-        const report = await this.get(reportNum, userId);
-        if (!report) return false;
-        const db = getDb();
-        const tx = db.transaction(() => {
-          db.prepare("UPDATE jds SET report_id = NULL WHERE report_id = ? OR report_id = ?").run(reportNum, report.id || reportNum);
-          const result = userId
-            ? db.prepare("DELETE FROM reports WHERE report_num = ? AND user_id = ?").run(reportNum, userId)
-            : db.prepare("DELETE FROM reports WHERE report_num = ?").run(reportNum);
-          return result.changes > 0;
-        });
-        return tx();
-      },
-    },
-    jds: createSqliteJdRepository(),
-    profiles: createSqliteProfileRepository(),
-    signals: createSqliteSignalRepository(),
-    referenceResumes: createSqliteReferenceResumeRepository(),
-    sessions: createSqliteSessionRepository(),
-    stories: createSqliteStoryRepository(),
-    offers: createSqliteOfferRepository(),
-    offerReports: createSqliteOfferReportRepository(),
-    news: createSqliteNewsRepository(),
-    preferences: {
-      async record(preference, userId) {
-        getDb().prepare(`
-          INSERT INTO optimization_preferences (user_id, section_id, variant_type, action, original_text, optimized_text, operation)
-          VALUES (@user_id, @section_id, @variant_type, @action, @original_text, @optimized_text, @operation)
-        `).run({
-          user_id: userId,
-          section_id: preference.section_id,
-          variant_type: preference.variant_type,
-          action: preference.action,
-          original_text: preference.original_text || null,
-          optimized_text: preference.optimized_text || null,
-          operation: preference.operation || "",
-        });
-      },
-      async listRecent(userId, limit = 10) {
-        return getDb().prepare(`
-          SELECT * FROM optimization_preferences
-          WHERE user_id = ? OR user_id IS NULL
-          ORDER BY created_at DESC
-          LIMIT ?
-        `).all(userId, limit) as PreferenceRow[];
-      },
-    },
-    agentPreferences: createSqliteAgentPreferenceRepository(),
-  };
 }
 
 function createPostgresRepositories(): DataRepositories {
@@ -1411,78 +907,6 @@ function createPostgresSecurityEventRepository(): DataRepositories["securityEven
   };
 }
 
-function createSqlitePasswordRecoveryRepository(): DataRepositories['passwordRecoveryRequests'] {
-  return {
-    async submitForUser(input) {
-      const db = getDb();
-      const submit = db.transaction(() => {
-        const existing = db.prepare(`
-          SELECT * FROM password_recovery_requests
-          WHERE user_id = ? AND status = 'pending'
-        `).get(input.userId) as AnyRow | undefined;
-        if (existing) {
-          db.prepare(`
-            UPDATE password_recovery_requests
-            SET source_ip = ?, user_agent = ?, requested_at = datetime('now')
-            WHERE id = ?
-          `).run(input.sourceIp || null, input.userAgent || null, existing.id);
-        } else {
-          db.prepare(`
-            INSERT INTO password_recovery_requests (
-              id, user_id, status, source_ip, user_agent
-            ) VALUES (?, ?, 'pending', ?, ?)
-          `).run(input.id, input.userId, input.sourceIp || null, input.userAgent || null);
-        }
-        insertSqliteAuthSecurityEvent(db, input.event);
-        db.prepare(
-          "UPDATE users SET last_security_event_at = datetime('now') WHERE id = ?",
-        ).run(input.userId);
-        const row = db.prepare(`
-          SELECT * FROM password_recovery_requests
-          WHERE user_id = ? AND status = 'pending'
-        `).get(input.userId) as AnyRow;
-        return mapPasswordRecoveryRequestRow(row);
-      });
-      return submit();
-    },
-    async listPending() {
-      const rows = getDb().prepare(`
-        SELECT * FROM password_recovery_requests
-        WHERE status = 'pending'
-        ORDER BY requested_at DESC
-      `).all() as AnyRow[];
-      return rows.map(mapPasswordRecoveryRequestRow);
-    },
-    async completeWithPasswordReset(input) {
-      const db = getDb();
-      const complete = db.transaction(() => {
-        const request = db.prepare(`
-          SELECT id FROM password_recovery_requests
-          WHERE id = ? AND user_id = ? AND status = 'pending'
-        `).get(input.requestId, input.userId);
-        if (!request) return false;
-        const user = db.prepare(`
-          UPDATE users
-          SET password_hash = ?, token_version = token_version + 1,
-              password_changed_at = datetime('now'), password_changed_by = ?,
-              must_change_password = 1, last_security_event_at = datetime('now')
-          WHERE id = ?
-        `).run(input.passwordHash, input.changedBy, input.userId);
-        if (user.changes === 0) return false;
-        db.prepare(`
-          UPDATE password_recovery_requests
-          SET status = 'completed', resolved_at = datetime('now'),
-              resolved_by = ?, resolution = 'temporary_password_issued'
-          WHERE id = ?
-        `).run(input.changedBy, input.requestId);
-        insertSqliteAuthSecurityEvent(db, input.event);
-        return true;
-      });
-      return complete();
-    },
-  };
-}
-
 function createPostgresPasswordRecoveryRepository(): DataRepositories['passwordRecoveryRequests'] {
   return {
     async submitForUser(input) {
@@ -1634,108 +1058,6 @@ function createPostgresCvRepository(): DataRepositories["cv"] {
   };
 }
 
-function createSqliteResumeDocumentRepository(): DataRepositories["resumeDocuments"] {
-  return {
-    async createIntake(input, userId) {
-      const db = getDb();
-      const transaction = db.transaction(() => {
-        const current = db.prepare("SELECT data_json, write_revision FROM cv_data WHERE user_id = ?").get(userId) as CvDataRecord | undefined;
-        assertCvWriteExpectation(current?.data_json, { activeVersion: "", baseHash: "", writeToken: input.expectedCvToken }, current?.write_revision);
-        if (input.activate) {
-          db.prepare(`
-            UPDATE resume_documents
-            SET status = 'archived', updated_at = datetime('now')
-            WHERE user_id = ? AND status = 'active'
-          `).run(userId);
-        }
-        db.prepare(`
-          INSERT INTO resume_documents (
-            id, user_id, version_id, label, status, source_type, source_artifact_id,
-            content_hash, sections_json, integrity_json, activated_at, updated_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
-        `).run(
-          input.document.id,
-          userId,
-          input.document.version_id,
-          input.document.label,
-          input.document.status,
-          input.document.source_type,
-          input.document.source_artifact_id,
-          input.document.content_hash,
-          input.document.sections_json,
-          input.document.integrity_json,
-          input.document.activated_at || null,
-        );
-        db.prepare(`
-          INSERT INTO resume_source_artifacts (
-            id, user_id, document_id, source_type, filename, mime_type, raw_text,
-            original_base64, extraction_json, source_hash
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        `).run(
-          input.artifact.id,
-          userId,
-          input.artifact.document_id,
-          input.artifact.source_type,
-          input.artifact.filename,
-          input.artifact.mime_type,
-          input.artifact.raw_text,
-          input.artifact.original_base64,
-          input.artifact.extraction_json,
-          input.artifact.source_hash,
-        );
-        const insertChunk = db.prepare(`
-          INSERT INTO resume_chunks (
-            id, user_id, document_id, chunk_index, start_offset, end_offset,
-            content, sections_json, content_hash
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-        `);
-        for (const chunk of input.chunks) {
-          insertChunk.run(
-            chunk.id,
-            userId,
-            chunk.document_id,
-            chunk.chunk_index,
-            chunk.start_offset,
-            chunk.end_offset,
-            chunk.content,
-            chunk.sections_json,
-            chunk.content_hash,
-          );
-        }
-        const dataJson = JSON.stringify(prepareCvWrite(input.cvData));
-        const existing = db.prepare("SELECT id FROM cv_data WHERE user_id = ?").get(userId);
-        const writeRevision = randomUUID();
-        if (existing) db.prepare("UPDATE cv_data SET data_json = ?, write_revision = ?, updated_at = datetime('now') WHERE user_id = ?").run(dataJson, writeRevision, userId);
-        else db.prepare("INSERT INTO cv_data (user_id, data_json, write_revision, updated_at) VALUES (?, ?, ?, datetime('now'))").run(userId, dataJson, writeRevision);
-        const document = db.prepare("SELECT * FROM resume_documents WHERE id = ? AND user_id = ?").get(input.document.id, userId) as ResumeDocumentRecord;
-        return { ...document, writeToken: cvWriteToken(dataJson, writeRevision) };
-      });
-      return transaction();
-    },
-    async getActive(userId) {
-      return getDb().prepare(`
-        SELECT * FROM resume_documents
-        WHERE user_id = ? AND status = 'active'
-        ORDER BY activated_at DESC, created_at DESC LIMIT 1
-      `).get(userId) as ResumeDocumentRecord | undefined;
-    },
-    async get(id, userId) {
-      return getDb().prepare("SELECT * FROM resume_documents WHERE id = ? AND user_id = ?").get(id, userId) as ResumeDocumentRecord | undefined;
-    },
-    async list(userId) {
-      return getDb().prepare("SELECT * FROM resume_documents WHERE user_id = ? ORDER BY created_at DESC").all(userId) as ResumeDocumentRecord[];
-    },
-    async getArtifact(documentId, userId) {
-      return getDb().prepare("SELECT * FROM resume_source_artifacts WHERE document_id = ? AND user_id = ?").get(documentId, userId) as ResumeSourceArtifactRecord | undefined;
-    },
-    async listChunks(documentId, userId) {
-      return getDb().prepare(`
-        SELECT * FROM resume_chunks WHERE document_id = ? AND user_id = ? ORDER BY chunk_index ASC
-      `).all(documentId, userId) as ResumeChunkRecord[];
-    },
-  };
-}
-
 function createPostgresResumeDocumentRepository(): DataRepositories["resumeDocuments"] {
   return {
     async createIntake(input, userId) {
@@ -1844,55 +1166,6 @@ function createPostgresResumeDocumentRepository(): DataRepositories["resumeDocum
   };
 }
 
-function createSqliteResumeDraftRepository(): DataRepositories["resumeDrafts"] {
-  return {
-    async createArtifact(inputs, userId) {
-      const db = getDb();
-      const transaction = db.transaction(() => {
-        const insert = db.prepare(`
-          INSERT INTO resume_drafts (
-            id, user_id, document_id, artifact_id, variant_id, title, status,
-            base_version, base_hash, patches_json, content_json, integrity_json, updated_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
-        `);
-        for (const input of inputs) {
-          insert.run(
-            input.id,
-            userId,
-            input.document_id || null,
-            input.artifact_id,
-            input.variant_id,
-            input.title,
-            input.status,
-            input.base_version,
-            input.base_hash,
-            input.patches_json,
-            input.content_json,
-            input.integrity_json,
-          );
-        }
-        if (!inputs.length) return [];
-        return db.prepare(`
-          SELECT * FROM resume_drafts WHERE artifact_id = ? AND user_id = ? ORDER BY created_at ASC
-        `).all(inputs[0].artifact_id, userId) as ResumeDraftRecord[];
-      });
-      return transaction();
-    },
-    async get(id, userId) {
-      return getDb().prepare("SELECT * FROM resume_drafts WHERE id = ? AND user_id = ?").get(id, userId) as ResumeDraftRecord | undefined;
-    },
-    async listByArtifact(artifactId, userId) {
-      return getDb().prepare(`
-        SELECT * FROM resume_drafts WHERE artifact_id = ? AND user_id = ? ORDER BY created_at ASC
-      `).all(artifactId, userId) as ResumeDraftRecord[];
-    },
-    async updateStatus(id, status, userId) {
-      getDb().prepare("UPDATE resume_drafts SET status = ?, updated_at = datetime('now') WHERE id = ? AND user_id = ?").run(status, id, userId);
-      return this.get(id, userId);
-    },
-  };
-}
-
 function createPostgresResumeDraftRepository(): DataRepositories["resumeDrafts"] {
   return {
     async createArtifact(inputs, userId) {
@@ -1971,108 +1244,6 @@ export interface ApplicationEventInput {
   note?: string;
   source?: string;
   metadata_json?: string;
-}
-
-function createSqliteResumeEditProposalRepository(): DataRepositories["resumeEditProposals"] {
-  return {
-    async create(input, userId) {
-      const row = buildResumeEditProposalRecord(input);
-      getDb().prepare(`
-        INSERT INTO resume_edit_proposals (
-          id, user_id, section_id, base_version, base_hash, original_content,
-          proposed_content, proposed_hash, reason, risk_flags_json, status, updated_at
-        ) VALUES (
-          @id, @user_id, @section_id, @base_version, @base_hash, @original_content,
-          @proposed_content, @proposed_hash, @reason, @risk_flags_json, @status, datetime('now')
-        )
-      `).run({ ...row, user_id: userId });
-      return (await this.get(row.id, userId)) || { ...row, user_id: userId };
-    },
-    async get(id, userId) {
-      return getDb().prepare("SELECT * FROM resume_edit_proposals WHERE id = ? AND user_id = ?").get(id, userId) as ResumeEditProposalRecord | undefined;
-    },
-    async listPending(userId) {
-      return getDb().prepare(`
-        SELECT * FROM resume_edit_proposals
-        WHERE user_id = ? AND status = 'pending'
-        ORDER BY updated_at DESC
-      `).all(userId) as ResumeEditProposalRecord[];
-    },
-    async listByStatus(userId, status, limit = 20) {
-      const safeLimit = Math.max(1, Math.min(50, Math.floor(limit)));
-      return getDb().prepare(`
-        SELECT * FROM resume_edit_proposals
-        WHERE user_id = ? AND status = ?
-        ORDER BY updated_at DESC
-        LIMIT ?
-      `).all(userId, status, safeLimit) as ResumeEditProposalRecord[];
-    },
-    async apply(id, userId, expected) {
-      const db = getDb();
-      const tx = db.transaction(() => {
-        const proposal = db.prepare("SELECT * FROM resume_edit_proposals WHERE id = ? AND user_id = ?").get(id, userId) as ResumeEditProposalRecord | undefined;
-        if (!proposal) throw new ResumeEditProposalApplyError("proposal_not_found", "Resume edit proposal was not found.");
-
-        const cvRow = db.prepare("SELECT data_json FROM cv_data WHERE user_id = ?").get(userId) as { data_json?: string } | undefined;
-        const original = parseCvDataJson(cvRow?.data_json);
-        const applied = applyResumeEditProposalToCvData(proposal, original, expected);
-        const reserved = (db.prepare("SELECT version_id FROM resume_documents WHERE user_id = ?").all(userId) as { version_id: string }[]).map((document) => document.version_id);
-        const revision = createProposalRevision(original, applied.cvData, reserved, proposal.id);
-        applied.cvData = revision.cvData;
-        applied.appliedVersion = revision.versionId;
-        applied.appliedHash = stableContentHash((revision.cvData.versions as Record<string, unknown>)[revision.versionId]);
-        persistSqliteProposalDocument(db, userId, proposal.base_version, revision, proposal.id);
-
-        const writeRevision = randomUUID();
-        const result = db.prepare("UPDATE cv_data SET data_json = ?, write_revision = ?, updated_at = datetime('now') WHERE user_id = ?").run(JSON.stringify(applied.cvData), writeRevision, userId);
-        if (result.changes === 0) throw new ResumeEditProposalApplyError("cv_missing", "CV data row was not found.");
-        syncSqliteResumeDocumentProjection(db, userId, applied.cvData);
-
-        db.prepare("UPDATE resume_edit_proposals SET status = 'applied', applied_version = ?, applied_cv_token = ?, updated_at = datetime('now') WHERE id = ? AND user_id = ?")
-          .run(revision.versionId, cvWriteToken(revision.cvData, writeRevision), id, userId);
-        const updatedProposal = db.prepare("SELECT * FROM resume_edit_proposals WHERE id = ? AND user_id = ?").get(id, userId) as ResumeEditProposalRecord | undefined;
-        return { ...applied, proposal: updatedProposal || { ...proposal, status: "applied" as const } };
-      });
-      return tx();
-    },
-    async discard(id, userId) {
-      const db = getDb();
-      const tx = db.transaction(() => {
-        const proposal = db.prepare("SELECT * FROM resume_edit_proposals WHERE id = ? AND user_id = ?").get(id, userId) as ResumeEditProposalRecord | undefined;
-        if (!proposal) throw new ResumeEditProposalApplyError("proposal_not_found", "Resume edit proposal was not found.");
-        if (proposal.status !== "pending") throw new ResumeEditProposalApplyError("proposal_not_pending", "Only pending resume edit proposals can be discarded.");
-        db.prepare("UPDATE resume_edit_proposals SET status = 'discarded', updated_at = datetime('now') WHERE id = ? AND user_id = ?").run(id, userId);
-        const updated = db.prepare("SELECT * FROM resume_edit_proposals WHERE id = ? AND user_id = ?").get(id, userId) as ResumeEditProposalRecord | undefined;
-        return updated || { ...proposal, status: "discarded" as const };
-      });
-      return tx();
-    },
-    async rollback(id, userId) {
-      const db = getDb();
-      const tx = db.transaction(() => {
-        const proposal = db.prepare("SELECT * FROM resume_edit_proposals WHERE id = ? AND user_id = ?").get(id, userId) as ResumeEditProposalRecord | undefined;
-        if (!proposal) throw new ResumeEditProposalApplyError("proposal_not_found", "Resume edit proposal was not found.");
-
-        const cvRow = db.prepare("SELECT data_json, write_revision FROM cv_data WHERE user_id = ?").get(userId) as CvDataRecord | undefined;
-        const original = parseCvDataJson(cvRow?.data_json);
-        const rollback = rollbackResumeEditProposalInCvData(proposal, original, cvRow?.write_revision);
-        const reserved = (db.prepare("SELECT version_id FROM resume_documents WHERE user_id = ?").all(userId) as { version_id: string }[]).map((document) => document.version_id);
-        const revision = createProposalRevision(original, rollback.cvData, reserved, proposal.id);
-        rollback.cvData = revision.cvData;
-        rollback.rollbackVersion = revision.versionId;
-        persistSqliteProposalDocument(db, userId, String(original.activeVersion), revision, proposal.id);
-
-        const result = db.prepare("UPDATE cv_data SET data_json = ?, write_revision = ?, updated_at = datetime('now') WHERE user_id = ?").run(JSON.stringify(rollback.cvData), randomUUID(), userId);
-        if (result.changes === 0) throw new ResumeEditProposalApplyError("cv_missing", "CV data row was not found.");
-        syncSqliteResumeDocumentProjection(db, userId, rollback.cvData);
-
-        db.prepare("UPDATE resume_edit_proposals SET status = 'rolled_back', rollback_version = ?, updated_at = datetime('now') WHERE id = ? AND user_id = ?").run(revision.versionId, id, userId);
-        const updated = db.prepare("SELECT * FROM resume_edit_proposals WHERE id = ? AND user_id = ?").get(id, userId) as ResumeEditProposalRecord | undefined;
-        return { ...rollback, proposal: updated || { ...proposal, status: "rolled_back" as const } };
-      });
-      return tx();
-    },
-  };
 }
 
 function createPostgresResumeEditProposalRepository(): DataRepositories["resumeEditProposals"] {
@@ -2444,57 +1615,6 @@ function createPostgresReportRepository(): DataRepositories["reports"] {
   };
 }
 
-function createSqliteJdRepository(): DataRepositories["jds"] {
-  return {
-    async list(userId) {
-      const sql = userId ? "SELECT * FROM jds WHERE user_id = ? OR user_id IS NULL ORDER BY id DESC" : "SELECT * FROM jds ORDER BY id DESC";
-      return (userId ? getDb().prepare(sql).all(userId) : getDb().prepare(sql).all()) as JDRow[];
-    },
-    async get(id, userId) {
-      const sql = userId ? "SELECT * FROM jds WHERE id = ? AND (user_id = ? OR user_id IS NULL)" : "SELECT * FROM jds WHERE id = ?";
-      return (userId ? getDb().prepare(sql).get(id, userId) : getDb().prepare(sql).get(id)) as JDRow | undefined;
-    },
-    async insert(jd, userId) {
-      const result = getDb().prepare(`
-        INSERT INTO jds (user_id, company, role, source_type, source_url, body, keywords_json, report_id)
-        VALUES (?, @company, @role, @source_type, @source_url, @body, @keywords_json, @report_id)
-      `).run(userId || null, { ...jd, source_url: jd.source_url || "", report_id: jd.report_id ?? null });
-      return Number(result.lastInsertRowid);
-    },
-    async findReusable(input, userId) {
-      if (input.source_url) {
-        const sql = userId
-          ? "SELECT * FROM jds WHERE source_url = ? AND (user_id = ? OR user_id IS NULL) ORDER BY id DESC LIMIT 1"
-          : "SELECT * FROM jds WHERE source_url = ? ORDER BY id DESC LIMIT 1";
-        const byUrl = (userId ? getDb().prepare(sql).get(input.source_url, userId) : getDb().prepare(sql).get(input.source_url)) as JDRow | undefined;
-        if (byUrl) return byUrl;
-      }
-      const normalized = normalizeBodyForMatch(input.body || "");
-      if (!normalized) return undefined;
-      const rows = await this.list(userId);
-      return rows.find((row) => normalizeBodyForMatch(row.body) === normalized);
-    },
-    async update(id, updates, userId) {
-      const keys = ["company", "role", "body", "source_type", "source_url", "keywords_json", "report_id"].filter((key) => updates[key as keyof JDRow] !== undefined);
-      if (!keys.length) return this.get(id, userId);
-      const sets = keys.map((key) => `${key} = @${key}`);
-      const params: Record<string, unknown> = { id, user_id: userId };
-      for (const key of keys) params[key] = updates[key as keyof JDRow];
-      const sql = `UPDATE jds SET ${sets.join(", ")} WHERE id = @id ${userId ? "AND (user_id = @user_id OR user_id IS NULL)" : ""}`;
-      getDb().prepare(sql).run(params);
-      return this.get(id, userId);
-    },
-    async delete(id, userId) {
-      const db = getDb();
-      db.prepare("UPDATE scan_jobs SET jd_id = NULL, status = CASE WHEN status IN ('saved','evaluating') THEN 'viewed' ELSE status END WHERE jd_id = ?").run(id);
-      const result = userId
-        ? db.prepare("DELETE FROM jds WHERE id = ? AND (user_id = ? OR user_id IS NULL)").run(id, userId)
-        : db.prepare("DELETE FROM jds WHERE id = ?").run(id);
-      return result.changes;
-    },
-  };
-}
-
 function createPostgresJdRepository(): DataRepositories["jds"] {
   return {
     async list(userId) {
@@ -2555,22 +1675,6 @@ function createPostgresJdRepository(): DataRepositories["jds"] {
   };
 }
 
-function createSqliteProfileRepository(): DataRepositories["profiles"] {
-  return {
-    async get(userId) {
-      return getDb().prepare("SELECT * FROM profiles WHERE user_id = ? LIMIT 1").get(userId) as ProfileRow | undefined;
-    },
-    async upsert(userId, dataJson, historyJson, goalsJson = "{}") {
-      const existing = await this.get(userId);
-      if (existing) getDb().prepare("UPDATE profiles SET data_json=?, goals_json=?, history_json=?, last_updated=datetime('now') WHERE user_id=?").run(dataJson, goalsJson, historyJson, userId);
-      else getDb().prepare("INSERT INTO profiles (data_json, goals_json, history_json, user_id, last_updated) VALUES (?, ?, ?, ?, datetime('now'))").run(dataJson, goalsJson, historyJson, userId);
-    },
-    async deleteSignals(userId) {
-      return getDb().prepare("DELETE FROM profile_signals WHERE user_id = ?").run(userId).changes;
-    },
-  };
-}
-
 function createPostgresProfileRepository(): DataRepositories["profiles"] {
   return {
     async get(userId) {
@@ -2586,56 +1690,6 @@ function createPostgresProfileRepository(): DataRepositories["profiles"] {
     },
     async deleteSignals(userId) {
       return withPostgresClient(async (client) => Number((await client.query("DELETE FROM profile_signals WHERE user_id=$1", [userId])).rowCount || 0));
-    },
-  };
-}
-
-function createSqliteSignalRepository(): DataRepositories["signals"] {
-  return {
-    async insert(signal, userId) {
-      const result = getDb().prepare(`
-        INSERT INTO profile_signals (user_id, source, signal_type, content_json, session_id)
-        VALUES (@user_id, @source, @signal_type, @content_json, @session_id)
-      `).run({ user_id: userId, source: signal.source, signal_type: signal.signal_type, content_json: signal.content_json, session_id: signal.session_id || null });
-      return Number(result.lastInsertRowid);
-    },
-    async insertMany(signals, userId) {
-      const stmt = getDb().prepare("INSERT INTO profile_signals (user_id, source, signal_type, content_json, session_id) VALUES (@user_id, @source, @signal_type, @content_json, @session_id)");
-      const ids: number[] = [];
-      const tx = getDb().transaction(() => {
-        for (const signal of signals) {
-          const result = stmt.run({ user_id: userId, ...signal, session_id: signal.session_id || null });
-          ids.push(Number(result.lastInsertRowid));
-        }
-      });
-      tx();
-      return ids;
-    },
-    async query(query, userId) {
-      const conditions = ["user_id = @user_id"];
-      const params: Record<string, unknown> = { user_id: userId };
-      if (query.signal_type) { conditions.push("signal_type = @signal_type"); params.signal_type = query.signal_type; }
-      if (query.source) { conditions.push("source = @source"); params.source = query.source; }
-      if (query.since) { conditions.push("created_at >= @since"); params.since = query.since; }
-      let sql = `SELECT * FROM profile_signals WHERE ${conditions.join(" AND ")} ORDER BY created_at DESC`;
-      if (query.limit) { sql += " LIMIT @limit"; params.limit = query.limit; }
-      return getDb().prepare(sql).all(params) as SignalRow[];
-    },
-    async get(id, userId) {
-      return getDb().prepare("SELECT * FROM profile_signals WHERE id = ? AND user_id = ?").get(id, userId) as SignalRow | undefined;
-    },
-    async update(id, signal, userId) {
-      const sets: string[] = [];
-      const params: Record<string, unknown> = { id, user_id: userId };
-      if (signal.source !== undefined) { sets.push("source = @source"); params.source = signal.source; }
-      if (signal.signal_type !== undefined) { sets.push("signal_type = @signal_type"); params.signal_type = signal.signal_type; }
-      if (signal.content_json !== undefined) { sets.push("content_json = @content_json"); params.content_json = signal.content_json; }
-      if (signal.session_id !== undefined) { sets.push("session_id = @session_id"); params.session_id = signal.session_id || null; }
-      if (!sets.length) return false;
-      return getDb().prepare(`UPDATE profile_signals SET ${sets.join(", ")} WHERE id = @id AND user_id = @user_id`).run(params).changes > 0;
-    },
-    async delete(id, userId) {
-      return getDb().prepare("DELETE FROM profile_signals WHERE id = ? AND user_id = ?").run(id, userId).changes > 0;
     },
   };
 }
@@ -2697,102 +1751,6 @@ function createPostgresSignalRepository(): DataRepositories["signals"] {
     },
     async delete(id, userId) {
       return withPostgresClient(async (client) => Boolean((await client.query("DELETE FROM profile_signals WHERE id=$1 AND user_id=$2", [id, userId])).rowCount));
-    },
-  };
-}
-
-function createSqliteReferenceResumeRepository(): DataRepositories["referenceResumes"] {
-  return {
-    async insert(row, userId) {
-      const result = getDb().prepare(`
-        INSERT INTO reference_resumes (
-          user_id, name, source, sections_json, raw_text, tags, notes, role_category,
-          industry_tags, seniority, visibility, status, quality_score, anonymized,
-          shared_text_redacted, source_hash, metadata_json, approved_by, approved_at
-        )
-        VALUES (
-          @user_id, @name, @source, @sections_json, @raw_text, @tags, @notes, @role_category,
-          @industry_tags, @seniority, @visibility, @status, @quality_score, @anonymized,
-          @shared_text_redacted, @source_hash, @metadata_json, @approved_by, @approved_at
-        )
-      `).run({
-        ...row,
-        user_id: userId || null,
-        tags: row.tags || "[]",
-        notes: row.notes || "",
-        role_category: row.role_category || "",
-        industry_tags: row.industry_tags || "[]",
-        seniority: row.seniority || "",
-        visibility: row.visibility || "private",
-        status: row.status || "active",
-        quality_score: row.quality_score || 0,
-        anonymized: row.anonymized ? 1 : 0,
-        shared_text_redacted: row.shared_text_redacted || "",
-        source_hash: row.source_hash || "",
-        metadata_json: row.metadata_json || "{}",
-        approved_by: row.approved_by || null,
-        approved_at: row.approved_at || null,
-      });
-      return Number(result.lastInsertRowid);
-    },
-    async list(userId) {
-      const columns = "id, user_id, name, source, tags, notes, role_category, visibility, status, quality_score, anonymized, created_at, updated_at";
-      const sql = userId ? `SELECT ${columns} FROM reference_resumes WHERE user_id = ? OR visibility = 'team' ORDER BY created_at DESC` : `SELECT ${columns} FROM reference_resumes ORDER BY created_at DESC`;
-      return (userId ? getDb().prepare(sql).all(userId) : getDb().prepare(sql).all()) as ReferenceResumeSummary[];
-    },
-    async search(query, limit, userId) {
-      try {
-        const terms = query.replace(/['"]/g, "").split(/\s+/).filter(Boolean).map((term) => `"${term}"`).join(" OR ");
-        if (!terms) return [];
-        const userClause = userId ? "AND (rr.user_id = @user_id OR rr.visibility = 'team')" : "";
-        return getDb().prepare(`
-          SELECT rr.* FROM reference_resumes rr
-          INNER JOIN reference_resumes_fts fts ON rr.id = fts.rowid
-          WHERE reference_resumes_fts MATCH @query ${userClause}
-          ORDER BY rank LIMIT @limit
-        `).all({ query: terms, limit, user_id: userId }) as ReferenceResumeRow[];
-      } catch {
-        const userClause = userId ? "AND (user_id = @user_id OR visibility = 'team')" : "";
-        return getDb().prepare(`SELECT * FROM reference_resumes WHERE raw_text LIKE @like ${userClause} ORDER BY id DESC LIMIT @limit`).all({ like: `%${query.slice(0, 50)}%`, limit, user_id: userId }) as ReferenceResumeRow[];
-      }
-    },
-    async get(id, userId) {
-      const sql = userId ? "SELECT * FROM reference_resumes WHERE id = ? AND (user_id = ? OR visibility = 'team')" : "SELECT * FROM reference_resumes WHERE id = ?";
-      return (userId ? getDb().prepare(sql).get(id, userId) : getDb().prepare(sql).get(id)) as ReferenceResumeRow | undefined;
-    },
-    async update(id, updates, userId) {
-      const sets: string[] = [];
-      const params: Record<string, unknown> = { id, user_id: userId };
-      for (const key of [
-        "name", "sections_json", "raw_text", "tags", "notes", "role_category",
-        "industry_tags", "seniority", "visibility", "status", "quality_score",
-        "anonymized", "shared_text_redacted", "source_hash", "metadata_json",
-        "approved_by", "approved_at",
-      ] as const) {
-        if (updates[key] !== undefined) { sets.push(`${key} = @${key}`); params[key] = updates[key]; }
-      }
-      if (!sets.length) return false;
-      sets.push("updated_at = datetime('now')");
-      const sql = `UPDATE reference_resumes SET ${sets.join(", ")} WHERE id = @id ${userId ? "AND user_id = @user_id" : ""}`;
-      return getDb().prepare(sql).run(params).changes > 0;
-    },
-    async delete(id, userId) {
-      const sql = userId ? "DELETE FROM reference_resumes WHERE id = ? AND user_id = ?" : "DELETE FROM reference_resumes WHERE id = ?";
-      return (userId ? getDb().prepare(sql).run(id, userId) : getDb().prepare(sql).run(id)).changes > 0;
-    },
-    async nameExists(name, excludeId, userId) {
-      let sql = "SELECT id FROM reference_resumes WHERE name = ?";
-      const params: unknown[] = [name];
-      if (excludeId) { sql += " AND id != ?"; params.push(excludeId); }
-      if (userId) { sql += " AND user_id = ?"; params.push(userId); }
-      return Boolean(getDb().prepare(sql).get(...params));
-    },
-    async findBySourceHash(sourceHash, userId) {
-      if (!sourceHash) return undefined;
-      const sql = userId
-        ? "SELECT * FROM reference_resumes WHERE source_hash = ? AND user_id = ? ORDER BY id DESC LIMIT 1"
-        : "SELECT * FROM reference_resumes WHERE source_hash = ? ORDER BY id DESC LIMIT 1";
-      return (userId ? getDb().prepare(sql).get(sourceHash, userId) : getDb().prepare(sql).get(sourceHash)) as ReferenceResumeRow | undefined;
     },
   };
 }
@@ -2890,38 +1848,6 @@ function createPostgresReferenceResumeRepository(): DataRepositories["referenceR
   };
 }
 
-function createSqliteSessionRepository(): DataRepositories["sessions"] {
-  return {
-    async list(userId) {
-      return getDb().prepare(`
-        SELECT id, title, messages_json, memory_digest, interview_state_json, agent_state_json, pinned, deleted_at, created_at, updated_at
-        FROM sessions WHERE deleted_at IS NULL AND user_id = ? ORDER BY updated_at DESC LIMIT 50
-      `).all(userId) as AnyRow[];
-    },
-    async create(input, userId) {
-      return Number(getDb().prepare("INSERT INTO sessions (title, messages_json, memory_digest, interview_state_json, agent_state_json, user_id) VALUES (?, ?, ?, ?, ?, ?)")
-        .run(input.title || "新对话", JSON.stringify(input.messages || []), input.memoryDigest || null, JSON.stringify(input.interviewState || {}), JSON.stringify(input.agentState || {}), userId).lastInsertRowid);
-    },
-    async get(id, userId) {
-      return getDb().prepare("SELECT * FROM sessions WHERE id = ? AND user_id = ?").get(id, userId) as AnyRow | undefined;
-    },
-    async update(id, userId, updates) {
-      const { sets, values } = buildSessionUpdate(updates, "sqlite");
-      if (!sets.length) return false;
-      values.push(id, userId);
-      const expectedVersion = updates.expectedInterviewCheckpointVersion;
-      let condition = "";
-      if (expectedVersion !== undefined) {
-        values.push(expectedVersion);
-        condition = " AND COALESCE(json_extract(interview_state_json, '$.checkpointVersion'), 0) = ?";
-      } else if (updates.interviewState !== undefined || updates.agentState !== undefined) {
-        condition = " AND COALESCE(json_extract(interview_state_json, '$.checkpointVersion'), 0) = 0";
-      }
-      return getDb().prepare(`UPDATE sessions SET ${sets.join(", ")}, updated_at = datetime('now') WHERE id = ? AND user_id = ?${condition}`).run(...values).changes > 0;
-    },
-  };
-}
-
 function createPostgresSessionRepository(): DataRepositories["sessions"] {
   return {
     async list(userId) {
@@ -2940,7 +1866,7 @@ function createPostgresSessionRepository(): DataRepositories["sessions"] {
       return withPostgresClient(async (client) => one<AnyRow>(await client.query("SELECT * FROM sessions WHERE id=$1 AND user_id=$2", [id, userId])));
     },
     async update(id, userId, updates) {
-      const { sets, values } = buildSessionUpdate(updates, "postgres");
+      const { sets, values } = buildSessionUpdate(updates);
       if (!sets.length) return false;
       values.push(id, userId);
       const ownerCondition = `id = $${values.length - 1} AND user_id = $${values.length}`;
@@ -2953,28 +1879,6 @@ function createPostgresSessionRepository(): DataRepositories["sessions"] {
         condition = " AND COALESCE((interview_state_json->>'checkpointVersion')::integer, 0) = 0";
       }
       return withPostgresClient(async (client) => Boolean((await client.query(`UPDATE sessions SET ${sets.join(", ")}, updated_at = now() WHERE ${ownerCondition}${condition}`, values)).rowCount));
-    },
-  };
-}
-
-function createSqliteStoryRepository(): DataRepositories["stories"] {
-  return {
-    async list(userId) {
-      return getDb().prepare("SELECT * FROM stories WHERE user_id = ? ORDER BY created_at DESC").all(userId) as AnyRow[];
-    },
-    async create(input, userId) {
-      return Number(getDb().prepare(`
-        INSERT INTO stories (user_id, title, situation, task, action, result, tags_json)
-        VALUES (?, ?, ?, ?, ?, ?, ?)
-      `).run(
-        userId,
-        input.title,
-        input.situation || "",
-        input.task || "",
-        input.action || "",
-        input.result || "",
-        JSON.stringify(input.tags || []),
-      ).lastInsertRowid);
     },
   };
 }
@@ -3005,22 +1909,6 @@ function createPostgresStoryRepository(): DataRepositories["stories"] {
   };
 }
 
-function createSqliteAgentPreferenceRepository(): DataRepositories["agentPreferences"] {
-  return {
-    async list(userId) {
-      return getDb().prepare("SELECT * FROM agent_preferences WHERE user_id = ?").all(userId) as AnyRow[];
-    },
-    async upsert(input, userId) {
-      getDb().prepare(`
-        INSERT INTO agent_preferences (user_id, entity_type, entity_key, weight, decay_rate, last_updated)
-        VALUES (?, ?, ?, ?, ?, datetime('now'))
-        ON CONFLICT(entity_type, entity_key) DO UPDATE SET
-          weight = excluded.weight, last_updated = datetime('now')
-      `).run(userId, input.entity_type, input.entity_key, input.weight ?? 1.0, input.decay_rate ?? 0.05);
-    },
-  };
-}
-
 function createPostgresAgentPreferenceRepository(): DataRepositories["agentPreferences"] {
   return {
     async list(userId) {
@@ -3033,50 +1921,6 @@ function createPostgresAgentPreferenceRepository(): DataRepositories["agentPrefe
         ON CONFLICT (user_id, entity_type, entity_key) DO UPDATE SET
           weight = EXCLUDED.weight, last_updated = now()
       `, [userId, input.entity_type, input.entity_key, input.weight ?? 1.0, input.decay_rate ?? 0.05]));
-    },
-  };
-}
-
-function createSqliteNewsRepository(): DataRepositories["news"] {
-  return {
-    async cache(news) {
-      if (!news.length) return;
-      const db = getDb();
-      const del = db.prepare("DELETE FROM news_cache WHERE source = ? AND source_name = ?");
-      const ins = db.prepare(`
-        INSERT INTO news_cache (source, source_name, title, summary, url, published_at)
-        VALUES (@source, @source_name, @title, @summary, @url, @published_at)
-      `);
-      const tx = db.transaction(() => {
-        for (const item of news) {
-          del.run(item.source, item.source_name || null);
-          ins.run({
-            source: item.source,
-            source_name: item.source_name || null,
-            title: item.title,
-            summary: item.summary || null,
-            url: item.url || null,
-            published_at: item.published_at || null,
-          });
-        }
-      });
-      tx();
-    },
-    async list(source, limit = 5) {
-      return getDb().prepare(
-        "SELECT * FROM news_cache WHERE source = ? ORDER BY cached_at DESC LIMIT ?",
-      ).all(source, limit) as NewsCacheRow[];
-    },
-    async cleanExpired(maxAgeHours = 24) {
-      return getDb().prepare(
-        `DELETE FROM news_cache WHERE cached_at < datetime('now', '-' || ? || ' hours')`,
-      ).run(maxAgeHours).changes;
-    },
-    async isFresh(source, maxAgeHours = 6) {
-      const row = getDb().prepare(
-        `SELECT cached_at FROM news_cache WHERE source = ? AND cached_at > datetime('now', '-' || ? || ' hours') LIMIT 1`,
-      ).get(source, maxAgeHours) as { cached_at: string } | undefined;
-      return Boolean(row);
     },
   };
 }
@@ -3130,66 +1974,6 @@ function createPostgresNewsRepository(): DataRepositories["news"] {
         "SELECT cached_at FROM news_cache WHERE source = $1 AND cached_at > now() - make_interval(hours => $2::int) LIMIT 1",
         [source, maxAgeHours],
       )).rowCount));
-    },
-  };
-}
-
-function createSqliteOfferRepository(): DataRepositories["offers"] {
-  return {
-    async list(userId) {
-      return getDb().prepare("SELECT * FROM offers WHERE user_id = ? ORDER BY created_at DESC").all(userId) as AnyRow[];
-    },
-    async get(id, userId) {
-      return getDb().prepare("SELECT * FROM offers WHERE id = ? AND user_id = ?").get(id, userId) as AnyRow | undefined;
-    },
-    async upsert(input, userId) {
-      const db = getDb();
-      const monthlySalaryK = normalizeMonthlySalaryK(input.monthly_salary);
-      const existing = db.prepare("SELECT id FROM offers WHERE user_id = ? AND company = ? AND role = ?").get(userId, input.company, input.role) as { id: number } | undefined;
-      const values = offerValues(input, monthlySalaryK);
-      if (existing) {
-        db.prepare(`
-          UPDATE offers SET monthly_salary=?, months_per_year=?, annual_bonus=?, has_social_insurance=?, housing_fund_rate=?,
-            options=?, probation_months=?, start_date=?, other_benefits=?, location=?, level=?, employment_form=?, employer_name=?,
-            contract_months=?, overtime_policy=?, bonus_guarantee=?, equity_type=?, equity_vesting=?, commute_minutes=?,
-            city_cost_level=?, job_nature=?, benefits_json=?, application_id=?, annual_bonus_unit=?, social_insurance_base_type=?, social_insurance_base_k=?, annual_bonus_included_in_salary=?, updated_at=datetime('now') WHERE id=?
-        `).run(...values, existing.id);
-        return { id: existing.id, updated: true };
-      }
-      const result = db.prepare(`
-        INSERT INTO offers (user_id, company, role, monthly_salary, months_per_year, annual_bonus, has_social_insurance,
-          housing_fund_rate, options, probation_months, start_date, other_benefits, location, level, employment_form,
-          employer_name, contract_months, overtime_policy, bonus_guarantee, equity_type, equity_vesting, commute_minutes,
-          city_cost_level, job_nature, benefits_json, application_id, annual_bonus_unit, social_insurance_base_type, social_insurance_base_k, annual_bonus_included_in_salary)
-        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
-      `).run(userId, input.company, input.role, ...values);
-      return { id: Number(result.lastInsertRowid), created: true };
-    },
-    async update(id, input, userId) {
-      const existing = await this.get(id, userId);
-      if (!existing) return undefined;
-      const next = { ...existing, ...input };
-      const monthlySalaryK = normalizeMonthlySalaryK(next.monthly_salary);
-      const values = offerValues(next, monthlySalaryK);
-      getDb().prepare(`
-        UPDATE offers SET company=?, role=?, monthly_salary=?, months_per_year=?, annual_bonus=?, has_social_insurance=?, housing_fund_rate=?,
-          options=?, probation_months=?, start_date=?, other_benefits=?, location=?, level=?, employment_form=?, employer_name=?,
-          contract_months=?, overtime_policy=?, bonus_guarantee=?, equity_type=?, equity_vesting=?, commute_minutes=?,
-          city_cost_level=?, job_nature=?, benefits_json=?, application_id=?, annual_bonus_unit=?, social_insurance_base_type=?, social_insurance_base_k=?, annual_bonus_included_in_salary=?, updated_at=datetime('now') WHERE id=? AND user_id=?
-      `).run(next.company, next.role, ...values, id, userId);
-      return this.get(id, userId);
-    },
-    async delete(id, userId) {
-      const db = getDb();
-      const offer = db.prepare("SELECT id FROM offers WHERE id = ? AND user_id = ?").get(id, userId);
-      if (!offer) return null;
-      const reportIds = (db.prepare("SELECT id FROM offer_reports WHERE user_id = ? AND offer_id = ?").all(userId, id) as { id: number }[]).map((row) => row.id);
-      const tx = db.transaction(() => {
-        if (reportIds.length) db.prepare(`DELETE FROM offer_reports WHERE id IN (${reportIds.map(() => "?").join(",")})`).run(...reportIds);
-        db.prepare("DELETE FROM offers WHERE id = ? AND user_id = ?").run(id, userId);
-      });
-      tx();
-      return { offerId: id, deletedReports: reportIds.length };
     },
   };
 }
@@ -3430,17 +2214,17 @@ function normalizeApplicationEventRecord(row: ApplicationEventRow): ApplicationE
   };
 }
 
-function buildSessionUpdate(updates: AnyRow, driver: DatabaseDriver) {
+function buildSessionUpdate(updates: AnyRow) {
   const sets: string[] = [];
   const values: unknown[] = [];
   const add = (column: string, value: unknown, json = false) => {
     values.push(json ? JSON.stringify(value || {}) : value);
-    const placeholder = driver === "postgres" ? `$${values.length}${json ? "::jsonb" : ""}` : "?";
+    const placeholder = `$${values.length}${json ? "::jsonb" : ""}`;
     sets.push(`${column} = ${placeholder}`);
   };
   if (updates.title !== undefined) add("title", updates.title);
   if (updates.messages !== undefined) add("messages_json", updates.messages || [], true);
-  if (updates.pinned !== undefined) add("pinned", driver === "postgres" ? Boolean(updates.pinned) : updates.pinned ? 1 : 0);
+  if (updates.pinned !== undefined) add("pinned", Boolean(updates.pinned));
   if (updates.memoryDigest !== undefined) add("memory_digest", updates.memoryDigest);
   if (updates.interviewState !== undefined) add("interview_state_json", updates.interviewState || {}, true);
   if (updates.agentState !== undefined) add("agent_state_json", updates.agentState || {}, true);
@@ -3521,21 +2305,6 @@ function proposalDocumentSource(parent: ResumeDocumentRecord | undefined, artifa
   return { artifactId, extraction, integrity };
 }
 
-function persistSqliteProposalDocument(db: ReturnType<typeof getDb>, userId: string, parentVersion: string,
-  revision: DerivedResumeDocument, proposalId: string): void {
-  const parent = db.prepare("SELECT * FROM resume_documents WHERE user_id = ? AND version_id = ?").get(userId, parentVersion) as ResumeDocumentRecord | undefined;
-  const artifact = parent ? db.prepare("SELECT * FROM resume_source_artifacts WHERE user_id = ? AND document_id = ?").get(userId, parent.id) as ResumeSourceArtifactRecord | undefined : undefined;
-  const source = proposalDocumentSource(parent, artifact, revision, proposalId);
-  db.prepare(`INSERT INTO resume_documents (id,user_id,version_id,label,status,source_type,source_artifact_id,content_hash,sections_json,integrity_json)
-    VALUES (?,?,?,?,'pending',?,?,?,?,?)`).run(revision.documentId, userId, revision.versionId, revision.label, proposalId ? "proposal" : "manual", source.artifactId, revision.contentHash, revision.sectionsJson, source.integrity);
-  db.prepare(`INSERT INTO resume_source_artifacts (id,user_id,document_id,source_type,filename,mime_type,raw_text,original_base64,extraction_json,source_hash)
-    VALUES (?,?,?,?,?,?,?,?,?,?)`).run(source.artifactId, userId, revision.documentId, artifact?.source_type || "legacy_snapshot", artifact?.filename || "", artifact?.mime_type || "text/plain",
-    artifact?.raw_text || "", artifact?.original_base64 || "", JSON.stringify(source.extraction), artifact?.source_hash || "");
-  if (parent) db.prepare(`INSERT INTO resume_chunks (id,user_id,document_id,chunk_index,start_offset,end_offset,content,sections_json,content_hash)
-    SELECT ? || chunk_index,user_id,?,chunk_index,start_offset,end_offset,content,sections_json,content_hash FROM resume_chunks WHERE user_id = ? AND document_id = ?`)
-    .run(`chunk_${randomUUID()}_`, revision.documentId, userId, parent.id);
-}
-
 async function persistPostgresProposalDocument(client: PoolClient, userId: string, parentVersion: string,
   revision: DerivedResumeDocument, proposalId: string): Promise<void> {
   const parent = one<ResumeDocumentRecord>(await client.query("SELECT * FROM resume_documents WHERE user_id = $1 AND version_id = $2", [userId, parentVersion]));
@@ -3588,38 +2357,6 @@ function assertCvWriteExpectation(currentValue: unknown, expectation: CvWriteExp
   if (expectation.activeVersion !== currentVersion || expectation.baseHash !== currentHash) {
     throw new CvWriteConflictError(currentVersion, currentHash);
   }
-}
-
-function syncSqliteResumeDocumentProjection(db: ReturnType<typeof getDb>, userId: string, cvData: unknown): void {
-  const projection = resumeDocumentProjectionFromCvData(cvData);
-  if (!projection) {
-    db.prepare("UPDATE resume_documents SET status = 'archived' WHERE user_id = ? AND status = 'active'").run(userId);
-    return;
-  }
-  let target = db.prepare("SELECT id, content_hash, integrity_json FROM resume_documents WHERE user_id = ? AND version_id = ?")
-    .get(userId, projection.versionId) as { id: string; content_hash: string; integrity_json: string } | undefined;
-  const data = cvData as CVData;
-  const version = data.versions[projection.versionId];
-  if (!target) {
-    const parent = db.prepare("SELECT version_id FROM resume_documents WHERE user_id = ? AND status = 'active'").get(userId) as { version_id: string } | undefined;
-    if (!parent && !version.id) return;
-    persistSqliteProposalDocument(db, userId, parent?.version_id || "", { ...projection, documentId: `resume_${randomUUID()}`, label: version.label || "简历" }, "");
-    target = db.prepare("SELECT id, content_hash, integrity_json FROM resume_documents WHERE user_id = ? AND version_id = ?")
-      .get(userId, projection.versionId) as { id: string; content_hash: string; integrity_json: string };
-  }
-  const integrityJson = target.content_hash === projection.contentHash
-    ? target.integrity_json
-    : invalidateResumeIntegrityEvidence(target.integrity_json, target.content_hash, projection.contentHash);
-  db.prepare(`
-    UPDATE resume_documents SET status = 'archived', updated_at = datetime('now')
-    WHERE user_id = ? AND status = 'active' AND version_id <> ?
-  `).run(userId, projection.versionId);
-  db.prepare(`
-    UPDATE resume_documents
-    SET status = 'active', sections_json = ?, content_hash = ?, integrity_json = ?, label = ?,
-        activated_at = COALESCE(activated_at, datetime('now')), updated_at = datetime('now')
-    WHERE user_id = ? AND version_id = ?
-  `).run(projection.sectionsJson, projection.contentHash, integrityJson, version.label || "简历", userId, projection.versionId);
 }
 
 async function syncPostgresResumeDocumentProjection(client: PoolClient, userId: string, cvData: unknown): Promise<void> {

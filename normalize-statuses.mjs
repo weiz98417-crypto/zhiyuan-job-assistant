@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * DEPRECATED — SQLite CHECK constraint replaces this script.
+ * DEPRECATED — PostgreSQL CHECK constraint replaces this script.
  * normalize-statuses.mjs — Clean non-canonical states in applications.md
  *
  * Maps all non-canonical statuses to canonical ones per states.yml:

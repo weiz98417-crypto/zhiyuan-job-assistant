@@ -1,9 +1,10 @@
+import { createPostgresFixture, type PostgresFixture } from "./helpers/postgres-fixture";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-type ServerDbModule = typeof import("@/lib/server-db");
+type ServerDbModule = PostgresFixture;
 
 const TEST_USER_ID = "user-offer-verified-write";
 
@@ -14,8 +15,7 @@ async function loadRouteHarness() {
   vi.resetModules();
   dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "zhiyuan-offer-verified-write-"));
   process.env.DATA_DIR = dataDir;
-  process.env.DB_DRIVER = "sqlite";
-  delete process.env.ALLOW_SQLITE_LEGACY;
+  process.env.DB_DRIVER = "postgres";
 
   vi.doMock("@/lib/auth", () => ({
     getCurrentUser: async () => ({
@@ -26,20 +26,18 @@ async function loadRouteHarness() {
     }),
   }));
 
-  serverDb = await import("@/lib/server-db");
+  serverDb = await createPostgresFixture();
   const offersRoute = await import("@/app/api/offers/route");
   const offerReportsRoute = await import("@/app/api/offer-reports/route");
-  const db = serverDb.getDb();
-  db.prepare(
-    "INSERT INTO users (id, username, password_hash, display_name, role, status, token_version) VALUES (?, ?, ?, ?, ?, ?, 0)",
-  ).run(TEST_USER_ID, "offer-verified-user", "hash", "Offer Verified User", "member", "active");
+  const db = serverDb.database;
+  (await db.query("INSERT INTO users (id, username, password_hash, display_name, role, status, token_version) VALUES ($1, $2, $3, $4, $5, $6, 0)", [TEST_USER_ID, "offer-verified-user", "hash", "Offer Verified User", "member", "active"]));
   return { db, offersRoute, offerReportsRoute };
 }
 
-afterEach(() => {
+afterEach(async () => {
   vi.doUnmock("@/lib/auth");
   if (serverDb) {
-    serverDb.getDb().close();
+    await serverDb.close();
     serverDb = null;
   }
   vi.resetModules();
@@ -49,7 +47,6 @@ afterEach(() => {
   }
   delete process.env.DATA_DIR;
   delete process.env.DB_DRIVER;
-  delete process.env.ALLOW_SQLITE_LEGACY;
 });
 
 describe("offer persistence verified writes", () => {
@@ -184,7 +181,7 @@ describe("offer persistence verified writes", () => {
     expect(json.data.readBackVerified).toBe(true);
     expect(json.data.id).toBeGreaterThan(0);
 
-    const row = db.prepare("SELECT * FROM offers WHERE id = ?").get(json.data.id) as Record<string, unknown> | undefined;
+    const row = (await db.query("SELECT * FROM offers WHERE id = $1", [json.data.id])).rows[0] as Record<string, unknown> | undefined;
     expect(row).toMatchObject({
       user_id: TEST_USER_ID,
       company: "Acme AI",
@@ -252,7 +249,7 @@ describe("offer persistence verified writes", () => {
     expect(json.data.readBackVerified).toBe(true);
     expect(json.data.linkedOfferReadBackVerified).toBe(true);
 
-    const report = db.prepare("SELECT * FROM offer_reports WHERE id = ?").get(json.data.id) as Record<string, unknown> | undefined;
+    const report = (await db.query("SELECT * FROM offer_reports WHERE id = $1", [json.data.id])).rows[0] as Record<string, unknown> | undefined;
     expect(report).toMatchObject({
       user_id: TEST_USER_ID,
       title: "Beta AI Offer Report",
@@ -264,7 +261,7 @@ describe("offer persistence verified writes", () => {
     });
     expect(String(report?.offer_snapshot_json || "")).toContain("Beta AI");
 
-    const offer = db.prepare("SELECT latest_report_id FROM offers WHERE id = ?").get(offerId) as { latest_report_id?: number } | undefined;
+    const offer = (await db.query("SELECT latest_report_id FROM offers WHERE id = $1", [offerId])).rows[0] as { latest_report_id?: number } | undefined;
     expect(Number(offer?.latest_report_id)).toBe(Number(json.data.id));
   });
 });

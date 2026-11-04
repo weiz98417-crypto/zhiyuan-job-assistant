@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { type JDRow } from "@/lib/server-db";
+import { type JDRow } from "@/lib/server-data-types";
 import { getCurrentUser } from "@/lib/auth";
 import { getDataRepositories } from "@/lib/data-repositories";
 import { getAgentReadService } from "@/lib/agent/runtime/agent-read-service";

@@ -1,9 +1,7 @@
-import type Database from "better-sqlite3";
 import type { PoolClient } from "pg";
 import { recognizedApplicationStatus } from "./application-status";
 import { analyticsTimestamp, buildAnalyticsSnapshot, formatAnalyticsDate } from "./analytics-snapshot";
-import { getDatabaseDriver, withPostgresClient } from "./postgres";
-import { getDb } from "./server-db";
+import { withPostgresClient } from "./postgres";
 
 type AnyRow = Record<string, unknown>;
 
@@ -75,30 +73,7 @@ interface TeamInsightRows {
   referenceResumeUsage: AnyRow[];
 }
 
-export function getTeamInsights(db: Database.Database): TeamInsights {
-  const rows: TeamInsightRows = {
-    users: sqliteAll(db, "users"),
-    applications: sqliteAll(db, "applications"),
-    applicationEvents: sqliteAll(db, "application_events"),
-    reports: sqliteAll(db, "reports"),
-    jds: sqliteAll(db, "jds"),
-    offers: sqliteAll(db, "offers"),
-    scanQueue: sqliteAll(db, "scan_queue"),
-    scanJobs: sqliteAll(db, "scan_jobs"),
-    agentRuns: sqliteAll(db, "agent_runs"),
-    agentRunReviews: sqliteAll(db, "agent_run_reviews"),
-    referenceResumes: sqliteAll(db, "reference_resumes"),
-    referenceResumeUsage: sqliteAll(db, "reference_resume_usage"),
-  };
-
-  return buildTeamInsights(rows);
-}
-
 export async function getTeamInsightsForSelectedDatabase(): Promise<TeamInsights> {
-  if (getDatabaseDriver() !== "postgres") {
-    return getTeamInsights(getDb());
-  }
-
   return withPostgresClient(async (client) => {
     await client.query("BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY");
     try {
@@ -196,16 +171,6 @@ function buildTeamInsights(rows: TeamInsightRows): TeamInsights {
     hotDirections: directions.map((direction) => ({ archetype: direction.name, count: direction.count })),
     weeklyTrend: buildWeeklyTrend(reports, now),
   };
-}
-
-function sqliteAll(db: Database.Database, table: string): AnyRow[] {
-  try {
-    const exists = db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name=?").get(table);
-    if (!exists) return [];
-    return db.prepare(`SELECT * FROM ${table}`).all() as AnyRow[];
-  } catch {
-    return [];
-  }
 }
 
 async function pgAll(client: PoolClient, table: string): Promise<AnyRow[]> {

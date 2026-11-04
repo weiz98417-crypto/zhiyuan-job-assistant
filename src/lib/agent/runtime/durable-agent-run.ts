@@ -29,6 +29,7 @@ export interface CreateAgentRunCommand {
   parentRunId?: string | null;
   policyVersions?: Record<string, string>;
   budgets?: Record<string, unknown>;
+  goalHandoffFrom?: { runId: string; snapshotVersion: number };
 }
 
 export interface AgentRunSnapshot {
@@ -191,6 +192,12 @@ export interface OpenAgentRunGateCommand {
   request: Record<string, unknown>;
 }
 
+export interface ResearchParentFence {
+  runId: string;
+  workerId: string;
+  fencingToken: number;
+}
+
 export interface AgentRunStore {
   createRun(
     principal: ExecutionPrincipal,
@@ -212,6 +219,7 @@ export interface AgentRunStore {
     principal: ExecutionPrincipal,
     runId: string,
     requestId: string,
+    parentFence?: ResearchParentFence,
   ): Promise<AgentRunSnapshot>;
   requestPause(principal: ExecutionPrincipal, runId: string, requestId: string): Promise<AgentRunSnapshot>;
   resumeRun(principal: ExecutionPrincipal, runId: string, requestId: string): Promise<AgentRunSnapshot>;
@@ -297,9 +305,10 @@ export class DurableAgentRunService {
     principal: ExecutionPrincipal,
     runId: string,
     requestId: string,
+    parentFence?: ResearchParentFence,
   ): Promise<AgentRunSnapshot> {
     if (!requestId.trim()) throw new Error("Cancel requestId is required");
-    return this.store.requestCancel(principal, runId, requestId);
+    return this.store.requestCancel(principal, runId, requestId, parentFence);
   }
 
   requestPause(principal: ExecutionPrincipal, runId: string, requestId: string): Promise<AgentRunSnapshot> {
@@ -417,7 +426,15 @@ export class InMemoryAgentRunStore implements AgentRunStore {
     const conversationKey = command.conversationId === null
       ? null
       : `${principal.userId}:${command.conversationId}`;
-    if (conversationKey && this.activeRunByConversation.has(conversationKey)) {
+    const handoffSource = command.goalHandoffFrom ? this.runsById.get(command.goalHandoffFrom.runId) : undefined;
+    if (command.goalHandoffFrom && (!handoffSource || handoffSource.userId !== principal.userId
+      || handoffSource.conversationId !== command.conversationId
+      || handoffSource.snapshotVersion !== command.goalHandoffFrom.snapshotVersion
+      || !["waiting_user", "paused"].includes(handoffSource.status))) throw new Error("交接来源状态已变更，请重新确认");
+    if (handoffSource && [...this.gatesById.values()].some((gate) => gate.runId === handoffSource.id
+      && gate.status === "pending" && ["high", "critical"].includes(gate.risk))) throw new Error("当前动作尚未到达安全切换点");
+    if (conversationKey && this.activeRunByConversation.has(conversationKey)
+      && this.activeRunByConversation.get(conversationKey) !== handoffSource?.id) {
       throw new Error(`Conversation ${command.conversationId} already has a nonterminal Agent Run`);
     }
     const parent = command.parentRunId ? this.runsById.get(command.parentRunId) : null;
@@ -434,6 +451,12 @@ export class InMemoryAgentRunStore implements AgentRunStore {
     }
 
     const now = new Date().toISOString();
+    if (handoffSource && handoffSource.status !== "paused") {
+      handoffSource.status = transitionAgentRun(handoffSource.status, "paused");
+      handoffSource.ownerId = null;
+      handoffSource.leaseExpiresAt = null;
+      this.appendEvent(handoffSource, "run.paused", { requestId: command.requestId, reason: "confirmed_goal_handoff" });
+    }
     const run: AgentRunSnapshot = {
       id: randomUUID(),
       userId: principal.userId,
@@ -609,9 +632,17 @@ export class InMemoryAgentRunStore implements AgentRunStore {
     principal: ExecutionPrincipal,
     runId: string,
     requestId: string,
+    parentFence?: ResearchParentFence,
   ): Promise<AgentRunSnapshot> {
     const run = this.runsById.get(runId);
     if (!run || run.userId !== principal.userId) throw new Error("Agent Run not found");
+    if (parentFence) {
+      const parent = this.runsById.get(parentFence.runId);
+      if (run.parentRunId !== parentFence.runId || !parent || parent.userId !== principal.userId
+        || parent.ownerId !== parentFence.workerId || parent.fencingToken !== parentFence.fencingToken
+        || !["running", "recovering"].includes(parent.status) || !parent.leaseExpiresAt
+        || Date.parse(parent.leaseExpiresAt) <= Date.now()) throw new Error("Stale research parent owner");
+    }
     const requestKey = `${principal.userId}:${requestId}`;
     if (this.commandRequests.has(requestKey) || run.status === "cancel_requested" || isTerminalAgentRunStatus(run.status)) {
       return { ...run };

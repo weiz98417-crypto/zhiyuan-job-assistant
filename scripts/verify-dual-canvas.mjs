@@ -30,34 +30,6 @@ if (!/^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/.test(BASE_URL)) {
   process.exit(1);
 }
 
-async function approveLocalSqliteUser(username) {
-  // 本地冒烟专用:SQLite 驱动 + 新注册账号等待审批时,直接放行(仅限本机验证)。
-  let Database;
-  try {
-    ({ default: Database } = await import("better-sqlite3"));
-  } catch {
-    return false;
-  }
-  const { existsSync } = await import("node:fs");
-  const { resolve, dirname } = await import("node:path");
-  const { fileURLToPath } = await import("node:url");
-  const here = dirname(fileURLToPath(import.meta.url));
-  for (const dataDir of [resolve(here, "../data"), resolve(process.cwd(), "data")]) {
-    const dbPath = resolve(dataDir, "zhiyuan.db");
-    if (!existsSync(dbPath)) continue;
-    const db = new Database(dbPath);
-    try {
-      const info = db.prepare(
-        "UPDATE users SET status = 'active', approved_at = COALESCE(approved_at, datetime('now')) WHERE username = ? AND status != 'active'",
-      ).run(username);
-      return info.changes > 0 || db.prepare("SELECT 1 FROM users WHERE username = ? AND status = 'active'").get(username) != null;
-    } finally {
-      db.close();
-    }
-  }
-  return false;
-}
-
 async function registerOrLogin() {
   // 生产模式 CSRF 要求 Origin 与 APP_ORIGIN 一致;node fetch 默认不带 Origin。
   const headers = { "Content-Type": "application/json", Origin: BASE_URL };
@@ -139,10 +111,7 @@ const run = async () => {
 
 run()
   .catch(async (error) => {
-    // 新账号等待审批 → 本地 SQLite 直接放行后整段重试一次。
-    if (String(error?.message).includes("ACCOUNT_NOT_ACTIVE") && (await approveLocalSqliteUser(USER))) {
-      return run();
-    }
+
     throw error;
   })
   .then(() => {

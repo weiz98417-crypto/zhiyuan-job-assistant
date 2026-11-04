@@ -14,13 +14,11 @@ These files contain your personal data, customizations, and work product. Update
 | `article-digest.md` | Your proof points from portfolio |
 | `interview-prep/story-bank.md` | Your accumulated STAR+R stories |
 | `portals.yml` | Your customized company list |
-| `data/applications.md` | Your application tracker (read-only legacy — canonical data in SQLite) |
-| `data/pipeline.md` | Your URL inbox (read-only legacy — canonical data in SQLite) |
+| `data/applications.md` | Your application tracker (read-only legacy — canonical data in PostgreSQL) |
+| `data/pipeline.md` | Your URL inbox (read-only legacy — canonical data in PostgreSQL) |
 | `data/scan-history.tsv` | Your scan history |
 | `data/follow-ups.md` | Your follow-up history |
-| `data/zhiyuan.db` | Your canonical data store (SQLite — applications, reports, JDs, profiles) |
-| `data/zhiyuan.db-shm` | SQLite WAL shared memory (auto-generated) |
-| `data/zhiyuan.db-wal` | SQLite WAL journal (auto-generated) |
+| PostgreSQL (`DATABASE_URL`) | Canonical applications, reports, JDs, profiles, runs and memory |
 | `reports/*` | Your evaluation reports |
 | `output/*` | Your generated PDFs |
 | `jds/*` | Your saved job descriptions |
@@ -65,11 +63,9 @@ These files contain system logic, scripts, templates, and instructions that impr
 | `VERSION` | Current version number |
 | `DATA_CONTRACT.md` | This file |
 
-## Data Layer Migration (2026-05-04)
+## Server Data Ownership (2026-10-28)
 
-**SQLite (`data/zhiyuan.db`) is now the canonical data store.** User Layer Markdown/TSV files below are **read-only legacy storage**. New writes go to SQLite via `/api/data/*` endpoints or `server-db.ts`.
-
-CLI scripts that previously wrote Markdown/TSV files are deprecated. Use `frontend/src/lib/server-db.ts` or REST API.
+PostgreSQL is the only durable server data store. Markdown/TSV files are legacy user artifacts. All writes use authenticated APIs and principal-scoped repositories with readback verification. Removed local database and TSV fallback writers must not be reintroduced. Existing legacy files are preserved without business reads or automatic ownership reassignment.
 
 ## The Rule
 

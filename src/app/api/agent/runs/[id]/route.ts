@@ -24,15 +24,15 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
 }
 
 export async function PATCH(
-  _request?: Request,
-  _context?: { params: Promise<{ id: string }> },
+  _request: Request,
+  _context: { params: Promise<{ id: string }> },
 ) {
   return methodNotAllowed();
 }
 
 export async function DELETE(
-  _request?: Request,
-  _context?: { params: Promise<{ id: string }> },
+  _request: Request,
+  _context: { params: Promise<{ id: string }> },
 ) {
   return methodNotAllowed();
 }

@@ -3,6 +3,7 @@ import { getDataRepositories, withApplicationTransaction, type DataRepositories 
 import { APPLICATION_STATUSES, normalizeApplicationStatus, recognizedApplicationStatus, type ApplicationStatus } from "@/lib/application-status";
 import { reportDetailUrl, resolveReportDetailUrl } from "@/lib/report-links";
 import { applicationInteger, ApplicationInputError } from "@/lib/application-validation";
+import { assertAgentSourceRead } from "@/lib/server/agent-read-scope";
 
 export interface PipelineAction {
   id: string;
@@ -39,6 +40,7 @@ export interface UpdateApplicationStatusInput {
 }
 
 export interface ApplicationContextInput {
+  offerIntent?: "negotiate" | "ask_hr";
   id?: number;
   company?: string;
   role?: string;
@@ -47,6 +49,7 @@ export interface ApplicationContextInput {
 }
 
 export interface ApplicationContext {
+  offerSources?: Array<{ offer: Record<string, unknown>; report?: Record<string, unknown> }>;
   application?: AppRow;
   candidates?: AppRow[];
   events: ApplicationEventRow[];
@@ -362,11 +365,22 @@ export async function getApplicationContext(input: ApplicationContextInput, user
   const reportNum = detailUrl ? Number(new URL(detailUrl, "http://application.local").searchParams.get("report")) : undefined;
   const report = reportNum ? await repos.reports.get(reportNum, userId) : undefined;
   const jd = match.application.jd_id ? await repos.jds.get(Number(match.application.jd_id), userId) : undefined;
+  if (input.offerIntent) {
+    assertAgentSourceRead("offer", "application-offer-followup", userId);
+    assertAgentSourceRead("offer_report", "application-offer-followup", userId);
+  }
+  const offerSources = input.offerIntent ? await Promise.all((await repos.offers.list(userId))
+    .filter((offer) => Number(offer.application_id) === match.application!.id)
+    .map(async (offer) => {
+      const linked = offer.latest_report_id ? await repos.offerReports.get(Number(offer.latest_report_id), userId) : undefined;
+      return { offer, report: linked && Number(linked.offer_id) === Number(offer.id) ? linked : undefined };
+    })) : undefined;
   return {
     application: match.application,
     events,
     report,
     jd,
+    ...(offerSources ? { offerSources } : {}),
     nextActions: suggestNextActions(match.application, events),
   };
 }

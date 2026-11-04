@@ -286,20 +286,6 @@ node scripts/validate-output.mjs --data '{"overall_score":<分数>,"date":"<日�
 - 如果校验失败（exit ≠ 0），重试报告生成，修正校验错误字段
 - 校验通过后才进入下一步持久化
 
-### 3. 持久化到 SQLite（规范存储）
+### 3. 持久化到 PostgreSQL
 
-**始终**调用 `db-write.mjs` 写入 SQLite：
-
-```bash
-# 写入应用记录
-node scripts/db-write.mjs --action upsertApp --data '{"num":<编号>,"date":"<日期>","company":"<公司>","role":"<岗位>","score":<分数>,"status":"<状态>","pdf_generated":<0或1>,"report_path":"reports/<文件名>","notes":"<备注>"}'
-
-# 写入报告元数据
-node scripts/db-write.mjs --action upsertReport --data '{"report_num":<编号>,"date":"<日期>","company":"<公司>","role":"<岗位>","archetype":"<archetype>","overall_score":<分数>,"legitimacy":"<等级>","blocks_json":"<JSON>","keywords_json":"<JSON数组>"}'
-```
-
-**Fallback：** 如果 `db-write.mjs` 不可用（exit ≠ 0），回退到 TSV 写入 `batch/tracker-additions/{###}-{company-slug}.tsv`：
-
-```
-{###}\t{日期}\t{公司}\t{岗位}\t{状态}\t{分数}/5\t{✅或❌}\t[{###}](reports/{###}-{slug}-{日期}.md)\t{备注}
-```
+通过当前用户认证的 `/api/agent/persist-eval` 工作流保存评估，遵守写入审批与来源约束。服务端必须返回已核验的报告、JD 和投递记录标识后才可宣称保存成功。数据库或接口不可用时报告失败并保留待重试材料，不写入本地数据库或 TSV 替代权威记录。

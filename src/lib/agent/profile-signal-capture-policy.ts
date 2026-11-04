@@ -12,9 +12,9 @@ export interface ProfileCapturePolicy {
 }
 
 const PERSONAL_DOMAINS: ProfileCaptureDomain[] = ["profile_signal", "memory_candidate", "profile", "memory_index"];
-const FICTIONAL = /(?:虚构|假设|示例|演示|测试).{0,12}(?:资料|经历|数据|人物|对话|场景|练习)|(?:假如|假设)(?:我|本人)|\b(?:fictional|synthetic|hypothetical|example)\b.{0,24}\b(?:profile|resume|data|scenario|conversation|practice)\b/i;
+const FICTIONAL = /(?:虚构|假设|示例|演示|测试).{0,12}(?:资料|经历|数据|人物|对话|场景|练习)|(?:虚构|假设|示例|演示).{0,12}(?:算术|计算)|(?:假如|假设)(?:我|本人)|\b(?:fictional|synthetic|hypothetical|example)\b.{0,24}\b(?:profile|resume|data|scenario|conversation|practice)\b/i;
 const THIRD_PARTY = /(?:引用|引述|转述).{0,12}(?:同事|朋友|原话|他人)|(?:不是|不属于).{0,8}(?:我|本人).{0,8}(?:资料|经历|职业事实|偏好|事实)|\bmy\s+(?:friend|colleague)\s+(?:says?|said)\b|\bnot\s+my\s+(?:personal\s+)?facts?\b/i;
-const NO_PERSONAL_WRITE = /(?:不要|请勿|禁止|不允许|不用|无需|别).{0,12}(?:保存|记录|写入|更新|提取|沉淀).{0,24}(?:画像|个人资料|职业事实|记忆|任何(?:数据|内容))|(?:^|[，。；！？,.;!?\s])(?:不保存|不要记|别记住|不记录)(?:[，。；！？,.;!?\s]|$)|(?:不要|禁止|不允许).{0,8}(?:任何写入|入库|写入记忆)/i;
+const NO_PERSONAL_WRITE = /(?:不要|请勿|禁止|不允许|不用|无需|别).{0,12}(?:保存|记录|写入|更新|提取|沉淀).{0,24}(?:画像|个人资料|职业事实|记忆|任何(?:数据|内容))|(?:^|[、，。；！？,.;!?\s])(?:不|不要|请勿|禁止|不允许|不得|不用|无需|别)(?:自动|静默)?(?:保存|记录|写入|更新|提取|沉淀|记住|记)(?:[、，。；！？,.;!?\s]|$)|(?:不要|禁止|不允许).{0,8}(?:任何写入|入库|写入记忆)/i;
 const OPERATION = /(?:^|[，。；！？,.;!?\n])\s*(?:请\s*)?(?:(?:帮我|给我|为我)\s*)?(?:搜索|检索|查找|筛选|排序|不要补|只回答|只回复|打开页面|点击按钮)|(?:^|[.!?;\n])\s*(?:please\s+)?(?:search|filter|sort|click|open the page)\b/i;
 
 function hasEnglishPersonalWriteProhibition(text: string): boolean {

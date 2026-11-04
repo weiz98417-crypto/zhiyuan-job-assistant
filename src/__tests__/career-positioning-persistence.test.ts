@@ -1,3 +1,4 @@
+import { createPostgresFixture, type PostgresFixture } from "./helpers/postgres-fixture";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import fs from "node:fs";
 import os from "node:os";
@@ -6,17 +7,15 @@ import { buildCareerPositioningArtifact, buildCareerPositioningFallback, type Po
 
 const USER_ID = "positioning-persistence-user";
 let directory: string | undefined;
-let database: typeof import("@/lib/server-db") | undefined;
+let database: PostgresFixture | undefined;
 
 async function harness() {
   vi.resetModules();
   directory = fs.mkdtempSync(path.join(os.tmpdir(), "positioning-persistence-"));
   vi.stubEnv("DATA_DIR", directory);
-  vi.stubEnv("DB_DRIVER", "sqlite");
-  vi.stubEnv("ALLOW_SQLITE_LEGACY", "");
-  database = await import("@/lib/server-db");
-  database.getDb().prepare("INSERT INTO users (id, username, password_hash, display_name, role, status) VALUES (?, ?, ?, ?, 'member', 'active')")
-    .run(USER_ID, USER_ID, "fixture-hash", "Positioning User");
+  vi.stubEnv("DB_DRIVER", "postgres");
+  database = await createPostgresFixture();
+  (await database.database.query("INSERT INTO users (id, username, password_hash, display_name, role, status) VALUES ($1, $2, $3, $4, 'member', 'active')", [USER_ID, USER_ID, "fixture-hash", "Positioning User"]));
   const repositoryModule = await import("@/lib/data-repositories");
   const repositories = repositoryModule.getDataRepositories();
   vi.spyOn(repositoryModule, "getDataRepositories").mockReturnValue(repositories);
@@ -36,9 +35,9 @@ async function harness() {
   return { repositories, confirmCareerPositioning, runProfileSop, messages, presented, artifact, conversationId };
 }
 
-afterEach(() => {
+afterEach(async () => {
   vi.restoreAllMocks();
-  database?.getDb().close();
+  await database?.close();
   database = undefined;
   vi.unstubAllEnvs();
   vi.resetModules();
@@ -49,9 +48,9 @@ afterEach(() => {
 describe("career positioning confirmation persistence", () => {
   it("rejects success when independent readback loses source evidence", async () => {
     const { repositories, artifact, conversationId, confirmCareerPositioning } = await harness();
-    database!.getDb().exec(`CREATE TRIGGER positioning_source_fault AFTER INSERT ON profiles BEGIN
-      UPDATE profiles SET goals_json=json_set(NEW.goals_json, '$.positioningSourceEvidence', json('[]')) WHERE user_id=NEW.user_id;
-    END;`);
+    await database!.database.query(`CREATE FUNCTION positioning_source_fault() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN NEW.goals_json = jsonb_set(NEW.goals_json, '{positioningSourceEvidence}', '[]'::jsonb); RETURN NEW; END; $$;
+      CREATE TRIGGER positioning_source_fault BEFORE INSERT ON profiles FOR EACH ROW EXECUTE FUNCTION positioning_source_fault();`);
     await expect(confirmCareerPositioning({ userId: USER_ID }, { artifact, conversationId, confirmation: "确认保存" }))
       .rejects.toThrow(/读回校验失败/);
     expect(await repositories.signals.query({ source: "dingwei" }, USER_ID)).toEqual([]);
@@ -171,9 +170,9 @@ describe("career positioning confirmation persistence", () => {
   it("refuses to report a reset whose scene boundary is lost on independent readback", async () => {
     const { repositories, messages, conversationId, runProfileSop } = await harness();
     await repositories.sessions.update(conversationId, USER_ID, { messages: [...messages, { role: "user", itemId: "reset-fault", content: "重新开始定位" }] });
-    database!.getDb().exec(`CREATE TRIGGER positioning_reset_fault AFTER UPDATE OF agent_state_json ON sessions BEGIN
-      UPDATE sessions SET agent_state_json='{}' WHERE id=NEW.id;
-    END;`);
+    await database!.database.query(`CREATE FUNCTION positioning_reset_fault() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN NEW.agent_state_json = '{}'::jsonb; RETURN NEW; END; $$;
+      CREATE TRIGGER positioning_reset_fault BEFORE UPDATE OF agent_state_json ON sessions FOR EACH ROW EXECUTE FUNCTION positioning_reset_fault();`);
     await expect(runProfileSop({ userId: USER_ID }, { action: "reset", conversationId })).rejects.toThrow(/读回校验失败/);
     expect(await repositories.profiles.get(USER_ID)).toBeUndefined();
     expect(await repositories.signals.query({}, USER_ID)).toEqual([]);

@@ -10,6 +10,7 @@ import { constrainTaskContract } from "@/lib/agent/run-admission";
 import { deriveIntentConstraints } from "@/lib/agent/intent-constraints";
 import { contextToolAllowed, intersectContextReadScopes, isRestrictedContextReadScope, type ContextReadScope } from "@/lib/agent/context-read-scope";
 import { resolveRunReadPolicy } from "./run-read-policy";
+import { goalHandoffId } from "./goal-handoff-admission";
 
 export async function executeGovernedHandoff(runtime: DurableAgentRunService, params: Record<string, unknown>,
   context: ToolExecutionContext): Promise<ToolResult> {
@@ -37,14 +38,6 @@ export async function executeGovernedHandoff(runtime: DurableAgentRunService, pa
     const { turnId, quote } = authorization;
     if (restricted && !scope.allowedSources.includes("history")
       && !policy.inputs.slice(policy.boundary).some((turn) => turn.content.content === quote)) throw new Error("交接授权不属于当前允许的输入");
-    if (goal !== contract.target || params.target_task_type !== undefined && params.target_task_type !== contract.taskType) {
-      const validation = validateHandoff({ currentTask: contract.taskType, targetAgentId });
-      const reason = "跨目标交接必须通过 Run Admission 创建新 Run；当前 Run 保留原目标，交接尚未执行。";
-      return { success: false, data: { admissionRequired: true, state: "admission_required", runId: run!.id,
-        targetAgentId, goal, fromTask: contract.taskType, toTask: validation.toTask, legalTransition: validation.allowed },
-        error: reason, errorCategory: "need_user_input", recoverable: false, llmSummary: reason,
-        uiPayload: { type: "handoff_denied", reason, state: "admission_required", admissionRequired: true } };
-    }
     const requested = params.source_artifact_ids;
     if (requested !== undefined && (!Array.isArray(requested) || requested.some((id) => typeof id !== "string"))) throw new Error("交接来源必须为已绑定材料 ID 集合");
     const sourceArtifactIds = [...new Set([turnId, ...((requested === undefined ? checkpoint.factRefs.map((ref) => ref.id) : requested) as string[])])].sort();
@@ -56,6 +49,22 @@ export async function executeGovernedHandoff(runtime: DurableAgentRunService, pa
     const sourceContents = await readCollaborationSources(run!, checkpoint, sourceRefs, scope);
     const allowedTools = agent.toolNames.filter((name) => context.allowlist.includes(name)
       && (!contract.routing?.allowedTools || contract.routing.allowedTools.includes(name)) && contextToolAllowed(scope, name));
+    if (goal !== contract.target || params.target_task_type !== undefined && params.target_task_type !== contract.taskType) {
+      const validation = validateHandoff({ currentTask: contract.taskType, targetAgentId });
+      const frozen = { fromRunId: run!.id, targetAgentId, goal, authorization, sourceRefs, sourceContents,
+        originalContract: contract, allowedTools, contextReadScope: scope };
+      const handoff = { ...frozen, handoffId: goalHandoffId(frozen) };
+      const prior = (await runtime.listEvents(context.principal, run!.id, 0)).some((event) => event.type === "run.goal_handoff_requested"
+        && record(event.payload.handoff).handoffId === handoff.handoffId);
+      if (!prior) await runtime.recordEvent({ runId: run!.id, workerId: context.workerId!, fencingToken: context.fencingToken!,
+        type: "run.goal_handoff_requested", payload: { handoff } });
+      const reason = "新目标需要独立任务。确认后暂停当前任务，并通过 Run Admission 开始新任务；仅携带已核验来源和原权限。";
+      return { success: false, data: { admissionRequired: true, state: "admission_required", runId: run!.id,
+        handoffId: handoff.handoffId, targetAgentId, goal, fromTask: contract.taskType, toTask: validation.toTask, legalTransition: validation.allowed },
+        error: reason, errorCategory: "need_user_input", recoverable: false, llmSummary: reason,
+        uiPayload: { type: "handoff_denied", reason, state: "admission_required", admissionRequired: true,
+          handoffId: handoff.handoffId, runId: run!.id, goal, targetAgentId, sourceArtifactIds } };
+    }
     if (!allowedTools.length) throw new Error("交接目标没有在当前 Run 允许范围内的工具");
     const handoffId = "handoff-" + digest(stableJson({ runId: run!.id, targetAgentId, goal, authorization,
       sourceRefs, sourceContents, sourceArtifactIds, contract, allowedTools })).slice(0, 40);

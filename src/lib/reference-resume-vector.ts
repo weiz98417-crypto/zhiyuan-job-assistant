@@ -6,7 +6,7 @@ import {
   vectorToSql,
   type EmbeddingProvider,
 } from "@/lib/memory/vector-memory";
-import type { ReferenceResumeRow } from "@/lib/server-db";
+import type { ReferenceResumeRow } from "@/lib/server-data-types";
 
 export type ReferenceResumeVisibility = "private" | "team_pending" | "team" | "disabled";
 export type ReferenceResumeStatus = "active" | "pending" | "disabled" | "index_failed";

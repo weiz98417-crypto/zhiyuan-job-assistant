@@ -131,7 +131,9 @@ export class ResearchDelegationService {
       }
       throw new Error("研究子任务等待超时，尚未完成");
     } catch (error) {
-      if (childId) await this.runtime.requestCancel(context.principal, childId, contract.delegationId + ":cancel").catch(() => undefined);
+      if (childId) await this.runtime.requestCancel(context.principal, childId, contract.delegationId + ":cancel", {
+        runId: context.runId, workerId: context.workerId!, fencingToken: context.fencingToken!,
+      }).catch(() => undefined);
       const limitation = `研究「${contract.purpose}」未完成：${message(error)}。${contract.dependency === "required" ? "主任务等待恢复，不能声称已完成。" : "本次结论缺少这项辅助研究。"}`;
       const data = { delegationId: contract.delegationId, childRunId: childId, targetAgentId: contract.targetAgentId,
         purpose: contract.purpose, dependency: contract.dependency, sourceArtifactIds: contract.sourceArtifactIds,

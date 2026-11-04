@@ -1,6 +1,6 @@
 import type { ExecutionPrincipal } from "@/lib/agent/runtime/durable-agent-run";
 import { getDataRepositories } from "@/lib/data-repositories";
-import type { ReportRow } from "@/lib/server-db";
+import type { ReportRow } from "@/lib/server-data-types";
 
 export interface UpdateReportMetadataInput {
   reportNum?: number;

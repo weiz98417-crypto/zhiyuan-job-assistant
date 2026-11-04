@@ -15,6 +15,7 @@ import { nextWeeklyMonday0800Utc } from "@/lib/agent/runtime/scheduled-runs";
 import { isDisconnectError } from "@/lib/agent/mcp/manager";
 import { TASK_INCOMPLETE_MARKER } from "@/lib/agent/task-program";
 import type { AgentMessage } from "@/types";
+import { createPostgresFixture } from "./helpers/postgres-fixture";
 
 /* ── 随机消息生成器：制造任意畸形 ── */
 function seededRandom(seed: number) {
@@ -167,27 +168,20 @@ describe("post-update invariant: disconnect predicate adversarial strings", () =
 });
 
 describe("post-update invariant: scan status batching keeps every id", () => {
-  it("returns all 60 statuses across chunks (sqlite path, fake db)", async () => {
-    // 注意签名：better-sqlite3 的 .all(userId, ...batch)——sql 已绑在 prepare 上，
-    // 第一个实参就是 userId（探针曾把它误当 sql 参数吞掉每批第一个 id）。
-    const fakeAll = vi.fn((...params: unknown[]) => {
-      const ids = params.slice(1).map(String);
-      return ids.map((id) => ({ id, status: "done", updated_at: "2026-10-01T00:00:00Z" }));
-    });
-    vi.doMock("@/lib/postgres", async (importOriginal) => {
-      const original = await importOriginal<typeof import("@/lib/postgres")>();
-      return { ...original, getDatabaseDriver: () => "sqlite" };
-    });
-    vi.doMock("@/lib/server-db", () => ({ getDb: () => ({ prepare: () => ({ all: fakeAll }) }) }));
+  it("returns all 60 PostgreSQL statuses across chunks and rejects another owner", async () => {
+    vi.resetModules();
+    const fixture = await createPostgresFixture();
     try {
+      await fixture.database.query("INSERT INTO users(id,username,password_hash,display_name,status) VALUES('user-1','user-1','synthetic','Owner','active')");
+      await fixture.database.query("INSERT INTO scan_queue(id,user_id,status) SELECT 'scan-' || ordinal,'user-1','done' FROM generate_series(0,59) ordinal");
       const { getScanStatusesForUser } = await import("@/lib/scan-data");
       const ids = Array.from({ length: 60 }, (_, index) => `scan-${index}`);
       const statuses = await getScanStatusesForUser("user-1", ids);
       expect(Object.keys(statuses)).toHaveLength(60);
-      expect(fakeAll).toHaveBeenCalledTimes(2); // 60 / 50 = 两批
+      expect(ids.every((id) => statuses[id]?.status === "done")).toBe(true);
+      expect(await getScanStatusesForUser("other-owner", ids)).toEqual({});
     } finally {
-      vi.doUnmock("@/lib/postgres");
-      vi.doUnmock("@/lib/server-db");
+      await fixture.close();
     }
   });
 });

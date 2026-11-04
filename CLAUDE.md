@@ -235,27 +235,17 @@ Default modes are in `modes/` (English). Chinese-specific modes are in `modes/zh
 - JDs in `jds/` (referenced as `local:jds/{file}` in pipeline.md)
 - Batch in `batch/` (gitignored except scripts and prompt)
 - Report numbering: sequential 3-digit zero-padded, max existing + 1
-- **RULE: After each evaluation, persist data via `node scripts/db-write.mjs`** (writes to SQLite, the canonical data store). See `scripts/db-write.mjs` for usage.
-- **RULE: NEVER create new entries in applications.md if company+role already exists.** Update the existing entry via db-write.mjs (ON CONFLICT handles dedup).
+- Persist evaluations through the authenticated `/api/agent/persist-eval` flow and verify the resulting report, JD and application IDs.
+- Reuse the principal-scoped PostgreSQL repositories; respect write approval and readback gates.
 
-### Data Persistence (SQLite)
+### Data Persistence (PostgreSQL)
 
-**Primary path:** After evaluation, call `node scripts/db-write.mjs`:
-
-```bash
-# Application record
-node scripts/db-write.mjs --action upsertApp --data '{"num":42,"date":"2026-05-08","company":"Acme Corp","role":"AI PM","score":4.2,"status":"Evaluated","pdf_generated":0,"report_path":"reports/042-acme-2026-05-08.md","notes":""}'
-
-# Report metadata
-node scripts/db-write.mjs --action upsertReport --data '{"report_num":42,"date":"2026-05-08","company":"Acme Corp","role":"AI PM","archetype":"AI产品经理","overall_score":4.2,"legitimacy":"高可信度","blocks_json":"{}","keywords_json":"[]"}'
-```
-
-**Fallback:** If `db-write.mjs` is unavailable, write TSV to `batch/tracker-additions/{num}-{company-slug}.tsv` (see merge-tracker.mjs for legacy format).
+PostgreSQL is the sole server data store. `DATABASE_URL` is required; `DB_DRIVER` may only select `postgres`. Local database, TSV fallback and direct CLI write bridges are removed. Browser IndexedDB is an account-scoped projection, never a substitute for server persistence.
 
 ### Pipeline Integrity
 
-1. **NEVER edit applications.md to ADD new entries** -- Use `node scripts/db-write.mjs` to write to SQLite. TSV in `batch/tracker-additions/` is fallback only.
-2. **YES you can edit applications.md to UPDATE status/notes of existing entries** (legacy read-only path). Preferred: use db-write.mjs.
+1. Create or update application entries through the authenticated PostgreSQL-backed workflow.
+2. Treat Markdown/TSV artifacts as legacy user files; do not use them as a write fallback.
 3. All reports MUST include `**URL:**` in the header. Include `**Legitimacy:** {tier}`.
 4. All statuses MUST be canonical (see `templates/states.yml` — the single source of truth).
 5. After each evaluation, validate output: `node scripts/validate-output.mjs --data '<json>'` before persisting.

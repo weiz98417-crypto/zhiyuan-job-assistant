@@ -28,6 +28,7 @@ import {
 import { deriveIntentConstraints, type IntentConstraints } from "@/lib/agent/intent-constraints";
 import { requestsPendingRejectionCandidate } from "@/lib/agent/pending-memory-intent";
 import { isTaskContinuation } from "@/lib/agent/task-operation";
+import { readApplicationOfferFollowup } from "@/lib/agent/offer-handoff";
 export type { IntentConstraints, IntentWritePolicy } from "@/lib/agent/intent-constraints";
 
 export interface ReferencedMaterial {
@@ -103,6 +104,7 @@ interface FastPath {
 }
 
 const FAST_PATHS: FastPath[] = [
+  { name: "application_offer_followup", test: (text) => readApplicationOfferFollowup(text) !== null, task: "offer_evaluation" },
   {
     name: "next_batch",
     test: (t) => /(换一批|再来一批|下一批|换几个|换一组)/i.test(t),

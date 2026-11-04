@@ -146,7 +146,7 @@ const SAFE_PAYLOAD_FIELDS: Record<string, readonly string[]> = {
   export_artifact: ["artifactId", "downloadUrl", "filename", "size", "sha256", "readBackVerified", "version", "hash"],
   download: ["artifactId", "downloadUrl", "filename", "size", "sha256", "readBackVerified", "version", "hash"],
   handoff: ["handoffId", "runId", "agentId", "fromTask", "toTask", "goal", "sourceArtifactIds", "constraints", "findings", "readBackVerified"],
-  handoff_denied: ["reason", "state", "admissionRequired"],
+  handoff_denied: ["reason", "state", "admissionRequired", "handoffId", "runId", "goal", "targetAgentId", "sourceArtifactIds"],
   delegation: ["delegationId", "childRunId", "agentId", "goal", "state", "findings", "keyPoints", "dependency", "sourceArtifactIds", "constraints", "limitations", "limitation", "readBackVerified"],
   delegation_denied: ["reason"],
 };

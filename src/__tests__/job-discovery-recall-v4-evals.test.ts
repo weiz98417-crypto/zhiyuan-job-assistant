@@ -1,3 +1,7 @@
+import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { vi } from "vitest";
+import { createScanWorkerFixture } from "./helpers/scan-worker-fixture";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
@@ -8,17 +12,20 @@ function source(file: string): string {
 }
 
 describe("job discovery recall v4 evals - baseline", () => {
-  it("B1 supports legal user-provided browser sessions without bypassing platform checks", () => {
-    const worker = source("scripts/scan-worker.mjs");
-
-    expect(worker).toContain("SCAN_BROWSER_STORAGE_STATE");
-    expect(worker).toContain("SCAN_BROWSER_COOKIES_JSON");
-    expect(worker).toContain("resolveBrowserStorageState");
-    expect(worker).toContain("parseBrowserCookies");
-    expect(worker).toContain("storageState");
-    expect(worker).toContain("context.addCookies");
-    expect(worker).not.toMatch(/bypass|stealth|undetected|captcha solver|2captcha/i);
-  });
+  it("B1 passes configured browser storage and cookies into the isolated scan context", async () => {
+      const directory = mkdtempSync(path.join(tmpdir(), "scan-storage-"));
+      const storage = path.join(directory, "state.json");
+      writeFileSync(storage, JSON.stringify({ cookies: [], origins: [] }));
+      try {
+        vi.stubEnv("SCAN_BROWSER_STORAGE_STATE", storage);
+        const cookies = [{ name: "session", value: "synthetic", domain: "careers.example.com", path: "/" }];
+        vi.stubEnv("SCAN_BROWSER_COOKIES_JSON", JSON.stringify(cookies));
+        const scenario = await createScanWorkerFixture();
+        await scenario.run({ minResultsBeforeFallback: 0 });
+        expect(scenario.contexts[0].storageState).toBe(storage);
+        expect(scenario.cookies).toEqual([cookies]);
+      } finally { rmSync(directory, { recursive: true, force: true }); }
+    });
 
   it("B2 adds more domestic discovery sources to the board scanner chain", () => {
     const fallback = source("lib/scan/job-board-fallback.mjs");

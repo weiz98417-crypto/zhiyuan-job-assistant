@@ -1,35 +1,16 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-function mockLegacyServerDbFailure() {
-  vi.doMock("@/lib/server-db", () => ({
-    getCachedNews: () => {
-      throw new Error("legacy SQLite news cache should not be called");
-    },
-    cacheNews: () => {
-      throw new Error("legacy SQLite news cache should not be called");
-    },
-    cleanExpiredNews: () => {
-      throw new Error("legacy SQLite news cache should not be called");
-    },
-    isNewsCacheFresh: () => {
-      throw new Error("legacy SQLite news cache should not be called");
-    },
-  }));
-}
-
 afterEach(() => {
   vi.resetModules();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   vi.doUnmock("@/lib/auth");
   vi.doUnmock("@/lib/data-repositories");
-  vi.doUnmock("@/lib/server-db");
 });
 
 describe("news routes", () => {
   it("serves industry news from the selected data repository cache", async () => {
     vi.resetModules();
-    mockLegacyServerDbFailure();
 
     const news = {
       cache: vi.fn(),
@@ -68,7 +49,6 @@ describe("news routes", () => {
 
   it("falls back to raw RSS titles when industry summarization returns no items", async () => {
     vi.resetModules();
-    mockLegacyServerDbFailure();
 
     let cachedRows: Record<string, unknown>[] = [];
     const news = {
@@ -120,7 +100,6 @@ describe("news routes", () => {
 
   it("serves company news for the current user's target companies only", async () => {
     vi.resetModules();
-    mockLegacyServerDbFailure();
 
     vi.doMock("@/lib/auth", () => ({
       getCurrentUser: async () => ({

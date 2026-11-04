@@ -18,19 +18,21 @@ export default function CompanyNews() {
   const [loading, setLoading] = useState(true);
   const [hasTargets, setHasTargets] = useState(true);
   const [message, setMessage] = useState("");
+  const [error, setError] = useState(false);
 
   async function fetchNews(force = false) {
     setLoading(true);
+    setError(false);
     try {
       const res = await fetch(`/api/news/company${force ? "?force=1" : ""}`);
       const json = await res.json();
-      if (json.success) {
+      if (res.ok && json.success && Array.isArray(json.data)) {
         setNews(json.data || []);
         setHasTargets(json.hasTargets !== false);
         setMessage(json.message || "");
-      }
+      } else setError(true);
     } catch {
-      setNews([]);
+      setError(true);
     } finally {
       setLoading(false);
     }
@@ -41,7 +43,7 @@ export default function CompanyNews() {
   }, []);
 
   // No target companies set — show onboarding prompt
-  if (!hasTargets && !loading) {
+  if (!hasTargets && !loading && !error) {
     return (
       <PaperCard padding="md">
         <div className="text-center py-4 space-y-3">
@@ -75,12 +77,15 @@ export default function CompanyNews() {
         </h2>
         <button
           onClick={() => fetchNews(true)}
+          disabled={loading}
+          aria-label={error ? "重试企业动态" : "刷新企业动态"}
           className="text-xs text-[var(--color-muted)] hover:text-[var(--color-primary)] transition-colors flex items-center gap-1"
         >
           <RefreshCw size={12} className={loading ? "animate-spin" : ""} />
           刷新
         </button>
       </div>
+      {error && <p role="alert" className="py-4 text-sm text-[var(--color-muted)]">企业动态读取失败，请重试。</p>}
 
       {/* Loading skeleton */}
       {loading && news === null && (
@@ -98,11 +103,11 @@ export default function CompanyNews() {
       )}
 
       {/* News items */}
-      {news && news.length === 0 && !loading && (
+      {news && news.length === 0 && !loading && !error && (
         <p className="text-sm text-[var(--color-muted)] py-4 text-center">暂无目标企业动态</p>
       )}
 
-      {news && news.length > 0 && (
+      {news && news.length > 0 && !error && (
         <div className="space-y-2.5">
           {news.map((item) => (
             <div

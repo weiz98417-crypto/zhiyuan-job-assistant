@@ -19,7 +19,7 @@ import { executeGovernedHandoff, restoreGovernedHandoff } from "@/lib/agent/runt
 import { assertAgentSourceRead } from "@/lib/server/agent-read-scope";
 
 const fixture = vi.hoisted(() => ({ runtime: null as DurableAgentRunService | null, executor: null as GovernedToolAttemptExecutor | null }));
-vi.mock("@/lib/agent/runtime/runtime-factory", () => ({ getDurableAgentRuntime: () => fixture.runtime }));
+vi.mock("@/lib/agent/runtime/runtime-factory", () => ({ getDurableAgentRuntime: () => fixture.runtime, isDurableAgentRuntimeAvailable: () => true }));
 vi.mock("@/lib/agent/runtime/governed-tool-runtime", () => ({ executeGovernedRuntimeTool: (input: GovernedRuntimeToolInput) =>
   fixture.executor!.execute({ ...input, idempotencyKey: input.requestId }) }));
 
@@ -387,7 +387,10 @@ describe("Runtime governed collaboration", () => {
     const result = await transferToAgent.handler({ target_agent_id: "evaluate", goal: "评估新的JD", reason: "用户新目标" }, context);
     expect(result).toMatchObject({ success: false, errorCategory: "need_user_input",
       data: { state: "admission_required", admissionRequired: true }, uiPayload: { admissionRequired: true } });
-    expect(await runtime.getRun(principal, run.id)).toEqual(before);
+    expect(await runtime.getRun(principal, run.id)).toMatchObject({
+      id: before!.id, status: before!.status, agentId: before!.agentId, taskType: before!.taskType, contract: before!.contract,
+    });
+    expect((await runtime.listEvents(principal, run.id, 0)).filter((event) => event.type === "run.goal_handoff_requested")).toHaveLength(1);
     expect(await runtime.listRuns(principal)).toHaveLength(1);
   });
   it("times out queued research honestly, requests cancellation and lets the normal queue cancel the child", async () => {

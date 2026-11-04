@@ -7,10 +7,12 @@ const DEFAULT_MAX_CONNECTIONS = 5;
 
 let pool: Pool | null = null;
 
-export type DatabaseDriver = "sqlite" | "postgres";
+export type DatabaseDriver = "postgres";
 
 export function getDatabaseDriver(): DatabaseDriver {
-  return (process.env.DB_DRIVER || "sqlite").trim().toLowerCase() === "postgres" ? "postgres" : "sqlite";
+  const driver = (process.env.DB_DRIVER || "postgres").trim().toLowerCase();
+  if (driver !== "postgres") throw new Error("Only PostgreSQL is supported. Set DB_DRIVER=postgres and DATABASE_URL.");
+  return "postgres";
 }
 
 export function isPostgresConfigured(): boolean {
@@ -42,6 +44,7 @@ function getPoolConfig(): PoolConfig {
 }
 
 export function getPostgresPool(): Pool {
+  getDatabaseDriver();
   if (!pool) {
     pool = new Pool(getPoolConfig());
   }

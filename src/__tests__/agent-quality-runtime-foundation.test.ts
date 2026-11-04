@@ -1,5 +1,4 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import Database from "better-sqlite3";
 import fs from "fs";
 import os from "os";
 import path from "path";
@@ -27,7 +26,6 @@ import {
 } from "@/lib/agent/task-contract";
 
 import { scanRuntimeSqliteImports } from "../../scripts/lib/postgres-cutover-check.mjs";
-import { formatVerificationReport, verifyMigration } from "../../scripts/lib/sqlite-postgres-migration.mjs";
 
 const cleanupPaths: string[] = [];
 
@@ -105,7 +103,7 @@ describe("verified action validators", () => {
 });
 
 describe("postgres cutover scan", () => {
-  it("reports blocking production SQLite imports and allowlisted bridge files", () => {
+  it("reports blocking production SQLite imports without allowlisted exceptions", () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "zhiyuan-cutover-scan-"));
     cleanupPaths.push(dir);
     fs.mkdirSync(path.join(dir, "src", "app", "api", "demo"), { recursive: true });
@@ -135,81 +133,25 @@ describe("postgres cutover scan", () => {
     expect(hits).toEqual(
       expect.arrayContaining([
         expect.objectContaining({ file: "src/app/api/demo/route.ts", allowed: false }),
-        expect.objectContaining({ file: "src/lib/data-repositories.ts", allowed: true }),
+        expect.objectContaining({ file: "src/lib/data-repositories.ts", allowed: false }),
       ]),
     );
     expect(hits.some((hit) => hit.file === "src/app/api/types-only/route.ts")).toBe(false);
   });
-});
 
-describe("postgres cutover archive verification", () => {
-  it("keeps migration verification strict but allows target drift in cutover mode", async () => {
-    const sqliteDb = new Database(":memory:");
-    sqliteDb.exec(`
-      CREATE TABLE profiles (
-        id INTEGER PRIMARY KEY,
-        user_id TEXT,
-        data_json TEXT,
-        goals_json TEXT,
-        history_json TEXT
-      );
-      INSERT INTO profiles (id, user_id, data_json, goals_json, history_json)
-      VALUES (1, 'user-1', '{"headline":"old"}', '{}', '[]');
-    `);
-
-    const pgClient = {
-      query: vi.fn(async (sql: string, params: unknown[] = []) => {
-        if (sql.includes("information_schema.columns")) {
-          return {
-            rows: ["id", "user_id", "data_json", "goals_json", "history_json"].map((column_name) => ({ column_name })),
-            rowCount: 5,
-          };
-        }
-        if (sql.includes("SELECT user_id, COUNT(*) AS count FROM \"profiles\"")) {
-          return { rows: [{ user_id: "user-1", count: 2 }], rowCount: 1 };
-        }
-        if (sql.includes("SELECT COUNT(*) AS count FROM \"profiles\"")) {
-          return { rows: [{ count: 2 }], rowCount: 1 };
-        }
-        if (sql.includes("SELECT 1 FROM \"profiles\" WHERE \"id\" = $1")) {
-          return { rows: [{ "?column?": 1 }], rowCount: 1 };
-        }
-        if (sql.includes("SELECT \"data_json\", \"goals_json\", \"history_json\" FROM \"profiles\"")) {
-          return {
-            rows: [{
-              data_json: { headline: "new" },
-              goals_json: {},
-              history_json: [],
-            }],
-            rowCount: 1,
-          };
-        }
-        return { rows: [], rowCount: 0 };
-      }),
-    };
-
-    try {
-      const strict = await verifyMigration({ sqliteDb, pgClient, sampleSize: 1 });
-      expect(strict.ok).toBe(false);
-      expect(strict.errors).toEqual(expect.arrayContaining([
-        "profiles.data_json sample 1: JSON mismatch",
-        "profiles: per-user counts mismatch",
-      ]));
-
-      const cutover = await verifyMigration({ sqliteDb, pgClient, sampleSize: 1, mode: "cutover" });
-      expect(cutover.ok).toBe(true);
-      expect(cutover.errors).toEqual([]);
-      expect(cutover.warnings).toEqual(expect.arrayContaining([
-        expect.stringContaining("accepted as post-cutover target drift"),
-      ]));
-
-      const formatted = formatVerificationReport(cutover);
-      expect(formatted).toContain("Mode: cutover");
-      expect(formatted).toContain("profiles.data_json 1: drift");
-      expect(formatted).toContain("[target>=source]");
-    } finally {
-      sqliteDb.close();
-    }
+  it.each([
+    'import "better-sqlite3";',
+    'export { DatabaseSync } from "node:sqlite";',
+    'const database = await import("sqlite3");',
+    'const database = require("@libsql/client/node");',
+  ])("blocks removed drivers regardless of import form: %s", (statement) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "zhiyuan-storage-import-"));
+    cleanupPaths.push(dir);
+    fs.mkdirSync(path.join(dir, "scripts"));
+    fs.writeFileSync(path.join(dir, "scripts", "legacy.mjs"), statement);
+    expect(scanRuntimeSqliteImports({ rootDir: dir })).toEqual([
+      expect.objectContaining({ file: "scripts/legacy.mjs", allowed: false }),
+    ]);
   });
 });
 
@@ -507,49 +449,5 @@ describe("agent run ledger and task contracts", () => {
 
     expect(contract.baseVersion).toBe("v2");
     expect(contract.baseHash).toMatch(/^fnv1a32:/);
-  });
-});
-
-describe("SQLite archive policy", () => {
-  const originalDriver = process.env.DB_DRIVER;
-  const originalLegacy = process.env.ALLOW_SQLITE_LEGACY;
-  const originalDataDir = process.env.DATA_DIR;
-
-  afterEach(() => {
-    if (originalDriver === undefined) delete process.env.DB_DRIVER;
-    else process.env.DB_DRIVER = originalDriver;
-    if (originalLegacy === undefined) delete process.env.ALLOW_SQLITE_LEGACY;
-    else process.env.ALLOW_SQLITE_LEGACY = originalLegacy;
-    if (originalDataDir === undefined) delete process.env.DATA_DIR;
-    else process.env.DATA_DIR = originalDataDir;
-    vi.resetModules();
-  });
-
-  it("blocks SQLite runtime access under Postgres unless archive mode is readonly", async () => {
-    process.env.DB_DRIVER = "postgres";
-    delete process.env.ALLOW_SQLITE_LEGACY;
-    vi.resetModules();
-
-    const blocked = await import("@/lib/server-db");
-    expect(() => blocked.getDb()).toThrow(/DB_DRIVER=postgres/);
-  });
-
-  it("opens SQLite as a read-only archive when explicitly requested", async () => {
-    const archiveDir = fs.mkdtempSync(path.join(os.tmpdir(), "zhiyuan-sqlite-archive-"));
-    cleanupPaths.push(archiveDir);
-    const seed = new Database(path.join(archiveDir, "zhiyuan.db"));
-    seed.exec("CREATE TABLE archive_probe (id INTEGER)");
-    seed.close();
-
-    process.env.DB_DRIVER = "postgres";
-    process.env.ALLOW_SQLITE_LEGACY = "readonly";
-    process.env.DATA_DIR = archiveDir;
-    vi.resetModules();
-
-    const archive = await import("@/lib/server-db");
-    const db = archive.getDb();
-    expect(() => db.prepare("SELECT 1").get()).not.toThrow();
-    expect(() => db.prepare("CREATE TABLE IF NOT EXISTS readonly_probe (id INTEGER)").run()).toThrow();
-    db.close();
   });
 });

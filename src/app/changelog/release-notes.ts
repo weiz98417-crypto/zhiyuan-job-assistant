@@ -11,6 +11,37 @@ export type ReleaseNote = {
 
 export const releaseNotes: ReleaseNote[] = [
   {
+    version: "0.14.0",
+    stage: "production",
+    summary: "求职工作流与 Agent 可靠性升级：统一 PostgreSQL 存储，强化事实来源、授权、跨轮上下文及专家协作。",
+    sections: [
+      {
+        title: "对话与专家协作",
+        changes: [
+          { description: "跨目标交接先展示确认卡，再创建独立任务；材料来源、读取范围和工具权限贯穿交接，撤回授权后停止使用旧材料。" },
+          { description: "研究委派保留父子任务与结果来源，修复接管后的取消边界；观察端断线不取消正在执行的任务。" },
+          { description: "改进长对话输入栏、草稿、附件及错误恢复，保留刷新后的上下文和材料用途。" },
+        ],
+      },
+      {
+        title: "求职业务与事实核验",
+        changes: [
+          { description: "投递详情中的谈薪与 HR 问询读取精确申请和关联材料，直接交付只读建议，不要求重复提交已有信息。" },
+          { description: "强化简历、JD、面试、Offer 与职业定位的来源绑定、审批及写入读回；缺失待遇保留未知，估算明确假设。" },
+          { description: "完善岗位搜索条件、扫描结果、投递轮次、提醒、Offer 对比和统计口径，避免状态或结果相互混淆。" },
+        ],
+      },
+      {
+        title: "存储、账号与运行稳定性",
+        changes: [
+          { description: "服务端统一使用 PostgreSQL，移除旧 SQLite/Turso 运行和同步路径；旧浏览器无归属数据继续隔离保留。" },
+          { description: "加强账号切换、记忆确认与纠正、导入回执及语音录制播放边界，修复 Next.js 路由类型签名以恢复生产构建。" },
+        ],
+      },
+    ],
+    caveat: "发布验收记录分别列出通过、失败与未执行项；故障注入保留在隔离环境，历史真实用户数据按清单确认后处理。",
+  },
+  {
     version: "0.13.3",
     stage: "production",
     summary: "对话、面试与个人记忆稳定性修复：保留上下文和事实来源，明确授权与未知条件。",

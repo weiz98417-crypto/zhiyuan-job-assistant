@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -51,6 +51,11 @@ describe.skipIf(!connectionString)("FIX-09 selected CV to persisted report and P
       vi.stubEnv("MEMORY_SESSION_PROVIDER", "postgres"); vi.stubEnv("AGENT_ARTIFACT_DIR", rootDir);
       application = await import("@/lib/postgres");
       repositories = (await import("@/lib/data-repositories")).getDataRepositories();
+      const chromiumExecutable = process.env.FIX09_CHROMIUM_EXECUTABLE;
+      if (chromiumExecutable) {
+        if (!existsSync(chromiumExecutable)) throw new Error("FIX09_CHROMIUM_EXECUTABLE must point to an installed Chromium browser");
+        vi.spyOn(await import("@/lib/server/chromium"), "findChromiumOptional").mockReturnValue(chromiumExecutable);
+      }
       vi.spyOn(globalThis, "fetch").mockImplementation(async (url, init) => {
         if (!String(url).includes("deepseek.com")) throw new Error("Unexpected external request in FIX-09 fixture");
         const input = JSON.parse(String(init?.body));

@@ -4,7 +4,7 @@
  * 深接口：composeInterview(岗位族×轮次×难度 + 简历/JD 上下文) → 带出处标签的题目卡。
  * 内部 = SQL 过滤 → pgvector 语义召回（可用时）→ LLM 定制改写。
  * 调用方（面试教练、JD 评估 B 板块、岗位精选点评）只见这一个接口。
- * Postgres-only（2026-10-03 决策）：SQLite 模式不建表、不降级，调用方回落 LLM 直出。
+ * Postgres-only（2026-10-03 决策）：数据库未配置时不建表、不降级，调用方回落 LLM 直出。
  * 出题协议（出题顺序/项目深挖七层等完整问题地图）留待题库有真实使用数据后迭代。
  */
 import { loadRegistryText } from "@/lib/agent/knowledge/registry/loader";
@@ -46,7 +46,7 @@ export interface BankQuery {
 
 export interface QuestionBankStore {
   queryCandidates(query: BankQuery): Promise<BankQuestionRow[]>;
-  /** 可用性探针：pgvector/表就绪才返回 true；SQLite/未初始化返回 false。 */
+  /** 可用性探针：pgvector/表就绪才返回 true；未配置/未初始化返回 false。 */
   isAvailable(): Promise<boolean>;
 }
 

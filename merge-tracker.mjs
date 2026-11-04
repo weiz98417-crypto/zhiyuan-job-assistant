@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
- * DEPRECATED — SQLite UNIQUE(company, role) constraint replaces this script.
- * See: frontend/src/lib/server-db.ts → upsertApp()
+ * DEPRECATED — PostgreSQL UNIQUE(company, role) constraint replaces this script.
+ * See: src/lib/data-repositories.ts → applications.upsert()
  *
  * merge-tracker.mjs — Merge batch tracker additions into applications.md
  *

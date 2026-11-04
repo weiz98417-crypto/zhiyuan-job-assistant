@@ -1,20 +1,10 @@
 import { randomUUID } from "crypto";
-import { getDatabaseDriver, withPostgresClient } from "./postgres";
-import { getDb } from "./server-db";
+import { withPostgresClient } from "./postgres";
 import { assertAgentWriteAllowed } from "./server/agent-write-authorization";
 import type { JobDiscoveryCriteria } from "./job-discovery-criteria";
 import { createCompanyScope } from "../../lib/scan/company-scope.mjs";
 import { hashScanCriteriaSnapshot } from "../../lib/scan/criteria-snapshot.mjs";
-import {
-  cancelActiveScan,
-  cancelScan,
-  getActiveScan,
-  getScanHistory,
-  getScanJobs,
-  getScanStatus,
-  makeDedupKey,
-  updateJobStatus,
-} from "../../lib/scan/orchestrator.mjs";
+import { makeDedupKey } from "../../lib/scan/orchestrator.mjs";
 
 type AnyRow = Record<string, unknown>;
 type ScanIssue = { company?: string; error?: string; level?: string };
@@ -49,9 +39,6 @@ export async function createScanEntryForUser(
   scanOptions?: { location?: string; maxResults?: number; criteria?: JobDiscoveryCriteria; criteriaHash?: string },
 ) {
   await assertAgentWriteAllowed("job_search", "scan", userId);
-  if (getDatabaseDriver() !== "postgres") {
-    throw new Error("岗位发现扫描要求 DB_DRIVER=postgres，请配置 PostgreSQL 后重试。");
-  }
 
   return withPostgresClient(async (client) => {
     await client.query("BEGIN");
@@ -89,7 +76,6 @@ export async function createScanEntryForUser(
 }
 
 export async function getScanJobsForUser(userId: string, filters: ScanJobFilters) {
-  if (getDatabaseDriver() !== "postgres") return getScanJobs(getDb(), userId, filters);
 
   const status = filters.status || "new";
   return queryPostgresScanJobs(userId, { ...filters, status });
@@ -101,16 +87,12 @@ export async function getScanJobsForRun(
   opts: Omit<ScanJobFilters, "scanId"> = {},
 ) {
   const filters = { ...opts, scanId };
-  if (getDatabaseDriver() !== "postgres") return querySqliteScanJobsForRun(userId, scanId, opts);
 
   const result = await queryPostgresScanJobs(userId, filters);
   return { ...result, scanId };
 }
 
 export async function getScanJobForUser(jobId: number, userId: string) {
-  if (getDatabaseDriver() !== "postgres") {
-    return getDb().prepare("SELECT * FROM scan_jobs WHERE id = ? AND user_id = ?").get(jobId, userId) as AnyRow | undefined;
-  }
 
   return withPostgresClient(async (client) => {
     const result = await client.query("SELECT * FROM scan_jobs WHERE id = $1 AND user_id = $2 LIMIT 1", [jobId, userId]);
@@ -120,11 +102,6 @@ export async function getScanJobForUser(jobId: number, userId: string) {
 
 export async function markScanJobViewedForUser(jobId: number, userId: string, updates: { snippet?: string; error?: string }) {
   await assertAgentWriteAllowed("job_search", "scan", userId);
-  if (getDatabaseDriver() !== "postgres") {
-    getDb().prepare("UPDATE scan_jobs SET status = 'viewed', jd_snippet = COALESCE(?, jd_snippet), last_error = ?, last_interaction_at = datetime('now') WHERE id = ? AND user_id = ?")
-      .run(updates.snippet ?? null, updates.error || "", jobId, userId);
-    return;
-  }
 
   await withPostgresClient((client) => client.query(
     "UPDATE scan_jobs SET status = 'viewed', jd_snippet = COALESCE($1, jd_snippet), last_error = $2, last_interaction_at = now() WHERE id = $3 AND user_id = $4",
@@ -134,10 +111,6 @@ export async function markScanJobViewedForUser(jobId: number, userId: string, up
 
 export async function updateScanJobErrorForUser(jobId: number, userId: string, error: string) {
   await assertAgentWriteAllowed("job_search", "scan", userId);
-  if (getDatabaseDriver() !== "postgres") {
-    getDb().prepare("UPDATE scan_jobs SET last_error = ?, last_interaction_at = datetime('now') WHERE id = ? AND user_id = ?").run(error, jobId, userId);
-    return;
-  }
 
   await withPostgresClient((client) => client.query(
     "UPDATE scan_jobs SET last_error = $1, last_interaction_at = now() WHERE id = $2 AND user_id = $3",
@@ -147,11 +120,6 @@ export async function updateScanJobErrorForUser(jobId: number, userId: string, e
 
 export async function attachJdToScanJobForUser(jobId: number, userId: string, jdId: number, status: string) {
   await assertAgentWriteAllowed("job_search", "scan", userId);
-  if (getDatabaseDriver() !== "postgres") {
-    getDb().prepare("UPDATE scan_jobs SET jd_id = ?, status = ?, last_error = '', last_interaction_at = datetime('now') WHERE id = ? AND user_id = ?")
-      .run(jdId, status, jobId, userId);
-    return;
-  }
 
   await withPostgresClient((client) => client.query(
     "UPDATE scan_jobs SET jd_id = $1, status = $2, last_error = '', last_interaction_at = now() WHERE id = $3 AND user_id = $4",
@@ -162,15 +130,6 @@ export async function attachJdToScanJobForUser(jobId: number, userId: string, jd
 export async function markScanJobsEvaluatedForJdForUser(jdId: number, userId: string) {
   await assertAgentWriteAllowed("job_search", "scan", userId);
   if (!Number.isInteger(jdId) || jdId <= 0) return { updated: 0 };
-
-  if (getDatabaseDriver() !== "postgres") {
-    const result = getDb().prepare(`
-      UPDATE scan_jobs
-      SET status = 'evaluated', last_error = '', last_interaction_at = datetime('now')
-      WHERE jd_id = ? AND user_id = ? AND status IN ('viewed', 'saved', 'evaluating')
-    `).run(jdId, userId);
-    return { updated: Number(result.changes || 0) };
-  }
 
   return withPostgresClient(async (client) => {
     const result = await client.query(`
@@ -186,27 +145,6 @@ export async function enqueueEvaluatedScanJobForUser(
   userId: string,
   input: { url: string; company?: string; title?: string; jdSnippet?: string },
 ) {
-  if (getDatabaseDriver() !== "postgres") {
-    const db = getDb();
-    const updated = db.prepare(`
-      UPDATE scan_jobs SET status = 'evaluated', last_interaction_at = datetime('now')
-      WHERE url = ? AND user_id = ?
-    `).run(input.url, userId);
-
-    if (updated.changes === 0) {
-      const dedupKey = makeDedupKey(input.url);
-      db.prepare(`
-        INSERT OR IGNORE INTO scan_queue (id, user_id, status, companies_total, companies_done, jobs_found, jobs_new, error_log)
-        VALUES ('manual', ?, 'done', 0, 0, 0, 0, '[]')
-      `).run(userId);
-      db.prepare(`
-        INSERT OR IGNORE INTO scan_jobs (scan_id, user_id, company, title, url, jd_snippet, status, dedup_key)
-        VALUES ('manual', ?, ?, ?, ?, ?, 'evaluated', ?)
-      `).run(userId, input.company || "未知", input.title || "未知职位", input.url, input.jdSnippet || "", dedupKey);
-    }
-
-    return { updated: updated.changes > 0 };
-  }
 
   return withPostgresClient(async (client) => {
     const updated = await client.query(`
@@ -240,7 +178,6 @@ export async function enqueueEvaluatedScanJobForUser(
 }
 
 export async function getScanStatusForUser(scanId: string, userId: string) {
-  if (getDatabaseDriver() !== "postgres") return getScanStatus(getDb(), scanId, userId);
 
   // Spec 28：读取路径惰性触发薪资抽取+聚合管线（模块级 1 小时节流；失败不影响状态返回）
   void import("./server/salary-pipeline")
@@ -266,7 +203,6 @@ export async function getScanStatusForUser(scanId: string, userId: string) {
 }
 
 export async function getActiveScanForUser(userId: string) {
-  if (getDatabaseDriver() !== "postgres") return getActiveScan(getDb(), userId);
 
   return withPostgresClient(async (client) => {
     const result = await client.query(
@@ -291,7 +227,6 @@ export async function getActiveScanForUser(userId: string) {
 
 export async function updateScanJobStatusForUser(jobId: number, userId: string, newStatus: string) {
   await assertAgentWriteAllowed("job_search", "scan", userId);
-  if (getDatabaseDriver() !== "postgres") return updateJobStatus(getDb(), jobId, userId, newStatus);
 
   const validStatuses = ["new", "viewed", "saved", "evaluating", "evaluated", "dismissed"];
   if (!validStatuses.includes(newStatus)) return { success: false, error: `Invalid status: ${newStatus}` };
@@ -306,9 +241,6 @@ export async function updateScanJobStatusForUser(jobId: number, userId: string, 
 
 export async function cancelScanForUser(scanId: string | null, userId: string) {
   await assertAgentWriteAllowed("job_search", "scan", userId);
-  if (getDatabaseDriver() !== "postgres") {
-    return scanId ? cancelScan(getDb(), scanId, userId) : cancelActiveScan(getDb(), userId);
-  }
 
   const errorLog = JSON.stringify([{ company: "scan", error: "user canceled scan", level: "INFO" }]);
   return withPostgresClient(async (client) => {
@@ -332,7 +264,6 @@ export async function cancelScanForUser(scanId: string | null, userId: string) {
 }
 
 export async function getScanHistoryForUser(userId: string, opts: { page?: number; limit?: number }) {
-  if (getDatabaseDriver() !== "postgres") return getScanHistory(getDb(), userId, opts);
 
   const limit = opts.limit || 10;
   const page = opts.page || 1;
@@ -487,30 +418,6 @@ function normalizePagination(filters: ScanJobFilters) {
   return { limit, page, offset: (page - 1) * limit };
 }
 
-function querySqliteScanJobsForRun(userId: string, scanId: string, filters: Omit<ScanJobFilters, "scanId"> = {}) {
-  const { limit, page, offset } = normalizePagination(filters);
-  const clauses = ["user_id = @userId", "scan_id = @scanId"];
-  const params: Record<string, unknown> = { userId, scanId, limit, offset };
-  if (filters.status) {
-    clauses.push("status = @status");
-    params.status = filters.status;
-  }
-  if (filters.after) {
-    clauses.push("discovered_at > @after");
-    params.after = filters.after;
-  } else if (filters.since) {
-    clauses.push("discovered_at >= @since");
-    params.since = filters.since;
-  }
-  const where = clauses.join(" AND ");
-  const total = getDb().prepare(`SELECT COUNT(*) AS count FROM scan_jobs WHERE ${where}`).get(params) as { count: number };
-  const jobs = getDb().prepare(`
-    SELECT * FROM scan_jobs WHERE ${where}
-    ORDER BY discovered_at DESC LIMIT @limit OFFSET @offset
-  `).all(params) as AnyRow[];
-  return { jobs, total: Number(total.count || 0), page, scanId };
-}
-
 async function queryPostgresScanJobs(userId: string, filters: ScanJobFilters) {
   const { limit, page, offset } = normalizePagination(filters);
   const clauses = ["user_id = $1"];
@@ -553,20 +460,6 @@ export async function getScanStatusesForUser(
   const ids = scanIds.map((id) => String(id).trim()).filter(Boolean);
   const statuses: Record<string, { status: string; updatedAt: string | null }> = {};
   if (!ids.length) return statuses;
-
-  if (getDatabaseDriver() !== "postgres") {
-    for (let offset = 0; offset < ids.length; offset += 50) {
-      const batch = ids.slice(offset, offset + 50);
-      const placeholders = batch.map(() => "?").join(",");
-      const rows = getDb().prepare(
-        `SELECT id, status, updated_at FROM scan_queue WHERE user_id = ? AND id IN (${placeholders})`,
-      ).all(userId, ...batch) as AnyRow[];
-      for (const row of rows) {
-        statuses[String(row.id)] = { status: String(row.status || ""), updatedAt: row.updated_at ? String(row.updated_at) : null };
-      }
-    }
-    return statuses;
-  }
 
   return withPostgresClient(async (client) => {
     for (let offset = 0; offset < ids.length; offset += 50) {

@@ -1,7 +1,7 @@
 import { getDataRepositories } from "@/lib/data-repositories";
 import { getDatabaseDriver, isPostgresConfigured, withPostgresClient } from "@/lib/postgres";
 import { redactReferenceResumeText } from "@/lib/reference-resume-vector";
-import { getDb, type ReferenceResumeRow } from "@/lib/server-db";
+import type { ReferenceResumeRow } from "@/lib/server-data-types";
 
 export interface MemoryGovernanceFilters {
   roleCategory?: string;
@@ -219,39 +219,25 @@ export async function updateMemoryItemStatus(
 }
 
 async function listReferenceRows(): Promise<ReferenceRow[]> {
-  if (getDatabaseDriver() === "postgres") {
-    if (!isPostgresConfigured()) return [];
-    return withPostgresClient(async (client) => {
-      const result = await client.query(`
-        SELECT
-          rr.id, rr.user_id, rr.name, rr.source, rr.sections_json, rr.raw_text,
-          rr.tags, rr.notes, rr.role_category, rr.industry_tags, rr.seniority,
-          rr.visibility, rr.status, rr.quality_score, rr.anonymized,
-          rr.shared_text_redacted, rr.source_hash, rr.metadata_json,
-          rr.approved_by, rr.approved_at, rr.updated_at, rr.created_at,
-          COALESCE(u.display_name, u.username, rr.user_id, '未归属') AS owner_label,
-          u.username AS owner_username
-        FROM reference_resumes rr
-        LEFT JOIN users u ON u.id = rr.user_id
-        WHERE rr.visibility IN ('team_pending', 'team') OR rr.approved_by IS NOT NULL
-        ORDER BY rr.created_at DESC
-        LIMIT 500
-      `);
-      return result.rows as ReferenceRow[];
-    });
-  }
-
-  return getDb().prepare(`
-    SELECT
-      rr.*,
-      COALESCE(u.display_name, u.username, rr.user_id, '未归属') AS owner_label,
-      u.username AS owner_username
-    FROM reference_resumes rr
-    LEFT JOIN users u ON u.id = rr.user_id
-    WHERE rr.visibility IN ('team_pending', 'team') OR rr.approved_by IS NOT NULL
-    ORDER BY rr.created_at DESC
-    LIMIT 500
-  `).all() as ReferenceRow[];
+  if (!isPostgresConfigured()) return [];
+  return withPostgresClient(async (client) => {
+    const result = await client.query(`
+      SELECT
+        rr.id, rr.user_id, rr.name, rr.source, rr.sections_json, rr.raw_text,
+        rr.tags, rr.notes, rr.role_category, rr.industry_tags, rr.seniority,
+        rr.visibility, rr.status, rr.quality_score, rr.anonymized,
+        rr.shared_text_redacted, rr.source_hash, rr.metadata_json,
+        rr.approved_by, rr.approved_at, rr.updated_at, rr.created_at,
+        COALESCE(u.display_name, u.username, rr.user_id, '未归属') AS owner_label,
+        u.username AS owner_username
+      FROM reference_resumes rr
+      LEFT JOIN users u ON u.id = rr.user_id
+      WHERE rr.visibility IN ('team_pending', 'team') OR rr.approved_by IS NOT NULL
+      ORDER BY rr.created_at DESC
+      LIMIT 500
+    `);
+    return result.rows as ReferenceRow[];
+  });
 }
 
 async function listReferenceUsageRows(): Promise<UsageRow[]> {

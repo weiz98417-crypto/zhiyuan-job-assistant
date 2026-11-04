@@ -1,4 +1,5 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { createPostgresFixture, type PostgresFixture } from "./helpers/postgres-fixture";
 import { readFileSync } from "fs";
 import { resolve } from "path";
 import { composeStagingJudgeResult, scoreAgentOutput, type QualityScorerName } from "@/lib/agent/llm-scorers";
@@ -90,7 +91,19 @@ describe("Spec 19 behavior: unattended read-only contract denies write tools", (
 });
 
 describe("Spec 19: digest tool reads watermark and scopes by user", () => {
+  let fixture: PostgresFixture | undefined;
+  afterEach(async () => { await fixture?.close(); fixture = undefined; });
+
   it("passes the watermark since/note from the scheduler into the material", async () => {
+    fixture = await createPostgresFixture();
+    await fixture.database.query("INSERT INTO users(id,username,password_hash,display_name) VALUES ('user-42','digest-owner','synthetic','Owner'), ('other-owner','digest-other','synthetic','Other')");
+    await fixture.database.query("INSERT INTO scan_queue(id,user_id,status) VALUES ('digest-owner-scan','user-42','done'), ('digest-other-scan','other-owner','done')");
+    await fixture.database.query(`
+      INSERT INTO scan_jobs(scan_id,user_id,company,title,url,dedup_key,status,discovered_at) VALUES
+      ('digest-owner-scan','user-42','New Co','AI PM','https://jobs.example/new','new','new','2026-09-29'),
+      ('digest-owner-scan','user-42','Old Co','AI PM','https://jobs.example/old','old','new','2026-09-27'),
+      ('digest-other-scan','other-owner','Private Co','AI PM','https://jobs.example/private','private','new','2026-09-29')
+    `);
     const tool = createGetJobDigestTool({
       watermark: async () => ({ since: "2026-09-28T00:00:00.000Z", note: "上周精选失败，本期已补跑" }),
     });
@@ -99,6 +112,8 @@ describe("Spec 19: digest tool reads watermark and scopes by user", () => {
     const material = result.data as Awaited<ReturnType<typeof buildJobDigestMaterial>>;
     expect(material.since).toBe("2026-09-28T00:00:00.000Z");
     expect(material.schedulerNote).toBe("上周精选失败，本期已补跑");
+    expect(material.totalNew).toBe(1);
+    expect(material.opportunities.map((item) => item.company)).toEqual(["New Co"]);
   });
 
   it("rejects the call loudly without a principal instead of guessing a user", async () => {

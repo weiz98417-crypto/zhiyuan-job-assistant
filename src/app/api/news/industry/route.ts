@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { parseLlmJsonObject } from "@/lib/llm-json";
 import { getDataRepositories } from "@/lib/data-repositories";
-import type { NewsCacheRow } from "@/lib/server-db";
+import type { NewsCacheRow } from "@/lib/server-data-types";
 
 const DEEPSEEK_API_URL = "https://api.deepseek.com/chat/completions";
 const MODEL = "deepseek-flash";

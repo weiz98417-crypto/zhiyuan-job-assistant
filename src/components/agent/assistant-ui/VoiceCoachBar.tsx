@@ -9,10 +9,11 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AudioLines, Loader2, Mic, Square, VolumeX } from "lucide-react";
-import { encodeWav16k } from "@/lib/voice/wav-encode";
+import { encodeWavChunks16k } from "@/lib/voice/wav-encode";
 import { splitIntoSentences } from "@/lib/voice/sentence-split";
 
 const MAX_RECORD_MS = 120_000;
+const MIN_AUDIO_PEAK = 0.002;
 const VOICE_MODE_KEY = "agent:voice-mode:v1";
 
 type RecordingPhase = "idle" | "starting" | "recording" | "recognizing";
@@ -84,6 +85,7 @@ export function VoiceCoachBar({ streaming, lastAssistantText, onSendTranscript }
     const session = sessionRef.current;
     if (session) {
       try {
+        session.processor.onaudioprocess = null;
         session.processor.disconnect();
         session.source.disconnect();
         session.stream.getTracks().forEach((track) => track.stop());
@@ -118,7 +120,7 @@ export function VoiceCoachBar({ streaming, lastAssistantText, onSendTranscript }
     const controller = new AbortController();
     speechAbortRef.current = controller;
     setError("");
-    setSpeakPhase("speaking");
+    setSpeakPhase("idle");
     try {
       for (const sentence of sentences) {
         if (speakGenerationRef.current !== generation) return;
@@ -134,14 +136,39 @@ export function VoiceCoachBar({ streaming, lastAssistantText, onSendTranscript }
           setError(String(json.error || "语音合成失败"));
           break;
         }
-        await new Promise<void>((resolve) => {
-          const audio = new Audio(`data:audio/mp3;base64,${json.data.audioBase64}`);
-          audioRef.current = audio;
-          finishPlaybackRef.current = resolve;
-          audio.onended = () => resolve();
-          audio.onerror = () => resolve();
-          void audio.play().catch(() => resolve());
-        });
+        let played = false;
+        for (let attempt = 0; attempt < 2 && !played; attempt++) {
+          played = await new Promise<boolean>((resolve) => {
+            let confirmed = false;
+            let settled = false;
+            let timer: number | null = null;
+            const audio = new Audio(`data:audio/mp3;base64,${json.data.audioBase64}`);
+            audioRef.current = audio;
+            const finish = (success: boolean) => {
+              if (settled) return;
+              settled = true;
+              if (timer !== null) window.clearTimeout(timer);
+              resolve(success);
+            };
+            const confirmPlayback = () => {
+              if (audio.paused) return;
+              confirmed = true;
+              if (mountedRef.current && speakGenerationRef.current === generation) setSpeakPhase("speaking");
+            };
+            finishPlaybackRef.current = () => finish(false);
+            audio.onplaying = confirmPlayback;
+            audio.onended = () => finish(confirmed);
+            audio.onerror = () => finish(false);
+            timer = window.setTimeout(() => {
+              if (!confirmed) finish(false);
+            }, 1_500);
+            void audio.play().then(confirmPlayback).catch(() => finish(false));
+          });
+          if (!played && attempt === 1 && mountedRef.current && speakGenerationRef.current === generation) {
+            setError("语音播放失败，已保留文字回复");
+          }
+        }
+        if (!played) break;
       }
     } catch {
       if (mountedRef.current && speakGenerationRef.current === generation) {
@@ -205,6 +232,7 @@ export function VoiceCoachBar({ streaming, lastAssistantText, onSendTranscript }
       const processor = context.createScriptProcessor(4096, 1, 1);
       const chunks: Float32Array[] = [];
       processor.onaudioprocess = (event) => {
+        if (sessionRef.current?.processor !== processor) return;
         chunks.push(new Float32Array(event.inputBuffer.getChannelData(0)));
       };
       source.connect(processor);
@@ -245,13 +273,29 @@ export function VoiceCoachBar({ streaming, lastAssistantText, onSendTranscript }
     recognitionAbortRef.current = controller;
     setRecordingPhase("recognizing");
     try {
+      session.processor.onaudioprocess = null;
       session.processor.disconnect();
       session.source.disconnect();
       session.stream.getTracks().forEach((track) => track.stop());
       const sampleRate = session.context.sampleRate;
       await session.context.close();
-      const blob = encodeWav16k(session.chunks, sampleRate);
+      if (!mountedRef.current || controller.signal.aborted) return;
+      if (!session.chunks.some((chunk) => chunk.length > 0)) {
+        setError("未采集到录音，请按住说话后重试");
+        return;
+      }
+      const peak = session.chunks.reduce((maximum, chunk) => {
+        let chunkPeak = maximum;
+        for (const sample of chunk) chunkPeak = Math.max(chunkPeak, Math.abs(sample));
+        return chunkPeak;
+      }, 0);
+      if (peak < MIN_AUDIO_PEAK) {
+        setError("未检测到有效语音内容，请靠近麦克风后重试");
+        return;
+      }
+      const blob = encodeWavChunks16k(session.chunks, sampleRate);
       const bytes = new Uint8Array(await blob.arrayBuffer());
+      if (!mountedRef.current || controller.signal.aborted) return;
       let binary = "";
       for (let i = 0; i < bytes.length; i += 0x8000) {
         binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));

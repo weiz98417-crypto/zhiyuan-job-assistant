@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { readSessionRowsWithDurableMessages } from "@/lib/agent/runtime/session-api-readback";
 
-const driverState = vi.hoisted(() => ({ driver: "sqlite" }));
+const driverState = vi.hoisted(() => ({ driver: "postgres", configured: false }));
 const scanStatusesMock = vi.hoisted(() => vi.fn());
 const adapterLoadMock = vi.hoisted(() => vi.fn());
 
@@ -9,8 +9,8 @@ vi.mock("@/lib/scan-data", () => ({
   getScanStatusesForUser: scanStatusesMock,
 }));
 vi.mock("@/lib/postgres", () => ({
-  getDatabaseDriver: () => driverState.driver,
-  isPostgresConfigured: () => driverState.driver === "postgres",
+  getDatabaseDriver: () => "postgres",
+  isPostgresConfigured: () => driverState.configured,
 }));
 vi.mock("@/lib/memory/postgres-memory", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/memory/postgres-memory")>()),
@@ -35,12 +35,12 @@ function runningCardJson(): string {
 
 describe("Spec 20: readback-layer card reconciliation", () => {
   afterEach(() => {
-    driverState.driver = "sqlite";
+    driverState.configured = false;
     vi.clearAllMocks();
   });
 
-  it("reconciles legacy-driver rows (early return path) before returning", async () => {
-    driverState.driver = "sqlite";
+  it("reconciles repository rows when durable memory is unavailable", async () => {
+    driverState.configured = false;
     scanStatusesMock.mockResolvedValue({ "scan-1": { status: "done", updatedAt: "2026-09-30T12:00:00Z" } });
 
     const rows = await readSessionRowsWithDurableMessages([sessionRow(runningCardJson())], "user-1");
@@ -83,7 +83,7 @@ describe("Spec 20: readback-layer card reconciliation", () => {
   });
 
   it("reconciles after durable message assembly on the postgres path", async () => {
-    driverState.driver = "postgres";
+    driverState.configured = true;
     adapterLoadMock.mockResolvedValue([{
       id: "m1",
       role: "tool",

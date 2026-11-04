@@ -1,9 +1,10 @@
+import { createPostgresFixture, type PostgresFixture } from "./helpers/postgres-fixture";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-type ServerDbModule = typeof import("@/lib/server-db");
+type ServerDbModule = PostgresFixture;
 type ScanJobsRoute = typeof import("@/app/api/scan/jobs/route");
 
 const TEST_USER_ID = "user-scan-jobs-api";
@@ -15,8 +16,7 @@ async function loadHarness() {
   vi.resetModules();
   dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "zhiyuan-scan-jobs-api-"));
   process.env.DATA_DIR = dataDir;
-  process.env.DB_DRIVER = "sqlite";
-  delete process.env.ALLOW_SQLITE_LEGACY;
+  process.env.DB_DRIVER = "postgres";
 
   vi.doMock("@/lib/auth", () => ({
     getCurrentUser: async () => ({
@@ -27,22 +27,20 @@ async function loadHarness() {
     }),
   }));
 
-  serverDb = await import("@/lib/server-db");
+  serverDb = await createPostgresFixture();
   const route = await import("@/app/api/scan/jobs/route");
   const { getScanJobsForRun } = await import("@/lib/scan-data");
-  const db = serverDb.getDb();
-  db.prepare(
-    "INSERT INTO users (id, username, password_hash, display_name, role, status, token_version) VALUES (?, ?, ?, ?, ?, ?, 0)",
-  ).run(TEST_USER_ID, "scan-jobs-api-user", "hash", "Scan Jobs API User", "member", "active");
-  db.prepare("INSERT INTO scan_queue (id, user_id, status) VALUES (?, ?, ?)").run("scan-api-1", TEST_USER_ID, "done");
-  db.prepare("INSERT INTO scan_queue (id, user_id, status) VALUES (?, ?, ?)").run("scan-api-2", TEST_USER_ID, "done");
+  const db = serverDb.database;
+  (await db.query("INSERT INTO users (id, username, password_hash, display_name, role, status, token_version) VALUES ($1, $2, $3, $4, $5, $6, 0)", [TEST_USER_ID, "scan-jobs-api-user", "hash", "Scan Jobs API User", "member", "active"]));
+  (await db.query("INSERT INTO scan_queue (id, user_id, status) VALUES ($1, $2, $3)", ["scan-api-1", TEST_USER_ID, "done"]));
+  (await db.query("INSERT INTO scan_queue (id, user_id, status) VALUES ($1, $2, $3)", ["scan-api-2", TEST_USER_ID, "done"]));
   return { db, route, getScanJobsForRun };
 }
 
-afterEach(() => {
+afterEach(async () => {
   vi.doUnmock("@/lib/auth");
   if (serverDb) {
-    serverDb.getDb().close();
+    await serverDb.close();
     serverDb = null;
   }
   vi.resetModules();
@@ -52,32 +50,19 @@ afterEach(() => {
   }
   delete process.env.DATA_DIR;
   delete process.env.DB_DRIVER;
-  delete process.env.ALLOW_SQLITE_LEGACY;
 });
 
-function insertJob(
-  db: ServerDbModule extends { getDb: () => infer T } ? T : never,
+async function insertJob(
+  db: PostgresFixture["database"],
   input: { scanId: string; status: string; title: string; discoveredAt: string },
 ) {
-  db.prepare(`
+  (await db.query(`
     INSERT INTO scan_jobs (
       scan_id, user_id, company, title, url, location, department,
       jd_snippet, status, dedup_key, discovered_at
     )
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-  `).run(
-    input.scanId,
-    TEST_USER_ID,
-    "Example",
-    input.title,
-    `https://jobs.example.com/${input.scanId}/${encodeURIComponent(input.title)}`,
-    "上海",
-    "产品",
-    "",
-    input.status,
-    `${input.scanId}-${input.title}`,
-    input.discoveredAt,
-  );
+    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+  `, [input.scanId, TEST_USER_ID, "Example", input.title, `https://jobs.example.com/${input.scanId}/${encodeURIComponent(input.title)}`, "上海", "产品", "", input.status, `${input.scanId}-${input.title}`, input.discoveredAt]));
 }
 
 async function getJson(route: ScanJobsRoute, query: string) {
@@ -88,9 +73,9 @@ async function getJson(route: ScanJobsRoute, query: string) {
 describe("scan jobs API", () => {
   it("filters scan jobs by scanId without leaking other scan results", async () => {
     const { db, route } = await loadHarness();
-    insertJob(db, { scanId: "scan-api-1", status: "new", title: "AI 产品经理", discoveredAt: "2026-01-01 10:00:00" });
-    insertJob(db, { scanId: "scan-api-1", status: "viewed", title: "Agent 产品经理", discoveredAt: "2026-01-01 11:00:00" });
-    insertJob(db, { scanId: "scan-api-2", status: "new", title: "增长产品经理", discoveredAt: "2026-01-01 12:00:00" });
+    await insertJob(db, { scanId: "scan-api-1", status: "new", title: "AI 产品经理", discoveredAt: "2026-01-01 10:00:00" });
+    await insertJob(db, { scanId: "scan-api-1", status: "viewed", title: "Agent 产品经理", discoveredAt: "2026-01-01 11:00:00" });
+    await insertJob(db, { scanId: "scan-api-2", status: "new", title: "增长产品经理", discoveredAt: "2026-01-01 12:00:00" });
 
     const { response, json } = await getJson(route, "?scanId=scan-api-1&status=all&limit=10");
 
@@ -103,8 +88,8 @@ describe("scan jobs API", () => {
 
   it("supports incremental polling with after", async () => {
     const { db, route } = await loadHarness();
-    insertJob(db, { scanId: "scan-api-1", status: "new", title: "旧岗位", discoveredAt: "2026-01-01 10:00:00" });
-    insertJob(db, { scanId: "scan-api-1", status: "new", title: "新岗位", discoveredAt: "2026-01-01 12:00:00" });
+    await insertJob(db, { scanId: "scan-api-1", status: "new", title: "旧岗位", discoveredAt: "2026-01-01 10:00:00" });
+    await insertJob(db, { scanId: "scan-api-1", status: "new", title: "新岗位", discoveredAt: "2026-01-01 12:00:00" });
 
     const { response, json } = await getJson(route, "?scanId=scan-api-1&after=2026-01-01%2010%3A00%3A00");
 
@@ -115,8 +100,8 @@ describe("scan jobs API", () => {
 
   it("gets all jobs for a run through the shared helper when status is omitted", async () => {
     const { db, getScanJobsForRun } = await loadHarness();
-    insertJob(db, { scanId: "scan-api-1", status: "new", title: "新发现", discoveredAt: "2026-01-01 10:00:00" });
-    insertJob(db, { scanId: "scan-api-1", status: "dismissed", title: "已跳过", discoveredAt: "2026-01-01 11:00:00" });
+    await insertJob(db, { scanId: "scan-api-1", status: "new", title: "新发现", discoveredAt: "2026-01-01 10:00:00" });
+    await insertJob(db, { scanId: "scan-api-1", status: "dismissed", title: "已跳过", discoveredAt: "2026-01-01 11:00:00" });
 
     const result = await getScanJobsForRun(TEST_USER_ID, "scan-api-1", { limit: 10 });
 

@@ -32,7 +32,7 @@ export default {
         args: ["node_modules/next/dist/bin/next", "dev", "--hostname", "127.0.0.1", "--port", "{port}"],
         env: {
           DB_DRIVER: "postgres", DATABASE_URL: fixture.connectionString, JWT_SECRET: fixture.jwtSecret,
-          DATA_DIR: path.resolve(".private/spec40/browser-data"), ALLOW_SQLITE_LEGACY: "",
+          DATA_DIR: path.resolve(".private/spec40/browser-data"),
           AGENT_RUNTIME_MODE: "worker_all", NEXT_TELEMETRY_DISABLED: "1",
         },
         startupTimeout: 120_000,

@@ -95,6 +95,7 @@ import {
   type InterviewRebindResolution,
 } from "@/lib/agent/interview-rebind-policy";
 import { markOfferStateStaleFromText } from "@/lib/agent/offer-session-state";
+import { buildApplicationOfferFollowupPrompt } from "@/lib/agent/offer-handoff";
 import {
   buildPendingReferenceResumeSave,
   buildPendingReferenceResumeSaveFromImage,
@@ -1755,6 +1756,10 @@ export function useAgentConversation() {
     if (searchParams.get("newSession") === "1" && !requestedSessionId && createdHandoffSessionIdRef.current !== currentSessionId) return;
     const applicationId = searchParams.get("applicationId");
     if (!applicationId) return;
+    if (!Number.isSafeInteger(Number(applicationId)) || Number(applicationId) < 1) {
+      setSessionLoadError("投递记录 ID 无效，请从投递追踪重新打开。");
+      return;
+    }
     const intent = searchParams.get("intent") || "open";
     const company = searchParams.get("company") || "";
     const role = searchParams.get("role") || "";
@@ -1778,14 +1783,16 @@ export function useAgentConversation() {
             : "给出下一步建议";
     queueMicrotask(() => {
       sendMessage(
-        [
+        intent === "negotiate" || intent === "ask_hr"
+          ? buildApplicationOfferFollowupPrompt(Number(applicationId), intent)
+          : [
           `请围绕投递追踪里的 applicationId=${applicationId} ${intentText}。`,
           company || role ? `已知上下文：${company} ${role}` : "",
           "先调用 get_application_context 读取 application 上下文和事件，不要让我重新粘贴 JD 或 Offer 信息。",
           "如果上下文不足，请明确说明缺什么；不要编造不存在的 JD、Offer 或 HR 回复。",
         ].filter(Boolean).join("\n"),
         undefined,
-        { hideUserMessage: true },
+        { hideUserMessage: true, ...((intent === "negotiate" || intent === "ask_hr") ? { forcedAgentId: "offer" } : {}) },
       ).catch(() => {});
     });
   }, [mounted, conversationReady, streaming, currentSessionId, searchParams, sendMessage, clearConsumedHandoffParams]);

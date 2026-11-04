@@ -52,7 +52,7 @@ function parseFact(value: unknown): FactCandidate | null {
   };
 }
 
-export async function GET(request?: Request) {
+export async function GET(request: Request) {
   try {
     const user = await getCurrentUser();
     await verifyTokenVersion(user);

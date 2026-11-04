@@ -51,9 +51,9 @@ describe("perception summary 路由(spec 33)", () => {
     expect(body.data.daily).toEqual([]);
   });
 
-  it("非 Postgres 模式 → 503 unavailable", async () => {
+  it("未配置 PostgreSQL → 503 unavailable", async () => {
     const pg = await import("@/lib/postgres");
-    vi.mocked(pg.getDatabaseDriver).mockReturnValue("sqlite");
+    vi.mocked(pg.isPostgresConfigured).mockReturnValue(false);
     const res = await GET();
     expect(res.status).toBe(503);
     const body = await res.json();

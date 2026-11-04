@@ -1,132 +1,107 @@
+import { createPostgresFixture, type PostgresFixture } from "./helpers/postgres-fixture";
+import { afterAll as closeFixtures } from "vitest";
 import { describe, it, expect, beforeAll, beforeEach } from 'vitest';
-import Database from 'better-sqlite3';
 import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 
-let db: Database.Database;
+let db: PostgresFixture["database"];
+let fixture: PostgresFixture;
 let adminId: string;
 let memberId: string;
 
-beforeAll(() => {
-  db = new Database(':memory:');
-  db.pragma('journal_mode = WAL');
-  db.pragma('foreign_keys = ON');
-  const schema = fs.readFileSync(
-    path.join(process.cwd(), 'src', 'lib', 'server-schema.sql'),
-    'utf-8'
-  );
-  db.exec(schema);
+beforeAll(async () => {
+  fixture = await createPostgresFixture();
+  db = fixture.database;
 
-  const userTables = [
-    'profiles', 'profile_signals', 'sessions', 'stories', 'cv_data',
-    'applications', 'agent_preferences', 'session_memory',
-    'optimization_preferences',
-  ];
-  for (const table of userTables) {
-    const columns = db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[];
-    if (!columns.some((column) => column.name === 'user_id')) {
-      db.exec(`ALTER TABLE ${table} ADD COLUMN user_id TEXT REFERENCES users(id)`);
-    }
-  }
 });
 
-beforeEach(() => {
-  db.exec('DELETE FROM users');
+beforeEach(async () => {
+  await db.query('DELETE FROM users');
   adminId = crypto.randomUUID();
   memberId = crypto.randomUUID();
 
-  db.prepare(
-    'INSERT INTO users (id, username, password_hash, display_name, role, status, token_version) VALUES (?, ?, ?, ?, ?, ?, 0)'
-  ).run(adminId, 'admin', 'hash', 'Admin', 'admin', 'active');
-  db.prepare(
-    'INSERT INTO users (id, username, password_hash, display_name, role, status, token_version) VALUES (?, ?, ?, ?, ?, ?, 0)'
-  ).run(memberId, 'member', 'hash', 'Member', 'member', 'active');
+  (await db.query('INSERT INTO users (id, username, password_hash, display_name, role, status, token_version) VALUES ($1, $2, $3, $4, $5, $6, 0)', [adminId, 'admin', 'hash', 'Admin', 'admin', 'active']));
+  (await db.query('INSERT INTO users (id, username, password_hash, display_name, role, status, token_version) VALUES ($1, $2, $3, $4, $5, $6, 0)', [memberId, 'member', 'hash', 'Member', 'member', 'active']));
 });
 
 describe('Admin — Approve User', () => {
-  it('approves a pending user', () => {
+  it('approves a pending user', async () => {
     const pendingId = crypto.randomUUID();
-    db.prepare(
-      'INSERT INTO users (id, username, password_hash, display_name, role, status, token_version) VALUES (?, ?, ?, ?, ?, ?, 0)'
-    ).run(pendingId, 'pendinguser', 'hash', 'Pending', 'member', 'pending');
+    (await db.query('INSERT INTO users (id, username, password_hash, display_name, role, status, token_version) VALUES ($1, $2, $3, $4, $5, $6, 0)', [pendingId, 'pendinguser', 'hash', 'Pending', 'member', 'pending']));
 
-    db.prepare(
-      "UPDATE users SET status = ?, approved_at = datetime('now'), approved_by = ? WHERE id = ?"
-    ).run('active', adminId, pendingId);
+    (await db.query("UPDATE users SET status = $1, approved_at = now(), approved_by = $2 WHERE id = $3", ['active', adminId, pendingId]));
 
-    const user = db.prepare('SELECT * FROM users WHERE id = ?').get(pendingId) as any;
+    const user = (await db.query('SELECT * FROM users WHERE id = $1', [pendingId])).rows[0] as any;
     expect(user.status).toBe('active');
     expect(user.approved_by).toBe(adminId);
   });
 });
 
 describe('Admin — Reject User', () => {
-  it('rejects a pending user', () => {
+  it('rejects a pending user', async () => {
     const pendingId = crypto.randomUUID();
-    db.prepare(
-      'INSERT INTO users (id, username, password_hash, display_name, role, status, token_version) VALUES (?, ?, ?, ?, ?, ?, 0)'
-    ).run(pendingId, 'toreject', 'hash', 'RejectMe', 'member', 'pending');
+    (await db.query('INSERT INTO users (id, username, password_hash, display_name, role, status, token_version) VALUES ($1, $2, $3, $4, $5, $6, 0)', [pendingId, 'toreject', 'hash', 'RejectMe', 'member', 'pending']));
 
-    db.prepare("UPDATE users SET status = ? WHERE id = ?").run('rejected', pendingId);
+    (await db.query("UPDATE users SET status = $1 WHERE id = $2", ['rejected', pendingId]));
 
-    const user = db.prepare('SELECT * FROM users WHERE id = ?').get(pendingId) as any;
+    const user = (await db.query('SELECT * FROM users WHERE id = $1', [pendingId])).rows[0] as any;
     expect(user.status).toBe('rejected');
   });
 });
 
 describe('Admin — Change Role', () => {
-  it('promotes member to admin', () => {
-    db.prepare('UPDATE users SET role = ?, token_version = token_version + 1 WHERE id = ?').run('admin', memberId);
-    const user = db.prepare('SELECT * FROM users WHERE id = ?').get(memberId) as any;
+  it('promotes member to admin', async () => {
+    (await db.query('UPDATE users SET role = $1, token_version = token_version + 1 WHERE id = $2', ['admin', memberId]));
+    const user = (await db.query('SELECT * FROM users WHERE id = $1', [memberId])).rows[0] as any;
     expect(user.role).toBe('admin');
   });
 
-  it('demotes admin to member', () => {
-    db.prepare('UPDATE users SET role = ?, token_version = token_version + 1 WHERE id = ?').run('member', adminId);
-    const user = db.prepare('SELECT * FROM users WHERE id = ?').get(adminId) as any;
+  it('demotes admin to member', async () => {
+    (await db.query('UPDATE users SET role = $1, token_version = token_version + 1 WHERE id = $2', ['member', adminId]));
+    const user = (await db.query('SELECT * FROM users WHERE id = $1', [adminId])).rows[0] as any;
     expect(user.role).toBe('member');
   });
 });
 
 describe('Admin — Reset Password', () => {
-  it('resets password and increments token_version', () => {
+  it('resets password and increments token_version', async () => {
     const bcrypt = require('bcryptjs');
     const newHash = bcrypt.hashSync('newpass', 10);
 
-    db.prepare('UPDATE users SET password_hash = ?, token_version = token_version + 1 WHERE id = ?').run(newHash, memberId);
+    (await db.query('UPDATE users SET password_hash = $1, token_version = token_version + 1 WHERE id = $2', [newHash, memberId]));
 
-    const user = db.prepare('SELECT * FROM users WHERE id = ?').get(memberId) as any;
+    const user = (await db.query('SELECT * FROM users WHERE id = $1', [memberId])).rows[0] as any;
     expect(bcrypt.compareSync('newpass', user.password_hash)).toBe(true);
     expect(user.token_version).toBe(1);
   });
 });
 
 describe('Admin — Delete User', () => {
-  it('soft-deletes user and cascading data', () => {
+  it('soft-deletes user and cascading data', async () => {
     // Create a user with data
     const victimId = crypto.randomUUID();
-    db.prepare(
-      'INSERT INTO users (id, username, password_hash, display_name, role, status, token_version) VALUES (?, ?, ?, ?, ?, ?, 0)'
-    ).run(victimId, 'victim', 'hash', 'Victim', 'member', 'active');
-    db.prepare('INSERT INTO sessions (title, messages_json, user_id) VALUES (?, ?, ?)').run('V Session', '[]', victimId);
+    (await db.query('INSERT INTO users (id, username, password_hash, display_name, role, status, token_version) VALUES ($1, $2, $3, $4, $5, $6, 0)', [victimId, 'victim', 'hash', 'Victim', 'member', 'active']));
+    (await db.query('INSERT INTO sessions (title, messages_json, user_id) VALUES ($1, $2, $3)', ['V Session', '[]', victimId]));
 
     // Delete cascading
-    db.prepare('DELETE FROM sessions WHERE user_id = ?').run(victimId);
-    db.prepare('DELETE FROM users WHERE id = ?').run(victimId);
+    (await db.query('DELETE FROM sessions WHERE user_id = $1', [victimId]));
+    (await db.query('DELETE FROM users WHERE id = $1', [victimId]));
 
-    const user = db.prepare('SELECT * FROM users WHERE id = ?').get(victimId);
+    const user = (await db.query('SELECT * FROM users WHERE id = $1', [victimId])).rows[0];
     expect(user).toBeUndefined();
 
-    const sessions = db.prepare('SELECT * FROM sessions WHERE user_id = ?').all(victimId);
+    const sessions = (await db.query('SELECT * FROM sessions WHERE user_id = $1', [victimId])).rows;
     expect(sessions.length).toBe(0);
   });
 });
 
 describe('Admin — Permissions', () => {
-  it('non-admin cannot be found by role filter', () => {
-    const members = db.prepare("SELECT * FROM users WHERE role = 'admin'").all() as any[];
+  it('non-admin cannot be found by role filter', async () => {
+    const members = (await db.query("SELECT * FROM users WHERE role = 'admin'", [])).rows as any[];
     expect(members.length).toBe(1);
     expect(members[0].username).toBe('admin');
   });
 });
+
+closeFixtures(async () => { await fixture?.close(); });

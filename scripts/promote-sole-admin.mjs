@@ -1,8 +1,6 @@
 #!/usr/bin/env node
 
 import crypto from 'crypto';
-import path from 'path';
-import Database from 'better-sqlite3';
 import dotenv from 'dotenv';
 import { Pool } from 'pg';
 import { planSoleAdminPromotion } from './lib/superadmin-promotion.mjs';
@@ -13,9 +11,8 @@ dotenv.config();
 function parseArgs(argv) {
   const args = {
     apply: false,
-    driver: (process.env.DB_DRIVER || 'sqlite').trim().toLowerCase(),
+    driver: (process.env.DB_DRIVER || 'postgres').trim().toLowerCase(),
     username: '',
-    sqlitePath: path.join(process.env.DATA_DIR || path.join(process.cwd(), 'data'), 'zhiyuan.db'),
   };
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index];
@@ -23,14 +20,13 @@ function parseArgs(argv) {
     else if (arg === '--dry-run') args.apply = false;
     else if (arg === '--driver') args.driver = readValue(argv, ++index, arg);
     else if (arg === '--username') args.username = readValue(argv, ++index, arg);
-    else if (arg === '--sqlite') args.sqlitePath = readValue(argv, ++index, arg);
     else if (arg === '--help' || arg === '-h') {
       printHelp();
       process.exit(0);
     } else throw new Error(`Unknown argument: ${arg}`);
   }
-  if (!['postgres', 'sqlite'].includes(args.driver)) {
-    throw new Error('--driver must be postgres or sqlite');
+  if (args.driver !== 'postgres') {
+    throw new Error('Only PostgreSQL is supported');
   }
   if (!args.username.trim()) throw new Error('--username is required');
   return args;
@@ -48,8 +44,7 @@ function printHelp() {
   node scripts/promote-sole-admin.mjs --apply --username <username>
 
 Options:
-  --driver <postgres|sqlite>  Defaults to DB_DRIVER or sqlite.
-  --sqlite <path>             SQLite database path when driver=sqlite.
+  --driver <postgres>         PostgreSQL is the only supported driver.
   --username <username>       Required exact sole privileged account.
   --dry-run                   Validate and print the action without writing.
   --apply                     Promote and append a security event atomically.
@@ -68,40 +63,6 @@ function promotionEvent(target) {
       source: 'scripts/promote-sole-admin.mjs',
     }),
   };
-}
-
-function runSqlite(args) {
-  const db = new Database(args.sqlitePath, { fileMustExist: true });
-  try {
-    return db.transaction(() => {
-      const users = db.prepare(`
-        SELECT id, username, role, status
-        FROM users
-        WHERE status = 'active' AND role IN ('admin', 'superadmin')
-        ORDER BY id
-      `).all();
-      const plan = planSoleAdminPromotion(users, args.username);
-      if (!args.apply || plan.action === 'noop') return plan;
-
-      const event = promotionEvent(plan);
-      const result = db.prepare(`
-        UPDATE users
-        SET role = 'superadmin', token_version = token_version + 1,
-            last_security_event_at = datetime('now')
-        WHERE id = ? AND role = 'admin' AND status = 'active'
-      `).run(plan.userId);
-      if (result.changes !== 1) throw new Error('Promotion target changed during the transaction');
-      db.prepare(`
-        INSERT INTO auth_security_events (
-          id, event_type, actor_user_id, target_user_id, actor_role, outcome,
-          request_id, user_agent, metadata_json
-        ) VALUES (?, 'role_change', NULL, ?, 'system', 'success', ?, ?, ?)
-      `).run(event.id, event.targetUserId, event.requestId, 'security-migration-script', event.metadata);
-      return plan;
-    })();
-  } finally {
-    db.close();
-  }
 }
 
 async function runPostgres(args) {
@@ -148,7 +109,7 @@ async function runPostgres(args) {
 
 async function main() {
   const args = parseArgs(process.argv.slice(2));
-  const plan = args.driver === 'postgres' ? await runPostgres(args) : runSqlite(args);
+  const plan = await runPostgres(args);
   const mode = args.apply ? 'apply' : 'dry-run';
   console.log(`${mode}: ${plan.action} ${plan.username} (${plan.userId})`);
 }

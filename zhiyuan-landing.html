@@ -474,7 +474,7 @@
 
         <div class="arch-bar storage">
           <span class="label">存储层</span>
-          <span class="item">SQLite 默认本地持久化</span>
+          <span class="item">PostgreSQL 默认本地持久化</span>
           <span style="color:var(--gray-300)">·</span>
           <span class="item">PostgreSQL + pgvector 可选长期记忆</span>
         </div>
@@ -513,8 +513,8 @@
         <div class="tech-cat">
           <div class="tech-cat-title">数据 &amp; 记忆</div>
           <div class="tech-tags">
-            <span class="tech-tag">SQLite</span>
-            <span class="tech-tag">better-sqlite3</span>
+            <span class="tech-tag">PostgreSQL</span>
+            <span class="tech-tag">pg</span>
             <span class="tech-tag">PostgreSQL</span>
             <span class="tech-tag">pgvector</span>
             <span class="tech-tag">Dexie</span>
@@ -577,7 +577,7 @@
         </div>
         <div class="learn-item">
           <h4>服务端数据层演进</h4>
-          <p>从本地 SQLite 过渡到可选 PostgreSQL，抽象 data-repositories 作为统一访问层，同时保留本地优先、用户数据可控的产品原则。</p>
+          <p>从本地 PostgreSQL 过渡到可选 PostgreSQL，抽象 data-repositories 作为统一访问层，同时保留本地优先、用户数据可控的产品原则。</p>
         </div>
         <div class="learn-item">
           <h4>可验证的 Agent 质量体系</h4>
@@ -648,10 +648,10 @@
         <div class="include-block">
           <div class="include-block-head">
             <span class="include-block-count" style="background:var(--pink-50);color:var(--pink-500);">2</span>
-            <h4>SQLite / PostgreSQL 双数据层</h4>
+            <h4>PostgreSQL / PostgreSQL 双数据层</h4>
           </div>
           <div class="detail">
-            默认使用 <code>better-sqlite3</code> 保持本地优先与快速启动；可通过 <code>DB_DRIVER=postgres</code> 切换到 PostgreSQL，并接入 pgvector 承载参考简历、反馈模式和长期记忆检索
+            默认使用 <code>pg</code> 保持本地优先与快速启动；可通过 <code>DB_DRIVER=postgres</code> 切换到 PostgreSQL，并接入 pgvector 承载参考简历、反馈模式和长期记忆检索
           </div>
         </div>
 

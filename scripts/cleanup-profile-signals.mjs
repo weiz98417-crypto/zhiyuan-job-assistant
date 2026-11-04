@@ -190,48 +190,6 @@ function rejectedContent(content, reason) {
   });
 }
 
-async function runSqlite() {
-  const Database = (await import("better-sqlite3")).default;
-  const path = await import("node:path");
-  const dbPath = process.env.SQLITE_PATH || path.join(process.cwd(), "data", "zhiyuan.db");
-  const db = new Database(dbPath);
-  const skillRows = db.prepare("SELECT id, content_json FROM profile_signals WHERE signal_type = 'skill_claim'").all();
-  const breakerRows = db.prepare("SELECT id, content_json FROM profile_signals WHERE signal_type = 'dealbreaker'").all();
-  const profileRows = db.prepare("SELECT user_id, goals_json FROM profiles").all();
-  const updateSignal = db.prepare("UPDATE profile_signals SET content_json = ? WHERE id = ?");
-  const updateProfile = db.prepare("UPDATE profiles SET goals_json = ?, last_updated = datetime('now') WHERE user_id = ?");
-  const result = { scannedSkills: skillRows.length, rejectedSkills: 0, scannedBreakers: breakerRows.length, rejectedBreakers: 0, cleanedProfiles: 0 };
-
-  const tx = db.transaction(() => {
-    for (const row of skillRows) {
-      const content = parseJson(row.content_json);
-      if (!shouldRejectSkill(content)) continue;
-      updateSignal.run(rejectedContent(content, "cleanup_low_quality_profile_skill"), row.id);
-      result.rejectedSkills++;
-    }
-    for (const row of breakerRows) {
-      const content = parseJson(row.content_json);
-      if (!shouldRejectDealBreaker(content)) continue;
-      updateSignal.run(rejectedContent(content, "cleanup_low_quality_profile_dealbreaker"), row.id);
-      result.rejectedBreakers++;
-    }
-    for (const row of profileRows) {
-      const goals = parseJson(row.goals_json);
-      if (!Array.isArray(goals.dealBreakers)) continue;
-      const cleaned = sanitizeDealBreakers(goals.dealBreakers);
-      if (JSON.stringify(cleaned) === JSON.stringify(goals.dealBreakers)) continue;
-      const nextGoals = { ...goals };
-      if (cleaned.length > 0) nextGoals.dealBreakers = cleaned;
-      else delete nextGoals.dealBreakers;
-      updateProfile.run(JSON.stringify(nextGoals), row.user_id);
-      result.cleanedProfiles++;
-    }
-  });
-  tx();
-  db.close();
-  return result;
-}
-
 async function runPostgres() {
   const { Client } = await import("pg");
   const client = new Client({ connectionString: process.env.DATABASE_URL });
@@ -280,10 +238,8 @@ async function runPostgres() {
   return result;
 }
 
-const driver = (process.env.DB_DRIVER || "").toLowerCase();
-const result = driver === "postgres" && process.env.DATABASE_URL
-  ? await runPostgres()
-  : await runSqlite();
+if (!process.env.DATABASE_URL) throw new Error("DATABASE_URL is required");
+const result = await runPostgres();
 
 console.log(
   `profile signal cleanup complete: ` +

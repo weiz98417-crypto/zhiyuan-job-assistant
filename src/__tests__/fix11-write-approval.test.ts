@@ -43,7 +43,7 @@ describe("FIX-11 user requested write approval", () => {
   });
 
   it("refuses a governed service call when the durable runtime is unavailable", async () => {
-    vi.stubEnv("DB_DRIVER", "sqlite");
+    vi.stubEnv("DB_DRIVER", "postgres");
     vi.stubEnv("DATABASE_URL", "");
     const contract = admitAgentRun({ conversationId: 579, input: {
       content: "评估Offer，写报告之前等我审批。Offer：公司：甲，岗位：PM，月薪20K。",

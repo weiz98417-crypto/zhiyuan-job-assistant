@@ -126,13 +126,13 @@ export async function getAgentFindings(agentId: string): Promise<string[]> {
 }
 
 /**
- * Get Claude Agent's recent evaluation activity from SQLite.
+ * Get Claude Agent's recent evaluation activity from PostgreSQL.
  *
  * Queries the applications table for the 5 most recent evaluations,
  * plus pipeline status summary. Returns a compact formatted string
  * suitable for injection into Next.js Agent system prompts.
  *
- * Falls back to empty string on any error (SQLite not available, no data, etc.)
+ * Falls back to empty string on any error (PostgreSQL not available, no data, etc.)
  */
 export async function getClaudeAgentActivity(): Promise<string> {
   try {

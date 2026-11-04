@@ -6,11 +6,11 @@ vi.mock("@/lib/data-repositories", () => ({
   getDataRepositories: () => ({ sessions }),
 }));
 
-describe("execution session SQLite fallback", () => {
+describe("execution session repository transcript", () => {
   beforeEach(() => {
     vi.resetModules();
     delete process.env.DATABASE_URL;
-    process.env.DB_DRIVER = "sqlite";
+    process.env.DB_DRIVER = "postgres";
     sessions.get.mockReset();
     sessions.update.mockReset();
     sessions.get.mockResolvedValue({
@@ -21,13 +21,13 @@ describe("execution session SQLite fallback", () => {
     sessions.update.mockResolvedValue(true);
   });
 
-  it("loads the repository conversation without requiring PostgreSQL", async () => {
+  it("loads the conversation from the session repository", async () => {
     const { loadExecutionConversation } = await import("@/lib/agent/runtime/execution-session-service");
 
     await expect(loadExecutionConversation({ userId: "user-1" }, 12)).resolves.toEqual([]);
   });
 
-  it("saves the repository conversation without requiring PostgreSQL", async () => {
+  it("saves the conversation through the session repository", async () => {
     const { saveExecutionConversation } = await import("@/lib/agent/runtime/execution-session-service");
     const messages = [{ role: "user", content: "hello", timestamp: "2026-09-24T00:00:00.000Z" }];
 

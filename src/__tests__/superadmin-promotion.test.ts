@@ -1,9 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { execFileSync } from 'child_process';
-import { mkdtempSync, rmSync } from 'fs';
-import { tmpdir } from 'os';
-import path from 'path';
-import Database from 'better-sqlite3';
+import { createPostgresFixture } from './helpers/postgres-fixture';
 import { planSoleAdminPromotion } from '../../scripts/lib/superadmin-promotion.mjs';
 
 describe('sole administrator promotion planning', () => {
@@ -32,53 +29,28 @@ describe('sole administrator promotion planning', () => {
     ], 'owner')).toThrow('does not match');
   });
 
-  it('atomically promotes and audits an SQLite account through the CLI', () => {
-    const directory = mkdtempSync(path.join(tmpdir(), 'zhiyuan-superadmin-'));
-    const databasePath = path.join(directory, 'security.db');
-    const database = new Database(databasePath);
+  it('atomically promotes and audits a PostgreSQL account through the CLI', async () => {
+    const fixture = await createPostgresFixture();
+    const database = fixture.database;
     try {
-      database.exec(`
-        CREATE TABLE users (
-          id TEXT PRIMARY KEY,
-          username TEXT NOT NULL,
-          role TEXT NOT NULL,
-          status TEXT NOT NULL,
-          token_version INTEGER NOT NULL DEFAULT 0,
-          last_security_event_at TEXT
-        );
-        CREATE TABLE auth_security_events (
-          id TEXT PRIMARY KEY,
-          event_type TEXT NOT NULL,
-          actor_user_id TEXT,
-          target_user_id TEXT,
-          actor_role TEXT,
-          outcome TEXT NOT NULL,
-          request_id TEXT NOT NULL,
-          user_agent TEXT,
-          metadata_json TEXT NOT NULL
-        );
-        INSERT INTO users (id, username, role, status) VALUES ('admin-1', 'admin', 'admin', 'active');
+      await database.query(`
+        INSERT INTO users (id, username, password_hash, display_name, role, status) VALUES ('admin-1', 'admin', 'synthetic', 'Admin', 'admin', 'active');
       `);
-      database.close();
 
       const output = execFileSync(process.execPath, [
         'scripts/promote-sole-admin.mjs',
         '--apply',
-        '--driver', 'sqlite',
-        '--sqlite', databasePath,
+        '--driver', 'postgres',
         '--username', 'admin',
       ], { cwd: process.cwd(), encoding: 'utf8' });
 
-      const verified = new Database(databasePath, { readonly: true });
-      expect(verified.prepare('SELECT role, token_version FROM users WHERE id = ?').get('admin-1'))
+      expect((await database.query('SELECT role, token_version FROM users WHERE id = $1', ['admin-1'])).rows[0])
         .toEqual({ role: 'superadmin', token_version: 1 });
-      expect(verified.prepare('SELECT event_type, outcome, target_user_id FROM auth_security_events').get())
+      expect((await database.query('SELECT event_type, outcome, target_user_id FROM auth_security_events')).rows[0])
         .toEqual({ event_type: 'role_change', outcome: 'success', target_user_id: 'admin-1' });
-      verified.close();
       expect(output).toContain('apply: promote admin (admin-1)');
     } finally {
-      if (database.open) database.close();
-      rmSync(directory, { recursive: true, force: true });
+      await fixture.close();
     }
   });
 });

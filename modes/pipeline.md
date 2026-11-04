@@ -9,7 +9,7 @@ Procesa URLs de ofertas acumuladas en `data/pipeline.md`. El usuario agrega URLs
    a. Calcular REPORT_NUM atómicamente: `node scripts/next-report-num.mjs`
    b. **Extraer JD** usando Playwright (browser_navigate + browser_snapshot) → WebFetch → WebSearch
    c. Si la URL no es accesible → marcar como `- [!]` con nota y continuar
-   d. **Ejecutar auto-pipeline completo**: Evaluación A-G → Report .md → validate → db-write → PDF (si score >= 3.0)
+   d. **Ejecutar auto-pipeline completo**: Evaluación A-G → Report .md → validate → authenticated persist-eval → PDF (si score >= 3.0)
    e. **Mover de "Pendientes" a "Procesadas"**: `- [x] #NNN | URL | Empresa | Rol | Score/5 | PDF ✅/❌`
 3. **Orden de procesamiento — SIEMPRE serial para URLs que requieren Playwright:**
    a. Primero: URLs con API detectable (Greenhouse, Ashby, Lever) → procesar con `node scan.mjs` (HTTP paralelo seguro)
