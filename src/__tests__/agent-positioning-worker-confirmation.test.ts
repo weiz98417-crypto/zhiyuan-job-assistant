@@ -19,7 +19,7 @@ vi.mock("@/lib/ai/model-gateway", async (original) => ({ ...(await original<Reco
 afterEach(() => { vi.restoreAllMocks(); governed.mockReset(); model.mockReset(); });
 
 describe("positioning confirmation through the Worker", () => {
-  it("replaces unsupported free-text conclusions with sourced education and contribution boundaries", async () => {
+  it("rejects unsupported conclusions and delivers a regenerated answer grounded in education and contribution boundaries", async () => {
     const principal = { userId: "positioning-facts-owner" };
     const runtime = new DurableAgentRunService(new InMemoryAgentRunStore());
     let transcript: ExecutionConversationMessage[] = [
@@ -35,14 +35,18 @@ describe("positioning confirmation through the Worker", () => {
         constraints: { writePolicy: "allowed", noProfileWrite: false, noResumeWrite: false, noReferenceResumeWrite: false } } });
     vi.spyOn(contextDirectives, "buildServerRunContextDirectives").mockResolvedValue({ interviewContext: "", rebindContext: "",
       guidedDirective: "", interviewState: undefined, interviewRebindAction: null, activeGuidedSession: null, positioningScene: null });
+    let attempts = 0;
+    const grounded = "你自述本科毕业，只协助数据清洗；团队把处理时间从5天降到2天不能写成你的个人成果。React 正在学习，Python 尚未掌握。[未知] 技能深度还需要项目核验。来源证据是本轮用户原文。你在清洗中具体处理了哪种异常？";
     const worker = new AgentWorker({ workerId: "positioning-facts-worker", runtime,
       engine: new DurableOrchestratorExecutionEngine({ runtime, loadConversation: async () => transcript,
         saveConversation: async (_principal, _conversation, messages) => { transcript = messages; },
         orchestrate: async function* (input) {
           yield* fixtureToolReceipt(input, { type: "tool_result", name: "mine_profile", success: true, data: { stage: 3, done: false } });
-          yield { type: "text", content: "没有硕博学历。学历层次尚未提供。建议把协助改写为独立负责整个项目。" };
+          yield { type: "text", content: attempts++ === 0 ? "没有硕博学历。学历层次尚未提供。建议把协助改写为独立负责整个项目。" : grounded };
         },
       }) });
+    expect((await worker.runOnce())?.status).toBe("queued");
+    expect(transcript.some((message) => message.content.includes("没有硕博学历"))).toBe(false);
     const completed = await worker.runOnce();
     expect(completed, JSON.stringify((await runtime.getLatestCheckpoint(principal, created.run.id))?.context.recovery))
       .toMatchObject({ id: created.run.id, status: "succeeded" });
@@ -128,21 +132,23 @@ describe("positioning confirmation through the Worker", () => {
     vi.spyOn(intentEnvelope, "resolveIntentEnvelope").mockResolvedValue({ kind: "resolved", source: "fast_path",
       envelope: { primaryTask: "career_positioning_guidance", confidence: "high", referencedMaterials: [], audit: [],
         constraints: { writePolicy: "allowed", noProfileWrite: false, noResumeWrite: false, noReferenceResumeWrite: false } } });
+    let attempts = 0;
     const orchestration = vi.fn(async function* (input) {
       expect(input.frozenToolCall).toBeUndefined();
       yield* fixtureToolReceipt(input, { type: "tool_result", name: "mine_profile", success: true, data: resetInLoop
         ? { reset: true, stage: 0, done: false, readBackVerified: true, careerPositioningScene: scene }
         : { stage: 0, done: false } });
-      yield { type: "text", content: "定位结论：你精通React，适合AI产品经理" };
+      yield { type: "text", content: attempts++ === 0 ? "定位结论：你精通React，适合AI产品经理" : "新的定位场次还没有你的实际经历。你希望先梳理哪段工作？" };
     });
     const worker = new AgentWorker({ workerId: "positioning-reset-worker", runtime,
       engine: new DurableOrchestratorExecutionEngine({ runtime, loadConversation: async () => transcript,
         saveConversation: async (_principal, _conversation, messages) => { transcript = messages; }, orchestrate: orchestration }) });
+    expect((await worker.runOnce())?.status).toBe("queued");
     const completed = await worker.runOnce();
     expect(completed, JSON.stringify((await runtime.getLatestCheckpoint(principal, created.run.id))?.context.recovery)).toMatchObject({ id: created.run.id, taskType: "career_positioning_guidance", status: "succeeded" });
-    expect(orchestration).toHaveBeenCalledTimes(1);
+    expect(orchestration).toHaveBeenCalledTimes(2);
     expect(governed).not.toHaveBeenCalled();
-    expect(transcript.findLast((message) => message.role === "assistant")?.content).toContain("当前个人经历证据不足");
+    expect(transcript.findLast((message) => message.role === "assistant")?.content).toContain("还没有你的实际经历");
     expect(transcript.findLast((message) => message.role === "assistant")?.content).not.toContain("你精通React");
     if (resetInLoop) {
       expect(reload).toHaveBeenCalledWith(principal, 83);
@@ -159,7 +165,7 @@ describe("positioning confirmation through the Worker", () => {
       const blocked = await worker.runOnce();
       expect(blocked?.id).toBe(followup.run.id);
       expect(blocked?.status).not.toBe("succeeded");
-      expect(orchestration).toHaveBeenCalledTimes(1);
+      expect(orchestration).toHaveBeenCalledTimes(2);
       expect((await runtime.getLatestCheckpoint(principal, followup.run.id))?.context.recovery).toMatchObject({
         observation: { fingerprint: expect.stringContaining("场次边界丢失") },
       });

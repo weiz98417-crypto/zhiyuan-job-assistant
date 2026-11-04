@@ -58,6 +58,8 @@ function closeEnough(left: MergeableMessage, right: MergeableMessage): boolean {
 
 function sameConversationTurn(left: MergeableMessage, right: MergeableMessage): boolean {
   if (left.role !== right.role || (left.role !== "user" && left.role !== "assistant")) return false;
+  if (left.itemId !== right.itemId && /^run:.+:completion:.+:assistant$/.test(left.itemId || "")
+    && /^run:.+:completion:.+:assistant$/.test(right.itemId || "")) return false;
   if (!closeEnough(left, right)) return false;
   const leftImages = left.images || [];
   const rightImages = right.images || [];

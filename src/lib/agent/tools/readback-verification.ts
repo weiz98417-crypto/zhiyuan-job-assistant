@@ -1,7 +1,7 @@
 import { getActionToolRisk } from "@/lib/agent/tools/action-tool-risk";
 import type { ToolResult } from "@/lib/agent/tools/types";
 import { buildVerifiedActionFailure } from "@/lib/agent/verified-action";
-import { getToolGovernance } from "@/lib/agent/tool-governance";
+import { getToolGovernance, resolveToolEffectForCall } from "@/lib/agent/tool-governance";
 
 export interface ReadBackRequirementStatus {
   required: boolean;
@@ -40,7 +40,9 @@ function scanPortalsResultDoesNotMutate(result: Pick<ToolResult, "data" | "uiPay
   );
 }
 
-export function requiresReadBackVerification(toolName: string): boolean {
+export function requiresReadBackVerification(toolName: string, params?: Record<string, unknown>): boolean {
+  const effect = params === undefined ? undefined : resolveToolEffectForCall(toolName, params);
+  if (effect === "read" || effect === "guide" || effect === "internal") return false;
   const risk = getActionToolRisk(toolName);
   const governance = getToolGovernance(toolName);
   return Boolean(
@@ -58,8 +60,8 @@ export function hasReadBackVerificationEvidence(result: Pick<ToolResult, "verifi
   return false;
 }
 
-export function getReadBackRequirementStatus(toolName: string, result: ToolResult): ReadBackRequirementStatus {
-  const required = requiresReadBackVerification(toolName);
+export function getReadBackRequirementStatus(toolName: string, result: ToolResult, params?: Record<string, unknown>): ReadBackRequirementStatus {
+  const required = requiresReadBackVerification(toolName, params);
   if (!required) return { required: false, satisfied: false, deferred: false };
   if (toolName === "scan_portals" && scanPortalsResultDoesNotMutate(result)) {
     return {
@@ -86,10 +88,10 @@ export function getReadBackRequirementStatus(toolName: string, result: ToolResul
   };
 }
 
-export function enforceReadBackSuccessGate(toolName: string, result: ToolResult): ToolResult {
+export function enforceReadBackSuccessGate(toolName: string, result: ToolResult, params?: Record<string, unknown>): ToolResult {
   if (!result.success) return result;
 
-  const status = getReadBackRequirementStatus(toolName, result);
+  const status = getReadBackRequirementStatus(toolName, result, params);
   if (!status.required || status.satisfied || status.deferred) return result;
 
   const risk = getActionToolRisk(toolName);

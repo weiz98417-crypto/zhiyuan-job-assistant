@@ -183,6 +183,7 @@ export interface ConversationItemProjectionInput {
   conversationTurns?: ConversationTurnProjection[];
   artifacts?: VerifiedArtifactProjection[];
   assistantText?: string;
+  assistantItemId?: string;
   now?: string;
 }
 
@@ -195,7 +196,8 @@ export class ConversationItemProjector {
   private readonly runId?: string;
   private readonly artifacts: VerifiedArtifactProjection[];
   private readonly ownerId?: string;
-  private readonly rawAssistantTextByRun = new Map<string, string>();
+  private readonly rawAssistantTextByItem = new Map<string, string>();
+  private readonly latestAssistantItemByRun = new Map<string, string>();
 
   constructor(input: Pick<ConversationItemProjectionInput, "conversationId" | "runId" | "artifacts" | "ownerId">) {
     this.conversationId = input.conversationId;
@@ -212,7 +214,16 @@ export class ConversationItemProjector {
     const payload = record(event.payload);
     const at = validTime(event.createdAt);
     const eventRunId = event.runId || this.runId || "run";
-    if (event.type === "run.ui_event") return this.applyUiEvent(eventRunId, event.sequence, record(payload.event), at);
+    if (event.type === "run.ui_event") {
+      const uiEvent = record(payload.event);
+      const completionId = stringOrUndefined(payload.completionId);
+      return this.applyUiEvent(eventRunId, event.sequence, {
+        ...uiEvent,
+        ...(uiEvent.type === "text" && !stringOrUndefined(uiEvent.itemId) && completionId
+          ? { itemId: `run:${eventRunId}:completion:${completionId}:assistant` }
+          : {}),
+      }, at);
+    }
     if (event.type === "run.gate_opened") return this.applyGate({
       gateId: stringOrUndefined(payload.gateId),
       runId: eventRunId,
@@ -296,24 +307,28 @@ export class ConversationItemProjector {
     });
   }
 
-  applyAssistantText(content: string, eventCursor?: number, createdAt?: string): ConversationItem | null {
+  applyAssistantText(content: string, eventCursor?: number, createdAt?: string, assistantItemId?: string): ConversationItem | null {
     const safeContent = safeAssistantText(content);
     const runId = this.runId || "run";
-    const itemId = `${runId}:assistant`;
-    this.rawAssistantTextByRun.set(runId, content);
+    // A checkpoint without item identity may describe the previous completion.
+    // Once text events exist, only an identified checkpoint can reconcile them.
+    const latestItemId = this.latestAssistantItemByRun.get(runId);
+    if (!assistantItemId && latestItemId) return this.items.get(latestItemId) || null;
+    const itemId = assistantItemId || `${runId}:assistant`;
+    this.rawAssistantTextByItem.set(itemId, content);
     if (!safeContent) {
       this.items.delete(itemId);
       return null;
     }
     const existing = this.items.get(itemId);
-    const at = validTime(createdAt);
+    const at = createdAt ? validTime(createdAt) : existing?.updatedAt || validTime(createdAt);
     return this.upsert({
       itemId,
-      dedupeKey: `${runId}:assistant`,
+      dedupeKey: itemId,
       type: "assistant_text",
       displayState: "visible",
       runId,
-      eventCursor,
+      eventCursor: existing?.eventCursor ?? eventCursor,
       createdAt: existing?.createdAt || at,
       updatedAt: at,
       payload: { content: safeContent.slice(0, 20000) },
@@ -360,10 +375,11 @@ export class ConversationItemProjector {
     const type = String(event.type || "");
     if (type === "text") {
       const segment = typeof event.content === "string" ? event.content : "";
-      const rawContent = (event.textMode === "replace" ? segment : `${this.rawAssistantTextByRun.get(runId) || ""}${segment}`).slice(0, 80_000);
-      this.rawAssistantTextByRun.set(runId, rawContent);
+      const itemId = stringOrUndefined(event.itemId) || `${runId}:assistant`;
+      this.latestAssistantItemByRun.set(runId, itemId);
+      const rawContent = (event.textMode === "replace" ? segment : `${this.rawAssistantTextByItem.get(itemId) || ""}${segment}`).slice(0, 80_000);
+      this.rawAssistantTextByItem.set(itemId, rawContent);
       const content = safeAssistantText(rawContent);
-      const itemId = `${runId}:assistant`;
       if (!content) {
         this.items.delete(itemId);
         return null;
@@ -371,7 +387,7 @@ export class ConversationItemProjector {
       const existing = this.items.get(itemId);
       return this.upsert({
         itemId,
-        dedupeKey: `${runId}:assistant`,
+        dedupeKey: itemId,
         type: "assistant_text",
         displayState: "visible",
         runId,
@@ -505,7 +521,7 @@ export function projectConversationItems(input: ConversationItemProjectionInput)
   const projector = new ConversationItemProjector(input);
   const events = [...(input.events || [])].sort((left, right) => left.sequence - right.sequence);
   events.forEach((event) => projector.applyEvent(event));
-  if (input.assistantText) projector.applyAssistantText(input.assistantText, events.at(-1)?.sequence, input.now);
+  if (input.assistantText !== undefined) projector.applyAssistantText(input.assistantText, events.at(-1)?.sequence, input.now, input.assistantItemId);
   (input.conversationTurns || []).forEach((turn) => projector.applyTurn(turn));
   (input.gates || []).forEach((gate) => projector.applyGate(gate));
   return projector.snapshot();

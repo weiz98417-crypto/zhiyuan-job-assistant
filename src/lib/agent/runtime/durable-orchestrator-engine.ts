@@ -7,6 +7,7 @@ import type { InterviewSessionState } from "@/types";
 import type { InterviewRebindResolution } from "@/lib/agent/interview-rebind-policy";
 import type {
   DurableAgentRunService,
+  AgentRunEvent,
 } from "@/lib/agent/runtime/durable-agent-run";
 import type {
   AgentRunExecutionEngine,
@@ -30,7 +31,8 @@ import {
   resolveTaskContractRunOutcome,
   type AgentTaskContract,
 } from "@/lib/agent/task-contract";
-import { buildCareerPositioningArtifact, buildCareerPositioningFallback, isCareerPositioningConfirmation, parseCareerPositioningScene, scopeCareerPositioningMessages, type PositioningMessage } from "@/lib/agent/career-positioning-result";
+import { buildCareerPositioningArtifact, buildCareerPositioningFallback, buildCareerPositioningReview, renderCareerPositioningReview, requestsCareerPositioningReview, parseCareerPositioningReview, verifyCareerPositioningReview, hasUnsupportedPositioningClaims, isCareerPositioningConfirmation, isGenericCareerPositioningCompletion, isUsableCareerPositioningResponse, parseCareerPositioningScene, scopeCareerPositioningMessages, type PositioningMessage } from "@/lib/agent/career-positioning-result";
+import { loadAgentMode } from "@/lib/server/agent-mode-service";
 import { loadCareerPositioningScene } from "@/lib/server/career-positioning-service";
 import { buildServerRunContextDirectives } from "@/lib/agent/runtime/server-run-context-directives";
 import { buildContractForTask, constrainTaskContract } from "@/lib/agent/run-admission";
@@ -326,6 +328,15 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
     const latestDurableMessage = durableMessages.at(-1);
     const latestInputRequestId = pendingInputs.at(-1)?.requestId
       || String(input.checkpoint?.context.latestInputRequestId || input.run.requestId);
+    // A resolved confirmation starts a new delivery phase without adding a user
+    // input. Its durable event also keeps that phase stable across model retries.
+    const deliveryEvents = await this.listAllRunEvents(principal, input.run.id);
+    const inputCursor = deliveryEvents.findLast((event) => event.type === "run.input_accepted"
+      && event.payload.requestId === latestInputRequestId)?.sequence || 0;
+    const gateResponse = deliveryEvents.findLast((event) => event.sequence > inputCursor
+      && (event.type === "run.gate_resolved" || event.type === "run.gate_expired"));
+    const deliveryIdentity = [input.run.id, latestInputRequestId, ...(gateResponse ? [gateResponse.sequence] : [])];
+    const modelCompletionId = createHash("sha256").update(JSON.stringify(deliveryIdentity)).digest("hex");
     const latestInput = latestDurableMessage?.content
       || (latestDurableMessage?.images?.length ? "请分析我刚才发送的图片。" : "")
       || (restrictedContext ? "" : String(input.checkpoint?.context.latestInput || ""));
@@ -344,6 +355,7 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
         conversationMessages,
         latestInput,
         latestInputRequestId,
+        activeModelCompletion: { id: modelCompletionId, requestId: latestInputRequestId },
         attachmentMaterial: attachment.material,
         taskContract: originalContract,
         jdMatchResume,
@@ -544,8 +556,18 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
     )), sessionDirectives.positioningScene) : [];
     const positioningArtifact = isCareerPositioningConfirmation(latestInput)
       ? buildCareerPositioningArtifact(positioningMessages) : null;
-    const displayedPositioning = positioningMessages.findLast((message) => message.role === "assistant")?.content || "";
-    const positioningConfirmation = Boolean(positioningArtifact?.sourceEvidence.length
+    const displayedPositioningMessage = positioningMessages.findLast((message) => message.role === "assistant");
+    const displayedPositioning = displayedPositioningMessage?.content || "";
+    const reviewedPositioning = parseCareerPositioningReview(asRecord(displayedPositioningMessage?.toolResult).careerPositioningReview);
+    let reviewConfirmed = false;
+    if (isCareerPositioningConfirmation(latestInput) && reviewedPositioning && displayedPositioningMessage) {
+      try {
+        const confirmationIndex = positioningMessages.findLastIndex((message) => message.role === "user");
+        verifyCareerPositioningReview(reviewedPositioning, displayedPositioningMessage, positioningMessages.slice(0, confirmationIndex));
+        reviewConfirmed = true;
+      } catch { clarificationQuestion = "定位来源或审阅版本已变化，请先重新展示保存前审阅对象，再明确确认保存。"; }
+    }
+    const positioningConfirmation = reviewConfirmed || Boolean(!reviewedPositioning && positioningArtifact?.sourceEvidence.length
       && positioningArtifact.sourceEvidence.every((evidence) => displayedPositioning.includes(evidence.evidenceId))
       && displayedPositioning.includes("来源证据"));
     if (positioningConfirmation && !specialistHandoff && !goalHandoff) {
@@ -593,6 +615,7 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
         conversationMessages,
         latestInput,
         latestInputRequestId,
+        activeModelCompletion: { id: modelCompletionId, requestId: latestInputRequestId },
         attachmentMaterial: attachment.material,
         taskContract: contract,
         jdMatchResume,
@@ -619,7 +642,10 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
         ? [...rebuiltContext.factRefs, { type: "read_only_offer_facts", id: readOnlyFacts.sourceId, version: "v1", hash: readOnlyFacts.sourceHash }]
         : rebuiltContext.factRefs;
       const timestamp = new Date().toISOString();
+      const completionId = modelCompletionId;
       const assistantMessage: ExecutionConversationMessage = {
+        id: `run:${input.run.id}:completion:${completionId}:assistant`,
+        itemId: `run:${input.run.id}:completion:${completionId}:assistant`,
         role: "assistant",
         content: directResponse,
         timestamp,
@@ -636,7 +662,7 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
       );
       const completion: StoredModelCompletion = {
         contextReadScope,
-        id: randomUUID(),
+        id: completionId,
         outcome: resumeProposalDenied ? "cancelled" : contractOutcome.status,
         charCount: directResponse.length,
         toolResultCount: 0,
@@ -688,6 +714,19 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
       rebindContext: effectiveAgentId === "interview" ? sessionDirectives.rebindContext : "",
       guidedDirective: continuesGuidedTask ? sessionDirectives.guidedDirective : "",
     } : undefined;
+    const positioningFramework = contract?.taskType === "career_positioning_guidance" ? loadAgentMode("dingwei") : "";
+    if (positioningFramework.trim()) completedCriteria.add("guidance framework loaded");
+    let streamedText = "";
+    let lastTextEventAt = 0;
+    const publishText = async (content: string, force = false) => {
+      if (content === streamedText || !force && streamedText && content.length - streamedText.length < 80 && Date.now() - lastTextEventAt < 150) return;
+      const recorded = await this.options.runtime.recordEvent({ runId: input.run.id, workerId: input.run.ownerId!, fencingToken: input.run.fencingToken,
+        type: "run.ui_event", payload: { completionId: modelCompletionId, event: projectDurableUiEvent({ type: "text", textMode: "replace", content,
+          itemId: `run:${input.run.id}:completion:${modelCompletionId}:assistant` }) } });
+      eventSequenceCursor = recorded.sequence;
+      streamedText = content;
+      lastTextEventAt = Date.now();
+    };
     const stream = this.orchestrate({
       content: modelLatestInput,
       messages: executionContext.messages,
@@ -706,9 +745,8 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
       attachmentMaterial: attachment.envelope?.kind === "resolved" ? attachment.material : undefined,
       interviewState: directives?.interviewState,
       interviewRebindAction: directives?.interviewRebindAction || undefined,
-      promptContextInjection: directives
-        ? `${directives.interviewContext}${directives.rebindContext}${directives.guidedDirective}`
-        : undefined,
+      promptContextInjection: [directives ? `${directives.interviewContext}${directives.rebindContext}${directives.guidedDirective}` : "",
+        positioningFramework ? `\nPositioning framework (server loaded):\n${positioningFramework}\nUse the conversation's actual user statements. Continue from the latest answer; do not restart or repeat already answered questions. A user constraint or correction is not a completed exploration stage. Preserve unknowns, learning status and personal/team ownership. Give one contextual question or substantive analysis; a tool completion notice is not an answer. Framework loading does not authorize profile or memory writes.\n` : ""].join("\n") || undefined,
       frozenToolCall: applicationFollowup
         ? { name: "get_application_context", args: { id: applicationFollowup.applicationId, offerIntent: applicationFollowup.intent } }
         : positioningConfirmation ? { name: "mine_profile", args: { action: "complete" } } : latestApprovedGate
@@ -767,7 +805,18 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
           });
           eventSequenceCursor = recordedEvent.sequence;
         }
-        if (event.type === "text") assistantText += String(event.content || "");
+        if (event.type === "text") {
+          assistantText += String(event.content || "");
+          // Only advisory prose can be streamed before final effect verification.
+          // Scan the accumulated text so split protocol/credentials cannot leak.
+          if (!contract || ["general_chat", "career_positioning_guidance"].includes(contract.taskType)) {
+            const preview = projectAssistantText(assistantText);
+            const rejected = preview.blockedSensitiveValue || contract?.taskType === "career_positioning_guidance"
+              && (positioningResetInLoop || isGenericCareerPositioningCompletion(preview.text)
+                || hasUnsupportedPositioningClaims(preview.text, positioningMessages));
+            await publishText(rejected ? "" : preview.text, Boolean(rejected));
+          }
+        }
         if (event.type === "agent_switch") {
           const current = await this.options.runtime.getRun(principal, input.run.id);
           if (current && typeof event.agentId === "string" && event.agentId === current.agentId && current.taskType === contract?.taskType
@@ -916,6 +965,7 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
         if (event.type === "error") pendingRecoverableFailure = String(event.message || "Agent execution failed");
       }
     } catch (error) {
+      await publishText("", true).catch(() => undefined);
       const interruptedCheckpoint = await this.saveInterruptedOutput({
         input,
         assistantText,
@@ -944,13 +994,19 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
     }
     const positioningScene = positioningResetInLoop && !restrictedContext
       ? await loadCareerPositioningScene(principal, input.run.conversationId) : sessionDirectives.positioningScene;
+    const responseSources = contract?.taskType === "career_positioning_guidance"
+      ? scopeCareerPositioningMessages([...taskConversationMessages, ...projectedMessages].flatMap<PositioningMessage>((message) => (
+          message.role === "user" || message.role === "assistant" || message.role === "tool"
+            ? [{ role: message.role, content: message.content, itemId: message.itemId || message.id, toolName: message.toolName, toolResult: message.toolResult }] : []
+        )), positioningScene) : [];
+    // Templates may fill a missing opening/tool prompt. They must never replace a
+    // substantive model answer or turn a rejected answer into claimed success.
     const careerPositioningFallback = contract?.taskType === "career_positioning_guidance"
+      && isGenericCareerPositioningCompletion(assistantText)
+      && (latestSuccessfulToolResult?.name === "mine_profile" && typeof asRecord(latestSuccessfulToolResult.data).prompt === "string"
+        || latestSuccessfulToolResult?.name === "self_positioning" && !responseSources.some((message) => message.role === "assistant"))
       ? buildCareerPositioningFallback({
-          messages: scopeCareerPositioningMessages([...taskConversationMessages, ...projectedMessages].flatMap<PositioningMessage>((message) => (
-            message.role === "user" || message.role === "assistant" || message.role === "tool"
-              ? [{ role: message.role, content: message.content, itemId: message.itemId || message.id, toolName: message.toolName, toolResult: message.toolResult }]
-              : []
-          )), positioningScene),
+          messages: responseSources,
           assistantText,
           toolResult: latestSuccessfulToolResult,
         })
@@ -967,6 +1023,7 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
     }
     if (terminalToolFailure) pendingRecoverableFailure = "";
     if (pendingRecoverableFailure) {
+      await publishText("", true);
       const interruptedCheckpoint = await this.saveInterruptedOutput({
         input,
         assistantText,
@@ -995,6 +1052,7 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
     }
     const assistantProjection = projectAssistantText(assistantText);
     assistantText = assistantProjection.blockedSensitiveValue ? "" : assistantProjection.text;
+    if (contract?.taskType === "career_positioning_guidance" && !isUsableCareerPositioningResponse(assistantText, responseSources)) assistantText = "";
     if (terminalToolFailure && !assistantText.trim()) {
       assistantText = `操作未能完成：${terminalToolFailure.message}`;
     }
@@ -1012,6 +1070,7 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
       : null;
     const recoveryActionAttempts = asRecord(input.checkpoint?.budgets.actionAttempts);
     const contractRecoveryExhausted = Number(recoveryActionAttempts.safe_tool_replan || 0) >= 2;
+    const contractFailureExhausted = contractOutcome?.status === "failed" && contractRecoveryExhausted && !terminalToolFailure;
     const contractNoticeRequired = Boolean(
       contractOutcome?.safeMessage
       && !terminalToolFailure
@@ -1023,7 +1082,12 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
     const contractRecoveryPending = contractOutcome?.status === "failed"
       && !terminalToolFailure
       && !contractNoticeRequired;
-    if ((contractNoticeRequired || terminalToolFailure && contractOutcome?.replaceAssistantMessage) && contractOutcome?.safeMessage) {
+    if (contractRecoveryPending) await publishText("", true);
+    if (contractFailureExhausted) {
+      terminalToolFailure = { toolName: "response_delivery", category: "permanent", recoverable: false,
+        message: "本轮未能生成有效且符合任务要求的回答，已停止自动恢复。原始输入仍保留，请重试本轮。" };
+      assistantText = terminalToolFailure.message;
+    } else if ((contractNoticeRequired || terminalToolFailure && contractOutcome?.replaceAssistantMessage) && contractOutcome?.safeMessage) {
       assistantText = contractOutcome.safeMessage;
     } else if (contractOutcome?.status === "waiting_user" && !assistantText.trim() && contractOutcome.safeMessage) {
       assistantText = contractOutcome.safeMessage;
@@ -1031,10 +1095,19 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
     for (const limitation of supportingResearchLimitations.values()) {
       if (!assistantText.includes(limitation)) assistantText += (assistantText ? "\n\n" : "") + limitation;
     }
+    const completionId = modelCompletionId;
+    const positioningReview = !contractRecoveryPending && !terminalToolFailure
+      && contract?.taskType === "career_positioning_guidance" && assistantText.trim()
+      && requestsCareerPositioningReview(latestInput)
+      ? buildCareerPositioningReview(responseSources, `run:${input.run.id}:completion:${completionId}:assistant`) : null;
+    if (positioningReview) assistantText += "\n\n" + renderCareerPositioningReview(positioningReview);
     if (assistantText.trim() && !contractRecoveryPending) {
       projectedMessages.push({
+        id: `run:${input.run.id}:completion:${completionId}:assistant`,
+        itemId: `run:${input.run.id}:completion:${completionId}:assistant`,
         role: "assistant",
         content: assistantText,
+        ...(positioningReview ? { toolResult: { careerPositioningReview: positioningReview } } : {}),
         timestamp: new Date().toISOString(),
       });
     }
@@ -1053,14 +1126,12 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
     ], contextLimit);
     const completion: StoredModelCompletion = {
       contextReadScope,
-      id: randomUUID(),
+      id: completionId,
       outcome: terminalToolFailure
         ? "failed"
         : interviewOutcome
           ? interviewOutcome
-        : contractNoticeRequired
-          ? "waiting_user"
-          : contractOutcome?.status
+        : contractOutcome?.status
         || (waitingUserRequested
           ? "waiting_user"
           : assistantText.trim() || projectedMessages.length > 0 ? "succeeded" : "failed"),
@@ -1073,7 +1144,7 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
             canClaimSuccess: (!interviewOutcome || interviewOutcome === "succeeded") && contractOutcome.gate.canClaimSuccess,
             completedCriteria: contractOutcome.gate.completedCriteria,
             unmetCriteria: contractOutcome.gate.unmetCriteria,
-            outcome: interviewOutcome || (contractNoticeRequired ? "waiting_user" : contractOutcome.status),
+            outcome: interviewOutcome || contractOutcome.status,
           }
         : undefined,
     };
@@ -1176,28 +1247,13 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
       const projected = projectAssistantText(message.content);
       return projected.text.trim() && !projected.blockedSensitiveValue ? [{ ...message, content: projected.text }] : [];
     });
-    const events = await this.options.runtime.listEvents(principal, input.run.id, 0);
-    const completionRecorded = events.some((event) => (
-      event.type === "run.model_output_complete"
-      && event.payload.completionId === completion.id
-    ));
-    if (!completionRecorded) {
-      await this.options.runtime.recordEvent({
-        runId: input.run.id,
-        workerId: input.run.ownerId!,
-        fencingToken: input.run.fencingToken,
-        type: "run.model_output_complete",
-        payload: {
-          completionId: completion.id,
-          charCount: completion.charCount,
-          toolResultCount: completion.toolResultCount,
-        },
-      });
-    }
+    const events = await this.listAllRunEvents(principal, input.run.id);
     if (completion.contractEvaluation) {
+      const evaluationAttempt = createHash("sha256").update(JSON.stringify(input.checkpoint?.budgets.actionAttempts || {})).digest("hex");
       const contractRecorded = events.some((event) => (
         event.type === "run.contract_evaluated"
         && event.payload.completionId === completion.id
+        && event.payload.evaluationAttempt === evaluationAttempt
       ));
       if (!contractRecorded) {
         await this.options.runtime.recordEvent({
@@ -1207,25 +1263,30 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
           type: "run.contract_evaluated",
           payload: {
             completionId: completion.id,
+            evaluationAttempt,
             ...completion.contractEvaluation,
           },
         });
       }
-      if (completion.contractEvaluation.outcome === "failed") {
+      if (completion.contractEvaluation.outcome === "failed" && !completion.failure) {
         await this.saveConversation(principal, input.run.conversationId, conversationMessages);
-        if (completion.failure) {
-          return { outcome: "failed", failure: permanentToolObservation(completion.failure) };
-        }
         throw new Error(`Run Contract unmet: ${completion.contractEvaluation.unmetCriteria.join(", ")}`);
       }
     }
+    // A recoverable failed attempt has no completed user response. Publish the
+    // completion only after the final outcome, while retaining every evaluation.
+    if (!events.some((event) => event.type === "run.model_output_complete" && event.payload.completionId === completion.id)) {
+      await this.options.runtime.recordEvent({ runId: input.run.id, workerId: input.run.ownerId!, fencingToken: input.run.fencingToken,
+        type: "run.model_output_complete", payload: { completionId: completion.id, charCount: completion.charCount, toolResultCount: completion.toolResultCount } });
+    }
     await this.saveConversation(principal, input.run.conversationId, conversationMessages);
-    if (["succeeded", "waiting_user", "cancelled"].includes(completion.outcome) && completion.assistantText?.trim()) {
-      const textRecorded = events.some((event) => (
+    if ((["succeeded", "waiting_user", "cancelled"].includes(completion.outcome) || completion.failure) && completion.assistantText?.trim()) {
+      const lastTextEvent = events.findLast((event) => (
         event.type === "run.ui_event"
         && event.payload.completionId === completion.id
         && (event.payload.event as Record<string, unknown> | undefined)?.type === "text"
       ));
+      const textRecorded = (lastTextEvent?.payload.event as Record<string, unknown> | undefined)?.content === completion.assistantText;
       if (!textRecorded) {
         await this.options.runtime.recordEvent({
           runId: input.run.id,
@@ -1234,7 +1295,8 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
           type: "run.ui_event",
           payload: {
             completionId: completion.id,
-            event: projectDurableUiEvent({ type: "text", content: completion.assistantText }),
+            event: projectDurableUiEvent({ type: "text", content: completion.assistantText,
+              textMode: "replace", itemId: `run:${input.run.id}:completion:${completion.id}:assistant` }),
           },
         });
       }
@@ -1243,6 +1305,18 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
       outcome: completion.outcome,
       ...(completion.failure ? { failure: permanentToolObservation(completion.failure) } : {}),
     };
+  }
+
+  private async listAllRunEvents(principal: { userId: string }, runId: string): Promise<AgentRunEvent[]> {
+    const events: AgentRunEvent[] = [];
+    let cursor = 0;
+    for (;;) {
+      const batch = await this.options.runtime.listEvents(principal, runId, cursor);
+      const nextCursor = batch.at(-1)?.sequence || cursor;
+      if (nextCursor <= cursor) return events;
+      events.push(...batch);
+      cursor = nextCursor;
+    }
   }
 }
 

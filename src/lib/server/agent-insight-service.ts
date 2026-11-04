@@ -78,14 +78,20 @@ export async function getProfileInsightsForUser(principal: ExecutionPrincipal) {
       semanticTopK: 6,
     }).catch(() => null),
   ]);
+  // A formatted summary may contain only retrieval warnings or an empty legacy
+  // profile. Readiness must come from source evidence, never formatter output.
+  const memoryHasEvidence = Boolean(memory?.structuredFacts.some((fact) => hasEvidenceContent(fact.text))
+    || memory?.semanticSnippets.some((snippet) => hasEvidenceContent(snippet.snippet)));
+  const profileHasEvidence = Boolean(profile && hasEvidenceContent({ data: profile.data, goals: profile.goals }));
   const semanticContext = [
-    memory?.llmSummary || "",
-    profile ? formatProfile(profile.data, profile.goals) : "",
+    memoryHasEvidence ? memory?.llmSummary || "" : "",
+    profileHasEvidence ? formatProfile(profile!.data, profile!.goals) : "",
   ].filter(Boolean).join("\n");
   return {
     signalCount: signals.length,
     semanticContext,
-    hasEnoughData: signals.length >= 10 || Boolean(semanticContext),
+    hasEnoughData: signals.length >= 10 || memoryHasEvidence || profileHasEvidence,
+    warnings: memory?.warnings || [],
   };
 }
 
@@ -98,7 +104,6 @@ export async function getRecommendationsForUser(
     reads.getProfile(principal),
     reads.listApplications(principal, { limit: 100 }),
   ]);
-  if (!profile) throw new Error("用户画像未找到，请先创建画像");
   const limit = Number.isFinite(input.limit) ? Math.max(1, Math.min(20, Math.floor(input.limit || 10))) : 10;
   const roleFilter = input.role?.trim().toLowerCase() || "";
   const recentApps = applications
@@ -111,9 +116,11 @@ export async function getRecommendationsForUser(
       status: application.status,
       date: application.date,
     }));
-  const marketFit = objectValue(profile.data.marketFit);
+  const marketFit = objectValue(profile?.data.marketFit);
   return {
-    profile: {
+    source: "saved_applications" as const,
+    availability: profile ? "available" as const : "profile_missing" as const,
+    profile: profile ? {
       data: {
         ...profile.data,
         ...(Object.keys(marketFit).length
@@ -127,7 +134,7 @@ export async function getRecommendationsForUser(
       },
       goals: profile.goals,
       lastUpdated: profile.lastUpdated,
-    },
+    } : null,
     activity: { totalApplications: applications.length },
     recentApps,
   };
@@ -154,6 +161,21 @@ function reportToJdContext(report: ReportRow | null): string {
 
 function formatProfile(data: Record<string, unknown>, goals: Record<string, unknown>): string {
   return `画像数据: ${JSON.stringify(data).slice(0, 900)}\n求职目标: ${JSON.stringify(goals).slice(0, 600)}`;
+}
+
+function hasEvidenceContent(value: unknown): boolean {
+  if (typeof value === "string") {
+    const text = value.trim();
+    if (!text) return false;
+    if (/^[{[]/.test(text)) {
+      try { return hasEvidenceContent(JSON.parse(text)); }
+      catch { /* Plain source text may begin with punctuation. */ }
+    }
+    return true;
+  }
+  if (Array.isArray(value)) return value.some(hasEvidenceContent);
+  if (value && typeof value === "object") return Object.values(value).some(hasEvidenceContent);
+  return typeof value === "number" ? Number.isFinite(value) && value !== 0 : value === true;
 }
 
 function parseObject(value: unknown): Record<string, unknown> {

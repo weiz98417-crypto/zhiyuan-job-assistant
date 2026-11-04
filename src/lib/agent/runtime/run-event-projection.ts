@@ -20,25 +20,36 @@ export async function readUserRunEventBatch(
 export class UserRunEventReader {
   private cursor = 0;
   private rawText = "";
+  private completionId = "";
 
   constructor(private readonly runtime: Pick<DurableAgentRunService, "listEvents">,
     private readonly principal: ExecutionPrincipal, private readonly runId: string) {}
 
   async read(afterCursor: number): Promise<AgentRunEvent[]> {
-    if (afterCursor < this.cursor) { this.cursor = 0; this.rawText = ""; }
+    if (afterCursor < this.cursor) { this.cursor = 0; this.rawText = ""; this.completionId = ""; }
     while (true) {
       const batch = await this.runtime.listEvents(this.principal, this.runId, this.cursor);
       if (!batch.length) return [];
       const projected = batch.map((event) => {
+        if (event.type === "run.input_accepted" || event.type === "run.model_output_complete") {
+          this.rawText = "";
+          this.completionId = typeof event.payload.completionId === "string" ? event.payload.completionId : "";
+        }
         if (event.type !== "run.ui_event") return { ...event, payload: projectLifecycleEvent(event) };
         const uiEvent = record(event.payload.event);
         if (uiEvent.type === "text") {
+          const completionId = typeof event.payload.completionId === "string" ? event.payload.completionId : "";
+          if (completionId && completionId !== this.completionId) {
+            this.rawText = "";
+            this.completionId = completionId;
+          }
           const content = typeof uiEvent.content === "string" ? uiEvent.content : "";
           this.rawText = (uiEvent.textMode === "replace" ? content : this.rawText + content).slice(0, 80_000);
         }
         return { ...event, payload: { event: {
           ...projectDurableUiEvent({ ...uiEvent, type: String(uiEvent.type || "unknown"),
-            ...(uiEvent.type === "text" ? { content: this.rawText } : {}) }),
+            ...(uiEvent.type === "text" ? { content: this.rawText,
+              itemId: uiEvent.itemId || (this.completionId ? `run:${this.runId}:completion:${this.completionId}:assistant` : undefined) } : {}) }),
           ...(uiEvent.type === "text" ? { textMode: "replace" } : {}),
         } } };
       });
@@ -180,7 +191,9 @@ export function projectDurableUiEvent(
   }
   if (type === "text") {
     const content = typeof event.content === "string" ? event.content : "";
-    return { type, content: safeAssistantText(content), charCount: content.length };
+    return { type, content: safeAssistantText(content), charCount: content.length,
+      ...(event.textMode === "replace" ? { textMode: "replace" } : {}),
+      ...(typeof event.itemId === "string" ? { itemId: event.itemId.slice(0, 180) } : {}) };
   }
   if (type === "thinking_content") {
     return {

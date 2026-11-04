@@ -659,22 +659,18 @@ export function useAgentConversation() {
             setStreamText(streamContentRef.current);
             setMessages((current) => {
               const next = [...current];
-              const lastIndex = next.length - 1;
-              const last = next[lastIndex];
-              const result = last?.toolResult;
-              const sameRun = Boolean(
-                result && typeof result === "object" &&
-                "durableRunId" in result &&
-                String((result as Record<string, unknown>).durableRunId) === runId,
-              );
+              const itemIndex = next.findIndex((message) => message.role === "assistant" && message.itemId === textUpdate.itemId);
+              const existing = itemIndex >= 0 ? next[itemIndex] : undefined;
               const assistant: AgentMessage = {
+                ...existing,
                 role: "assistant",
                 itemId: textUpdate.itemId,
-                content: streamContentRef.current,
-                timestamp: new Date().toISOString(),
+                content: textUpdate.content,
+                timestamp: existing?.timestamp || runEvent.createdAt || new Date().toISOString(),
                 toolResult: { durableRunId: runId },
               };
-              if (last?.role === "assistant" && sameRun) next[lastIndex] = assistant;
+              if (itemIndex >= 0 && !assistant.content.trim()) next.splice(itemIndex, 1);
+              else if (itemIndex >= 0) next[itemIndex] = assistant;
               else if (assistant.content.trim()) next.push(assistant);
               return next;
             });
@@ -1137,9 +1133,12 @@ export function useAgentConversation() {
               originalContent,
               originalImages: [...(images || [])],
               submittedContent: content,
-              requestId: createBrowserRequestId(),
+              requestId: createRequestId,
             };
         pendingRunInputRef.current = pendingInput;
+        // Creation and continuation share the server's request-id receipt index.
+        // Persist an uncertain receipt across reloads without persisting message bytes here.
+        rememberPendingRunCreate(sessionId, originalContent, requestImages, pendingInput.requestId, pendingStorage);
         try {
           const submitted = await submitDurableAgentRunInputClient(activeRunNotice.id, {
             requestId: pendingInput.requestId,
@@ -1153,10 +1152,14 @@ export function useAgentConversation() {
           if (!submitted) throw new Error("消息未确认写入当前任务");
           persistProfileSignals(submitted.run.id, pendingInput.requestId);
           pendingRunInputRef.current = null;
+          clearPendingRunCreate(sessionId, pendingInput.requestId, pendingStorage);
           setActiveRunNotice(activeNoticeFromRun(submitted.run));
         } catch (error) {
           if (!isCurrentTurn()) return;
-          if (error instanceof DurableRunRequestError && !error.retryable) pendingRunInputRef.current = null;
+          if (error instanceof DurableRunRequestError && !error.retryable) {
+            pendingRunInputRef.current = null;
+            clearPendingRunCreate(sessionId, pendingInput.requestId, pendingStorage);
+          }
           setStreaming(false);
           setPhase(null);
           setExecutingTool(undefined);

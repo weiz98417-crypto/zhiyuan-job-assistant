@@ -1,4 +1,4 @@
-import type { ToolGovernance } from "@/lib/agent/tool-governance";
+import { getToolGovernance, resolveToolEffectForCall, type ToolGovernance } from "@/lib/agent/tool-governance";
 import type { ToolCapability } from "@/lib/agent/tools/types";
 
 const BACKGROUND_TOOLS = new Set([
@@ -75,19 +75,22 @@ const WORKER_BACKGROUND_TOOLS = new Set([
 export function deriveToolCapability(
   toolName: string,
   governance?: ToolGovernance,
+  params?: Record<string, unknown>,
 ): ToolCapability | undefined {
   if (!governance) return undefined;
   const backgroundCapable = BACKGROUND_TOOLS.has(toolName);
-  const isRead = governance.effect === "read" || governance.effect === "guide";
-  const isHighRisk = governance.effect === "high_risk_write" || governance.effect === "admin";
+  const effect = params === undefined || !getToolGovernance(toolName) ? governance.effect : resolveToolEffectForCall(toolName, params);
+  const isRead = effect === "read" || effect === "guide";
+  const isHighRisk = effect === "high_risk_write" || effect === "admin";
+  const requiresReadBack = !isRead && governance.requiresReadBack;
   return {
     risk: isHighRisk ? "high" : isRead ? "low" : "medium",
     deadlineClass: backgroundCapable ? "background" : isRead ? "foreground_read" : "verified_write",
     deadlineMs: backgroundCapable ? 5 * 60_000 : isRead ? 30_000 : 60_000,
     cancellation: isRead ? "cooperative" : "after_dispatch_reconcile",
     idempotency: isRead ? "none" : "request_key",
-    reconciliation: governance.requiresReadBack ? "read_back" : isRead ? "none" : "manual",
-    verification: governance.requiresReadBack ? "read_back" : "none",
+    reconciliation: requiresReadBack ? "read_back" : isRead ? "none" : "manual",
+    verification: requiresReadBack ? "read_back" : "none",
     backgroundCapable,
     workerExecution: backgroundCapable
       ? WORKER_BACKGROUND_TOOLS.has(toolName) ? "background" : "legacy"

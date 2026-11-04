@@ -1,7 +1,7 @@
 import type { ExecutionPrincipal } from "@/lib/agent/runtime/durable-agent-run";
 import { loadExecutionConversation } from "@/lib/agent/runtime/execution-session-service";
 import { getDataRepositories } from "@/lib/data-repositories";
-import { isCareerPositioningConfirmation, parseCareerPositioningScene, scopeCareerPositioningMessages, verifyCareerPositioningSources, type CareerPositioningScene } from "@/lib/agent/career-positioning-result";
+import { isCareerPositioningConfirmation, parseCareerPositioningScene, parseCareerPositioningReview, verifyCareerPositioningReview, scopeCareerPositioningMessages, verifyCareerPositioningSources, type CareerPositioningScene } from "@/lib/agent/career-positioning-result";
 import { createHash } from "node:crypto";
 import { permitsProfileSignalCapture } from "@/lib/agent/profile-signal-capture-policy";
 import { acquireProfileCaptureScope } from "@/lib/server/profile-capture-lifecycle";
@@ -52,6 +52,13 @@ async function persistCareerPositioning(principal: ExecutionPrincipal, input: {
     message.role === "user" || message.role === "assistant" || message.role === "tool"
       ? [{ role: message.role, content: message.content, itemId: message.itemId || message.id, toolName: message.toolName, toolResult: message.toolResult }] : []));
   const presented = sourceMessages.findLast((message) => message.role === "assistant");
+  const review = parseCareerPositioningReview(parseObject(presented?.toolResult).careerPositioningReview);
+  if (review && presented) {
+    verifyCareerPositioningReview(review, { ...presented, role: "assistant", itemId: presented.itemId || presented.id }, sourceMessages.flatMap((message) =>
+      message.role === "user" || message.role === "assistant" || message.role === "tool"
+        ? [{ ...message, role: message.role, itemId: message.itemId || message.id }] : []));
+    if (canonical(review.artifact) !== canonical(input.artifact)) throw new Error("保存对象与已展示的审阅版本不一致");
+  }
   if (!presented || !presented.content.includes(artifact.positioningSummary)
     || !artifact.sourceEvidence.every((evidence) => presented.content.includes(evidence.evidenceId))) {
     throw new Error("请先展示当前定位假设与完整来源证据，再请求用户确认");

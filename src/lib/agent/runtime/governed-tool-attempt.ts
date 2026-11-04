@@ -171,7 +171,7 @@ export class GovernedToolAttemptExecutor {
   async execute(input: ExecuteGovernedToolAttemptInput): Promise<GovernedToolAttemptOutcome> {
     const inheritedScope = currentAgentReadScope();
     if (inheritedScope) input = { ...input, contextReadScope: intersectContextReadScopes(input.contextReadScope, inheritedScope) };
-    const tool = this.registry.get(input.toolName);
+    const tool = this.registry.get(input.toolName, input.args);
     const argsHash = hashToolInput(input.args);
     const legacyIdempotencyKey = input.idempotencyKey
       || stableHash({ runId: input.runId, toolName: input.toolName, argsHash });

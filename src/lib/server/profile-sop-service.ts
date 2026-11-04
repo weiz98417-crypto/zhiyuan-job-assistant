@@ -1,6 +1,6 @@
 import type { ExecutionPrincipal } from "@/lib/agent/runtime/durable-agent-run";
 import { loadExecutionConversation } from "@/lib/agent/runtime/execution-session-service";
-import { buildCareerPositioningArtifact, isCareerPositioningConfirmation, isCareerPositioningReset, parseCareerPositioningScene, scopeCareerPositioningMessages, type CareerPositioningScene, type PositioningMessage } from "@/lib/agent/career-positioning-result";
+import { buildCareerPositioningArtifact, isCareerPositioningConfirmation, isCareerPositioningReset, parseCareerPositioningScene, parseCareerPositioningReview, verifyCareerPositioningReview, scopeCareerPositioningMessages, type CareerPositioningScene, type PositioningMessage } from "@/lib/agent/career-positioning-result";
 import { getStagePrompt, type SOPState } from "@/lib/agent/profile-sop";
 import { getDataRepositories } from "@/lib/data-repositories";
 import { confirmCareerPositioning } from "@/lib/server/career-positioning-service";
@@ -64,7 +64,11 @@ export async function runProfileSop(
 
   if (action === "complete") {
     if (!isCareerPositioningConfirmation(latest)) throw new Error("请明确确认已展示的定位结果后再保存");
-    const artifact = buildCareerPositioningArtifact(messages.slice(0, lastUserIndex));
+    const sourceMessages = messages.slice(0, lastUserIndex);
+    const presented = sourceMessages.findLast((message) => message.role === "assistant");
+    const review = parseCareerPositioningReview(parseState(presented?.toolResult).careerPositioningReview);
+    if (review && presented) verifyCareerPositioningReview(review, presented, sourceMessages);
+    const artifact = review?.artifact || buildCareerPositioningArtifact(sourceMessages);
     if (!artifact?.sourceEvidence.length) throw new Error("定位结果缺少有效来源证据，请补充本人真实经历");
     const saved = await confirmCareerPositioning(principal, { conversationId: conversationId!, artifact, confirmation: latest });
     return { ...saved, stage: 5, done: true, summary: `定位假设已保存：${saved.role}。原始来源已独立读回，可在 /profile 页面查看。` };
@@ -74,20 +78,61 @@ export async function runProfileSop(
   }
   if (!["start", "stage_prompt", "answer"].includes(action)) throw new Error(`Unknown action: ${action}`);
 
-  const userMessages = messages.filter((message) => message.role === "user" && message.content.trim()
-    && !isCareerPositioningConfirmation(message.content));
-  const answers = scene ? userMessages : userMessages.slice(1);
-  const firstAnswer = answers[0]?.content.trim() || "";
-  const branch: SOPState["branch"] = /^(?:A[.、：:\s]|A$)|在找|投简历|在投/.test(firstAnswer) ? "A"
-    : /^(?:C[.、：:\s]|C$)|应届|在校|完全没方向|没方向/.test(firstAnswer) ? "C"
-      : /^(?:D[.、：:\s]|D$)|纠结|几个方向|比较/.test(firstAnswer) ? "D" : "B";
-  const stage = Math.min(answers.length, 4);
+  const { branch, stage, collected } = readGuidanceProgress(messages);
   return {
     stage, branch, done: false, prompt: getStagePrompt(stage, branch),
-    collected: Object.fromEntries(answers.map((message, index) => [`stage_${index}`, message.content])),
+    collected,
     isResume: stage > 0, alreadyStarted: stage > 0,
     sourceAuthority: "persistent_conversation",
   };
+}
+
+function readGuidanceProgress(messages: PositioningMessage[]): Pick<SOPState, "stage" | "branch" | "collected"> {
+  let branch: SOPState["branch"];
+  let stage = 0;
+  let pendingQuestion = false;
+  const collected: Record<string, string> = {};
+  const answeredQuestions = new Set<string>();
+  let questionKey = "";
+  for (const message of messages) {
+    const content = message.content.trim();
+    if (message.role === "assistant") {
+      pendingQuestion = /[?？]|请(?:描述|告诉|举|说说|选|补充)/.test(content)
+        && !/(?:引导没有完成|引导未完成|继续回答刚才|技术故障|系统故障|定位引导暂不可用)/.test(content);
+      questionKey = content;
+      continue;
+    }
+    if (message.role !== "user" || !isGuidanceAnswer(content)) continue;
+    if (!branch) {
+      branch = detectGuidanceBranch(content);
+      if (branch) {
+        collected.stage_0 = content;
+        stage = 1;
+        pendingQuestion = false;
+        continue;
+      }
+    }
+    if (!pendingQuestion || answeredQuestions.has(questionKey)) continue;
+    answeredQuestions.add(questionKey);
+    collected[`stage_${stage}`] = content;
+    stage = Math.min(stage + 1, 4);
+    pendingQuestion = false;
+  }
+  return { stage, branch: branch || "C", collected };
+}
+
+function detectGuidanceBranch(content: string): SOPState["branch"] {
+  if (/^(?:C[.、：:\s]|C$)|应届|在校|(?:没|没有|不清楚|不知道|不确定|尚未).{0,10}(?:方向|适合)|还没.{0,8}(?:找工作|开始找)/.test(content)) return "C";
+  if (/^(?:D[.、：:\s]|D$)|(?:几个|多个|两[个种]).{0,5}方向|方向.{0,8}(?:纠结|比较)/.test(content)) return "D";
+  if (/^(?:A[.、：:\s]|A$)|(?:已经|正在|最近).{0,5}(?:找工作|投简历|在投)|投了.{0,12}(?:岗位|简历)/.test(content)) return "A";
+  if (/^(?:B[.、：:\s]|B$)|(?:想|准备|计划|目标).{0,8}(?:做|转|找|成为).{0,12}(?:产品|工程师|运营|设计|开发|分析)/.test(content)) return "B";
+  return undefined;
+}
+
+function isGuidanceAnswer(content: string): boolean {
+  if (!content || isCareerPositioningConfirmation(content) || isCareerPositioningReset(content)) return false;
+  if (/^(?:纠正|更正|撤回|取消|重试|恢复|请恢复|请继续|继续|我已经回答|我已回答|不要保存|别保存|不保存|未经.{0,6}(?:确认|同意))/.test(content)) return false;
+  return !/^(?:好|好的|谢谢|嗯|哦|再试一次|还是不行|怎么回事|\?+|？+|[.。]+)[。.!！\s]*$/.test(content);
 }
 
 function parseState(value: unknown): Record<string, unknown> {

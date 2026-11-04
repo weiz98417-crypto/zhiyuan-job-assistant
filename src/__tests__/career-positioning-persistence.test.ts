@@ -204,11 +204,14 @@ describe("career positioning confirmation persistence", () => {
 
   it("does not silently change scenes from a user's reset request without a successful reset", async () => {
     const { repositories, messages, conversationId, runProfileSop } = await harness();
+    const previous = await runProfileSop({ userId: USER_ID }, { action: "stage_prompt", conversationId });
     await repositories.sessions.update(conversationId, USER_ID, { messages: [...messages,
       { role: "user", itemId: "unexecuted-reset", content: "重新开始定位" },
       { role: "user", itemId: "after-unexecuted-reset", content: "C，我是应届生" },
     ] });
-    expect(await runProfileSop({ userId: USER_ID }, { action: "stage_prompt", conversationId })).toMatchObject({ stage: 4 });
+    expect(await runProfileSop({ userId: USER_ID }, { action: "stage_prompt", conversationId })).toMatchObject({
+      stage: previous.stage, branch: previous.branch, collected: previous.collected,
+    });
     expect(JSON.parse((await repositories.sessions.get(conversationId, USER_ID))!.agent_state_json as string)).not.toHaveProperty("careerPositioningScene");
   });
 });

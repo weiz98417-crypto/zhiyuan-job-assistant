@@ -45,10 +45,11 @@ async function handler(
 
 function formatResult(result: ToolResult): string {
   if (!result.success) return `画像分析失败: ${result.error}`;
-  const d = result.data as { signalCount: number; semanticContext: string; hasEnoughData: boolean };
+  const d = result.data as { signalCount: number; semanticContext: string; hasEnoughData: boolean; warnings?: string[] };
+  const limitations = d.warnings?.length ? `\n读取限制：${d.warnings.join("；")}。这些限制不是用户事实。` : "";
 
   if (!d.hasEnoughData) {
-    return "画像数据不足（信号 < 10 条），继续使用系统将自动积累。";
+    return `已保存的画像证据不足，不能据此得出职业方向结论。请继续依据当前对话中用户已提供的经历、技能和约束；缺少哪项关键信息就具体说明，不需要先保存画像。${limitations}`;
   }
 
   let output = "## 📊 求职画像洞察\n\n";
@@ -56,7 +57,8 @@ function formatResult(result: ToolResult): string {
   if (d.semanticContext) {
     output += `\n${d.semanticContext}\n`;
   }
-  output += "\n请基于以上数据提炼用户求职行为模式、偏好趋势和隐性需求。";
+  output += "\n这些是可用的历史证据，不代表当前任务的信息已经充分。结合当前对话核对来源、时效和缺口，再提出待验证的方向假设。";
+  output += limitations;
   return output;
 }
 

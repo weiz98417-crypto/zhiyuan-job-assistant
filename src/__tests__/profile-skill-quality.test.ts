@@ -275,7 +275,7 @@ describe("profile skill quality gate", () => {
     expect(stored.signal?.content_json).toMatchObject({ min, max, status: "candidate" });
   });
 
-  it("forces self-positioning to close into a React frontend positioning card", () => {
+  it("keeps the actual follow-up question even when React and non-996 preferences are known", () => {
     const result = buildCareerPositioningFallback({
       assistantText: "你偏哪边？",
       messages: [
@@ -287,10 +287,7 @@ describe("profile skill quality gate", () => {
       ],
     });
 
-    expect(result).toContain("React 前端工程师");
-    expect(result).toContain("不接受 996");
-    expect(result).toContain("确认");
-    expect(result).toContain("求职画像");
+    expect(result).toBeNull(); // Learning/preferences never authorize an automatic close.
   });
 });
 

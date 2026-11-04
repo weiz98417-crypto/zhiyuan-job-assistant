@@ -99,6 +99,64 @@ export type CareerPositioningArtifact = {
   };
 };
 
+export type CareerPositioningReview = {
+  kind: "career_positioning_review";
+  version: 1;
+  reviewId: string;
+  displayItemId: string;
+  sourceHash: string;
+  artifact: CareerPositioningArtifact;
+};
+
+function positioningSourceHash(messages: PositioningMessage[]): string {
+  return stableContentHash(messages.filter((message) => message.role === "user")
+    .map((message) => ({ itemId: message.itemId, content: message.content })));
+}
+
+export function requestsCareerPositioningReview(text: string): boolean {
+  return shouldForceCareerPositioningClose([{ role: "user", content: text }])
+    || /(?:保存前|待保存).{0,12}(?:审阅|核对|字段|对象)|(?:审阅|核对).{0,12}(?:保存对象|画像字段)/.test(text);
+}
+
+export function buildCareerPositioningReview(messages: PositioningMessage[], displayItemId: string): CareerPositioningReview | null {
+  const artifact = buildCareerPositioningArtifact(messages);
+  if (!artifact?.sourceEvidence.length) return null;
+  const sourceHash = positioningSourceHash(messages);
+  return { kind: "career_positioning_review", version: 1, displayItemId, sourceHash, artifact,
+    reviewId: `cpr-${stableContentHash({ displayItemId, sourceHash }).split(":")[1]}` };
+}
+
+export function parseCareerPositioningReview(value: unknown): CareerPositioningReview | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const review = value as Record<string, unknown>;
+  return review.kind === "career_positioning_review" && review.version === 1
+    && typeof review.reviewId === "string" && /^cpr-[a-f0-9]{8}$/.test(review.reviewId)
+    && typeof review.displayItemId === "string" && review.displayItemId.length > 0
+    && typeof review.sourceHash === "string" && isCareerPositioningArtifact(review.artifact)
+    ? review as CareerPositioningReview : null;
+}
+
+export function verifyCareerPositioningReview(review: CareerPositioningReview, displayed: PositioningMessage, sourceMessages: PositioningMessage[]): void {
+  if (review.displayItemId !== displayed.itemId || review.sourceHash !== positioningSourceHash(sourceMessages)
+    || review.reviewId !== `cpr-${stableContentHash({ displayItemId: review.displayItemId, sourceHash: review.sourceHash }).split(":")[1]}`
+    || !displayed.content.includes(review.reviewId) || !displayed.content.includes(review.artifact.positioningSummary)
+    || !review.artifact.sourceEvidence.every((evidence) => displayed.content.includes(evidence.evidenceId))) {
+    throw new Error("定位审阅版本或来源已变化，请重新展示保存前审阅对象并明确确认");
+  }
+  verifyCareerPositioningSources(review.artifact, sourceMessages);
+}
+
+export function renderCareerPositioningReview(review: CareerPositioningReview): string {
+  return ["---", "### 保存前来源审阅", `审阅版本：${review.reviewId}。以下是本次待保存对象；当前尚未保存。`,
+    `**定位目标**：${review.artifact.targetRoles.map((role) => `${role.role}（${role.level}）`).join("、")}`,
+    `**定位说明**：${review.artifact.positioningSummary}`,
+    `**适用场景**：${review.artifact.targetScenario}`,
+    `**待验证产物**：${review.artifact.mvp}`,
+    `**下一步**：${review.artifact.nextActions.join("；")}`,
+    renderPositioningFacts(review.artifact.sourceEvidence), renderPositioningSources(review.artifact.sourceEvidence),
+    "仅在你明确确认并且当前允许画像写入后保存上述定位目标和来源，不自动授权长期记忆、投递或其他操作。需要修改时请先纠正；版本变更后需重新审阅。"].join("\n\n");
+}
+
 const GENERIC_COMPLETION_RE = /^(操作完成|完成|已完成|done|success)[。.!！]*$/i;
 const CONFIRM_RE = /^(确认|可以|好的|好|就这个|按这个|保存|确认保存|没问题|对|是的|yes|ok|okay|confirm)[。.!！\s]*$/i;
 
@@ -113,20 +171,49 @@ function latestUserMessage(messages: Pick<AgentMessage, "role" | "content">[]): 
   return "";
 }
 
-function hasReactFrontendSignal(text: string): boolean {
-  return /(?:我|本人).{0,6}(?:精通|熟练掌握|熟练使用|掌握|会|做过|用过)\s*React/i.test(text)
-    && !/不|没|学习|在学|示例|假设|朋友|同事|[“”"]/.test(text);
-}
-
 function hasNo996Constraint(text: string): boolean {
   return /996/.test(text) && /(?:不接受|不能接受|不考虑|不要|拒绝|排斥|坚决不去)/.test(text);
 }
 
+export function hasUnsupportedPositioningClaims(text: string, messages: PositioningMessage[]): boolean {
+  const facts = collectUserPositioningEvidence(messages);
+  const sentences = text.split(/[。！!；;\n]/);
+  for (const sentence of sentences) {
+    // Questions about proficiency and advice are not assertions of proficiency.
+    if (!/(?:你|您|你的|您的)/.test(sentence) || /(?:是否|有没有|能否|会不会|假设|如果)/.test(sentence)) continue;
+    for (const skill of ["React", "SQL", "Python", "Excel", "Power Query"]) {
+      const asserted = new RegExp(`(?:精通|熟练(?:使用|掌握)?|已经掌握).{0,12}${skill}|${skill}.{0,8}(?:已精通|已熟练|已经掌握)`, "i").test(sentence);
+      const evidence = facts.get(`skill:${skill}`)?.claim || "";
+      if (asserted && (!evidence || /学习|尚未掌握|未确认/.test(evidence)
+        || /精通/.test(sentence) && !/精通/.test(evidence))) return true;
+    }
+    if (/(?:丰富|具备|拥有).{0,8}餐饮经验/.test(sentence) && facts.get("domain:catering")?.claim !== "自述餐饮/烧烤领域经历") return true;
+    if (/(?:已经具备|可以胜任).{0,12}高级/.test(sentence)) return true;
+  }
+  const allClaims = [...facts.values()].map((fact) => fact.claim).join("\n");
+  if (/没有硕博学历/.test(text) && !/没有硕士|没有博士/.test(allClaims)) return true;
+  if (/学历层次尚未提供/.test(text) && [...facts.keys()].some((topic) => topic.startsWith("education:"))) return true;
+  if (/(?:把|将)协助.{0,12}(?:改写|写)为独立负责|建议.{0,8}独立主导/.test(text)
+    && !/独立负责|独立主导/.test(allClaims)) return true;
+  return false;
+}
+
+/** A completion notice or a technical recovery message is not positioning advice. */
+export function isUsableCareerPositioningResponse(text: string, messages: PositioningMessage[]): boolean {
+  const latest = latestUserMessage(messages);
+  const requestClauses = latest.split(/[。！!；;\n]/).filter((clause) => !/(?:不用|不要|无需|停止|别再).{0,6}(?:继续问|提问|问我|问问题)/.test(clause));
+  const asksForQuestion = requestClauses.some((clause) => /(?:继续|接着|先|只|每次|一次).{0,10}(?:问|提问|探索)|(?:取出|提出|给我|问我).{0,18}(?:具体问题|一个问题|的问题|问题)|(?:不要|先别).{0,6}(?:收口|总结|结论)/.test(clause));
+  const hasQuestion = /[？?]/.test(text) || /请.{0,8}(?:告诉|描述|举例|选择|说说|补充)/.test(text);
+  return !isGenericCareerPositioningCompletion(text)
+    && !/^(?:这次|本次).{0,12}(?:引导|定位).{0,12}(?:没有完成|未完成|失败)/.test(compact(text))
+    && (!asksForQuestion || hasQuestion)
+    && !hasUnsupportedPositioningClaims(text, messages);
+}
+
 function shouldForceCareerPositioningClose(messages: Pick<AgentMessage, "role" | "content">[]): boolean {
   const latest = latestUserMessage(messages);
-  return /(?:不想聊了|先这样|就到这|结束|收口|不用继续问|阶段性结论|阶段性结果)/.test(latest) ||
-    hasReactFrontendSignal(latest) ||
-    (hasNo996Constraint(latest) && /react/i.test(latest));
+  return /(?:不想聊了|先这样|就到这|不用继续问|(?:先|给我|输出|形成).{0,8}(?:阶段性结论|阶段性结果|定位结论)|(?:结束|收口)(?:这轮|本轮|定位|探索|吧|。|$))/.test(latest)
+    && !/(?:不要|不用|不想|先别).{0,4}(?:结束|收口|结论)/.test(latest);
 }
 
 function isDoneToolResult(toolResult?: CareerPositioningToolResult | null): boolean {
@@ -222,30 +309,44 @@ export function buildCareerPositioningArtifact(
   const hasTeachingPain = hasGrillFishDomain && facts.has("experience:teaching");
   const rejects996 = facts.get("constraint:996")?.claim === "不接受 996";
   const needsBuildPath = facts.has("gap:implementation");
-  const primaryRole = wantsAiProduct && hasGrillFishDomain
+  const hasPersonalProject = facts.has("contribution:personal") || [...facts.entries()].some(([topic, fact]) => topic.startsWith("project:")
+    && !/^(?:(?:我|本人)(?:也|完全)?)?(?:不是|没有|不代表|不曾|从未)/.test(fact.claim));
+  const hasCareerEvidence = hasPersonalProject || [...facts.keys()].some((topic) => topic.startsWith("work:") || topic.startsWith("skill:"));
+  const selectedRole = facts.get("goal:selected_role")?.claim.replace(/^用户选择的主方向：/, "");
+  const primaryRole = selectedRole || (wantsAiProduct && hasGrillFishDomain
     ? "AI 产品经理（餐饮智能化/自动烧烤软件方向）"
     : wantsAiProduct ? "AI 产品经理"
       : hasReactSkill ? `React 前端工程师${rejects996 ? "（非 996 环境优先）" : ""}`
-        : "职业方向探索（待验证）";
-  const positioning = wantsAiProduct && hasGrillFishDomain
+        : "职业方向探索（待验证）");
+  const positioning = selectedRole
+    ? `[用户选择] ${selectedRole}作为主方向；这是求职目标，不代表已具备岗位能力或职级，仍需用本人项目和真实 JD 验证匹配。`
+    : wantsAiProduct && hasGrillFishDomain
     ? `[推断] ${hasFormulaStrength ? "烤鱼经验公式化的 AI 产品方向" : "餐饮场景的 AI 产品方向"}可作为待验证假设，基于用户目标与自述领域经历，尚需验证岗位和交付能力。`
     : wantsAiProduct ? "[推断] AI 产品经理可作为阶段性目标；兴趣和学习经历不能证明已具备岗位要求的能力，需要用真实项目及 JD 验证。"
       : hasReactSkill ? "[推断] React 前端工程师可作为候选方向，依据是用户自述的技能；熟练程度和职级需要通过项目与 JD 验证。"
-        : "[推断] 目前个人技能和经历证据不足，暂不确认具体职业方向；需要先核对目标岗位与真实项目经历。";
-  const buyer = facts.has("scenario:training_school") && hasGrillFishDomain
+        : hasCareerEvidence
+          ? "[推断] 已有本人陈述作为探索证据；候选岗位与匹配待验证，暂不把任何方向或职级当作已确认结论。"
+          : "[推断] 目前个人技能和经历证据不足，暂不确认具体职业方向；需要先核对目标岗位与真实项目经历。";
+  const buyer = selectedRole
+    ? `[待验证] 对照${selectedRole}的真实 JD 核对工作内容、能力要求与已陈述的求职条件。`
+    : facts.has("scenario:training_school") && hasGrillFishDomain
     ? "[假设] 用户提出餐饮培训学校作为目标场景，付费意愿需要访谈验证。"
     : hasTeachingPain ? "[假设] 可验证餐饮新人培训场景，目标用户与付费意愿尚未确认。"
       : hasReactSkill ? `[假设] 用真实 React 前端岗位验证技术栈和职级${rejects996 ? "，筛选时排除 996" : ""}。`
         : "[假设] 先选一个真实目标岗位，核对工作内容、能力要求和个人偏好。";
   const mvp = hasFormulaStrength
     ? "[建议] MVP 先做烤鱼参数表与提醒流程，用真实试用结果验证规则，暂不假设已有商业成果。"
-    : "[建议] 先整理一段真实项目经历和一个目标 JD，列出已具备、正在学习和待验证的能力。";
+    : hasPersonalProject
+      ? "[建议] 用已提供的本人项目对照一个目标 JD，核对实际贡献、已具备能力和待验证差距。"
+      : "[建议] 先整理一段真实项目经历和一个目标 JD，列出已具备、正在学习和待验证的能力。";
   const nextActions = hasGrillFishDomain && wantsAiProduct ? [
     "[建议] 访谈目标场景用户，核对具体需求与付费意愿。",
     "[建议] 用本人提供的真实参数做最小规则演示，不补造参数或成果。",
     "[建议] 用真实 JD 验证产品方向与当前能力的差距。",
   ] : [
-    "[建议] 补充一个本人真实项目，区分个人贡献与团队成果。",
+    hasPersonalProject
+      ? "[建议] 基于已提供的本人项目核对能力深度与成果口径，保留个人贡献和团队分工的边界。"
+      : "[建议] 补充一个本人真实项目，区分个人贡献与团队成果。",
     "[建议] 将正在学习的技能保留为学习状态，不当作已掌握技能。",
     "[建议] 用一个目标 JD 验证方向、职级与工作方式。",
   ];
@@ -322,35 +423,64 @@ function collectUserPositioningEvidence(messages: PositioningMessage[]): Map<str
       return;
     }
     let nonPersonalScope = false;
+    let exampleScope = false;
+    let personalScope = /^(?:SQL|Excel|Python|React|Power Query)(?:的|会|用|不|最近|完全)/i.test(sourceQuote);
     for (const rawStatement of statements) {
       const statement = rawStatement.trim();
-      if (/(?:示例|举个例子|假设|虚构|引用|参考简历|简历原文|朋友|同事|他人|对方|别人|他|她|你说|你提到)/.test(statement)) {
+      if (/(?:示例|举个例子|假设|虚构|引用|参考简历|简历原文|你说|你提到)/.test(statement)) {
+        exampleScope = true;
         nonPersonalScope = true;
+        personalScope = false;
         continue;
       }
-      if (/^(?:但|不过|而)?(?:我(?:其实|实际|现在|本人)|本人(?:其实|实际|现在))/.test(statement)) nonPersonalScope = false;
+      if (/(?:朋友|同事|他人|对方|别人|他|她)/.test(statement)) {
+        nonPersonalScope = true;
+        personalScope = false;
+        continue;
+      }
+      const explicitlyPersonal = /^(?:但|不过|而|是)?(?:我(?:其实|实际|现在|本人)|本人(?:其实|实际|现在))/.test(statement);
+      if (explicitlyPersonal || !exampleScope && /^(?:但|不过|而|是)?(?:我(?!们)|本人)/.test(statement)) nonPersonalScope = false;
       if (nonPersonalScope) continue;
+      if (/(?:我|本人)/.test(statement)) personalScope = true;
       const isAspirational = /(?:希望|计划|打算|准备|未来|将来|想(?:学|用|掌握|精通|会|做|经营)|如果|假如)/.test(statement);
-      if (!isAspirational && /(?:我|本人|我的学历|学历)[^，。]{0,12}(?:本科|专科|硕士|博士|高中|中专)/.test(statement)) {
+      const withdrawnRole = statement.match(/^(?:我|本人)(?:现在)?(?:不再选择|不选择|撤回|放弃)\s*(.{1,40}?)(?:(?:作为|当作|定为)(?:我的)?(?:主方向|主要方向|目标岗位|目标方向))?$/)?.[1]?.trim();
+      if (withdrawnRole && facts.get("goal:selected_role")?.claim === `用户选择的主方向：${withdrawnRole}`) {
+        facts.delete("goal:selected_role");
+        record("goal:selection_withdrawn", statement);
+      }
+      const selectedRole = statement.match(/^(?:我|本人)(?:现在|最终|决定|已经)?(?:选择|选定|确定)\s*(.{1,40}?)(?:作为|当作|定为)(?:我的)?(?:主方向|主要方向|目标岗位|目标方向)$/)?.[1]?.trim();
+      if (selectedRole && !/(?:假设|如果|示例|不选择|不选|不确定)/.test(statement)) {
+        facts.delete("goal:selection_withdrawn");
+        record("goal:selected_role", `用户选择的主方向：${selectedRole}`);
+      }
+      if (!isAspirational && /本科|专科|硕士|博士|高中|中专/.test(statement)
+        && (personalScope || /(?:我|本人|我的学历|学历)[^，。]{0,80}(?:本科|专科|硕士|博士|高中|中专)/.test(statement))) {
         for (const degree of statement.match(/本科|专科|硕士|博士|高中|中专/g) || []) record(`education:${degree}`, statement);
       }
-      if (!isAspirational && /(?:我|本人).{0,16}(?:协助|参与|配合|主导|负责)/.test(statement)) {
+      if (!isAspirational && !/(?:不是|没有|从未|不曾).{0,8}(?:独立|主导|负责|协助|参与)/.test(statement)
+        && /(?:我|本人).{0,16}(?:协助|参与|配合|主导|负责)/.test(statement)) {
         record("contribution:personal", statement);
       }
-      if (!isAspirational && /(?:我们团队|团队).{0,20}(?:从|提高|提升|降低|降到|减少|完成|实现)/.test(statement)) {
+      if (/(?:不是|并非|不能归因于).{0,8}团队.{0,20}(?:从|提高|提升|降低|降到|减少|完成|实现)/.test(statement)) {
+        facts.delete("contribution:team");
+      }
+      if (!isAspirational && !/(?:不是|并非|不是我|不能归因于团队)/.test(statement)
+        && /(?:我们团队|团队).{0,20}(?:从|提高|提升|降低|降到|减少|完成|实现)/.test(statement)) {
         record("contribution:team", `团队成果（不能归为个人主导）：${statement}`);
       }
-      for (const skill of ["React", "SQL", "Python"]) {
+      for (const skill of ["React", "SQL", "Python", "Excel", "Power Query"]) {
         if (!new RegExp(skill, "i").test(statement)) continue;
         if (new RegExp(`(?:不(?:是|算)?精通|没(?:有)?精通|并非精通|谈不上精通)[^，。]{0,8}${skill}|${skill}[^，。]{0,8}(?:不精通|不算精通)`, "i").test(statement)) {
           record(`skill:${skill}`, `${skill} 熟练程度未确认`);
-        } else if (new RegExp(`(?:不(?:会|熟悉|熟练|掌握)|尚未掌握|没(?:有)?(?:用过|做过|学过|学会|掌握))[^，。]{0,8}${skill}|${skill}[^，。]{0,8}(?:不会|不熟悉|不熟练|没掌握)`, "i").test(statement)) {
+        } else if (new RegExp(`(?:不(?:会|熟悉|熟练|掌握)|尚未掌握|没(?:有)?(?:用过|做过|学过|学会|掌握))[^，。]{0,8}${skill}|${skill}[^，。]{0,12}(?:不会|不熟悉|不熟练|没掌握|没(?:有)?经验)`, "i").test(statement)) {
           record(`skill:${skill}`, `${skill} 尚未掌握`);
         } else if (isAspirational) {
           record(`skill:${skill}`, `${skill} 学习/使用意向（掌握程度未确认）`);
         } else if (new RegExp(`(?:在学|学习|开始学)[^，。]{0,8}${skill}|${skill}[^，。]{0,8}(?:在学|学习|入门|新手)`, "i").test(statement)) {
           record(`skill:${skill}`, `${skill} 正在学习`);
-        } else if (new RegExp(`(?:我|本人)[^，。]{0,6}(?:精通|熟练掌握|熟练使用|擅长|掌握|会|做过|用过|用)[^，。]{0,4}${skill}`, "i").test(statement)) {
+        } else if (personalScope && (new RegExp(`(?:我|本人|我负责)[^，。]{0,20}(?:精通|熟练掌握|熟练使用|擅长|掌握|会|做过|用过|用|负责)[^，。]{0,12}${skill}`, "i").test(statement)
+          || new RegExp(`^${skill}[^，。]{0,40}(?:会|用过|使用|有(?:工作)?实践|做过|熟练|掌握)`, "i").test(statement)
+          || new RegExp(`(?:会|使用|用)[^，。]{0,30}${skill}`, "i").test(statement))) {
           const proficiency = statement.match(/精通|熟练掌握|熟练使用|擅长|掌握|会|做过|用过|用/)?.[0] || "使用";
           record(`skill:${skill}`, `自述${proficiency} ${skill}`);
         }
@@ -371,6 +501,26 @@ function collectUserPositioningEvidence(messages: PositioningMessage[]): Map<str
       if (/餐饮培训学校.{0,8}(?:会买单|目标|用户)|(?:我|本人).{0,8}(?:选择|选|目标).{0,8}餐饮培训学校/.test(statement)) record("scenario:training_school", "提出餐饮培训学校作为待验证目标场景");
       if (hasNo996Constraint(statement)) record("constraint:996", "不接受 996");
       else if (/(?:我|本人).{0,8}(?:接受|可以).{0,6}996/.test(statement)) record("constraint:996", "接受 996");
+      if (personalScope && !/^(?:请|先|根据|继续|读取|输出|保留|给我|不要(?:把|将|保存)|未经)/.test(statement)) {
+        const statementId = stableContentHash(statement).split(":")[1];
+        if (!isAspirational && /(?:任职|工作经历|平时做|离职|不是管理岗|(?:做|任).{0,14}(?:专员|工程师|运营|设计|开发|分析|经理|助理|支持)|在.{0,35}(?:公司|团队).{0,15}(?:做|担任|负责))/.test(statement)) {
+          record(`work:${statementId}`, statement);
+        }
+        if (!isAspirational && /(?:周报|FAQ|工单|访谈\d|需求|研发|成果|满意度|响应时长)/i.test(statement)) {
+          const topic = /(?:周报).{0,20}(?:从|由).{0,12}(?:小时|分钟)/.test(statement)
+            ? "project:weekly_report_result"
+            : /(?:FAQ|工单).*(?:\d|分类|检索)|\d+条.*(?:FAQ|工单)/i.test(statement)
+              ? "project:faq"
+              : `project:${statementId}`;
+          record(topic, statement);
+        }
+        if (/(?:优先|备选|只考虑|工作城市|城市|地点)/.test(statement)
+          && !/(?:岗位|职级|技能|方向|公司规模)/.test(statement)) record("constraint:location", statement);
+        if (/(?:薪资|月薪|年薪|薪酬|\d+(?:\.\d+)?\s*[kK万]).{0,20}(?:底线|目标|最低)|(?:底线|目标|最低).{0,12}\d+(?:\.\d+)?\s*[kK万元]/.test(statement)) record("constraint:salary", statement);
+        if (/(?:正式全职|正式员工|全职|兼职|雇佣|劳动合同)/.test(statement)) record("constraint:employment", statement);
+        if (/(?:排除|不接受|不考虑|不要).{0,15}(?:外包|派遣|销售|应酬)/.test(statement)) record("constraint:excluded_work", statement);
+        if (/(?:喜欢|不喜欢|兴趣|擅长|享受)/.test(statement)) record(`preference:${statementId}`, statement);
+      }
     }
   });
   return facts;
@@ -389,12 +539,16 @@ export function buildCareerPositioningFallback(params: {
   }
   const guidance = params.toolResult?.name === "mine_profile" && params.toolResult.success !== false
     ? params.toolResult.data as { done?: boolean; prompt?: string } | undefined : undefined;
-  if (guidance?.done === false && guidance.prompt?.trim() && !shouldForceCareerPositioningClose(params.messages)) return guidance.prompt;
   const text = (params.assistantText || "").trim();
-  const modelClaimsPersonalFacts = Boolean(text);
-  if (!modelClaimsPersonalFacts && !shouldForceCareerPositioningClose(params.messages) && !isGenericCareerPositioningCompletion(params.assistantText || "")) return null;
+  if (guidance?.done === false && guidance.prompt?.trim() && isGenericCareerPositioningCompletion(text)
+    && !shouldForceCareerPositioningClose(params.messages)) return guidance.prompt;
+  const unsupported = hasUnsupportedPositioningClaims(text, params.messages);
+  const shouldBuildPositioning = shouldForceCareerPositioningClose(params.messages)
+    || isDoneToolResult(params.toolResult)
+    || unsupported;
+  if (!shouldBuildPositioning) return null;
   const artifact = buildCareerPositioningArtifact(params.messages);
-  if (!artifact && modelClaimsPersonalFacts) return [
+  if (!artifact && unsupported) return [
     "当前个人经历证据不足，不能确认能力、职级或行业经验。",
     renderPositioningFacts([...collectUserPositioningEvidence(params.messages).values()]),
     "**下一步**：[建议] 请补充一段本人真实项目，说明个人承担的工作、团队成果及可核对的材料；示例和第三方材料不计入个人事实。",

@@ -17,6 +17,8 @@ import * as agentReadService from "@/lib/agent/runtime/agent-read-service";
 import { resolveContextReadScope } from "@/lib/agent/context-read-scope";
 import { executeGovernedHandoff, restoreGovernedHandoff } from "@/lib/agent/runtime/governed-handoff";
 import { assertAgentSourceRead } from "@/lib/server/agent-read-scope";
+import { profileAgent } from "@/lib/agent/registry/agents/profile-agent";
+import { listToolNamesForTask } from "@/lib/agent/tool-governance";
 
 const fixture = vi.hoisted(() => ({ runtime: null as DurableAgentRunService | null, executor: null as GovernedToolAttemptExecutor | null }));
 vi.mock("@/lib/agent/runtime/runtime-factory", () => ({ getDurableAgentRuntime: () => fixture.runtime, isDurableAgentRuntimeAvailable: () => true }));
@@ -26,6 +28,63 @@ vi.mock("@/lib/agent/runtime/governed-tool-runtime", () => ({ executeGovernedRun
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
 
 describe("Runtime governed collaboration", () => {
+  it("runs explicitly authorized market research from an unsaved positioning session through a real read-only child", async () => {
+    const runtime = new DurableAgentRunService(new InMemoryAgentRunStore());
+    fixture.runtime = runtime;
+    fixture.executor = new GovernedToolAttemptExecutor(registry, new InMemoryToolAttemptStore(), undefined, runtime);
+    const principal = { userId: "unsaved-positioning-owner" };
+    const goal = "比较杭州业务流程助理与数据运营的岗位要求";
+    const content = `本科，4年运营支持，做过周报与FAQ项目。仅在当前对话讨论，不保存画像。请委派 general 专家研究${goal}。允许本次联网，不启动投递。`;
+    const contract = createAgentTaskContract({ taskType: "career_positioning_guidance", target: content });
+    const allowlist = listToolNamesForTask(contract.taskType).filter((name) => profileAgent.toolNames.includes(name));
+    contract.routing = { allowedTools: allowlist };
+    await runtime.createRun(principal, { requestId: "positioning-research-turn", conversationId: 193,
+      taskType: contract.taskType, agentId: "profile", input: { content }, contract });
+    const parent = (await runtime.claimNextRun({ workerId: "positioning-parent" }))!;
+    await runtime.saveCheckpoint({ runId: parent.id, workerId: parent.ownerId!, fencingToken: parent.fencingToken,
+      boundary: "before_model", context: { conversationMessages: [{ id: "positioning-source", role: "user", content }] },
+      plan: {}, budgets: {}, factRefs: [] });
+    const getProfile = vi.spyOn(agentReadService, "getAgentReadService");
+    const findings = { schema: "research-findings/v1", findings: "岗位要求需要用公开JD逐项核实；现有经历仅支持方向假设。",
+      keyPoints: ["周报与FAQ是用户陈述，不能升级为已具备数据分析能力。"],
+      sourceArtifactIds: ["positioning-source"], limitations: ["此隔离回归使用受控模型输出，尚未验证真实市场来源。"] };
+    const chunks = [
+      { choices: [{ delta: { tool_calls: [{ index: 0, id: "positioning-delegate", function: { name: "delegate_research",
+        arguments: JSON.stringify({ target_agent_id: "general", goal, dependency: "required" }) } }] } }] },
+      { choices: [{ delta: { content: "专家结果已回收，但真实市场来源未核实，两个方向仍是待验证假设；未保存画像或启动投递。" } }] },
+    ];
+    vi.stubEnv("DEEPSEEK_API_KEY", "fixture-model-key"); vi.stubEnv("ZHIPU_API_KEY", "");
+    const model = vi.fn(async () => new Response("data: " + JSON.stringify(chunks.shift()) + "\n\ndata: [DONE]\n\n",
+      { headers: { "Content-Type": "text/event-stream" } }));
+    vi.stubGlobal("fetch", model);
+    const childWorker = new AgentWorker({ runtime, workerId: "positioning-research-child",
+      engine: new DurableOrchestratorExecutionEngine({ runtime, researchLoop: async function* (input) {
+        const exposed = JSON.stringify(input.tools || []);
+        expect(exposed).toContain('"name":"web_search"');
+        expect(exposed).not.toContain('"name":"mine_profile"');
+        yield { type: "text", content: JSON.stringify(findings) }; yield { type: "done" };
+      } }) });
+    const stop = new AbortController();
+    const queue = childWorker.runForever({ signal: stop.signal, concurrency: 1, pollIntervalMs: 1 });
+    try {
+      const events = [];
+      for await (const event of agentLoopServer({ systemPrompt: "依据当前对话及受治理研究结果回答；不保存画像。",
+        messages: [{ role: "user", content }], tools: registry.toOpenAITools(allowlist, true),
+        executionContext: { principal, runId: parent.id, workerId: parent.ownerId!, fencingToken: parent.fencingToken,
+          allowlist, taskContract: contract } })) events.push(event);
+      expect(events.filter((event) => event.type.startsWith("subagent.")).map((event) => event.type))
+        .toEqual(["subagent.started", "subagent.finished", "subagent.consumed"]);
+      const children = (await runtime.listRuns(principal)).filter((run) => run.parentRunId === parent.id);
+      expect(children).toHaveLength(1);
+      expect(children[0]).toMatchObject({ agentId: "general", status: "succeeded", runtimeMode: "worker_readonly", conversationId: null,
+        contract: { purpose: goal, dependency: "required", allowedTools: ["web_search", "get_recent_activity", "get_recommendations"],
+          constraints: { readOnly: true, noPersonalMemoryWrite: true, noUserInteraction: true } } });
+      expect(getProfile).not.toHaveBeenCalled();
+      expect(JSON.stringify(model.mock.calls)).toContain(findings.findings);
+      expect(events.some((event) => event.type === "tool_result" && event.name === "mine_profile")).toBe(false);
+    } finally { stop.abort(); await queue; }
+  });
+
   it("recovers an authorized current-input-only handoff without old progress or findings", async () => {
     const content = "仅根据当前输入回答。请交接给 evaluate 专家继续星河公司的经营风险。";
     const { runtime, principal, run, context } = await collaborationFixture(content, ["transfer_to_agent", "fetch_jd_content", "get_profile"]);

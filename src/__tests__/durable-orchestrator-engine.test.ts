@@ -461,7 +461,7 @@ describe("Durable Orchestrator execution engine", () => {
     const finalRun = await worker.runOnce();
     const events = await runtime.listEvents({ userId: "user-contract-notice" }, created.run.id, 0);
 
-    expect(finalRun?.status).toBe("waiting_user");
+    expect(finalRun?.status).toBe("failed");
     expect(modelCalls).toBe(3);
     expect(events.filter((event) => event.type === "run.contract_evaluated")).toHaveLength(3);
     expect(events.filter((event) => event.type === "run.recovery_decided")).toHaveLength(2);
@@ -1019,10 +1019,10 @@ describe("Durable Orchestrator execution engine", () => {
     const checkpoint = await runtime.getLatestCheckpoint({ userId: "user-after-model" }, run!.id);
     expect(checkpoint?.boundary).toBe("after_model");
     const failedEvents = await runtime.listEvents({ userId: "user-after-model" }, run!.id, 0);
-    expect(failedEvents.some((event) => (
+    expect(failedEvents.filter((event) => (
       event.type === "run.ui_event"
       && (event.payload.event as Record<string, unknown> | undefined)?.type === "text"
-    ))).toBe(false);
+    ))).toHaveLength(1); // Advisory text is visible while transcript projection is retried.
 
     failConversationProjection = false;
     const result = await engine.execute({

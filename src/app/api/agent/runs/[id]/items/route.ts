@@ -23,15 +23,25 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
     if (!Number.isFinite(after) || after < 0) {
       return NextResponse.json({ success: false, error: "Invalid item cursor" }, { status: 400 });
     }
-    const events = await runtime.listEvents(principal, id, 0);
+    const events: Awaited<ReturnType<typeof runtime.listEvents>> = [];
+    let eventCursor = 0;
+    while (true) {
+      const batch = await runtime.listEvents(principal, id, eventCursor);
+      const nextCursor = batch.at(-1)?.sequence || 0;
+      if (nextCursor <= eventCursor) break;
+      events.push(...batch);
+      eventCursor = nextCursor;
+    }
     const checkpoint = await runtime.getLatestCheckpoint(principal, id);
-    const assistantText = latestAssistantText(checkpoint?.context);
+    const assistant = latestAssistant(checkpoint?.context);
     const items = projectConversationItems({
       conversationId: run.conversationId,
       runId: run.id,
       ownerId: user.userId,
       events,
-      assistantText,
+      assistantText: assistant?.content,
+      assistantItemId: assistant?.itemId,
+      now: assistant?.timestamp,
     });
     const cursor = events.at(-1)?.sequence || 0;
     const filtered = after > 0
@@ -46,7 +56,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
   }
 }
 
-function latestAssistantText(context: Record<string, unknown> | undefined): string | undefined {
+function latestAssistant(context: Record<string, unknown> | undefined): { content: string; itemId?: string; timestamp?: string } | undefined {
   const messages = context?.conversationMessages;
   if (!Array.isArray(messages)) return undefined;
   const assistant = [...messages].reverse().find((message) => (
@@ -54,7 +64,14 @@ function latestAssistantText(context: Record<string, unknown> | undefined): stri
     && (message as Record<string, unknown>).role === "assistant"
     && typeof (message as Record<string, unknown>).content === "string"
   ));
-  return assistant && typeof assistant === "object" ? String((assistant as Record<string, unknown>).content || "") : undefined;
+  if (!assistant || typeof assistant !== "object") return undefined;
+  const message = assistant as Record<string, unknown>;
+  return {
+    content: String(message.content || ""),
+    itemId: typeof message.itemId === "string" && message.itemId ? message.itemId
+      : typeof message.id === "string" && message.id ? message.id : undefined,
+    timestamp: typeof message.timestamp === "string" ? message.timestamp : undefined,
+  };
 }
 
 async function currentUserOrNull() {

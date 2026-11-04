@@ -171,7 +171,9 @@ export function routeAgentTask(input: {
     return buildRouteDecision({ taskType: "offer_evaluation", auditSummary: "application_offer_followup" });
   }
 
-  if (negatedWriteTarget && !input.envelopeTask) {
+  if (negatedWriteTarget && !input.envelopeTask
+    && !(isGuidedSessionActive(activeTask) && !isExplicitGuidedTaskCancel(content)
+      && (!requestedTaskType || requestedTaskType === activeTask.taskType))) {
     if (requestsPendingRejectionCandidate(content)) return buildRouteDecision({ taskType: "general_chat", auditSummary: "intent:rejection_pending:no_canonical_write" });
     const positiveRequest = independentRequestText(content);
     const independentTask = inferRequestedTaskFromText(positiveRequest);

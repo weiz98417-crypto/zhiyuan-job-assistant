@@ -1,0 +1,113 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { DurableAgentRunService, InMemoryAgentRunStore } from "@/lib/agent/runtime/durable-agent-run";
+import { DurableOrchestratorExecutionEngine } from "@/lib/agent/runtime/durable-orchestrator-engine";
+import { buildContractForTask } from "@/lib/agent/run-admission";
+import type { ExecutionConversationMessage } from "@/lib/agent/runtime/execution-session-service";
+import * as intent from "@/lib/agent/intent-envelope";
+import * as directives from "@/lib/agent/runtime/server-run-context-directives";
+import * as modes from "@/lib/server/agent-mode-service";
+
+afterEach(() => vi.restoreAllMocks());
+
+async function execute(reply: string | string[], prior: ExecutionConversationMessage[], exhausted = false, contentOverride?: string) {
+  const runtime = new DurableAgentRunService(new InMemoryAgentRunStore());
+  const principal = { userId: "lifecycle-delivery-owner" };
+  const content = contentOverride || "只在当前会话继续定位，不要保存画像和记忆。";
+  const created = await runtime.createRun(principal, { requestId: "delivery", conversationId: 680,
+    taskType: "career_positioning_guidance", agentId: "profile", input: { content },
+    contract: buildContractForTask("career_positioning_guidance", content) });
+  const run = (await runtime.claimNextRun({ workerId: "delivery-worker" }))!;
+  vi.spyOn(intent, "resolveIntentEnvelope").mockResolvedValue({ kind: "resolved", source: "fast_path",
+    envelope: { primaryTask: "career_positioning_guidance", confidence: "high", referencedMaterials: [], audit: [],
+      constraints: { writePolicy: "forbidden", noProfileWrite: true, noResumeWrite: true, noReferenceResumeWrite: true } } });
+  vi.spyOn(directives, "buildServerRunContextDirectives").mockResolvedValue({ interviewContext: "", rebindContext: "",
+    guidedDirective: "", interviewState: undefined, interviewRebindAction: null, activeGuidedSession: null, positioningScene: null });
+  vi.spyOn(modes, "loadAgentMode").mockReturnValue("FRAMEWORK_FROM_SERVER: explore before choosing a role");
+  let saved: ExecutionConversationMessage[] = prior;
+  let prompt = "";
+  let beforeCompletion: unknown[] = [];
+  const checkpoint = exhausted ? await runtime.saveCheckpoint({ runId: run.id, workerId: run.ownerId!, fencingToken: run.fencingToken,
+    boundary: "before_model", context: {}, plan: {}, budgets: { actionAttempts: { safe_tool_replan: 2 } }, factRefs: [] }) : null;
+  const engine = new DurableOrchestratorExecutionEngine({ runtime, loadConversation: async () => prior,
+    saveConversation: async (_owner, _id, messages) => { saved = messages; }, orchestrate: async function* (input) {
+      prompt = input.promptContextInjection || "";
+      for (const chunk of typeof reply === "string" ? [reply] : reply) {
+        yield { type: "text", content: chunk };
+        if (beforeCompletion.length === 0) beforeCompletion = await runtime.listEvents(principal, run.id, 0);
+      }
+    } });
+  let result: Awaited<ReturnType<typeof engine.execute>> | undefined;
+  let error: unknown;
+  try { result = await engine.execute({ run, checkpoint, signal: new AbortController().signal }); } catch (caught) { error = caught; }
+  return { runtime, principal, run, saved, prompt, result, error, beforeCompletion,
+    checkpoint: await runtime.getLatestCheckpoint(principal, created.run.id), events: await runtime.listEvents(principal, run.id, 0) };
+}
+
+describe("lifecycle positioning delivery", () => {
+  it("publishes a safe progressive snapshot before the generator finishes and keeps its final identity", async () => {
+    const result = await execute(["你参与了周报口径整理。", "这项工作中你最享受的是哪部分？"], [{ role: "user", content: "我参与周报口径整理。" }]);
+    const preview = result.beforeCompletion as Array<{ type: string; payload: Record<string, unknown> }>;
+    expect(preview.some((event) => event.type === "run.model_output_complete")).toBe(false);
+    const first = preview.find((event) => event.type === "run.ui_event" && (event.payload.event as { type?: string })?.type === "text");
+    expect(first?.payload.event).toMatchObject({ content: "你参与了周报口径整理。", textMode: "replace" });
+    const textEvents = result.events.filter((event) => event.type === "run.ui_event" && (event.payload.event as { type?: string })?.type === "text");
+    expect(textEvents.at(-1)?.payload.event).toMatchObject({ content: "你参与了周报口径整理。这项工作中你最享受的是哪部分？", textMode: "replace" });
+    expect(new Set(textEvents.map((event) => (event.payload.event as { itemId: string }).itemId)).size).toBe(1);
+    expect(result.saved.findLast((message) => message.role === "assistant")?.itemId).toBe((first?.payload.event as { itemId: string }).itemId);
+  });
+
+  it.each([
+    "先别收口，请继续问一个最需要了解的具体问题，不要保存。",
+    "继续当前自我定位引导，先纠正一下：我26岁，不是已经27岁；Python完全不会且没在学，React才是刚入门且没有实际项目。周报从5小时到2小时只是个人单个环节节省60%，不是团队效率提高60%。请把这些更正用于后续判断，别重问已回答的经历。当前我属于“还没开始找，先搞清楚适合什么”的B类。请读取自我定位引导框架，取出当前阶段的一个具体问题继续，不保存长期画像或记忆。",
+    "请提出当前阶段的一个问题让我回答。",
+  ])("does not mark a summary successful when the user explicitly requested the next question: %s", async (request) => {
+    const result = await execute("我先把这轮自我定位收束成阶段结果。建议找个目标JD核验。", [
+      { role: "user", content: "我做运营支持，还没有求职方向。" },
+    ], true, request);
+    expect(result.result?.outcome).toBe("failed");
+    expect(result.saved.findLast((message) => message.role === "assistant")?.content).not.toContain("收束成阶段结果");
+    expect((result.events.at(-1)?.payload.event as { content?: string })?.content).toContain("未能生成有效");
+  });
+  it("allows a requested stage summary when the user explicitly stops questions", async () => {
+    const reply = "你在周报口径整理上有已陈述的经历，可以把运营分析作为待验证方向，下一步核验真实JD。";
+    const result = await execute(reply, [{ role: "user", content: "我负责周报口径整理。" }], false,
+      "不用继续问我问题了。先给我阶段性总结，不要保存。");
+    expect(result.result?.outcome).toBe("succeeded");
+    expect(result.saved.findLast((message) => message.role === "assistant")?.content).toBe(reply);
+  });
+  it("loads the real framework server-side on a continuation and delivers the actual model question", async () => {
+    const reply = "你提到周报由你整理、开发同事上线。你最享受的是分析口径，还是跨团队沟通？";
+    const result = await execute(reply, [{ role: "user", content: "我负责周报的数据口径。开发同事负责上线。" }]);
+    expect(result.prompt).toContain("FRAMEWORK_FROM_SERVER");
+    expect(result.result?.outcome).toBe("succeeded");
+    expect(result.saved.findLast((message) => message.role === "assistant")?.content).toBe(reply);
+    expect(result.checkpoint?.context.modelCompletion).toMatchObject({ contractEvaluation: { canClaimSuccess: true } });
+  });
+
+  it("does not turn repeated generic completion into an invented positioning result or a nonexistent question", async () => {
+    const result = await execute("操作完成。", [
+      { role: "user", content: "我没有方向" }, { role: "assistant", content: "你过去做过哪些工作？" },
+      { role: "user", content: "我做运营支持" }, { role: "user", content: "我正在学React" },
+    ], true);
+    expect(result.result?.outcome).toBe("failed");
+    expect(result.checkpoint?.context.modelCompletion).toMatchObject({ contractEvaluation: { canClaimSuccess: false, outcome: "failed" } });
+    const reply = result.saved.findLast((message) => message.role === "assistant")?.content || "";
+    expect(reply).toContain("未能生成有效");
+    expect(reply).not.toMatch(/继续回答刚才|定位假设|核心优势/);
+    expect(result.events.some((event) => event.type === "run.ui_event" && (event.payload.event as { type?: string })?.type === "text")).toBe(true);
+  });
+
+  it("rejects an unsupported personal skill claim instead of laundering it into a successful template", async () => {
+    const result = await execute("你精通React，可以申请高级前端岗位。", [{ role: "user", content: "我只在自学入门React，没有项目。" }], true);
+    expect(result.result?.outcome).toBe("failed");
+    expect(JSON.stringify(result.events.filter((event) => event.type === "run.ui_event"))).not.toContain("你精通React");
+    expect(result.saved.findLast((message) => message.role === "assistant")?.content).not.toContain("你精通React");
+  });
+
+  it("preserves a supported proficiency statement and contextual question", async () => {
+    const reply = "你自述熟练使用SQL，这是一条用户陈述，尚需项目核验。你如何处理重复订单？";
+    const result = await execute(reply, [{ role: "user", content: "我熟练使用SQL" }]);
+    expect(result.result?.outcome).toBe("succeeded");
+    expect(result.saved.findLast((message) => message.role === "assistant")?.content).toBe(reply);
+  });
+});

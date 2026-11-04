@@ -376,9 +376,7 @@ export function inferCompletedCriteriaFromToolResult(
   if (contract.taskType === "career_positioning_guidance") {
     if (
       signals.toolName === "mine_profile" ||
-      signals.toolName === "self_positioning" ||
-      signals.toolName === "get_profile" ||
-      signals.toolName === "get_profile_insights"
+      signals.toolName === "self_positioning"
     ) {
       completed.add("guidance framework loaded");
     }
@@ -524,7 +522,7 @@ export function buildContractUnmetAssistantMessage(
     return "这次简历修改还无法确认完成，我没有把它当作已保存的版本。你可以继续告诉我想调整的内容，我会在这里接着处理。";
   }
   if (contract.taskType === "career_positioning_guidance") {
-    return "这次自我定位引导没有完成。你可以继续回答刚才的问题，或告诉我想先讨论哪个方向。";
+    return "本轮未能生成有效的定位回答，已停止自动恢复。你的原始输入仍保留，请重试本轮。";
   }
   if (contract.taskType === "resume_query") {
     return "我暂时没能读到你想讨论的简历。请粘贴简历文字、重新上传图片，或告诉我要查看哪一版，我会接着回答。";

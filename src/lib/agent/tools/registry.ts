@@ -5,7 +5,7 @@ import type {
   ToolResult,
 } from "./types";
 import { enforceReadBackSuccessGate } from "./readback-verification";
-import { getLegacyToolGovernanceCompatibility, getToolGovernance } from "@/lib/agent/tool-governance";
+import { getLegacyToolGovernanceCompatibility, getToolGovernance, resolveToolEffectForCall } from "@/lib/agent/tool-governance";
 import { deriveToolCapability, hasCompleteToolCapability } from "./tool-capability";
 import { withAgentCaptureContext } from "@/lib/server/agent-capture-scope";
 import { AgentWriteAuthorizationError, withAgentToolWriteScope, type ToolWriteRuntime } from "@/lib/server/agent-write-authorization";
@@ -60,8 +60,15 @@ export class ToolRegistry {
     this.sealed = false;
   }
 
-  get(name: string): ToolDefinition | undefined {
-    return this.tools.get(name);
+  get(name: string, params?: Record<string, unknown>): ToolDefinition | undefined {
+    const tool = this.tools.get(name);
+    if (!tool?.governance || !getToolGovernance(name) || params === undefined
+      || resolveToolEffectForCall(name, params) === tool.governance.effect) return tool;
+    const capability = deriveToolCapability(name, tool.governance, params);
+    return { ...tool, capability: capability ? {
+      ...capability,
+      reconciliation: capability.reconciliation === "read_back" && !tool.reconcile ? "manual" : capability.reconciliation,
+    } : undefined };
   }
 
   getAll(): ToolDefinition[] {
@@ -150,7 +157,7 @@ export class ToolRegistry {
         errorCategory: "permanent",
       };
     }
-    const tool = this.tools.get(name);
+    const tool = this.get(name, params);
     if (!tool) return { success: false, data: null, error: `工具 ${name} 不存在`, errorCategory: "permanent" };
     if (!hasCompleteToolCapability(tool.capability)) {
       return {
@@ -188,7 +195,7 @@ export class ToolRegistry {
         });
         return Promise.race([execution, aborted]);
       }, controller.signal);
-      return enforceReadBackSuccessGate(name, result);
+      return enforceReadBackSuccessGate(name, result, params);
     } catch (err) {
       if (err instanceof AgentWriteAuthorizationError) return { success: false, data: null, error: err.message,
         errorCategory: handlerDispatched ? "transient" : "policy_denied", recoverable: handlerDispatched,

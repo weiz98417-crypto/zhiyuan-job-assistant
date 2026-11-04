@@ -735,8 +735,8 @@ export const TOOL_GOVERNANCE_REGISTRY: Record<string, ToolGovernance> = {
   web_search: meta({
     name: "web_search",
     effect: "read",
-    allowedTaskTypes: ["general_chat", "job_search", "interview_coaching", "jd_evaluation", "offer_evaluation"],
-    agentAllowlist: ["general", "interview", "evaluate", "offer"],
+    allowedTaskTypes: ["general_chat", "job_search", "career_positioning_guidance", "interview_coaching", "jd_evaluation", "offer_evaluation"],
+    agentAllowlist: ["general", "profile", "interview", "evaluate", "offer"],
     requiresUserConfirmation: false,
     requiresReadBack: false,
     successContract: "Read external web search results only.",

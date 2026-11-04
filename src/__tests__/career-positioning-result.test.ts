@@ -276,4 +276,32 @@ describe("career positioning result fallback", () => {
     expect(isCareerPositioningConfirmation("就这个")).toBe(true);
     expect(isCareerPositioningConfirmation("我想调整一下目标场景")).toBe(false);
   });
+
+  it("preserves a substantive follow-up question instead of replacing it with a positioning card", () => {
+    const result = buildCareerPositioningFallback({
+      messages: [
+        { role: "user", content: "我还没有方向" },
+        { role: "user", content: "我做过运营支持" },
+        { role: "user", content: "我想先了解产品岗位" },
+      ],
+      assistantText: "你更想先了解产品岗位的日常工作，还是先梳理自己的经历？",
+    });
+    expect(result).toBeNull();
+  });
+
+  it("captures natural education, spreadsheet and SQL evidence without inventing team ownership", () => {
+    const artifact = buildCareerPositioningArtifact([
+      { role: "user", content: "2018年到2022年，我在江城学院读信息管理与信息系统本科。" },
+      { role: "user", content: "我用Excel透视表和Power Query做周报，SQL会用join和group by。" },
+      { role: "user", content: "不是团队效率提高60%，是我负责的那份周报从5小时降到2小时。" },
+    ]);
+    expect(artifact?.sourceEvidence).toEqual(expect.arrayContaining([
+      expect.objectContaining({ topic: "education:本科" }),
+      expect.objectContaining({ topic: "skill:Excel" }),
+      expect.objectContaining({ topic: "skill:Power Query" }),
+      expect.objectContaining({ topic: "skill:SQL" }),
+    ]));
+    expect(artifact?.sourceEvidence.find((item) => item.topic === "contribution:team")).toBeUndefined();
+    expect(artifact?.sourceEvidence.find((item) => item.topic === "contribution:personal")).toBeDefined();
+  });
 });

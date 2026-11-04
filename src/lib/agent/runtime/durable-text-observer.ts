@@ -12,7 +12,9 @@ export function accumulateDurableTextEvent(input: {
   const item = input.assembler?.apply({
     cursor: input.sequence,
     type: input.event.textMode === "replace" ? "completed" : "delta",
-    itemId: `run:${input.runId}:assistant`,
+    itemId: typeof input.event.itemId === "string" && input.event.itemId.trim()
+      ? input.event.itemId
+      : `run:${input.runId}:assistant`,
     content: text,
   });
   if (!item) return null;

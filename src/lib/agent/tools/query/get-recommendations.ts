@@ -56,15 +56,17 @@ async function handler(
 
 function formatResult(result: ToolResult): string {
   if (!result.success) return `推荐失败: ${result.error}`;
-  const data = result.data as { recentApps?: Array<{ company: string; role: string; score: number; status: string; date: string }>; profile?: unknown } | null;
+  const data = result.data as { recentApps?: Array<{ company: string; role: string; score: number; status: string; date: string }>; profile?: unknown; availability?: string } | null;
   const apps = data?.recentApps || [];
-  if (apps.length === 0) return "暂无匹配的推荐岗位。";
-  return `基于画像推荐 ${apps.length} 个岗位:\n${apps.map(a => `${a.company}-${a.role} | ${formatFivePointScore(a.score)} | ${a.status} | ${a.date}`).join("\n")}`;
+  const profileNote = data?.profile === null || data?.availability === "profile_missing"
+    ? "当前未保存画像；可依据当前对话继续分析，不需要先创建或保存画像。\n" : "";
+  if (apps.length === 0) return `${profileNote}未找到匹配的已保存投递记录；这不代表市场没有合适岗位。本工具不执行联网搜索或市场验证，需市场证据时应使用已授权的研究工具。`;
+  return `${profileNote}查询到 ${apps.length} 条已保存的投递记录（历史数据，非实时市场推荐）:\n${apps.map(a => `${a.company}-${a.role} | ${formatFivePointScore(a.score)} | ${a.status} | ${a.date}`).join("\n")}`;
 }
 
 export const getRecommendations: ToolDefinition = {
   name: "get_recommendations",
-  description: "获取 Agent 智能推荐的岗位，基于用户画像和偏好。支持角色和 archetype 过滤。",
+  description: "读取用户已保存的画像与投递历史，按岗位名过滤。不是联网岗位搜索、职业方向分析或市场验证；未保存画像也可继续使用当前对话分析。",
   parameters: {
     limit: { type: "number", required: false, description: "推荐数量，默认 10" },
     role: { type: "string", required: false, description: "岗位名过滤（模糊匹配）" },
