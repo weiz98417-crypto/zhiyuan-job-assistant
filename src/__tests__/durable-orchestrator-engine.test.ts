@@ -1514,7 +1514,7 @@ describe("Durable Orchestrator execution engine", () => {
     ]));
   });
 
-  it("turns a Supervisor switch-provider decision into an explicit model policy", async () => {
+  it("does not carry a switch-provider policy into orchestration (single provider)", async () => {
     const runtime = new DurableAgentRunService(new InMemoryAgentRunStore());
     await runtime.createRun(
       { userId: "user-provider" },
@@ -1550,7 +1550,7 @@ describe("Durable Orchestrator execution engine", () => {
         context: {
           recovery: {
             observation: { userSafeSummary: "首选模型不可用" },
-            decision: { action: "switch_provider" },
+            decision: { action: "retry" },
           },
         },
         plan: {},
@@ -1561,7 +1561,7 @@ describe("Durable Orchestrator execution engine", () => {
       signal: new AbortController().signal,
     });
 
-    expect(observedPolicy).toEqual({ switchProvider: true });
+    expect(observedPolicy).toBeUndefined();
   });
 
   it("preserves consumed user turns in the conversation after recovery succeeds", async () => {

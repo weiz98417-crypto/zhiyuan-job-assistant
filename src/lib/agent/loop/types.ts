@@ -7,10 +7,6 @@ export interface LoopConfig {
   toolWhitelist?: string[];
 }
 
-export interface ModelRecoveryPolicy {
-  switchProvider?: boolean;
-}
-
 export const DEFAULT_LOOP_CONFIG: LoopConfig = {
   maxIterations: 5, // bumped from 3 — resume optimization + reference lookup need 3-4 iterations
 };

@@ -328,9 +328,9 @@ function observationFromError(error: unknown): AgentRuntimeObservation {
               ? "tool_transient"
               : "unknown";
   const recoveryCapabilities = contextOverflow
-    ? ["compact_context", "switch_provider"]
+    ? ["compact_context"]
     : category === "provider"
-      ? ["retry", "switch_provider"]
+      ? ["retry"]
       : category === "tool_validation"
         ? ["parameter_repair", "safe_tool_replan"]
         : ["safe_tool_replan"];

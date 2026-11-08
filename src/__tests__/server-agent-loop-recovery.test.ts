@@ -30,7 +30,7 @@ describe("durable server Agent Loop recovery", () => {
     expect(events.some((event) => event.type === "text" && event.content.includes("AI 请求失败"))).toBe(false);
   });
 
-  it("keeps the supported DeepSeek model after a switch-provider recovery decision", async () => {
+  it("uses the supported DeepSeek model for the agent loop", async () => {
     vi.stubEnv("DEEPSEEK_API_KEY", "test-key");
     const encoder = new TextEncoder();
     const fetchMock = vi.fn(async (_url: string, init?: RequestInit) => new Response(
@@ -50,7 +50,6 @@ describe("durable server Agent Loop recovery", () => {
       agent: { model: "deepseek-flash" } as never,
       systemPrompt: "You are a helpful agent.",
       messages: [{ role: "user", content: "继续原任务" }],
-      modelRecovery: { switchProvider: true },
     })) events.push(event);
 
     const requestBody = JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body));

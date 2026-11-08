@@ -10,7 +10,7 @@
  * 失败抛 ModelGatewayError。流式读取用分层可重置超时（首语义 delta /
  * 语义 idle / backstop），保留部分回答，绝不执行半截工具调用。
  */
-import { DEEPSEEK_API_URL, DEEPSEEK_VISION_MODEL, getDeepSeekApiKey } from "@/lib/deepseek-provider";
+import { DEEPSEEK_API_URL, DEEPSEEK_VISION_MODEL } from "@/lib/deepseek-provider";
 
 export interface ModelChainEntry {
   provider: string;
@@ -57,6 +57,8 @@ export interface ChatCompletionRequest {
   signal?: AbortSignal;
   /** Kept for existing callers; the gateway only uses deepseek-flash. */
   chain?: ModelChainEntry[];
+  /** Preferred model within the chain (ordered first); the gateway only uses deepseek-flash today. */
+  preferredModel?: string;
   /** Per-attempt response-header timeout. Classifier-style callers should keep this small. */
   timeoutMs?: number;
 }
@@ -133,8 +135,8 @@ export async function attemptModel(
   signal?: AbortSignal,
   timeoutMs = 30_000,
 ): Promise<AttemptOutcome> {
-  const apiKey = getDeepSeekApiKey();
-  if (!apiKey) return { response: null, lastError: `${entry.model}: no key` };
+  const apiKey = (process.env[entry.keyEnv] ?? "").trim();
+  if (!apiKey) return { response: null, lastError: `${entry.model}: no key (${entry.keyEnv})` };
 
   let lastError = "";
   for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
@@ -176,8 +178,13 @@ export async function attemptModel(
   return { response: null, lastError };
 }
 
-function resolveChain(): ModelChainEntry[] {
-  return getDefaultModelChain();
+function resolveChain(request: StreamingChatRequest | ChatCompletionRequest): ModelChainEntry[] {
+  const chain = request.chain ?? getDefaultModelChain();
+  if (chain.length === 0) throw new ModelGatewayError("模型链为空，没有可用的 provider");
+  if (!request.preferredModel) return chain;
+  const preferred = chain.filter((entry) => entry.model === request.preferredModel);
+  const rest = chain.filter((entry) => entry.model !== request.preferredModel);
+  return [...preferred, ...rest];
 }
 
 function buildBody(request: StreamingChatRequest | ChatCompletionRequest, model: string): Record<string, unknown> {
@@ -345,7 +352,7 @@ function toChatUsage(raw: unknown): ChatUsage | undefined {
 
 /** Non-streaming completion with fallback (classifier-style small requests). */
 export async function complete(request: ChatCompletionRequest): Promise<ChatResult> {
-  const chain = resolveChain();
+  const chain = resolveChain(request);
   let lastError = "";
   for (const entry of chain) {
     const outcome = await attemptModel(entry, buildBody(request, entry.model), request.signal, request.timeoutMs ?? 30_000);
@@ -381,7 +388,7 @@ export async function complete(request: ChatCompletionRequest): Promise<ChatResu
 
 /** Streaming completion with fallback. The returned Response is an ok SSE stream. */
 export async function streamChat(request: StreamingChatRequest): Promise<StreamingChatResult> {
-  const chain = resolveChain();
+  const chain = resolveChain(request);
   let lastError = "";
   for (const entry of chain) {
     const outcome = await attemptModel(entry, buildBody(request, entry.model), request.signal, request.timeoutMs ?? 30_000);

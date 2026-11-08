@@ -6,7 +6,7 @@
  *
  * Quality-gated loop logic ported from client-runner.ts.
  */
-import type { LoopConfig, LoopState, SSEEvent, AgentPhase, ResultQuality, ModelRecoveryPolicy } from "./types";
+import type { LoopConfig, LoopState, SSEEvent, AgentPhase, ResultQuality } from "./types";
 import { createHash } from "node:crypto";
 import { DEFAULT_LOOP_CONFIG } from "./types";
 import { isGarbledText } from "./text-quality";
@@ -153,16 +153,8 @@ export function buildRequiredJobDiscoveryToolCall(input: {
   };
 }
 
-function resolveLoopChain(modelPreference?: string, modelRecovery?: ModelRecoveryPolicy) {
-  const chain = getDefaultModelChain();
-  const preferredProvider = chain.find((candidate) => candidate.model === modelPreference)?.provider;
-  const eligible = modelRecovery?.switchProvider && preferredProvider
-    ? chain.filter((candidate) => candidate.provider !== preferredProvider)
-    : chain;
-  if (modelPreference && !modelRecovery?.switchProvider) {
-    return [...eligible].sort((a) => (a.model === modelPreference ? -1 : 1));
-  }
-  return eligible;
+function resolveLoopChain() {
+  return getDefaultModelChain();
 }
 
 interface DeepSeekMessage {
@@ -286,7 +278,6 @@ async function callLLM(
   systemPrompt: string,
   tools?: Array<{ type: string; function: object }>,
   modelPreference?: string,
-  modelRecovery?: ModelRecoveryPolicy,
   includeLatestImages = false,
   signal?: AbortSignal,
   onUsage?: (report: ModelUsageReport) => void,
@@ -298,8 +289,8 @@ async function callLLM(
     tools,
     stream: true,
     signal,
-    preferredModel: modelPreference && !modelRecovery?.switchProvider ? modelPreference : undefined,
-    chain: resolveLoopChain(modelPreference, modelRecovery),
+    preferredModel: modelPreference,
+    chain: resolveLoopChain(),
   });
   const parsed = await parseToolCallStream(result.response, signal);
   if (onUsage && parsed.usage) {
@@ -346,13 +337,12 @@ export async function* agentLoopServer(opts: {
   interviewRebindResolution?: InterviewRebindResolution;
   taskContract?: AgentTaskContract | null;
   executionContext?: ToolExecutionContext;
-  modelRecovery?: ModelRecoveryPolicy;
   frozenToolCall?: { name: string; args: Record<string, unknown> };
   attachmentMaterial?: RunAttachmentMaterial | null;
   /** Spec 18: receives one report per model call (metadata only, no content). */
   onModelUsage?: (report: ModelUsageReport) => void;
 }): AsyncGenerator<SSEEvent> {
-  const { systemPrompt, messages, config = DEFAULT_LOOP_CONFIG, signal, interviewState, interviewRebindAction, taskContract, executionContext, modelRecovery, onModelUsage } = opts;
+  const { systemPrompt, messages, config = DEFAULT_LOOP_CONFIG, signal, interviewState, interviewRebindAction, taskContract, executionContext, onModelUsage } = opts;
   const contextReadScope = executionContext?.contextReadScope || taskContract?.routing?.contextReadScope;
   if (
     taskContract?.taskType === "interview_coaching"
@@ -488,7 +478,6 @@ export async function* agentLoopServer(opts: {
           activeSystemPrompt,
           tools,
           modelPreference,
-          modelRecovery,
           resumeDiagnosis || currentJDImages.length > 0,
           signal,
           onModelUsage,

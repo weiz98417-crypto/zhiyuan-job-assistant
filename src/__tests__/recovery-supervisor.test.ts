@@ -23,7 +23,7 @@ describe("Recovery Supervisor", () => {
     });
   });
 
-  it("switches provider after the transient model retry budget is exhausted", () => {
+  it("retries a transient provider failure within the model budget", () => {
     const supervisor = new RecoverySupervisor();
 
     const decision = supervisor.decide({
@@ -34,11 +34,11 @@ describe("Recovery Supervisor", () => {
       fingerprint: "provider:timeout",
       userSafeSummary: "模型连接暂时不可用",
       diagnosticRef: "observation-2",
-      recoveryCapabilities: ["retry", "switch_provider"],
+      recoveryCapabilities: ["retry"],
     }, {
-      modelAttempts: 3,
+      modelAttempts: 1,
       sameToolArgsAttempts: 0,
-      fingerprintRecoveries: { "provider:timeout": 3 },
+      fingerprintRecoveries: { "provider:timeout": 1 },
       noProgressCycles: 0,
       modelCycles: 3,
       activeWallMs: 4_000,
@@ -48,7 +48,7 @@ describe("Recovery Supervisor", () => {
     });
 
     expect(decision).toMatchObject({
-      action: "switch_provider",
+      action: "retry",
       nextStatus: "recovering",
       terminal: false,
     });
@@ -105,7 +105,7 @@ describe("Recovery Supervisor", () => {
     });
   });
 
-  it("fails truthfully after the provider fallback strategy is exhausted", () => {
+  it("fails truthfully after the model retry budget is exhausted (single provider, no switch)", () => {
     const supervisor = new RecoverySupervisor();
 
     const decision = supervisor.decide({
@@ -116,7 +116,7 @@ describe("Recovery Supervisor", () => {
       fingerprint: "provider:timeout",
       userSafeSummary: "模型连接持续不可用",
       diagnosticRef: "observation-provider-exhausted",
-      recoveryCapabilities: ["retry", "switch_provider"],
+      recoveryCapabilities: ["retry"],
     }, {
       modelAttempts: 5,
       sameToolArgsAttempts: 0,
@@ -127,7 +127,6 @@ describe("Recovery Supervisor", () => {
       tokenUsed: 0,
       estimatedCostUsd: 0,
       delegationCount: 0,
-      actionAttempts: { switch_provider: 1 },
     });
 
     expect(decision).toMatchObject({ action: "fail", nextStatus: "failed", terminal: true });

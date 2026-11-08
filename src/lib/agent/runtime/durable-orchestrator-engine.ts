@@ -2,7 +2,6 @@ import { createHash, randomUUID } from "crypto";
 import { hashToolInput } from "@/lib/agent/runtime/tool-attempt-identity";
 import { orchestrateGen } from "@/lib/agent/orchestrator";
 import type { SSEEvent } from "@/lib/agent/loop/types";
-import type { ModelRecoveryPolicy } from "@/lib/agent/loop/types";
 import type { InterviewSessionState } from "@/types";
 import type { InterviewRebindResolution } from "@/lib/agent/interview-rebind-policy";
 import type {
@@ -76,7 +75,6 @@ type Orchestrate = (input: {
   fencingToken: number;
   taskContract: AgentTaskContract | null;
   toolAllowlist?: readonly string[];
-  modelRecovery?: ModelRecoveryPolicy;
   frozenToolCall?: { name: string; args: Record<string, unknown> };
   attachmentMaterial?: RunAttachmentMaterial | null;
   signal: AbortSignal;
@@ -257,9 +255,6 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
     const recovery = asRecord(input.checkpoint?.context.recovery);
     const recoveryObservation = asRecord(recovery.observation);
     const recoveryDecision = asRecord(recovery.decision);
-    const modelRecovery: ModelRecoveryPolicy | undefined = recoveryDecision.action === "switch_provider"
-      ? { switchProvider: true }
-      : undefined;
     const recoveryMessages: RunContextMessage[] = Object.keys(recovery).length
       ? [{
           role: "system",
@@ -772,7 +767,6 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
       contextReadScope,
       toolAllowlist: specialistHandoff ? (specialistHandoff.allowedTools as string[])
         .filter((name) => !contract?.routing?.allowedTools || contract.routing.allowedTools.includes(name)) : undefined,
-      modelRecovery,
       attachmentMaterial: attachment.envelope?.kind === "resolved" ? attachment.material : undefined,
       interviewState: directives?.interviewState,
       interviewRebindAction: directives?.interviewRebindAction || undefined,
@@ -1709,7 +1703,6 @@ function defaultOrchestrate(input: Parameters<Orchestrate>[0]): AsyncIterable<SS
     fencingToken: input.fencingToken,
     taskContract: input.taskContract && input.toolAllowlist ? { ...input.taskContract,
       routing: { ...input.taskContract.routing, allowedTools: [...input.toolAllowlist] } } : input.taskContract,
-    modelRecovery: input.modelRecovery,
     frozenToolCall: input.frozenToolCall,
     attachmentMaterial: input.attachmentMaterial,
     durable: true,

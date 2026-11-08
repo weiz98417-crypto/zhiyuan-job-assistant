@@ -5,7 +5,6 @@ export type RecoveryAction =
   | "transport_reconnect"
   | "retry"
   | "parameter_repair"
-  | "switch_provider"
   | "safe_tool_replan"
   | "compact_context"
   | "reconcile"
@@ -148,17 +147,6 @@ export class RecoverySupervisor {
       ) {
         return {
           action: observation.category === "transport" ? "transport_reconnect" : "retry",
-          nextStatus: "recovering",
-          terminal: false,
-          reason: observation.userSafeSummary,
-        };
-      }
-      if (
-        observation.recoveryCapabilities.includes("switch_provider")
-        && actionAttempts(budgets, "switch_provider") < 1
-      ) {
-        return {
-          action: "switch_provider",
           nextStatus: "recovering",
           terminal: false,
           reason: observation.userSafeSummary,

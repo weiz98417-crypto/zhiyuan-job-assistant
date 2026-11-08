@@ -21,7 +21,6 @@ import { resolveImageIntakeAgentId, type ImageDocumentType, type ImageIntakeResu
 import type { ExecutionPrincipal } from "@/lib/agent/runtime/durable-agent-run";
 import type { AgentTaskContract } from "@/lib/agent/task-contract";
 import { injectKnowledge, type AgentScenario } from "@/lib/agent/knowledge";
-import type { ModelRecoveryPolicy } from "@/lib/agent/loop/types";
 import type { RunAttachmentMaterial } from "@/lib/agent/runtime/run-attachment-material";
 import type { ContextReadScope } from "@/lib/agent/context-read-scope";
 import { contextSourceAllowed } from "@/lib/agent/context-read-scope";
@@ -44,7 +43,6 @@ export interface OrchestratorContext {
   fencingToken?: number;
   taskContract?: AgentTaskContract | null;
   durable?: boolean;
-  modelRecovery?: ModelRecoveryPolicy;
   frozenToolCall?: { name: string; args: Record<string, unknown> };
   attachmentMaterial?: RunAttachmentMaterial | null;
   /** M1 gap closure: server-derived interview state for the loop's tool policy. */
@@ -243,7 +241,6 @@ export async function* orchestrateGen(
     tools,
     signal: ctx.signal,
     taskContract: ctx.taskContract,
-    modelRecovery: ctx.modelRecovery,
     frozenToolCall: ctx.frozenToolCall,
     attachmentMaterial: ctx.attachmentMaterial,
     interviewState: ctx.interviewState,
