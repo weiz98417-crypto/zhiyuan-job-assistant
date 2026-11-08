@@ -5,7 +5,7 @@
  * 无 key 时自动跳过并提示）。样例：4 维 × 5 档 × AI 产品/算法主力岗位族。
  */
 import { describe, expect, it } from "vitest";
-import { scoreAnswerWithRubric, findMissingEvidence, bandToFiveScale, MISSING_EVIDENCE_VETO, type RubricCompletion } from "@/lib/server/interview-rubric";
+import { scoreAnswerWithRubric, findMissingEvidence, findMissingReview, bandToFiveScale, MISSING_EVIDENCE_VETO, type RubricCompletion } from "@/lib/server/interview-rubric";
 
 function rubricResponse(overrides: Record<string, unknown> = {}): string {
   return JSON.stringify({
@@ -136,6 +136,32 @@ describe("Spec 26: rubric 模块行为（注入 completion）", () => {
       evidence: { structure: "引用一", specificity: "引用二", highlight: "引用三", timing: "引用四" },
     });
     expect(complete).toEqual([]);
+  });
+
+  it("requires all four review sections before persisting a score", async () => {
+    const calls: string[] = [];
+    const completion: RubricCompletion = async (request) => {
+      calls.push(request.messages[0].content);
+      const base = JSON.parse(rubricResponse()) as Record<string, unknown>;
+      return { text: rubricResponse(calls.length === 1 ? { review: { ...(base.review as object), stateVerdict: "", betterStructure: "" } } : {}) };
+    };
+    const result = await scoreAnswerWithRubric(baseInput, { completion });
+    expect(findMissingReview({ review: { effectiveEvidence: "", mainGaps: "", stateVerdict: "", betterStructure: "" } })).toEqual(["effectiveEvidence", "mainGaps", "stateVerdict", "betterStructure"]);
+    expect(calls).toHaveLength(2);
+    expect(result).not.toMatchObject({ unscored: true });
+  });
+
+  it("rejects a provider length finish reason even when tolerant JSON repair could close it", async () => {
+    const calls: string[] = [];
+    const completion: RubricCompletion = async (request) => {
+      calls.push(request.messages[0].content);
+      return calls.length === 1
+        ? { text: rubricResponse().slice(0, -2), finishReason: "length" }
+        : { text: rubricResponse(), finishReason: "stop" };
+    };
+    const result = await scoreAnswerWithRubric(baseInput, { completion });
+    expect(calls).toHaveLength(2);
+    expect(result).not.toMatchObject({ unscored: true });
   });
 
   it("三态判定 passthrough（not_on_resume 不得丢）", async () => {

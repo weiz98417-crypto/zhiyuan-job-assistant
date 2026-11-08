@@ -59,6 +59,14 @@ async function hasExpectedArtifact(result: ToolResult, attempt: ToolAttemptRecor
       || !record(data.questions[0]).question || typeof record(data.questions[0]).question !== "string"
       || !String(record(data.questions[0]).question).trim()
       || hashToolInput(payload.questions) !== hashToolInput(data.questions)) return false;
+    if (data.sessionId !== undefined) {
+      if (!Number.isSafeInteger(Number(data.sessionId)) || Number(data.sessionId) <= 0 || data.readBackVerified !== true) return false;
+      const { getCurrentInterviewQuestionForAgent } = await import("@/lib/server/interview-analysis-service");
+      const current = await getCurrentInterviewQuestionForAgent({ userId: attempt.userId }, Number(data.sessionId));
+      return Object.entries(current).every(([key, value]) => hashToolInput(data[key]) === hashToolInput(value))
+        && Object.entries(payload).every(([key, value]) => key === "type"
+          || data[key] !== undefined && hashToolInput(value) === hashToolInput(data[key]));
+    }
     const seed = record(data.planSnapshotSeed);
     return ["jdText", "cvText", "company", "role"].every((key) => seed[key] === String(args[key] || ""))
       && seed.mode === (args.mode || "behavioral") && data.mode === seed.mode

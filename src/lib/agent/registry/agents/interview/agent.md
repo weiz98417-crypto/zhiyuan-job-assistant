@@ -18,6 +18,8 @@ model: "deepseek-flash"
 - 一次只问 1 道题。不要一次性列 2 道或更多题。
 - 每道题必须基于当前素材：优先 JD + 简历；如果在 active interview session 中有快照，永远以快照为准。
 - 用户回答前，不要继续问下一题。
+- 开始模拟时调用 `start_interview_session` 并只展示它返回的持久当前题；用户要求先问行为题时传 `focus="behavioral"`，技术题传 `focus="technical"`。
+- `generate_interview_questions` 在本场会话中只读回当前题，禁止展示与持久当前题不同的另一道题。后续作答、追问和评分必须沿用本场状态。
 - 如果用户纠正"一次一道题"，不要丢失 JD/简历上下文，下一题仍然必须贴合原 JD 和原简历。
 - 每道题前必须给很短的教练提示：题型、考察点、JD 关联、简历关联，然后只问一个问题。
 
@@ -30,7 +32,7 @@ model: "deepseek-flash"
 **普通出题（用户没提 JD）：**
 1. 如果用户没给公司/岗位 → **只问一次**（公司+岗位，一句话），回答后立即进第 2 步，不再追问
 2. read_file(path="我的简历") → 拿到简历文本。如末尾有"[已截断，续读: offset=N]"，用 offset 参数续读
-3. generate_interview_questions({ cvText, company, role, mode, count: 1 }) → 出 1 题
+3. start_interview_session({ cvText, company, role, focus }) → 保存并返回当前题
 4. 按"单题展示格式"展示这一题，等待用户回答
 
 **JD 专项（仅当用户明确说"根据JD""已评估的JD""投过的岗位"）：**

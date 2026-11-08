@@ -14,6 +14,7 @@ import type {
   JDRecord,
 } from "@/types";
 import { bandLabel, DIMENSION_LABELS, bandFromFiveScale } from "@/lib/agent/knowledge/registry/band-labels";
+import { buildInterviewFeedback, projectInterviewReview } from "@/lib/agent/interview-feedback";
 
 function makeId(prefix: string): string {
   return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
@@ -496,11 +497,11 @@ export function projectDurableInterviewEngineState(value: unknown): InterviewSes
       const rubric = objectRecord(answer.rubric);
       const score: InterviewScore = {
         overall: Number(answer.score) / 2,
-        feedback: String(answer.feedback || ""),
+        feedback: rubric ? buildInterviewFeedback(rubric) || String(answer.feedback || "") : String(answer.feedback || ""),
         ...(rubric ? {
           bands: rubric.bands as InterviewScore["bands"], overallBand: Number(rubric.overallBand),
           evidence: rubric.evidence as InterviewScore["evidence"], states: rubric.states as InterviewScore["states"],
-          review: rubric.review as InterviewScore["review"], scoringVersion: typeof rubric.scoringVersion === "string" ? rubric.scoringVersion : undefined,
+          review: projectInterviewReview(rubric), scoringVersion: typeof rubric.scoringVersion === "string" ? rubric.scoringVersion : undefined,
         } : {}),
       };
       node.score = score;

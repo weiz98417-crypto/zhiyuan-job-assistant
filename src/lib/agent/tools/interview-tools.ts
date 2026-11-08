@@ -5,6 +5,7 @@ import { COACH_MODES } from "@/types";
 import { fetchAgentMemoryContext } from "./memory-helpers";
 import {
   generateInterviewQuestionsForAgent,
+  getCurrentInterviewQuestionForAgent,
   scoreInterviewAnswerForAgent,
 } from "@/lib/server/interview-analysis-service";
 
@@ -22,7 +23,9 @@ async function generateHandler(
 
   if (executionContext) {
     try {
-      const result = await generateInterviewQuestionsForAgent(executionContext.principal, {
+      const result = executionContext.conversationId
+        ? await getCurrentInterviewQuestionForAgent(executionContext.principal, executionContext.conversationId)
+        : await generateInterviewQuestionsForAgent(executionContext.principal, {
         jdText,
         cvText,
         company,
@@ -37,7 +40,7 @@ async function generateHandler(
           count: result.questions.length,
           planSnapshotSeed: { jdText, cvText, company, role, mode },
         },
-        llmSummary: `已生成 ${result.questions.length} 道面试题，面向 ${company || "目标公司"} ${role || "目标岗位"}。真实模拟模式每轮只展示 1 道题，并等待用户回答。`,
+        llmSummary: `当前面试题已就绪，面向 ${result.company || "目标公司"} ${result.role || "目标岗位"}。只展示持久状态中的这一道题，并等待用户回答，不再另行出题。`,
         uiPayload: { type: "interview_questions", ...result },
         rawData: result,
       };

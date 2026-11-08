@@ -72,7 +72,7 @@ export type RubricCompletion = (request: {
   systemPrompt: string;
   temperature?: number;
   maxTokens?: number;
-}) => Promise<{ text: string }>;
+}) => Promise<{ text: string; finishReason?: string }>;
 
 /** 0-4 档 → 1-5 线性映射（仅供旧界面显示，不是评分本体）。 */
 export function bandToFiveScale(band: RubricBand): number {
@@ -112,6 +112,14 @@ function normalizeState(value: unknown): RubricState {
 
 function parseRubricJson(text: string): Record<string, unknown> | null {
   return parseLlmJsonObject(text);
+}
+
+export function findMissingReview(parsed: { review?: unknown }): string[] {
+  const review = parsed.review && typeof parsed.review === "object" && !Array.isArray(parsed.review)
+    ? parsed.review as Record<string, unknown>
+    : {};
+  return ["effectiveEvidence", "mainGaps", "stateVerdict", "betterStructure"]
+    .filter((field) => typeof review[field] !== "string" || String(review[field]).trim().length < 2);
 }
 
 function buildScored(parsed: Record<string, unknown>, mode: CoachMode): RubricScoredAnswer {
@@ -192,6 +200,7 @@ async function callRubricOnce(
       temperature: 0.2,
       maxTokens: 4000,
     });
+    if (result.finishReason && result.finishReason !== "stop") return null;
     return parseRubricJson(result.text);
   }
 
@@ -210,7 +219,8 @@ async function callRubricOnce(
     fallbackModel: "deepseek-flash",
     signal: input.signal,
   });
-  const payload = await response.json() as { choices?: Array<{ message?: { content?: string } }> };
+  const payload = await response.json() as { choices?: Array<{ message?: { content?: string }; finish_reason?: string }> };
+  if (payload.choices?.[0]?.finish_reason !== "stop") return null;
   return parseRubricJson(payload.choices?.[0]?.message?.content || "{}");
 }
 
@@ -235,7 +245,7 @@ export async function scoreAnswerWithRubric(
       return { unscored: true, reason: "重试后仍无法解析为 JSON", scoringVersion: INTERVIEW_SCORING_VERSION };
     }
   }
-  let missing = findMissingEvidence(parsed, input.answer, input.answerSegments);
+  let missing = [...findMissingEvidence(parsed, input.answer, input.answerSegments), ...findMissingReview(parsed)];
   if (missing.length > 0) {
     if (reevaluated) {
       return { unscored: true, reason: `重评后仍缺有效引用或档位（${MISSING_EVIDENCE_VETO}）：${missing.join("、")}`, scoringVersion: INTERVIEW_SCORING_VERSION };
@@ -250,7 +260,7 @@ export async function scoreAnswerWithRubric(
     if (!parsed) {
       return { unscored: true, reason: `重评后仍无法解析（${MISSING_EVIDENCE_VETO}）`, scoringVersion: INTERVIEW_SCORING_VERSION };
     }
-    missing = findMissingEvidence(parsed, input.answer, input.answerSegments);
+    missing = [...findMissingEvidence(parsed, input.answer, input.answerSegments), ...findMissingReview(parsed)];
     if (missing.length > 0) {
       return { unscored: true, reason: `重评后仍缺证据引用（${MISSING_EVIDENCE_VETO}）：${missing.join("、")}`, scoringVersion: INTERVIEW_SCORING_VERSION };
     }

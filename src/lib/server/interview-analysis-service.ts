@@ -20,6 +20,7 @@ import { getPostgresPool } from "@/lib/postgres";
 import { canonicalResumeSectionsJson, stableResumeHash } from "@/lib/resume/document";
 import { COACH_MODES, type AnswerScore, type CoachMode, type InterviewQuestion } from "@/types";
 import { classifyInterviewMaterialReference, type InterviewRebindAction, type InterviewRebindResolution } from "@/lib/agent/interview-rebind-policy";
+import { buildInterviewFeedback } from "@/lib/agent/interview-feedback";
 
 /** Spec 26：评分器/题库的测试注入点（与生产默认实现同形）。 */
 export interface InterviewServiceOverrides {
@@ -273,6 +274,51 @@ export async function generateInterviewQuestionsForAgent(
   return { questions, company, role, mode, memoryContext };
 }
 
+export async function getCurrentInterviewQuestionForAgent(
+  principal: ExecutionPrincipal,
+  conversationId: number,
+): Promise<{
+  questions: InterviewQuestion[];
+  company: string;
+  role: string;
+  mode: CoachMode;
+  sessionId: string;
+  questionId: string;
+  engineSessionId: string;
+  checkpointVersion: number;
+  readBackVerified: true;
+}> {
+  const row = await getDataRepositories().sessions.get(conversationId, principal.userId);
+  const session = parseInterviewSession(row?.interview_state_json);
+  if (!session?.currentQuestion) throw new Error("请先使用 start_interview_session 启动并保存本场模拟面试，再展示当前题目。");
+  if (session.phase === "done" || session.status === "completed" || session.status === "abandoned") {
+    throw new Error("本场面试已经结束，请新建面试会话。");
+  }
+  if (session.status === "paused") throw new Error("面试已暂停，请先发送“继续面试”恢复当前题目。");
+  if (session.legacyRecovery?.requiresReview || session.pendingMaterialChange?.requiresReview) {
+    throw new Error("本场面试材料尚待确认，请先完成当前确认，再继续答题。");
+  }
+  await verifyInterviewCheckpoint(principal, conversationId, session.checkpointVersion || 0, session);
+  const evidence = interviewStateEvidence(conversationId, session, "current_question");
+  return {
+    questions: [{
+      category: categoriesForPhase(session.phase)[0],
+      question: session.currentFollowups.at(-1) || session.currentQuestion.text,
+      context: session.sourceBinding?.jdText ? "本场面试已绑定的岗位材料" : "本场面试目标岗位",
+      storyHint: "请回答当前题目，并区分已知事实与未知细节。",
+      source: session.sourceBinding?.jdText ? "jd" : "general",
+    }],
+    company: session.company,
+    role: session.role,
+    mode: sessionCoachMode(session),
+    sessionId: String(conversationId),
+    questionId: evidence.questionId!,
+    engineSessionId: session.id,
+    checkpointVersion: session.checkpointVersion || 0,
+    readBackVerified: true,
+  };
+}
+
 /** ComposedQuestion → InterviewQuestion（工具卡兼容形状）；category 按请求阶段映射，source/provenance 保真透传。 */
 function normalizeComposedQuestion(item: { question: string; source: string; provenance: string }, phaseHint?: string): InterviewQuestion {
   const category = phaseHint === "tech" || phaseHint === "reverse"
@@ -502,6 +548,8 @@ export async function handleInterviewSessionTurnForAgent(
       session.sourceBinding!.jdText = stringValue(sourceJD.body) || session.sourceBinding?.jdText;
       session.sourceBinding!.cvText = stringValue(sourceResume.body) || session.sourceBinding?.cvText;
     }
+    if (session.focusAreas?.includes("behavioral")) session.phase = "behavioral";
+    else if (session.focusAreas?.some(focus => ["technical", "case"].includes(focus))) session.phase = "tech";
     const question = await generateSessionQuestion(principal, session, options.signal);
     session.currentQuestion = {
       id: createQuestionId(session),
@@ -1095,12 +1143,8 @@ async function scoreSessionAnswer(
     }, { signal, deferTrendWriteback: true });
     // Spec 26 复盘固定格式：三态判定/主要缺口/更好结构优先于泛泛建议
     const rubric = result.score as AnswerScore & { review?: RubricScoredAnswer["review"] };
-    const reviewParts = rubric.review
-      ? [rubric.review.stateVerdict, rubric.review.mainGaps, rubric.review.betterStructure].filter(Boolean)
-      : [];
-    const feedback = reviewParts.length
-      ? reviewParts.join("；")
-      : result.score.suggestions.join("；") || "回答已记录，请继续保持结构化表达。";
+    const feedback = buildInterviewFeedback(rubric)
+      || result.score.suggestions.join("；") || "回答已记录，请继续保持结构化表达。";
     // Spec 30 / WP1：rubric 细节随 score 透传，调用方持久化进 session.answers[].rubric
     const extended = rubric as unknown as { bands?: Record<string, number>; overallBand?: number; evidence?: Record<string, string>; states?: Record<string, string>; review?: RubricScoredAnswer["review"] };
     const rubricData = extended.bands

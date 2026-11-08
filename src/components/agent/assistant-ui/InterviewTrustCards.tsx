@@ -8,6 +8,7 @@
 
 import { useState } from "react";
 import { recordPerceptionEvent } from "@/lib/server/perception-client";
+import { projectInterviewReview } from "@/lib/agent/interview-feedback";
 import {
   bandLabel,
   stateLabel,
@@ -54,7 +55,7 @@ export function InterviewScoreCard({ payload }: { payload: Record<string, unknow
 
   const overallBand = typeof rubric.overallBand === "number" ? rubric.overallBand : 0;
   const dims = Object.entries(rubric.bands);
-  const review = rubric.review || {};
+  const review = projectInterviewReview(rubric);
 
   return (
     <TrustCardFrame>

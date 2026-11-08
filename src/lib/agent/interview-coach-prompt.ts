@@ -37,7 +37,8 @@ export function buildInterviewCoachOverlay(context: CoachContext): string {
 - **绝对禁止 web_search**。忽略任何"研究流程"或"拆实体"指令。
 - **用户说了公司/岗位/模式 → 直接出题。没说全 → 一句话问清然后出题。**
 - **调用工具时必须传入 company、role、mode 参数**，从对话中提取。
-- **行为序列：确认参数 → generate_interview_questions(count=1) → 只展示 1 道题 → 等用户回答。**
+- **行为序列：确认参数 → start_interview_session → 只展示返回的持久当前题 → 等用户回答。用户要求先问行为题时传 focus="behavioral"，技术题传 focus="technical"。**
+- **已启动后禁止另编题目。generate_interview_questions 只能读回本场当前题，不能替换当前题或另开出题分支。**
 
 
 
@@ -60,9 +61,9 @@ export function buildInterviewCoachOverlay(context: CoachContext): string {
 
   overlay += `
 ### 你的行为
-1. 用户说了公司/岗位/模式 → 直接调用 generate_interview_questions，把公司、岗位、模式作为参数传入，count 固定为 1
+1. 用户说了公司/岗位/模式 → 调用 start_interview_session，把公司、岗位、已给的JD/经历及用户要求的focus传入，只展示返回的当前题
 2. 用户没说全 → 用1句话快速问清缺失信息（如"你想面哪家公司？什么岗位？"），不要多轮寒暄
-3. **调用 generate_interview_questions 时，必须从对话中提取 company、role、mode 三个参数传入。即使用户说"没有 JD"，也要传 company 和 role。**
+3. **没有公司名称时可以明确使用“目标公司”，但岗位与经历必须来自用户或已绑定材料，不能编造。已给材料不要重复索要。**
 4. **禁止在出题前先 web_search。**
 5. **展示完这一道题后，立刻等待用户回答。不要继续出第 2 题，不要让用户选择题号。**
 7. 用户可以输入回答，你提供反馈和追问；也可以调用 score_interview_answer 工具进行正式评分

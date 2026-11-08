@@ -63,7 +63,7 @@ export const startInterviewSession: ToolDefinition = {
     company: { type: "string", required: true, description: "目标公司，如'字节跳动'" },
     role: { type: "string", required: true, description: "目标岗位，如'AI产品经理'" },
     difficulty: { type: "string", required: false, description: "难度: junior/mid/senior/staff，默认 mid" },
-    focus: { type: "string", required: false, description: "聚焦: technical/behavioral/case/all，默认 all" },
+    focus: { type: "string", required: false, description: "聚焦: technical/behavioral/case/all。用户要求先问行为题必须传behavioral，先问技术题传technical；all默认从自我介绍开始。" },
     jdText: { type: "string", required: false, description: "本场绑定的 JD 正文" },
     cvText: { type: "string", required: false, description: "本场绑定的简历正文" },
   },
