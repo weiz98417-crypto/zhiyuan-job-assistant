@@ -136,6 +136,7 @@ openspec/changes/*
 promptfoo/.build/
 screenshots/
 .visual-build/
+/.e2e/
 .e2e/results/
 .e2e/cache/
 .e2e/sessions/
