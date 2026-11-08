@@ -25,6 +25,7 @@
 - [研究：DeepSeek 流式、超时与限流行为](issues/03-research-deepseek-streaming.md)：60s 是绝对计时器且会砍断正文；thinking 默认开启 + `max_tokens=16384` 是另一截断源；建议 connect 10s / 首 delta 120s / 语义 idle 90s / backstop 900s，保留部分回答，首个 delta 后不自动重试。
 - [测试环境基线](issues/01-test-environment-baseline.md)：45441 专用 PG + Playwright Chromium 就绪（E2E-007 解除）；全量基线 4 失败文件/11 失败测试/2831 通过/333 跳过，exit 1，153s；141 个 ECONNREFUSED 清零，11 个真实失败与登记吻合（handoff 白名单 4→票15、lifecycle-positioning 5→票16、evaluate_jd 1→票16、manifest 标记 1→票16）；E2E-010 待用户给 DEEPSEEK_API_KEY。详见 [research/test-env-baseline.md](research/test-env-baseline.md)。
 - [工作区基线与未提交改动归组](issues/02-worktree-baseline.md)：用户确认后从 master@9fb5aa5 建 `fix/agent-runtime-reliability`，12 主题提交（a986127..e516f80）全量保留 83 改+46 未跟踪；git status 干净、tsc/build:worker exit 0；11 真实失败留待 15/16/18；05/06 解锁。详见 [research/worktree-baseline.md](research/worktree-baseline.md)。
+- [模型流策略：超时、增量输出与截断回答](issues/05-model-stream-policy.md)：流式默认关 thinking（max_tokens 16384）；移除 60s 绝对计时器改分层可重置超时（connect10/头30/首语义delta120/语义idle90/传输idle300/backstop900s，空帧与 keep-alive 不重置）；length 保留+标记不重跑、EOF≠成功、半截工具不执行、首 delta 后不重放、cancel 释放并发；删 complete() CoT 兜底+透出 reasoning_tokens；重试集补 500/网络错误、3 尝试退避。05 只修读取侧：真增量发射→10/11、run 预算→08、provider 链→06、token 归因→13。实测校准：reasoning⊂completion 硬证据、TTFT 861ms、增量≈4×。详见 [research/deepseek-live-probe.md](research/deepseek-live-probe.md)。
 
 ## Not yet specified
 
