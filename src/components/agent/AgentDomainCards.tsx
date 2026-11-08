@@ -1269,10 +1269,15 @@ export function JobDiscoveryConfirmationCard({
   const criteria = payloadRecord(payload.criteria);
   const keywords = Array.isArray(criteria.titlePositive) ? criteria.titlePositive.map(textValue).filter(Boolean) : [];
   const excludes = Array.isArray(criteria.titleNegative) ? criteria.titleNegative.map(textValue).filter(Boolean) : [];
-  const location = textValue(criteria.location) || "未指定";
+  const locationEntries = Array.isArray(criteria.locations) ? criteria.locations.map(payloadRecord) : [];
+  const location = locationEntries.length ? locationEntries.map(entry => `${textValue(entry.name)}${entry.priority === "preferred" ? "（优先）" : entry.priority === "fallback" ? "（备选）" : ""}`).join("、")
+    : textValue(criteria.location) || "未指定";
   const maxResults = criteria.maxResults === null || criteria.maxResults === undefined ? "未指定（运行保护上限 50）" : numberValue(criteria.maxResults);
   const companies = Array.isArray(criteria.companies) ? criteria.companies.map(textValue).join("、") || "空范围，请修改" : "未指定";
   const salary = formatJobDiscoverySalary(criteria.salary as JobDiscoverySalary | null);
+  const employment = payloadRecord(criteria.employment);
+  const employmentLabel = `${employment.formal === true ? "正式" : ""}${employment.type === "full_time" ? "全职" : employment.type === "part_time" ? "兼职" : employment.type === "internship" ? "实习" : employment.type === "contract" ? "合同工" : ""}`;
+  const operationConstraints = Array.isArray(criteria.operationConstraints) ? criteria.operationConstraints.map(textValue).filter(Boolean) : [];
   const criteriaHash = textValue(payload.criteriaHash);
   const sourceText = textValue(criteria.requestText);
   const profileDerived = Array.isArray(payload.profileDerived)
@@ -1311,7 +1316,9 @@ export function JobDiscoveryConfirmationCard({
               <div className="mt-1 text-[var(--color-text)]">{salary}</div>
             </div>
           </div>
+          {employmentLabel && <div className="text-xs text-[var(--color-muted)]">雇佣条件：<span>{employmentLabel}</span></div>}
           {excludes.length > 0 && <div className="text-xs text-[var(--color-muted)]">排除：{excludes.join("、")}</div>}
+          {operationConstraints.length > 0 && <div className="text-xs text-[var(--color-muted)]">操作限制：{operationConstraints.join("、")}</div>}
           {sourceText && <div className="whitespace-pre-wrap text-xs text-[var(--color-muted)]">原始要求：{sourceText}</div>}
           <div className="text-xs text-[var(--color-muted)]">薪资和工作制度以岗位原文为准；缺少信息的机会需另行核实。修改条件后须重新确认。</div>
           {profileDerived.length > 0 && (

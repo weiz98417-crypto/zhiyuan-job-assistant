@@ -2,6 +2,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { JobDiscoveryConfirmationCard, JobDiscoveryRunCard, JobDiscoveryZeroResultStrategyCard } from "@/components/agent/AgentDomainCards";
+import { normalizeJobDiscoveryCriteria } from "@/lib/job-discovery-criteria";
 
 const onSend = async () => {};
 
@@ -11,6 +12,17 @@ afterEach(() => {
 });
 
 describe("Spec 20: JobDiscoveryRunCard render fallbacks", () => {
+  it("renders the full lifecycle criteria with city priority, employment, tax basis and separate operation limits", () => {
+    const criteria = normalizeJobDiscoveryCriteria({ query: "杭州优先、宁波备选；岗位为业务流程产品助理或商家数据运营分析；税前月薪不低于18000元，正式全职，排除外包、劳务派遣、固定996和销售KPI岗位；最多10个。不要替我投递，也不要保存画像。" });
+    render(<JobDiscoveryConfirmationCard payload={{ criteria, criteriaHash: "b".repeat(64) }} onSend={onSend} />);
+    expect(screen.getByText("业务流程产品助理、商家数据运营分析")).toBeTruthy();
+    expect(screen.getByText("杭州（优先）、宁波（备选） / 10")).toBeTruthy();
+    expect(screen.getByText("税前 不低于 18000 CNY / 月")).toBeTruthy();
+    expect(screen.getByText("正式全职")).toBeTruthy();
+    expect(screen.getByText("排除：外包、劳务派遣、固定996、销售KPI")).toBeTruthy();
+    expect(screen.getByText("操作限制：禁止投递、禁止保存画像")).toBeTruthy();
+  });
+
   it("reports only sources actually attempted and does not claim skipped companies or unexecuted platforms were searched", () => {
     render(<JobDiscoveryZeroResultStrategyCard snapshot={{ companies: [
       { name: "授权公司", status: "empty", attempted: 1 },

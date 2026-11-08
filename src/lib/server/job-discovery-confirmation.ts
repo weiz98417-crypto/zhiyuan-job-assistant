@@ -59,7 +59,7 @@ export async function resolveJobDiscoveryToolInput<T extends JobDiscoveryRunInpu
     location: input.location && source.content.includes(input.location) ? input.location : undefined,
   };
   const criteria = normalizeJobDiscoveryCriteria({ ...base, ...explicit, query: source.content });
-  if (prior && explicit.excludeKeywords) {
+  if (prior && explicit.excludeKeywords && !/条件不完整|修正|纠正|不是岗位排除/.test(source.content)) {
     criteria.titleNegative = [...new Set([...prior.titleNegative, ...criteria.titleNegative])];
   }
   return { ...input, ...jobDiscoveryInputFromCriteria(criteria), criteriaHash: jobDiscoveryCriteriaHash(criteria), confirmed: false, userConfirmed: false };

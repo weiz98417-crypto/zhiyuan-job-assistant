@@ -10,6 +10,7 @@ import { scanJobBoards } from '../lib/scan/job-board-fallback.mjs';
 import { classifyJobMatch } from '../lib/scan/query-expansion.mjs';
 import { readScanCriteriaSnapshot } from '../lib/scan/criteria-snapshot.mjs';
 import { readCompanyScope, resolveCompany } from '../lib/scan/company-scope.mjs';
+import { applyJobDiscoveryCriteria } from '../lib/scan/discovery-criteria.mjs';
 import { createScanStore as openScanStore } from '../lib/scan/worker-store.mjs';
 
 const PROJECT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -99,7 +100,11 @@ export async function executeScan(scanId, { store, companyFilter = null,
       ...(process.env.SCAN_BROWSER_CHANNEL ? { channel: process.env.SCAN_BROWSER_CHANNEL } : {}) });
     const context = await browserContext(browser);
 
-    const matchingJobs = (jobs) => applyLocationFilter(applyDomesticLocationGuard(applyTitleFilter(jobs, titleFilter)), scanScope.location);
+    const matchingJobs = (jobs) => applyJobDiscoveryCriteria(
+      applyLocationFilter(applyDomesticLocationGuard(criteria ? jobs : applyTitleFilter(jobs, titleFilter)), scanScope.location),
+      criteria || { titlePositive: titleFilter.positive, titleNegative: titleFilter.negative, location: scanScope.location, maxResults: scanScope.maxResults },
+      config.criteria_hash || '',
+    );
     const insertJobs = async (jobs) => {
       const stats = { inserted: 0, deduped: 0 };
       for (const job of jobs) {
