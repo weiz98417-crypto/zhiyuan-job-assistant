@@ -21,7 +21,7 @@ export async function mutateSessionMetadata(id: number, userId: string, mutation
   return withPostgresClient(async (client) => {
     await client.query("BEGIN");
     try {
-      const row = (await client.query("SELECT deleted_at, deleted_at::text AS deletion_token, interview_state_json FROM sessions WHERE id=$1 AND user_id=$2 FOR UPDATE", [id, userId])).rows[0];
+      const row = (await client.query("SELECT deleted_at, deleted_at::text AS deletion_token, interview_state_json, agent_state_json FROM sessions WHERE id=$1 AND user_id=$2 FOR UPDATE", [id, userId])).rows[0];
       if (!row) throw new SessionMetadataError(404, "Session not found");
       let data: { deletionToken: string; undoUntil: string } | undefined;
       if (mutation.deleted === false) {
@@ -38,7 +38,14 @@ export async function mutateSessionMetadata(id: number, userId: string, mutation
         const values: unknown[] = [];
         const assignments = fields.map((field) => {
           const json = field === "interviewState" || field === "agentState";
-          values.push(json ? JSON.stringify(mutation[field]) : mutation[field]);
+          let value = mutation[field];
+          if (field === "agentState") {
+            const incoming = typeof value === "string" ? JSON.parse(value) : value as Record<string, unknown>;
+            const { serverGuidedSession: ignored, ...clientState } = incoming;
+            void ignored;
+            value = { ...clientState, ...(row.agent_state_json?.serverGuidedSession ? { serverGuidedSession: row.agent_state_json.serverGuidedSession } : {}) };
+          }
+          values.push(json ? JSON.stringify(value) : value);
           return `${columns[field]}=$${values.length}${json ? "::jsonb" : ""}`;
         });
         values.push(id, userId);

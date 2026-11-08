@@ -3,6 +3,8 @@ import { createPostgresFixture, type PostgresFixture } from "./helpers/postgres-
 import type { GovernedToolAttemptExecutor } from "@/lib/agent/runtime/governed-tool-attempt";
 import type { DurableAgentRunService } from "@/lib/agent/runtime/durable-agent-run";
 
+vi.mock("@/lib/agent/positioning-grounding", async (importOriginal) => ({ ...await importOriginal<typeof import("@/lib/agent/positioning-grounding")>(), verifyPositioningGrounding: vi.fn(async () => ({ status: "grounded" })) }));
+
 const harness = vi.hoisted(() => ({ executor: null as GovernedToolAttemptExecutor | null, runtime: null as DurableAgentRunService | null }));
 vi.mock("@/lib/agent/runtime/runtime-factory", () => ({ getDurableAgentRuntime: () => harness.runtime, isDurableAgentRuntimeAvailable: () => true }));
 vi.mock("@/lib/agent/runtime/governed-tool-runtime", () => ({

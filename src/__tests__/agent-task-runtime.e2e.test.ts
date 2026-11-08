@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { fixtureToolReceipt } from "./fixtures/tool-receipt";
 import { taskAgentId } from "@/lib/agent/guided-session-state";
 import {
@@ -9,6 +9,9 @@ import { DurableOrchestratorExecutionEngine } from "@/lib/agent/runtime/durable-
 import { createAgentTaskContract, type AgentTaskType } from "@/lib/agent/task-contract";
 import { routeAgentTask } from "@/lib/agent/task-routing";
 import { buildVerifiedActionSuccess } from "@/lib/agent/verified-action";
+
+vi.mock("@/lib/server/positioning-guided-session", () => ({ savePositioningGuidedSession: vi.fn(async () => true) }));
+vi.mock("@/lib/agent/positioning-grounding", async (importOriginal) => ({ ...await importOriginal<typeof import("@/lib/agent/positioning-grounding")>(), verifyPositioningGrounding: vi.fn(async () => ({ status: "grounded" })) }));
 
 type RuntimeEvent = Record<string, unknown> & { type: string };
 

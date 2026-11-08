@@ -1,4 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+vi.mock("@/lib/server/positioning-guided-session", () => ({ savePositioningGuidedSession: vi.fn(async () => true) }));
+vi.mock("@/lib/agent/positioning-grounding", async (importOriginal) => ({ ...await importOriginal<typeof import("@/lib/agent/positioning-grounding")>(), verifyPositioningGrounding: vi.fn(async () => ({ status: "grounded" })) }));
 import { DurableAgentRunService, InMemoryAgentRunStore } from "@/lib/agent/runtime/durable-agent-run";
 import { DurableOrchestratorExecutionEngine } from "@/lib/agent/runtime/durable-orchestrator-engine";
 import { AgentWorker } from "@/lib/agent/runtime/agent-worker";
@@ -11,12 +13,14 @@ import * as contextDirectives from "@/lib/agent/runtime/server-run-context-direc
 import * as positioningService from "@/lib/server/career-positioning-service";
 import * as dataRepositories from "@/lib/data-repositories";
 import { stableContentHash } from "@/lib/agent/verified-action";
+import { startOrContinueGuidedSession } from "@/lib/agent/guided-session-state";
+import { savePositioningGuidedSession } from "@/lib/server/positioning-guided-session";
 
 const governed = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/agent/runtime/governed-tool-runtime", () => ({ executeGovernedRuntimeTool: governed }));
 const model = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/ai/model-gateway", async (original) => ({ ...(await original<Record<string, unknown>>()), streamChat: model }));
-afterEach(() => { vi.restoreAllMocks(); governed.mockReset(); model.mockReset(); });
+afterEach(() => { vi.restoreAllMocks(); governed.mockReset(); model.mockReset(); vi.mocked(savePositioningGuidedSession).mockClear(); });
 
 describe("positioning confirmation through the Worker", () => {
   it("rejects unsupported conclusions and delivers a regenerated answer grounded in education and contribution boundaries", async () => {
@@ -61,7 +65,12 @@ describe("positioning confirmation through the Worker", () => {
     expect(reply).not.toMatch(/没有硕博学历|学历层次尚未提供|独立负责整个项目/);
   });
 
-  it.each([false, true])("keeps the same Run and respects forbidden writes=%s while completing a displayed evidence-bound conclusion", async (forbidden) => {
+  it.each([
+    { scenario: "verified", forbidden: false, verified: true, success: true },
+    { scenario: "forbidden", forbidden: true, verified: true, success: true },
+    { scenario: "unverified", forbidden: false, verified: false, success: true },
+    { scenario: "failed", forbidden: false, verified: false, success: false },
+  ])("releases positioning only after confirmed verified write: $scenario", async ({ scenario, forbidden, verified, success }) => {
     const principal = { userId: "worker-positioning-owner" };
     const runtime = new DurableAgentRunService(new InMemoryAgentRunStore());
     const userMessages = [
@@ -77,11 +86,14 @@ describe("positioning confirmation through the Worker", () => {
     });
     const created = await runtime.createRun(principal, { requestId: "positioning-worker-confirm", conversationId: 82,
       taskType: "career_positioning_guidance", agentId: "profile", input: { content: "确认保存" }, contract });
+    const activeSession = startOrContinueGuidedSession({ taskType: "career_positioning_guidance" });
+    vi.spyOn(contextDirectives, "buildServerRunContextDirectives").mockResolvedValue({ interviewContext: "", rebindContext: "",
+      guidedDirective: "", interviewState: undefined, interviewRebindAction: null, activeGuidedSession: activeSession, positioningScene: null });
     vi.spyOn(intentEnvelope, "resolveIntentEnvelope").mockResolvedValue({ kind: "resolved", source: "fast_path",
       envelope: { primaryTask: "career_positioning_guidance", confidence: "high", referencedMaterials: [], audit: [],
         constraints: { writePolicy: "allowed", noProfileWrite: false, noResumeWrite: false, noReferenceResumeWrite: false } } });
     governed.mockImplementation(async (input) => ({ runDirective: "continue", attempt: { result: input.policyDenial || {
-      success: true, data: { done: true, readBackVerified: true, summary: "定位假设已依据原始来源保存，并完成读回核对。" }, errorCategory: "ok",
+      success, data: { done: true, readBackVerified: verified, summary: verified ? "定位假设已依据原始来源保存，并完成读回核对。" : "读回未确认。" }, errorCategory: success ? "ok" : "database",
       binding: { runId: input.runId, userId: input.principal.userId, toolName: input.toolName,
         attemptId: "positioning-fixture-attempt", argsHash: hashToolInput(input.args) },
     } } }));
@@ -94,8 +106,9 @@ describe("positioning confirmation through the Worker", () => {
           executionContext: { principal, runId: input.runId, conversationId: input.sessionId,
             workerId: input.workerId, fencingToken: input.fencingToken, requestId: input.requestId, allowlist: ["mine_profile"] } }),
       }) });
-    expect(await worker.runOnce()).toMatchObject({ id: created.run.id, taskType: "profile_update", agentId: "profile",
-      status: forbidden ? "waiting_user" : "succeeded" });
+    const result = await worker.runOnce();
+    expect(result).toMatchObject({ id: created.run.id, taskType: "profile_update", agentId: "profile" });
+    if (scenario === "verified" || scenario === "forbidden") expect(result?.status).toBe(forbidden ? "waiting_user" : "succeeded");
     expect(governed).toHaveBeenCalledTimes(1);
     expect(governed).toHaveBeenCalledWith(expect.objectContaining({ runId: created.run.id, principal,
       toolName: "mine_profile", args: { action: "complete" }, requestId: "positioning-worker-confirm",
@@ -104,7 +117,13 @@ describe("positioning confirmation through the Worker", () => {
     }));
     expect(model).not.toHaveBeenCalled();
     expect(transcript.filter((message) => message.role === "user" && message.content === "确认保存")).toHaveLength(1);
-    expect(transcript.findLast((message) => message.role === "assistant")?.content).toContain(forbidden ? "禁止" : "读回");
+    if (scenario === "verified" || scenario === "forbidden") {
+      expect(transcript.findLast((message) => message.role === "assistant")?.content).toContain(forbidden ? "禁止" : "读回");
+    }
+    const completeWrites = vi.mocked(savePositioningGuidedSession).mock.calls.filter((call) => call[2].status === "completed");
+    expect(completeWrites).toHaveLength(scenario === "verified" ? 1 : 0);
+    if (scenario === "verified") expect(completeWrites[0]).toEqual([principal, 82,
+      expect.objectContaining({ taskId: activeSession.taskId, status: "completed" }), expect.any(String), created.run.id]);
   });
 
   it.each([false, true])("does not reuse a prior conclusion after a persisted reset, including reset during this loop=%s", async (resetInLoop) => {

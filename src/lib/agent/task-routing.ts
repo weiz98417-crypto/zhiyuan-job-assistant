@@ -6,6 +6,7 @@ import { getTaskContractPolicy, listToolNamesForTask } from "@/lib/agent/tool-go
 import { routeImageIntake, type ImageIntakeRoutingDecision } from "@/lib/agent/image-intake-router";
 import {
   getGuidedSwitchDecision,
+  hasResumeQueryIntent,
   inferTaskFromImageClarificationReply,
   inferRequestedTaskFromText,
   isAmbiguousGuidedFollowUp,
@@ -56,10 +57,7 @@ export function isResumeEditIntent(content: string): boolean {
 }
 
 export function isResumeReadOnlyIntent(content: string): boolean {
-  const text = content.trim();
-  if (!/(简历|履历|resume|cv)/i.test(text)) return false;
-  if (isResumeEditIntent(text) || isReferenceResumeSaveIntent(text)) return false;
-  return /(我现在的|当前|现在|已有|我的).{0,12}(简历|履历|resume|cv).{0,16}(是什么|内容|写了什么|长什么样|有哪些|在哪|给我看|展示|读取|读一下|打开|查询)?|(读取|读一下|打开|展示|看一下|看看|查看|查询|给我看).{0,16}(我|当前|现在|已有|我的)?(简历|履历|resume|cv)|(简历|履历|resume|cv).{0,16}(是什么|内容|写了什么|长什么样|有哪些|在哪|查询)/i.test(text);
+  return hasResumeQueryIntent(content);
 }
 
 export function getJobDiscoveryIntent(content: string): {

@@ -37,6 +37,7 @@ export interface GuidedSessionState {
 }
 
 type AgentStateLike = {
+  serverGuidedSession?: unknown;
   guidedSession?: unknown;
   referenceResumeSave?: unknown;
 };
@@ -117,7 +118,11 @@ export function isGuidedSessionActive(session: GuidedSessionState | null | undef
 }
 
 export function readGuidedSession(agentState: AgentStateLike | undefined): GuidedSessionState | null {
-  const raw = agentState?.guidedSession;
+  const serverSession = agentState?.serverGuidedSession as Partial<GuidedSessionState> | undefined;
+  const clientSession = agentState?.guidedSession as Partial<GuidedSessionState> | undefined;
+  const raw = serverSession && ACTIVE_STATUSES.has(serverSession.status as GuidedSessionStatus)
+    ? serverSession
+    : clientSession && clientSession.taskType !== "career_positioning_guidance" ? clientSession : serverSession ?? clientSession;
   if (!raw || typeof raw !== "object") return null;
   const session = raw as Partial<GuidedSessionState>;
   if (!session.taskType || !session.agentId || !session.status) return null;
@@ -278,7 +283,7 @@ export function buildGuidedSessionRuntimeDirective(input: {
 
 export function isExplicitGuidedTaskCancel(content: string): boolean {
   const text = content.trim();
-  return /(取消|结束|退出|停止|先不做|不做了|暂停).{0,8}(当前|这个|自我定位|面试|引导|任务)?/.test(text);
+  return /(?:取消|结束|退出|停止|暂停|先不做).{0,8}(?:当前(?:任务|定位|面试|引导)?|这个(?:任务|定位|面试|引导)?|自我定位|职业定位|面试|引导|任务)|^(?:取消|结束|退出|停止|暂停|先不做|不做了)[。.!！\s]*$/.test(text);
 }
 
 export function isConfirmedGuidedTaskSwitch(content: string): boolean {
@@ -286,10 +291,25 @@ export function isConfirmedGuidedTaskSwitch(content: string): boolean {
   return /(确认|确定|是的|对).{0,8}(切换|换到|改做|暂停当前|先做)|(切换|换到|改做).{0,8}(吧|确认|确定|offer|Offer|JD|jd|简历|面试|自我定位)/.test(text);
 }
 
+export function hasResumeQueryIntent(content: string): boolean {
+  const text = content.trim();
+  if (!text || hasResumeWriteIntent(text) || hasReferenceResumeSaveIntent(text)) return false;
+  const resumeSubject = "(?:简历|履历|\\bresume\\b|\\bcv\\b)";
+  const readAction = "(?:读取|读一下|打开|展示|看一下|看看|查看|查询|给我看)";
+  const resumeQuestion = "(?:是什么|写了什么|长什么样|有哪些|在哪(?:里)?|如何查看|怎么查看)";
+  const query = new RegExp(`${readAction}.{0,16}${resumeSubject}|${resumeSubject}.{0,16}(?:${readAction}|${resumeQuestion})`, "i");
+  const negative = new RegExp(`(?:不要|不用|无需|不需要|不必|别|禁止|不想|不打算|不|没|没有|尚未|还未|未).{0,12}(?:${readAction}|${resumeSubject})`, "i");
+  return text.split(/[，,。；;！？!?\n]|但是|但|不过|而是|然后/).some((clause) => {
+    const request = clause.replace(/能不能|可不可以|是否可以|能否/g, "请");
+    return !negative.test(request) && query.test(request);
+  });
+}
+
 export function inferRequestedTaskFromText(content: string): AgentTaskType | null {
   const text = content.trim();
   if (!text) return null;
   if (inferJDResumeMatchingDirective(text) !== undefined
+    && /(?:\bjd\b|job description|匹配|对照|结合|比较|不是我求职|不是我应聘|我不求职)/i.test(text)
     && !/(?:评估|分析|诊断).{0,8}(?:简历|履历|CV|resume)/i.test(text)) {
     return "jd_evaluation";
   }
@@ -306,7 +326,9 @@ export function inferRequestedTaskFromText(content: string): AgentTaskType | nul
   ) return "job_search";
   if (/(评估|分析|看看|看下).{0,16}(offer|录用|薪资|合同|待遇)|\boffer\b/i.test(text)) return "offer_evaluation";
   if (resumeDiagnosisIntent) return "resume_diagnosis";
-  if (/(评估|分析|看看|看下).{0,16}(JD|jd|职位|岗位|招聘|job description)|\bjd\b/i.test(text)) return "jd_evaluation";
+  const mentionsAnalysisRole = /(?:数据|运营|商业|用户|财务|业务)分析(?:岗位|方向|专员|师)/.test(text);
+  if (/(评估|分析|看看|看下).{0,16}(JD|jd|职位|岗位|招聘|job description)|\bjd\b/i.test(text)
+    && !mentionsAnalysisRole) return "jd_evaluation";
   if (/(模拟|练习|准备|继续).{0,10}(面试)|下一题|追问/.test(text)) return "interview_coaching";
   if (/(导出|下载).{0,16}(报告|PDF|文件|简历|履历|resume|cv)|(报告|PDF|文件|简历|履历|resume|cv).{0,16}(导出|下载)/i.test(text)) return "file_export";
   if (hasReferenceResumeSaveIntent(text)) {
@@ -315,11 +337,7 @@ export function inferRequestedTaskFromText(content: string): AgentTaskType | nul
   if (hasProfileWriteIntent(text)) {
     return "profile_update";
   }
-  if (
-    /(简历|履历|resume|cv)/i.test(text) &&
-    /(我现在的|当前|现在|已有|我的|读取|读一下|打开|展示|看一下|看看|查看|查询|给我看|是什么|内容|写了什么|长什么样|有哪些|在哪)/i.test(text) &&
-    !hasResumeWriteIntent(text)
-  ) return "resume_query";
+  if (hasResumeQueryIntent(text)) return "resume_query";
   if (hasResumeWriteIntent(text)) return "resume_edit";
   if (/(自我定位|职业方向|方向探索|找方向|迷茫)/.test(text)) return "career_positioning_guidance";
   return null;

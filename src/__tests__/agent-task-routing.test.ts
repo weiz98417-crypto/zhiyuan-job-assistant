@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { inferAgentTaskType, routeAgentTask } from "@/lib/agent/task-routing";
+import { inferAgentTaskType, isResumeReadOnlyIntent, routeAgentTask } from "@/lib/agent/task-routing";
+import { inferRequestedTaskFromText, startOrContinueGuidedSession } from "@/lib/agent/guided-session-state";
 import {
   createAgentTaskContract,
   inferCompletedCriteriaFromToolResult,
@@ -8,6 +9,60 @@ import {
 import type { ImageIntakeResult } from "@/lib/agent/image-intake";
 
 describe("agent task routing", () => {
+  it.each([
+    "没有，我还没有具体在招岗位、心仪公司，也没有简历。请先基于我们已经聊过的经历和限制，给2到3个值得验证的方向，每个分清已有证据、可迁移的贡献、门槛、未知与反证。也请用已有经历检验‘运营支持没优势、快27岁转行太晚’这个担心，给一周8小时内可做的小验证；我现在26岁。不必替我选主方向，未验证的能力不要当成事实，仍只在本对话使用。",
+    "我没有简历，先帮我探索方向；我现在26岁。",
+    "我现在没有简历，先探索职业方向。",
+    "我的简历还没有准备好，我现在26岁。",
+    "不要读取我的简历，请继续自我定位。",
+    "不用查看当前简历，先继续方向探索。",
+  ])("keeps negative resume mentions in positioning: %s", (content) => {
+    expect(inferRequestedTaskFromText(content)).not.toBe("resume_query");
+    expect(isResumeReadOnlyIntent(content)).toBe(false);
+    const decision = routeAgentTask({
+      agentId: "profile",
+      content,
+      activeTask: startOrContinueGuidedSession({ taskType: "career_positioning_guidance" }),
+    });
+    expect(decision.taskType).toBe("career_positioning_guidance");
+    expect(decision.requiresClarification).toBe(false);
+  });
+
+  it.each([
+    "读取我的简历",
+    "我现在的简历是什么",
+    "我没有简历草稿，但请读取我的履历。",
+    "不要读取我的简历草稿；请查询当前履历。",
+    "能不能查看我的简历？",
+  ])("requires confirmation for a positive resume query: %s", (content) => {
+    expect(inferRequestedTaskFromText(content)).toBe("resume_query");
+    expect(isResumeReadOnlyIntent(content)).toBe(true);
+    const decision = routeAgentTask({
+      agentId: "profile",
+      content,
+      activeTask: startOrContinueGuidedSession({ taskType: "career_positioning_guidance" }),
+    });
+    expect(decision.taskType).toBe("career_positioning_guidance");
+    expect(decision.requiresClarification).toBe(true);
+    expect(decision.clarificationQuestion).toContain("简历查询");
+  });
+
+  it("keeps direction comparison in positioning when a candidate role contains the word analysis", () => {
+    const decision = routeAgentTask({
+      agentId: "profile",
+      content: "请基于现有经历给我2到3个值得验证的方向，分别列证据、门槛、未知和反证；我在比较产品协作或数据运营分析岗位，但不要替我选主方向。",
+      activeTask: {
+        taskId: "positioning-direction-comparison",
+        taskType: "career_positioning_guidance",
+        agentId: "profile",
+        status: "waiting_user",
+        startedAt: "2026-11-06T00:00:00.000Z",
+        lastUpdatedAt: "2026-11-06T00:01:00.000Z",
+      },
+    });
+    expect(decision.taskType).toBe("career_positioning_guidance");
+    expect(decision.requiresClarification).toBe(false);
+  });
   it.each([
     ["请给我一份三步求职行动计划", "general_chat"],
     ["帮我做自我定位", "career_positioning_guidance"],
