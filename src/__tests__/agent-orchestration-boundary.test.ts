@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const getCurrentUserMock = vi.hoisted(() => vi.fn());
 const getProfileDnaSummaryMock = vi.hoisted(() => vi.fn());
@@ -30,10 +30,15 @@ vi.mock("@/lib/ai/model-gateway", () => ({
 
 describe("Agent orchestration browser boundary", () => {
   beforeEach(() => {
+    vi.stubEnv("AGENT_LEGACY_LOOP_ENABLED", "1");
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
     getCurrentUserMock.mockResolvedValue({ userId: "user-1" });
     getProfileDnaSummaryMock.mockResolvedValue("career dna");
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
   });
 
   it("keeps the client page away from the server orchestrator graph", () => {

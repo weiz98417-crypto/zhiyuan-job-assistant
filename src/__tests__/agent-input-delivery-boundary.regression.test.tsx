@@ -103,7 +103,7 @@ async function writeWithAttachment() {
 async function assertNotDelivered() {
   await waitFor(() => expect(screen.getByText("消息发送失败，内容已保留，请重试。")).toBeTruthy());
   expect(conversation.messages.filter((message) => message.role === "user" && message.content === content)).toEqual([]);
-  expect(conversation.messages.some((message) => message.content.includes("未确认送达"))).toBe(true);
+  expect(conversation.messages.some((message) => message.content.includes("未确认送达"))).toBe(false);
   expect(conversation.streaming).toBe(false);
   expect(accepted.size).toBe(0);
   expect((screen.getByRole("textbox") as HTMLTextAreaElement).value).toBe(content);

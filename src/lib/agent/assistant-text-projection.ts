@@ -104,6 +104,18 @@ function scanAssistantText(value: unknown, onToolProtocol?: (block: string) => v
   let output = "";
   let internalProtocolDetected = false;
   for (let index = 0; index < text.length;) {
+    if (hiddenTags.length === 0 && text.startsWith("<<TOOL>>", index)) {
+      const closing = text.indexOf("<</TOOL>>", index + 8);
+      internalProtocolDetected = true;
+      toolProtocolDetected = true;
+      if (closing < 0) {
+        incompleteToolProtocol = true;
+        index = text.length;
+      } else {
+        index = closing + 9;
+      }
+      continue;
+    }
     if (hiddenTags.length === 0) {
       const literalEnd = literalMarkdownEnd(text, index);
       if (literalEnd !== null) {

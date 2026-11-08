@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { attemptModel, getThinkModelChain } from "@/lib/ai/model-gateway";
 import { projectAssistantText, requireAssistantAnswer } from "@/lib/agent/assistant-text-projection";
+import { legacyLoopDisabledResponse, legacyLoopEnabled } from "@/lib/agent/legacy-loop-guard";
 
 const MAX_MESSAGES = 30;
 const MAX_MSG_LEN = 50000;
@@ -44,6 +45,7 @@ async function fetchWithFallback(
 }
 
 export async function POST(request: Request) {
+  if (!legacyLoopEnabled()) return legacyLoopDisabledResponse();
   try {
     const body = await request.json();
     const { systemPrompt, messages, tools } = body as {

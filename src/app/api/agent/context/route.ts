@@ -2,8 +2,10 @@ import { NextResponse } from "next/server";
 import { assembleContext } from "@/lib/agent/context";
 import type { AgentScenario, KnowledgeContext } from "@/lib/agent/knowledge";
 import { getCurrentUser } from "@/lib/auth";
+import { legacyLoopDisabledResponse, legacyLoopEnabled } from "@/lib/agent/legacy-loop-guard";
 
 export async function POST(request: Request) {
+  if (!legacyLoopEnabled()) return legacyLoopDisabledResponse();
   try {
     const user = await getCurrentUser();
     const body = await request.json();

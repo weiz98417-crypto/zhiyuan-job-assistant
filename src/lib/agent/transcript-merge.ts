@@ -18,6 +18,10 @@ export interface MergeableMessage {
   toolResult?: unknown;
 }
 
+function isTransientStatusMessage(message: MergeableMessage): boolean {
+  return message.itemId?.startsWith("run-terminal:") || message.toolName === "agent_run_status";
+}
+
 function pseudoId(message: MergeableMessage): string {
   const minute = (message.timestamp || "").slice(0, 16);
   return `${message.role}|${minute}|${message.content.slice(0, 64)}`;
@@ -96,6 +100,10 @@ export function mergeServerTranscript<
     for (let localIndex = 0; localIndex < local.length; localIndex += 1) {
       if (matchedLocal.has(localIndex) || emittedLocal.has(localIndex)) continue;
       const localItem = local[localIndex];
+      if (isTransientStatusMessage(localItem)) {
+        matchedLocal.add(localIndex);
+        continue;
+      }
       const localTs = Date.parse(localItem.timestamp || "") || 0;
       const serverTs = Date.parse(serverItem.timestamp || "") || Number.MAX_SAFE_INTEGER;
       if (localTs <= serverTs) {
@@ -108,7 +116,9 @@ export function mergeServerTranscript<
   // Any remaining local items (never acknowledged by the server) keep render state.
   for (let localIndex = 0; localIndex < local.length; localIndex += 1) {
     if (matchedLocal.has(localIndex) || emittedLocal.has(localIndex)) continue;
-    merged.push(local[localIndex]);
+    const localItem = local[localIndex];
+    if (isTransientStatusMessage(localItem)) continue;
+    merged.push(localItem);
   }
   return merged;
 }

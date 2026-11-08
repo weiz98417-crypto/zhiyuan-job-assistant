@@ -3,6 +3,7 @@ import { getSkillBody } from "@/lib/agent/skill-loader";
 import { llmRetry } from "@/lib/llm-retry";
 import { requireAssistantAnswer } from "@/lib/agent/assistant-text-projection";
 import { parseToolCallStream } from "@/lib/ai/model-gateway";
+import { legacyLoopDisabledResponse, legacyLoopEnabled } from "@/lib/agent/legacy-loop-guard";
 
 /* ── SSE helpers ── */
 
@@ -41,6 +42,7 @@ async function callDeepSeekStream(
 /* ── POST handler ── */
 
 export async function POST(request: Request) {
+  if (!legacyLoopEnabled()) return legacyLoopDisabledResponse();
   try {
     const body = await request.json();
     const { messages, mode } = body as {

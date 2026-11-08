@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { POST as agentChat } from "@/app/api/agent/chat/route";
 import { POST as think } from "@/app/api/agent/think/route";
 import { POST as chatStream } from "@/app/api/chat/stream/route";
@@ -6,6 +6,7 @@ import { POST as chatStream } from "@/app/api/chat/stream/route";
 afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
 
 describe("FIX-16 HTTP answer boundaries", () => {
+  beforeEach(() => { vi.stubEnv("AGENT_LEGACY_LOOP_ENABLED", "1"); });
   it("retains native tool calls when the accompanying text contains only hidden reasoning", async () => {
     vi.stubEnv("DEEPSEEK_API_KEY", "synthetic-fix16-model");
     vi.stubGlobal("fetch", vi.fn(async () => new Response(`data: ${JSON.stringify({ choices: [{ delta: { content: "<think>FIX16_PRIVATE</think>",

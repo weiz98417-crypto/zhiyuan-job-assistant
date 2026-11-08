@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { POST as agentChat } from "@/app/api/agent/chat/route";
+import { legacyLoopDisabledResponse, legacyLoopEnabled } from "@/lib/agent/legacy-loop-guard";
 import { parseToolCallStream } from "@/lib/ai/model-gateway";
 import { requireAssistantAnswer } from "@/lib/agent/assistant-text-projection";
 
@@ -75,6 +76,7 @@ DEEP 模式的要点：
 念出声，不像人话就删。短。口语。贴具体的。全程中文。`;
 
 export async function POST(request: Request) {
+  if (!legacyLoopEnabled()) return legacyLoopDisabledResponse();
   try {
     const body = await request.json();
     const { messages, mode } = body as {

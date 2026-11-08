@@ -35,3 +35,8 @@ export function useToast(): ToastContextValue {
   if (!ctx) throw new Error('useToast must be used within ToastProvider');
   return ctx;
 }
+
+/** Optional variant for hooks that also run in tests without the shell provider. */
+export function useToastOptional(): ToastContextValue | null {
+  return useContext(ToastContext);
+}

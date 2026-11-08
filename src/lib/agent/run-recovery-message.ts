@@ -1,6 +1,10 @@
 import type { AgentMessage } from "@/types";
 import type { AgentRunSnapshot } from "@/lib/agent/runtime/durable-agent-run";
 
+export function isInternalFailureNotice(content: string): boolean {
+  return /^(?:本次任务未成功完成|本次任务已结束，但没有收到可展示的回复|操作未能完成：|AI 请求失败:|抱歉，操作未能完成。请换个方式提问或稍后重试。|这次操作未能完成。|这次处理还没有完成。你可以继续补充信息或告诉我下一步要做什么|这次回复包含尚未得到你的陈述支持的判断|这次无法完成回复的事实核对|本轮未能生成有效(?:且符合任务要求的回答|的定位回答)|这轮没有生成可展示的回复。你的原始消息已保留|工具连续失败|工具自动重试达到上限|达到处理上限|模型回复未完整生成|模型返回的工具调用协议不完整|模型未返回可展示的答案|模型回复包含敏感凭据|模型响应中断|Resume diagnosis model returned an empty response|所有模型均不可用)/.test(content.trim());
+}
+
 export function shortRunId(id: string): string {
   return id.length <= 8 ? id : id.slice(0, 8);
 }
@@ -51,43 +55,10 @@ export function upsertRunRecoveryStatusMessage(
 export function ensureTerminalRunFeedback(
   messages: AgentMessage[],
   run: { id: string; status: string; createdAt?: string; updatedAt?: string },
-  timestamp: string,
+  _timestamp: string,
 ): AgentMessage[] {
   if (run.status !== "failed" && run.status !== "succeeded") return messages;
-
   const itemId = `run-terminal:${run.id}`;
-  const runStart = Date.parse(run.createdAt || "");
-  const runEnd = Date.parse(run.updatedAt || timestamp);
-  const latestUserIndex = messages.findLastIndex((message) =>
-    message.role === "user"
-    && (!Number.isFinite(runStart) || Date.parse(message.timestamp) >= runStart - 1_000)
-    && (!Number.isFinite(runEnd) || Date.parse(message.timestamp) <= runEnd)
-  );
-  const laterUserIndex = messages.findIndex((message) =>
-    message.role === "user" && Date.parse(message.timestamp) > runEnd
-  );
-  const hasReply = messages.some((message, index) =>
-    message.role === "assistant"
-    && !message.itemId?.startsWith("run-terminal:")
-    && !message.itemId?.startsWith("status:")
-    && message.toolName !== "agent_run_status"
-    && Boolean(message.content.trim())
-    && (latestUserIndex >= 0 ? index > latestUserIndex : Date.parse(message.timestamp) >= runStart)
-    && (laterUserIndex < 0 || index < laterUserIndex)
-  );
-  const withoutFeedback = messages.filter((message) => message.itemId !== itemId);
-  if (run.status === "succeeded" && hasReply) return withoutFeedback;
-
-  const content = run.status === "failed"
-    ? "本次任务未成功完成。请检查已有结果后再重试；涉及保存或提交的操作，请先核对状态，避免重复执行。"
-    : "本次任务已结束，但没有收到可展示的回复。请重试；涉及保存或提交的操作，请先核对状态，避免重复执行。";
-  const feedbackTimestamp = messages.find((message) => message.itemId === itemId)?.timestamp || timestamp;
-  const nextMessage: AgentMessage = { role: "assistant", itemId, content, timestamp: feedbackTimestamp };
-  const nextUserIndex = withoutFeedback.findIndex((message) =>
-    message.role === "user" && Date.parse(message.timestamp) > runEnd
-  );
-  if (nextUserIndex < 0) return [...withoutFeedback, nextMessage];
-  const result = [...withoutFeedback];
-  result.splice(nextUserIndex, 0, nextMessage);
-  return result;
+  return messages.filter((message) => message.itemId !== itemId
+    && !(message.role === "assistant" && isInternalFailureNotice(message.content)));
 }

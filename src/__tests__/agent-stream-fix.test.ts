@@ -1,6 +1,8 @@
-import { afterEach, describe, it, expect, vi } from 'vitest';
+import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest';
 import { POST } from '@/app/api/agent/think/route';
 import { LLMError } from '@/lib/llm-retry';
+
+beforeEach(() => { vi.stubEnv('AGENT_LEGACY_LOOP_ENABLED', '1'); });
 
 const originalDeepSeekKey = process.env.DEEPSEEK_API_KEY;
 const originalZhipuKey = process.env.ZHIPU_API_KEY;
@@ -18,6 +20,7 @@ afterEach(() => {
   } else {
     process.env.ZHIPU_API_KEY = originalZhipuKey;
   }
+  vi.unstubAllEnvs();
 });
 
 describe('LLMError class', () => {

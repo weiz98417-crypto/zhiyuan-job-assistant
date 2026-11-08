@@ -47,17 +47,14 @@ import { accumulateDurableTextEvent } from "@/lib/agent/runtime/durable-text-obs
 import type { AgentRunSnapshot } from "@/lib/agent/runtime/durable-agent-run";
 import type { AgentRunStatus } from "@/lib/agent/run-ledger";
 import {
-  buildRunRecoveryMessage,
   ensureTerminalRunFeedback,
-  shortRunId,
-  upsertRunRecoveryStatusMessage,
 } from "@/lib/agent/run-recovery-message";
+import { useToastOptional } from "@/lib/use-toast";
 import {
   buildAgentSessionUrl,
   replaceAgentSessionUrl,
   resolveAgentSessionUrlSync,
 } from "@/lib/agent/agent-session-url";
-import { triggerProfileUpdate } from "@/lib/profile-update";
 import {
   clearPendingRunCreate,
   pendingRunCreateRequestId,
@@ -167,6 +164,7 @@ import { useAgentConversationUiState } from "./use-agent-conversation-ui-state";
  */
 export function useAgentConversation() {
   const searchParams = useSearchParams();
+  const toast = useToastOptional();
   const initialRequestedSessionIdRef = useRef(searchParams.get("sessionId"));
   const [messages, setMessages] = useState<AgentMessage[]>([]);
   // 界面状态(spec 35 第二片):同名解构,调用点文本不变
@@ -781,14 +779,9 @@ export function useAgentConversation() {
 
               // 0.11.0-C (ADR-0036): status notices are UI-transient. The worker owns the
   // transcript; these messages render from run state and never hit the server.
-  const appendAssistantStatusMessage = useCallback(async (content: string) => {
-    setMessages((current) => [...current, {
-      role: "assistant",
-      content,
-      timestamp: new Date().toISOString(),
-      itemId: `status:${createBrowserRequestId()}`,
-    }]);
-  }, []);
+  const appendAssistantStatusMessage = useCallback(async (content: string, type: "info" | "success" | "error" = "info") => {
+    toast?.showToast(content, type);
+  }, [toast]);
 
   const handleGateDecision = useCallback(async (gateId: string, decision: "approved" | "denied") => {
     const sessionId = currentSessionId;
@@ -866,13 +859,11 @@ export function useAgentConversation() {
       if (!isCurrentAction()) return;
       if (!run) {
         setActiveRunNotice(null);
-        await appendAssistantStatusMessage(`没有找到 Agent run #${shortRunId(runId)}，可能已经结束或被清理。`);
+        await appendAssistantStatusMessage("没有找到该任务，可能已经结束或被清理。", "error");
         return;
       }
       setActiveRunNotice(activeNoticeFromRun(run));
-      const content = buildRunRecoveryMessage(run);
-      const nextMessages = upsertRunRecoveryStatusMessage(messages, runId, content, new Date().toISOString());
-      setMessages(nextMessages);
+      await appendAssistantStatusMessage("运行状态已刷新。", "info");
     } finally {
       if (isCurrentAction()) setActiveRunAction(null);
     }
@@ -892,12 +883,12 @@ export function useAgentConversation() {
         setActiveRunNotice(activeNoticeFromRun(run));
         setStreaming(false);
         setPhase(null);
-        await appendAssistantStatusMessage(`已暂停 Agent run #${shortRunId(runId)}，它仍可恢复。`);
+        await appendAssistantStatusMessage("任务已暂停，可随时恢复。", "success");
       } else {
-        await appendAssistantStatusMessage(`暂停 Agent run #${shortRunId(runId)} 失败，它可能已经结束。`);
+        await appendAssistantStatusMessage("暂停请求未完成，任务可能已经结束。", "error");
       }
     } catch {
-      if (isCurrentAction()) await appendAssistantStatusMessage("暂停请求暂未成功，当前任务仍可继续；请稍后重试。");
+      if (isCurrentAction()) await appendAssistantStatusMessage("暂停请求暂未成功，任务仍可继续。", "error");
     } finally {
       if (isCurrentAction()) setActiveRunAction(null);
     }
@@ -913,10 +904,9 @@ export function useAgentConversation() {
       const readBackVerified = json.data?.readBackVerified === true;
       if (res.ok && json.success && readBackVerified) {
         setLatestRollbackProposal(null);
-        await appendAssistantStatusMessage(`已撤销最近一次简历修改（${proposal.sectionId}），并完成回读校验。`);
-        triggerProfileUpdate({ force: true }).catch(() => {});
+        await appendAssistantStatusMessage("已撤销最近一次简历修改，并完成回读校验。", "success");
       } else {
-        await appendAssistantStatusMessage(`撤销最近一次简历修改失败：${json.error || `HTTP ${res.status}`}`);
+        await appendAssistantStatusMessage("撤销未完成，请稍后重试。", "error");
         await refreshLatestRollbackProposal();
       }
     } finally {
@@ -936,9 +926,9 @@ export function useAgentConversation() {
       if (!isCurrentAction()) return;
       if (run) {
         setActiveRunNotice(activeNoticeFromRun(run));
-        await appendAssistantStatusMessage(`已提交 Agent run #${shortRunId(runId)} 的取消请求，Worker 会在安全位置停止。`);
+        await appendAssistantStatusMessage("已请求停止，任务会在安全位置结束。", "success");
       } else {
-        await appendAssistantStatusMessage(`取消 Agent run #${shortRunId(runId)} 失败，它可能已经结束。`);
+        await appendAssistantStatusMessage("停止请求未完成，任务可能已经结束。", "error");
       }
     } finally {
       if (isCurrentAction()) setActiveRunAction(null);
@@ -1163,15 +1153,8 @@ export function useAgentConversation() {
           setStreaming(false);
           setPhase(null);
           setExecutingTool(undefined);
-          setMessages((current) => {
-            const next = current.filter((message) => message.timestamp !== userMsg.timestamp);
-            return [...next, {
-              role: "assistant",
-              itemId: `status:${createBrowserRequestId()}`,
-              content: `这条消息暂时未确认送达，请重新发送；当前对话可以继续。 ${userFacingAgentRunError(error)}`,
-              timestamp: new Date().toISOString(),
-            }];
-          });
+          setMessages((current) => current.filter((message) => message.timestamp !== userMsg.timestamp));
+          await appendAssistantStatusMessage("这条消息暂时未确认送达，请重新发送；当前对话可以继续。", "error");
           throw error;
         }
         return;
@@ -1188,10 +1171,8 @@ export function useAgentConversation() {
           setStreaming(false);
           setPhase(null);
           setExecutingTool(undefined);
-          setMessages((current) => [
-            ...current.filter((message) => message.timestamp !== userMsg.timestamp),
-            { role: "assistant", itemId: `status:${createBrowserRequestId()}`, content: "切换任务暂未成功，请重新发送这条消息；当前对话可以继续。", timestamp: new Date().toISOString() },
-          ]);
+          setMessages((current) => current.filter((message) => message.timestamp !== userMsg.timestamp));
+          await appendAssistantStatusMessage("切换任务暂未成功，请重新发送这条消息；当前对话可以继续。", "error");
           throw error;
         }
       }
@@ -1485,7 +1466,6 @@ export function useAgentConversation() {
               if (isCurrentTurn()) await refreshSessions();
             }
 
-            triggerProfileUpdate({ force: true }).catch(() => {});
             return;
           }
 
@@ -1574,24 +1554,10 @@ export function useAgentConversation() {
         setStreaming(false);
         setPhase(null);
         setMessages((current) => {
-          const next = [...current];
-          const lastIndex = next.length - 1;
-          if (next[lastIndex]?.role === "assistant" && !next[lastIndex]?.content) {
-            next[lastIndex] = {
-              ...next[lastIndex],
-              itemId: `status:${createBrowserRequestId()}`,
-              content: "这个请求没有创建可执行的 Agent 任务。请换个说法，或到岗位发现工作台直接发起扫描。",
-            };
-          } else if (!next[lastIndex] || next[lastIndex]?.role !== "assistant") {
-            next.push({
-              role: "assistant",
-              itemId: `status:${createBrowserRequestId()}`,
-              content: "这个请求没有创建可执行的 Agent 任务。请换个说法，或到岗位发现工作台直接发起扫描。",
-              timestamp: new Date().toISOString(),
-            });
-          }
-          return next;
+          const last = current[current.length - 1];
+          return last?.role === "assistant" && !last.content.trim() ? current.slice(0, -1) : current;
         });
+        await appendAssistantStatusMessage("这个请求没有创建可执行的任务。请换个说法，或到岗位发现工作台直接发起扫描。", "info");
         return;
 
       } catch (err: unknown) {
@@ -1613,15 +1579,10 @@ export function useAgentConversation() {
         setStreaming(false);
         setPhase(null);
         setMessages((prev) => {
-          const copy = [...prev];
-          const last = copy[copy.length - 1];
-          if (last && last.role === "assistant" && last.content.trim() === "") {
-            copy[copy.length - 1] = { ...last, itemId: `status:${createBrowserRequestId()}`, content: `注意：${errorMsg}` };
-          } else if (!last || last.role !== "assistant") {
-            copy.push({ role: "assistant", itemId: `status:${createBrowserRequestId()}`, content: `注意：${errorMsg}`, timestamp: new Date().toISOString() });
-          }
-          return copy;
+          const last = prev[prev.length - 1];
+          return last?.role === "assistant" && !last.content.trim() ? prev.slice(0, -1) : prev;
         });
+        await appendAssistantStatusMessage(errorMsg, "error");
         throw err;
       } finally {
         if (isCurrentTurn() && !workerOwnedRun) {
@@ -1631,7 +1592,7 @@ export function useAgentConversation() {
         if (abortRef.current === controller) abortRef.current = null;
       }
     },
-    [activeRunNotice, messages, currentSessionId, conversationReady, sessionLoadError, makeSessionTitle, renameSessionFromFirstUserMessage, generateMemoryDigestWithStatus, refreshLatestRollbackProposal, refreshSessions],
+    [activeRunNotice, messages, currentSessionId, conversationReady, sessionLoadError, makeSessionTitle, renameSessionFromFirstUserMessage, generateMemoryDigestWithStatus, refreshLatestRollbackProposal, refreshSessions, appendAssistantStatusMessage],
   );
 
   useEffect(() => {
@@ -1672,12 +1633,7 @@ export function useAgentConversation() {
         setExecutingTool(undefined);
       } catch {
         if (!isCurrentAction()) return;
-        setMessages((current) => [...current, {
-          role: "assistant",
-          itemId: `status:${createBrowserRequestId()}`,
-          content: "停止请求暂未成功，任务可能仍在运行。你可以使用上方“取消”重试。",
-          timestamp: new Date().toISOString(),
-        }]);
+        await appendAssistantStatusMessage("停止请求暂未成功，任务可能仍在运行。你可以使用上方“取消”重试。", "error");
       } finally {
         if (isCurrentAction()) setActiveRunAction(null);
       }
@@ -1691,12 +1647,9 @@ export function useAgentConversation() {
     setExecutingTool(undefined);
     setThinkingContent("");
     setActiveAgent(null);
-  }, [activeRunAction, activeRunNotice, currentSessionId]);
+  }, [activeRunAction, activeRunNotice, currentSessionId, appendAssistantStatusMessage]);
 
   const handleNewSession = useCallback(async () => {
-    // Trigger profile update before switching
-    triggerProfileUpdate({ force: true }).catch(() => {});
-
     const generation = sessionGenerationRef.current;
     const id = await createSession([]);
     if (!conversationInstanceActiveRef.current || sessionGenerationRef.current !== generation) return;
@@ -1848,9 +1801,6 @@ export function useAgentConversation() {
     if (id === currentSessionIdRef.current && !sessionLoadError) return;
     const cachedSession = sessions.find((item) => item.id === id);
     if (!cachedSession) return;
-    // Trigger profile update before switching
-    triggerProfileUpdate({ force: true }).catch(() => {});
-
     const requestId = ++sessionSelectionRequestRef.current;
     sessionUrlSelectionPendingRef.current = null;
     clearSessionActivity();
@@ -1883,9 +1833,6 @@ export function useAgentConversation() {
     if (!session) return;
     const receipt = await softDeleteSession(id);
     setUndoToast({ id, title: session.title, undoUntil: receipt.undoUntil });
-
-    // Trigger profile update after deleting session
-    triggerProfileUpdate({ force: true }).catch(() => {});
 
     // If deleting current session, switch to another
     if (isStillSelected()) {

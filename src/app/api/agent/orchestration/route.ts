@@ -12,6 +12,7 @@ import { classifyIntent, getAgentById, getAllAgents } from "@/lib/agent/registry
 import { getAgentReadService } from "@/lib/agent/runtime/agent-read-service";
 import registry from "@/lib/agent/tools";
 import { contextToolAllowed, isRestrictedContextReadScope, resolveContextReadScope } from "@/lib/agent/context-read-scope";
+import { legacyLoopDisabledResponse, legacyLoopEnabled } from "@/lib/agent/legacy-loop-guard";
 
 interface OrchestrationRequest {
   content?: string;
@@ -22,6 +23,7 @@ interface OrchestrationRequest {
 }
 
 export async function POST(request: Request) {
+  if (!legacyLoopEnabled()) return legacyLoopDisabledResponse();
   try {
     const currentUser = await currentUserOrNull();
     if (!currentUser) {

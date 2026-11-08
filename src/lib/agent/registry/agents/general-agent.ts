@@ -6,8 +6,6 @@
  * IntentPatterns includes the catch-all pattern so it always matches as fallback.
  */
 import type { AgentDefinition, AgentPromptContext } from "@/lib/agent/registry/types";
-import { buildAgentSystemPrompt } from "@/lib/agent/prompt";
-import { buildToolListForLLM } from "@/lib/agent/tools";
 
 // ── Default suggestions (migrated from SuggestionChips.tsx) ──
 
@@ -35,8 +33,8 @@ export const generalAgent: AgentDefinition = {
   suggestions: DEFAULT_SUGGESTIONS,
 
   async buildSystemPrompt(ctx: AgentPromptContext): Promise<string> {
-    // Use existing prompt builder + inject career DNA and knowledge
-    const basePrompt = buildAgentSystemPrompt();
+    const { loadAgentMD } = await import("@/lib/agent/load-agent-md");
+    const basePrompt = loadAgentMD("general").body;
 
     return `${basePrompt}
 
