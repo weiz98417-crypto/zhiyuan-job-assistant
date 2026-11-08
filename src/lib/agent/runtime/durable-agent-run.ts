@@ -51,6 +51,7 @@ export interface AgentRunSnapshot {
   depth: number;
   ownerId: string | null;
   fencingToken: number;
+  executionEpoch: number;
   heartbeatAt: string | null;
   leaseExpiresAt: string | null;
   createdAt: string;
@@ -104,6 +105,7 @@ export interface RecordAgentRunEventCommand {
   runId: string;
   workerId: string;
   fencingToken: number;
+  executionEpoch?: number;
   type: string;
   payload: Record<string, unknown>;
 }
@@ -126,6 +128,7 @@ export interface SaveAgentRunCheckpointCommand {
   runId: string;
   workerId: string;
   fencingToken: number;
+  executionEpoch?: number;
   boundary: string;
   context: Record<string, unknown>;
   plan: Record<string, unknown>;
@@ -253,6 +256,7 @@ export interface AgentRunStore {
   consumeInputs(command: ConsumeAgentRunInputsCommand): Promise<void>;
   recordEvent(command: RecordAgentRunEventCommand): Promise<AgentRunEvent>;
   heartbeat(command: HeartbeatAgentRunCommand): Promise<AgentRunSnapshot>;
+  bumpExecutionEpoch(command: { runId: string; workerId: string; fencingToken: number }): Promise<number>;
   listRuns(
     principal: ExecutionPrincipal,
     options?: { conversationId?: number; activeOnly?: boolean; limit?: number },
@@ -260,7 +264,7 @@ export interface AgentRunStore {
 }
 
 export class DurableAgentRunService {
-  constructor(private readonly store: AgentRunStore) {}
+  constructor(private readonly store: AgentRunStore, private readonly cancelJobs?: (principal: ExecutionPrincipal, runId: string) => Promise<unknown>) {}
 
   createRun(
     principal: ExecutionPrincipal,
@@ -279,6 +283,10 @@ export class DurableAgentRunService {
 
   transitionRun(command: TransitionAgentRunCommand): Promise<AgentRunSnapshot> {
     return this.store.transitionRun(command);
+  }
+
+  bumpExecutionEpoch(command: { runId: string; workerId: string; fencingToken: number }): Promise<number> {
+    return this.store.bumpExecutionEpoch(command);
   }
 
   listEvents(
@@ -301,14 +309,16 @@ export class DurableAgentRunService {
     return this.store.getLatestCheckpoint(principal, runId);
   }
 
-  requestCancel(
+  async requestCancel(
     principal: ExecutionPrincipal,
     runId: string,
     requestId: string,
     parentFence?: ResearchParentFence,
   ): Promise<AgentRunSnapshot> {
     if (!requestId.trim()) throw new Error("Cancel requestId is required");
-    return this.store.requestCancel(principal, runId, requestId, parentFence);
+    const run = await this.store.requestCancel(principal, runId, requestId, parentFence);
+    await this.cancelJobs?.(principal, runId).catch(() => undefined);
+    return run;
   }
 
   requestPause(principal: ExecutionPrincipal, runId: string, requestId: string): Promise<AgentRunSnapshot> {
@@ -476,6 +486,7 @@ export class InMemoryAgentRunStore implements AgentRunStore {
       depth,
       ownerId: null,
       fencingToken: 0,
+      executionEpoch: 0,
       heartbeatAt: null,
       leaseExpiresAt: null,
       createdAt: now,
@@ -578,7 +589,9 @@ export class InMemoryAgentRunStore implements AgentRunStore {
   async saveCheckpoint(command: SaveAgentRunCheckpointCommand): Promise<AgentRunCheckpoint> {
     const run = this.runsById.get(command.runId);
     if (!run) throw new Error("Agent Run not found");
-    const owned = run.ownerId === command.workerId && run.fencingToken === command.fencingToken;
+    const owned = run.ownerId === command.workerId
+      && run.fencingToken === command.fencingToken
+      && (command.executionEpoch === undefined || command.executionEpoch === run.executionEpoch);
     const gateOpenerFinishing = run.status === "waiting_user"
       && run.ownerId === null
       && run.fencingToken === command.fencingToken;
@@ -896,7 +909,9 @@ export class InMemoryAgentRunStore implements AgentRunStore {
   async recordEvent(command: RecordAgentRunEventCommand): Promise<AgentRunEvent> {
     const run = this.runsById.get(command.runId);
     if (!run) throw new Error("Agent Run not found");
-    const owned = run.ownerId === command.workerId && run.fencingToken === command.fencingToken;
+    const owned = run.ownerId === command.workerId
+      && run.fencingToken === command.fencingToken
+      && (command.executionEpoch === undefined || command.executionEpoch === run.executionEpoch);
     const gateOpenerFinishing = run.status === "waiting_user"
       && run.ownerId === null
       && run.fencingToken === command.fencingToken;
@@ -906,6 +921,17 @@ export class InMemoryAgentRunStore implements AgentRunStore {
     run.snapshotVersion += 1;
     this.appendEvent(run, command.type, command.payload);
     return { ...this.eventsByRun.get(run.id)!.at(-1)!, payload: { ...command.payload } };
+  }
+
+  async bumpExecutionEpoch(command: { runId: string; workerId: string; fencingToken: number }): Promise<number> {
+    const run = this.runsById.get(command.runId);
+    if (!run) throw new Error("Agent Run not found");
+    if (run.ownerId !== command.workerId || run.fencingToken !== command.fencingToken
+      || !["running", "recovering", "verifying", "cancel_requested"].includes(run.status)) {
+      throw new Error("Stale Agent Run owner");
+    }
+    run.executionEpoch += 1;
+    return run.executionEpoch;
   }
 
   async heartbeat(command: HeartbeatAgentRunCommand): Promise<AgentRunSnapshot> {

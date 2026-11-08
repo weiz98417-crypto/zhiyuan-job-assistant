@@ -90,6 +90,7 @@ export class AgentWorker {
     const run = await this.options.runtime.claimNextRun({ workerId: this.options.workerId });
     if (!run) return null;
     if (run.status === "cancel_requested") {
+      await this.reconcileBeforeTerminal({ userId: run.userId }, run, new AbortController().signal);
       return this.options.runtime.transitionRun({
         runId: run.id,
         workerId: this.options.workerId,
@@ -102,10 +103,11 @@ export class AgentWorker {
     const attemptStartedAt = Date.now();
     const checkpoint = await this.options.runtime.getLatestCheckpoint(principal, run.id);
     const controller = new AbortController();
+    let execution: Promise<AgentRunExecutionResult> | undefined;
     const budgets = budgetState(checkpoint?.budgets || run.budgets);
     const attemptDeadlineMs = Math.max(1, this.options.attemptDeadlineMs || 180_000);
     const deadlineTimer = setTimeout(() => {
-      controller.abort(new Error("provider timeout: model attempt deadline exceeded"));
+      controller.abort(cancelError("deadline", "provider timeout: model attempt deadline exceeded"));
     }, attemptDeadlineMs);
     const heartbeatTimer = setInterval(() => {
       void this.options.runtime.heartbeat({
@@ -113,7 +115,12 @@ export class AgentWorker {
         workerId: this.options.workerId,
         fencingToken: run.fencingToken,
         leaseMs: 30_000,
-      }).catch(() => controller.abort());
+      }).catch(async () => {
+        const current = await this.options.runtime.getRun(principal, run.id).catch(() => null);
+        controller.abort(current?.status === "cancel_requested"
+          ? cancelError("user_cancel", "用户已取消运行")
+          : cancelError("lease_lost", "Agent Run lease 已失效"));
+      });
     }, 10_000);
 
     try {
@@ -159,7 +166,7 @@ export class AgentWorker {
           nextStatus: "waiting_user",
         });
       }
-      const execution = this.options.engine.execute({ run, checkpoint, signal: controller.signal });
+      execution = this.options.engine.execute({ run, checkpoint, signal: controller.signal });
       const aborted = new Promise<never>((_resolve, reject) => {
         controller.signal.addEventListener("abort", () => {
           reject(controller.signal.reason instanceof Error
@@ -231,71 +238,109 @@ export class AgentWorker {
         throw error;
       }
     } catch (error) {
-      const currentAfterError = await this.options.runtime.getRun(principal, run.id);
-      if (currentAfterError?.status === "cancel_requested") {
+      // Drain the abandoned execution before recovery writes so it cannot interleave;
+      // bump the epoch so any late writes from the old execution are fence-rejected.
+      if (controller.signal.aborted && execution) {
+        await new Promise<void>((resolve) => {
+          const grace = setTimeout(resolve, EXECUTION_DRAIN_GRACE_MS);
+          execution!.catch(() => undefined).finally(() => { clearTimeout(grace); resolve(); });
+        });
+        await this.options.runtime.bumpExecutionEpoch({
+          runId: run.id,
+          workerId: this.options.workerId,
+          fencingToken: run.fencingToken,
+        }).catch(() => undefined);
+      }
+      try {
+        const currentAfterError = await this.options.runtime.getRun(principal, run.id);
+        if (currentAfterError?.status === "cancel_requested") {
+          await this.reconcileBeforeTerminal(principal, run, controller.signal);
+          return this.options.runtime.transitionRun({
+            runId: run.id,
+            workerId: this.options.workerId,
+            fencingToken: run.fencingToken,
+            nextStatus: "cancelled",
+          });
+        }
+        if (cancelKindOf(error) === "lease_lost") {
+          return currentAfterError ?? null;
+        }
+        const observation = observationFromError(error);
+        const latestCheckpoint = await this.options.runtime.getLatestCheckpoint(principal, run.id);
+        const currentBudgets = budgetState(latestCheckpoint?.budgets || checkpoint?.budgets || run.budgets);
+        const nextBudgets = consumeRecoveryBudget(
+          currentBudgets,
+          observation.fingerprint,
+          Date.now() - attemptStartedAt,
+        );
+        const decision = this.recoverySupervisor.decide(observation, nextBudgets);
+        const decidedBudgets = recordRecoveryAction(nextBudgets, decision.action);
+        await this.options.runtime.recordEvent({
+          runId: run.id,
+          workerId: this.options.workerId,
+          fencingToken: run.fencingToken,
+          type: "run.recovery_decided",
+          payload: { observation, decision },
+        });
+        await this.options.runtime.saveCheckpoint({
+          runId: run.id,
+          workerId: this.options.workerId,
+          fencingToken: run.fencingToken,
+          boundary: "recovery_observed",
+          context: {
+            ...(latestCheckpoint?.context || checkpoint?.context || {}),
+            recovery: { observation, decision },
+          },
+          plan: latestCheckpoint?.plan || checkpoint?.plan || {},
+          budgets: serializeBudgets(decidedBudgets),
+          factRefs: latestCheckpoint?.factRefs || checkpoint?.factRefs || [],
+        });
+        if (decision.terminal) {
+          await this.reconcileBeforeTerminal(principal, run, controller.signal);
+          return this.options.runtime.transitionRun({
+            runId: run.id,
+            workerId: this.options.workerId,
+            fencingToken: run.fencingToken,
+            nextStatus: "failed",
+            observation,
+            error: safeRunError(observation),
+          });
+        }
+        await this.options.runtime.transitionRun({
+          runId: run.id,
+          workerId: this.options.workerId,
+          fencingToken: run.fencingToken,
+          nextStatus: "recovering",
+        });
         return this.options.runtime.transitionRun({
           runId: run.id,
           workerId: this.options.workerId,
           fencingToken: run.fencingToken,
-          nextStatus: "cancelled",
+          nextStatus: decision.nextStatus === "waiting_user" ? "waiting_user" : "queued",
         });
+      } catch (recoveryError) {
+        // The run was reclaimed by another worker mid-recovery: stop quietly instead
+        // of crashing runForever (and the whole process) over a single run's lease race.
+        if (isStaleOwnerError(recoveryError)) {
+          return await this.options.runtime.getRun(principal, run.id).catch(() => null);
+        }
+        throw recoveryError;
       }
-      const observation = observationFromError(error);
-      const latestCheckpoint = await this.options.runtime.getLatestCheckpoint(principal, run.id);
-      const currentBudgets = budgetState(latestCheckpoint?.budgets || checkpoint?.budgets || run.budgets);
-      const nextBudgets = consumeRecoveryBudget(
-        currentBudgets,
-        observation.fingerprint,
-        Date.now() - attemptStartedAt,
-      );
-      const decision = this.recoverySupervisor.decide(observation, nextBudgets);
-      const decidedBudgets = recordRecoveryAction(nextBudgets, decision.action);
-      await this.options.runtime.recordEvent({
-        runId: run.id,
-        workerId: this.options.workerId,
-        fencingToken: run.fencingToken,
-        type: "run.recovery_decided",
-        payload: { observation, decision },
-      });
-      await this.options.runtime.saveCheckpoint({
-        runId: run.id,
-        workerId: this.options.workerId,
-        fencingToken: run.fencingToken,
-        boundary: "recovery_observed",
-        context: {
-          ...(latestCheckpoint?.context || checkpoint?.context || {}),
-          recovery: { observation, decision },
-        },
-        plan: latestCheckpoint?.plan || checkpoint?.plan || {},
-        budgets: serializeBudgets(decidedBudgets),
-        factRefs: latestCheckpoint?.factRefs || checkpoint?.factRefs || [],
-      });
-      if (decision.terminal) {
-        return this.options.runtime.transitionRun({
-          runId: run.id,
-          workerId: this.options.workerId,
-          fencingToken: run.fencingToken,
-          nextStatus: "failed",
-          observation,
-          error: safeRunError(observation),
-        });
-      }
-      await this.options.runtime.transitionRun({
-        runId: run.id,
-        workerId: this.options.workerId,
-        fencingToken: run.fencingToken,
-        nextStatus: "recovering",
-      });
-      return this.options.runtime.transitionRun({
-        runId: run.id,
-        workerId: this.options.workerId,
-        fencingToken: run.fencingToken,
-        nextStatus: decision.nextStatus === "waiting_user" ? "waiting_user" : "queued",
-      });
     } finally {
       clearTimeout(deadlineTimer);
       clearInterval(heartbeatTimer);
     }
+  }
+
+  private async reconcileBeforeTerminal(principal: { userId: string }, run: AgentRunSnapshot, signal: AbortSignal): Promise<void> {
+    if (!this.options.reconcileOutstanding) return;
+    await this.options.reconcileOutstanding({
+      principal,
+      runId: run.id,
+      workerId: this.options.workerId,
+      fencingToken: run.fencingToken,
+      signal,
+    }).catch(() => undefined);
   }
 }
 
@@ -310,35 +355,57 @@ function delay(milliseconds: number, signal?: AbortSignal): Promise<void> {
   });
 }
 
+const EXECUTION_DRAIN_GRACE_MS = 5_000;
+
+type CancelKind = "user_cancel" | "deadline" | "lease_lost";
+
+function cancelError(kind: CancelKind, message: string): Error {
+  return Object.assign(new Error(message), { cancelKind: kind });
+}
+
+function cancelKindOf(error: unknown): CancelKind | null {
+  const kind = (error as { cancelKind?: unknown } | null)?.cancelKind;
+  return kind === "user_cancel" || kind === "deadline" || kind === "lease_lost" ? kind : null;
+}
+
+function isStaleOwnerError(error: unknown): boolean {
+  return error instanceof Error && error.message.includes("Stale Agent Run owner");
+}
+
 function observationFromError(error: unknown): AgentRuntimeObservation {
   const message = error instanceof Error ? error.message : "Agent execution failed";
   const lower = message.toLowerCase();
+  const needsReconciliation = /尚未确认|需要对账|工具执行结果/.test(message);
   const contextOverflow = /context length|context window|maximum context|too many tokens|token limit/.test(lower);
-  const category: AgentRuntimeObservation["category"] = contextOverflow
-    ? "provider"
-    : /timeout|network|connection|socket|econnreset|429|5\d\d/.test(lower)
+  const category: AgentRuntimeObservation["category"] = needsReconciliation
+    ? "tool_transient"
+    : contextOverflow
       ? "provider"
-      : /contract unmet/.test(lower)
-        ? "contract_unmet"
-        : /invalid (argument|parameter)|missing required|json|validation/.test(lower)
-          ? "tool_validation"
-          : /postgres|database|deadlock|serialization/.test(lower)
-            ? "database"
-            : /tool/.test(lower)
-              ? "tool_transient"
-              : "unknown";
-  const recoveryCapabilities = contextOverflow
-    ? ["compact_context"]
-    : category === "provider"
-      ? ["retry"]
-      : category === "tool_validation"
-        ? ["parameter_repair", "safe_tool_replan"]
-        : ["safe_tool_replan"];
+      : /timeout|network|connection|socket|econnreset|429|5\d\d/.test(lower)
+        ? "provider"
+        : /contract unmet/.test(lower)
+          ? "contract_unmet"
+          : /invalid (argument|parameter)|missing required|json|validation/.test(lower)
+            ? "tool_validation"
+            : /postgres|database|deadlock|serialization/.test(lower)
+              ? "database"
+              : /tool/.test(lower)
+                ? "tool_transient"
+                : "unknown";
+  const recoveryCapabilities = needsReconciliation
+    ? ["reconcile"]
+    : contextOverflow
+      ? ["compact_context"]
+      : category === "provider"
+        ? ["retry"]
+        : category === "tool_validation"
+          ? ["parameter_repair", "safe_tool_replan"]
+          : ["safe_tool_replan"];
   return {
     category,
     stage: "model_attempt",
-    retryability: category === "provider" && !contextOverflow ? "retry" : "replan",
-    effectState: "not_dispatched",
+    retryability: category === "provider" && !contextOverflow && !needsReconciliation ? "retry" : "replan",
+    effectState: needsReconciliation ? "unknown" : "not_dispatched",
     fingerprint: `${category}:${lower.replace(/\d+/g, "#").slice(0, 120)}`,
     userSafeSummary: contextOverflow
       ? "上下文超过模型窗口，正在压缩后继续"

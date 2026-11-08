@@ -111,7 +111,7 @@ describe("ticket 05: model stream policy", () => {
     expect(parsed.incomplete).toBe(true);
   });
 
-  it("returns tool calls only when finish_reason=tool_calls and arguments parse", async () => {
+  it("returns complete tool calls when arguments parse and the stream ends normally", async () => {
     const parsed = await parseToolCallStream(sseResponse([
       'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"search","arguments":"{\\"q\\":\\"hi\\"}"}}]}}]}\n\n',
       'data: {"choices":[{"delta":{},"finish_reason":"tool_calls"}]}\n\n',

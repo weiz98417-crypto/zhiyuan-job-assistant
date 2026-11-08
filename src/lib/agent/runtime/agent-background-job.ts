@@ -76,6 +76,8 @@ export interface AgentBackgroundJobStore {
   complete(command: CompleteAgentBackgroundJobCommand): Promise<AgentBackgroundJobSnapshot>;
   fail(command: FailAgentBackgroundJobCommand): Promise<AgentBackgroundJobSnapshot>;
   heartbeat(command: HeartbeatAgentBackgroundJobCommand): Promise<AgentBackgroundJobSnapshot>;
+  cancel(command: { jobId: string; workerId: string; fencingToken: number }): Promise<AgentBackgroundJobSnapshot>;
+  cancelForRun(principal: ExecutionPrincipal, runId: string): Promise<number>;
   get(principal: ExecutionPrincipal, jobId: string): Promise<AgentBackgroundJobSnapshot | null>;
 }
 
@@ -103,6 +105,14 @@ export class AgentBackgroundJobService {
 
   heartbeat(command: HeartbeatAgentBackgroundJobCommand): Promise<AgentBackgroundJobSnapshot> {
     return this.store.heartbeat(command);
+  }
+
+  cancelJob(command: { jobId: string; workerId: string; fencingToken: number }): Promise<AgentBackgroundJobSnapshot> {
+    return this.store.cancel(command);
+  }
+
+  cancelJobsForRun(principal: ExecutionPrincipal, runId: string): Promise<number> {
+    return this.store.cancelForRun(principal, runId);
   }
 
   getJob(principal: ExecutionPrincipal, jobId: string): Promise<AgentBackgroundJobSnapshot | null> {
@@ -152,13 +162,14 @@ export class InMemoryAgentBackgroundJobStore implements AgentBackgroundJobStore 
     const claimable = Array.from(this.jobs.values())
       .filter((job) => {
         if ((job.status === "queued" || job.status === "waiting") && Date.parse(job.wakeAt) <= now.getTime()) return true;
+        if (job.status === "cancel_requested" && job.ownerId === null) return true;
         return job.status === "running"
           && Boolean(job.leaseExpiresAt)
           && Date.parse(job.leaseExpiresAt!) <= now.getTime();
       })
       .sort((left, right) => Date.parse(left.wakeAt) - Date.parse(right.wakeAt))[0];
     if (!claimable) return null;
-    claimable.status = "running";
+    claimable.status = claimable.status === "cancel_requested" ? "cancel_requested" : "running";
     claimable.ownerId = command.workerId;
     claimable.fencingToken += 1;
     claimable.leaseExpiresAt = new Date(now.getTime() + leaseMs).toISOString();
@@ -194,10 +205,37 @@ export class InMemoryAgentBackgroundJobStore implements AgentBackgroundJobStore 
 
   async heartbeat(command: HeartbeatAgentBackgroundJobCommand): Promise<AgentBackgroundJobSnapshot> {
     const job = this.owned(command.jobId, command.workerId, command.fencingToken);
+    if (job.status === "cancel_requested") throw new Error("Background job cancel requested");
     const now = command.now || new Date();
     job.leaseExpiresAt = new Date(now.getTime() + Math.max(1, command.leaseMs || 30_000)).toISOString();
     job.updatedAt = now.toISOString();
     return clone(job);
+  }
+
+  async cancel(command: { jobId: string; workerId: string; fencingToken: number }): Promise<AgentBackgroundJobSnapshot> {
+    const job = this.owned(command.jobId, command.workerId, command.fencingToken);
+    const now = new Date().toISOString();
+    job.status = "cancelled";
+    job.ownerId = null;
+    job.leaseExpiresAt = null;
+    job.updatedAt = now;
+    job.completedAt = now;
+    return clone(job);
+  }
+
+  async cancelForRun(principal: ExecutionPrincipal, runId: string): Promise<number> {
+    let count = 0;
+    const now = new Date().toISOString();
+    for (const job of this.jobs.values()) {
+      if (job.runId !== runId || job.userId !== principal.userId) continue;
+      if (["queued", "waiting", "running", "cancel_requested"].includes(job.status)) {
+        job.status = "cancel_requested";
+        job.wakeAt = now;
+        job.updatedAt = now;
+        count += 1;
+      }
+    }
+    return count;
   }
 
   async get(principal: ExecutionPrincipal, jobId: string): Promise<AgentBackgroundJobSnapshot | null> {

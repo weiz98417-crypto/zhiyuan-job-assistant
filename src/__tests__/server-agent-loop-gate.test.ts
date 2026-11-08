@@ -17,7 +17,7 @@ afterEach(() => {
 });
 
 describe("durable server Agent Loop gates", () => {
-  it.each(["prose", "native_tool"])("rejects a token-limited %s response before publishing or executing it", async (kind) => {
+  it.each(["prose", "native_tool"])("never executes a truncated tool call from a token-limited %s response", async (kind) => {
     vi.stubEnv("DEEPSEEK_API_KEY", "test-key");
     executeGovernedRuntimeTool.mockResolvedValue({ runDirective: "wait_user", attempt: { result: { success: true, data: {} } } });
     const delta = kind === "native_tool"
@@ -31,8 +31,15 @@ describe("durable server Agent Loop gates", () => {
       executionContext: { principal: { userId: "truncated-owner" }, runId: "truncated-run", workerId: "truncated-worker", fencingToken: 1,
         allowlist: ["get_profile"] } })) events.push(event);
     expect(executeGovernedRuntimeTool).not.toHaveBeenCalled();
-    expect(events.some((event) => event.type === "error")).toBe(true);
-    expect(events.some((event) => event.type === "text" || event.type === "tool_call")).toBe(false);
+    expect(events.some((event) => event.type === "tool_call")).toBe(false);
+    if (kind === "prose") {
+      // finish_reason=length keeps the partial answer (ticket 05); truncation status is wired in ticket 10/11.
+      expect(events.some((event) => event.type === "text")).toBe(true);
+    } else {
+      // A truncated tool call with no prose yields no valid answer → error, no text.
+      expect(events.some((event) => event.type === "error")).toBe(true);
+      expect(events.some((event) => event.type === "text")).toBe(false);
+    }
   });
 
   it("publishes a complete response with the provider stop reason", async () => {

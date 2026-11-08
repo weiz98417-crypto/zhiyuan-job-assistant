@@ -318,10 +318,12 @@ export async function parseToolCallStream(
   }
 
   const fragments = Array.from(toolCallFragments.values());
-  const toolsValid = finishReason === "tool_calls" && fragments.length > 0
+  const normalEnd = sawDone || finishReason !== "";
+  // Execute tool calls only when the stream ended normally (not truncated) and every
+  // argument fragment is complete JSON; half-streamed or truncated calls never execute.
+  const toolsValid = normalEnd && finishReason !== "length" && fragments.length > 0
     && fragments.every((f) => { try { JSON.parse(f.arguments); return true; } catch { return false; } });
   const toolCalls = toolsValid ? fragments : [];
-  const normalEnd = sawDone || finishReason !== "";
   const truncated = finishReason === "length";
   const incomplete = !normalEnd || timeoutPhase !== ""
     || finishReason === "aborted" || finishReason === "insufficient_system_resource"

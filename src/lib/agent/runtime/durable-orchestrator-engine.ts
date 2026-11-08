@@ -458,6 +458,7 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
           runId: input.run.id,
           workerId: input.run.ownerId!,
           fencingToken: input.run.fencingToken,
+          executionEpoch: input.run.executionEpoch,
           type: "run.ui_event",
           payload: {
             event: {
@@ -1015,7 +1016,8 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
         if (event.type === "error") pendingRecoverableFailure = String(event.message || "Agent execution failed");
       }
     } catch (error) {
-      await publishText("", true).catch(() => undefined);
+      const cancelKind = (input.signal.reason as { cancelKind?: string } | null)?.cancelKind;
+      await publishText(cancelKind === "user_cancel" ? assistantText : "", true).catch(() => undefined);
       const interruptedCheckpoint = await this.saveInterruptedOutput({
         input,
         assistantText,
@@ -1037,6 +1039,7 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
         runId: input.run.id,
         workerId: input.run.ownerId!,
         fencingToken: input.run.fencingToken,
+        executionEpoch: input.run.executionEpoch,
         type: "run.model_output_interrupted",
         payload: interruptedEvidencePayload(assistantText, interruptedCheckpoint?.id),
       }).catch(() => undefined);
@@ -1095,6 +1098,7 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
         runId: input.run.id,
         workerId: input.run.ownerId!,
         fencingToken: input.run.fencingToken,
+        executionEpoch: input.run.executionEpoch,
         type: "run.model_output_interrupted",
         payload: interruptedEvidencePayload(assistantText, interruptedCheckpoint.id),
       });
@@ -1241,10 +1245,12 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
           }
         : undefined,
     };
+    if (input.signal.aborted) throw new Error("Agent execution cancelled");
     await this.options.runtime.saveCheckpoint({
       runId: input.run.id,
       workerId: input.run.ownerId!,
       fencingToken: input.run.fencingToken,
+      executionEpoch: input.run.executionEpoch,
       boundary: "after_model",
       effectiveTask: contract ? { contract, agentId: effectiveAgentId } : undefined,
       context: {
@@ -1296,6 +1302,7 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
       runId: input.input.run.id,
       workerId: input.input.run.ownerId!,
       fencingToken: input.input.run.fencingToken,
+      executionEpoch: input.input.run.executionEpoch,
       boundary: "model_interrupted",
       effectiveTask: contract ? { contract, agentId: specialistHandoff ? current!.agentId : taskAgentId(contract.taskType) } : undefined,
       context: {
@@ -1328,6 +1335,7 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
     completion: StoredModelCompletion,
     conversationMessages = executionConversationMessages(input.checkpoint?.context.conversationMessages),
   ): Promise<AgentRunExecutionResult> {
+    if (input.signal.aborted) throw new Error("Agent execution cancelled");
     const principal = { userId: input.run.userId };
     const failedAssistantText = completion.failure ? completion.assistantText?.trim() : undefined;
     const failedAssistantItemId = `run:${input.run.id}:completion:${completion.id}:assistant`;
@@ -1358,6 +1366,7 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
         runId: input.run.id,
         workerId: input.run.ownerId!,
         fencingToken: input.run.fencingToken,
+        executionEpoch: input.run.executionEpoch,
         type: "run.response_failed",
         payload: { completionId: completion.id, ...completion.failure },
       });
@@ -1374,6 +1383,7 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
           runId: input.run.id,
           workerId: input.run.ownerId!,
           fencingToken: input.run.fencingToken,
+          executionEpoch: input.run.executionEpoch,
           type: "run.contract_evaluated",
           payload: {
             completionId: completion.id,
@@ -1391,6 +1401,7 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
     // completion only after the final outcome, while retaining every evaluation.
     if (!events.some((event) => event.type === "run.model_output_complete" && event.payload.completionId === completion.id)) {
       await this.options.runtime.recordEvent({ runId: input.run.id, workerId: input.run.ownerId!, fencingToken: input.run.fencingToken,
+        executionEpoch: input.run.executionEpoch,
         type: "run.model_output_complete", payload: { completionId: completion.id, charCount: completion.charCount, toolResultCount: completion.toolResultCount } });
     }
     await this.saveConversation(principal, input.run.conversationId, conversationMessages);
@@ -1406,6 +1417,7 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
           runId: input.run.id,
           workerId: input.run.ownerId!,
           fencingToken: input.run.fencingToken,
+          executionEpoch: input.run.executionEpoch,
           type: "run.ui_event",
           payload: {
             completionId: completion.id,

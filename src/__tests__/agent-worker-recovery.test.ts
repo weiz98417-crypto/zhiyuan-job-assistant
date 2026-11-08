@@ -171,7 +171,7 @@ describe("Agent Worker recovery", () => {
     }
     const run = await runtime.getRun({ userId: "user-bounded" }, created.run.id);
 
-    expect({ executions, status: run?.status }).toEqual({ executions: 4, status: "failed" });
+    expect({ executions, status: run?.status }).toEqual({ executions: 3, status: "failed" });
   });
 
   it("treats a Gate-committed Run as normal waiting instead of a stale-owner failure", async () => {

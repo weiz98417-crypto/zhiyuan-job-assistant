@@ -38,6 +38,7 @@ export function runReceipt(run: AgentRunSnapshot): AgentRunSnapshot {
     depth: run.depth,
     ownerId: run.ownerId,
     fencingToken: run.fencingToken,
+    executionEpoch: run.executionEpoch,
     heartbeatAt: run.heartbeatAt,
     leaseExpiresAt: run.leaseExpiresAt,
     createdAt: run.createdAt,

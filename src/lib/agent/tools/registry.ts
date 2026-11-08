@@ -193,7 +193,17 @@ export class ToolRegistry {
               : new Error(`tool execution aborted: ${name}`));
           }, { once: true });
         });
-        return Promise.race([execution, aborted]);
+        try {
+          return await Promise.race([execution, aborted]);
+        } catch (err) {
+          // Keep the slot until the handler settles so browser/write limit-1 cannot
+          // interleave with a still-running handler; bounded grace avoids deadlock.
+          await new Promise<void>((resolve) => {
+            const grace = setTimeout(resolve, 10_000);
+            execution.catch(() => undefined).finally(() => { clearTimeout(grace); resolve(); });
+          });
+          throw err;
+        }
       }, controller.signal);
       return enforceReadBackSuccessGate(name, result, params);
     } catch (err) {
@@ -206,7 +216,7 @@ export class ToolRegistry {
         error: err instanceof Error ? err.message : "Tool execution error",
         errorCategory: "transient",
         recoverable: true,
-        rawData: { dispatchState: "unknown" },
+        rawData: { dispatchState: handlerDispatched ? "unknown" : "not_dispatched" },
       };
     } finally {
       clearTimeout(deadlineTimer);

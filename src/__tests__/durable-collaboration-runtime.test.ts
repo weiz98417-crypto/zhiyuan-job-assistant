@@ -50,7 +50,7 @@ describe("Runtime governed collaboration", () => {
       sourceArtifactIds: ["positioning-source"], limitations: ["此隔离回归使用受控模型输出，尚未验证真实市场来源。"] };
     const chunks = [
       { choices: [{ delta: { tool_calls: [{ index: 0, id: "positioning-delegate", function: { name: "delegate_research",
-        arguments: JSON.stringify({ target_agent_id: "general", goal, dependency: "required" }) } }] } }] },
+        arguments: JSON.stringify({ target_agent_id: "general", goal, dependency: "required" }) } }] }, finish_reason: "tool_calls" }] },
       { choices: [{ delta: { content: "专家结果已回收，但真实市场来源未核实，两个方向仍是待验证假设；未保存画像或启动投递。" } }] },
     ];
     vi.stubEnv("DEEPSEEK_API_KEY", "fixture-model-key"); vi.stubEnv("ZHIPU_API_KEY", "");
@@ -237,13 +237,13 @@ describe("Runtime governed collaboration", () => {
         constraints: { writePolicy: "allowed", noProfileWrite: false, noResumeWrite: false, noReferenceResumeWrite: false } } });
     const responses = [
       { choices: [{ delta: { tool_calls: [{ index: 0, id: "worker-handoff-call", function: { name: "transfer_to_agent",
-        arguments: JSON.stringify({ target_agent_id: "evaluate", goal, reason: "继续核对" }) } }] } }] },
+        arguments: JSON.stringify({ target_agent_id: "evaluate", goal, reason: "继续核对" }) } }] }, finish_reason: "tool_calls" }] },
       { choices: [{ delta: { content: "交接审计尚未完成，需要恢复。" } }] },
       { choices: [{ delta: { content: "公开资料不足，建议先核对来源。" } }] },
     ];
     if (adapter === "default_empty") responses.splice(2, 0, { choices: [{ delta: {
       tool_calls: [{ index: 0, id: "hallucinated-profile-call", function: { name: "get_profile", arguments: "{}" } }],
-    } }] });
+    }, finish_reason: "tool_calls" }] });
     vi.stubEnv("DEEPSEEK_API_KEY", "fixture-model-key"); vi.stubEnv("ZHIPU_API_KEY", "");
     const model = vi.fn(async () => new Response("data: " + JSON.stringify(responses.shift()) + "\n\ndata: [DONE]\n\n",
       { headers: { "Content-Type": "text/event-stream" } }));
@@ -551,7 +551,7 @@ describe("Runtime governed collaboration", () => {
     const source = await attachSource(runtime, principal, run);
     const responses = [
       { choices: [{ delta: { tool_calls: [{ index: 0, id: "handoff-call", function: { name: "transfer_to_agent",
-        arguments: JSON.stringify({ target_agent_id: "evaluate", goal, reason: "核对经营风险", source_artifact_ids: [source.id] }) } }] } }] },
+        arguments: JSON.stringify({ target_agent_id: "evaluate", goal, reason: "核对经营风险", source_artifact_ids: [source.id] }) } }] }, finish_reason: "tool_calls" }] },
       { choices: [{ delta: { content: "需要先核对来源，再讨论经营风险。" } }] },
     ];
     vi.stubEnv("DEEPSEEK_API_KEY", "fixture-model-key"); vi.stubEnv("ZHIPU_API_KEY", "");
@@ -636,7 +636,7 @@ describe("Runtime governed collaboration", () => {
       sourceArtifactIds: ["loop-source-1"], limitations: ["企业资料不足。"] };
     const responses = [
       { choices: [{ delta: { tool_calls: [{ index: 0, id: "delegate-call", function: { name: "delegate_research",
-        arguments: JSON.stringify({ target_agent_id: "general", goal: "星河公司的经营风险", dependency: "required" }) } }] } }] },
+        arguments: JSON.stringify({ target_agent_id: "general", goal: "星河公司的经营风险", dependency: "required" }) } }] }, finish_reason: "tool_calls" }] },
       { choices: [{ delta: { content: "公开证据不足，建议先核对企业公告。" } }] },
     ];
     vi.stubEnv("DEEPSEEK_API_KEY", "fixture-model-key"); vi.stubEnv("ZHIPU_API_KEY", "");
@@ -753,7 +753,7 @@ async function executeParentWithInvalidResearch(dependency: "required" | "suppor
   } });
   const responses = [
     { choices: [{ delta: { tool_calls: [{ index: 0, id: "invalid-research-call", function: { name: "delegate_research",
-      arguments: JSON.stringify({ target_agent_id: "general", goal: "星河公司的经营风险", dependency }) } }] } }] },
+      arguments: JSON.stringify({ target_agent_id: "general", goal: "星河公司的经营风险", dependency }) } }] }, finish_reason: "tool_calls" }] },
     { choices: [{ delta: { content: "建议先核对企业资料再做决定。" } }] },
   ];
   vi.stubEnv("DEEPSEEK_API_KEY", "fixture-model-key"); vi.stubEnv("ZHIPU_API_KEY", "");

@@ -361,13 +361,14 @@ export class PostgresAgentRunStore implements AgentRunStore {
           WHERE id = $1
             AND fencing_token = $3
             AND (
-              owner_id = $2
+              (owner_id = $2
+                AND ($8::bigint IS NULL OR execution_epoch = $8::bigint))
               OR (status = 'waiting_user' AND owner_id IS NULL)
             )
           RETURNING *
         `, [command.runId, command.workerId, command.fencingToken, json(command.budgets),
           command.effectiveTask?.contract.taskType || null, command.effectiveTask?.agentId || null,
-          command.effectiveTask ? json(command.effectiveTask.contract) : null]);
+          command.effectiveTask ? json(command.effectiveTask.contract) : null, command.executionEpoch ?? null]);
         if (!updated.rows[0]) throw new Error("Stale Agent Run owner");
         const run = normalizeRun(updated.rows[0]);
         const inserted = await client.query(`
@@ -910,11 +911,12 @@ export class PostgresAgentRunStore implements AgentRunStore {
           WHERE id = $1
             AND fencing_token = $3
             AND (
-              owner_id = $2
+              (owner_id = $2
+                AND ($4::bigint IS NULL OR execution_epoch = $4::bigint))
               OR (status = 'waiting_user' AND owner_id IS NULL)
             )
           RETURNING *
-        `, [command.runId, command.workerId, command.fencingToken]);
+        `, [command.runId, command.workerId, command.fencingToken, command.executionEpoch ?? null]);
         if (!updated.rows[0]) throw new Error("Stale Agent Run owner");
         const run = normalizeRun(updated.rows[0]);
         await insertEventAndOutbox(client, {
@@ -958,6 +960,23 @@ export class PostgresAgentRunStore implements AgentRunStore {
       `, [command.runId, command.workerId, command.fencingToken, now, command.leaseMs ?? 30_000]);
       if (!result.rows[0]) throw new Error("Stale Agent Run owner");
       return normalizeRun(result.rows[0]);
+    });
+  }
+
+  async bumpExecutionEpoch(command: { runId: string; workerId: string; fencingToken: number }): Promise<number> {
+    return this.withClient(async (client) => {
+      const result = await client.query(`
+        UPDATE agent_runs
+        SET execution_epoch = execution_epoch + 1,
+            updated_at = now()
+        WHERE id = $1
+          AND owner_id = $2
+          AND fencing_token = $3
+          AND status IN ('running', 'recovering', 'verifying', 'cancel_requested')
+        RETURNING execution_epoch
+      `, [command.runId, command.workerId, command.fencingToken]);
+      if (!result.rows[0]) throw new Error("Stale Agent Run owner");
+      return Number(result.rows[0].execution_epoch);
     });
   }
 
@@ -1062,6 +1081,7 @@ function normalizeRun(row: Record<string, unknown>): AgentRunSnapshot {
     depth: Number(row.depth || 0),
     ownerId: row.owner_id ? String(row.owner_id) : null,
     fencingToken: Number(row.fencing_token || 0),
+    executionEpoch: Number(row.execution_epoch || 0),
     heartbeatAt: isoOrNull(row.heartbeat_at),
     leaseExpiresAt: isoOrNull(row.lease_expires_at),
     createdAt: iso(row.created_at),

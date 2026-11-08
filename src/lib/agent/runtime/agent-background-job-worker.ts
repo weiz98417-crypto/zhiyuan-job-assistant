@@ -30,6 +30,9 @@ export class AgentBackgroundJobWorker {
     if (this.draining) return null;
     const job = await this.options.jobs.claimNextJob({ workerId: this.options.workerId });
     if (!job) return null;
+    if (job.status === "cancel_requested") {
+      return this.options.jobs.cancelJob({ jobId: job.id, workerId: this.options.workerId, fencingToken: job.fencingToken });
+    }
     const handler = this.options.handlers[job.jobType];
     if (!handler) {
       return this.options.jobs.failJob({
@@ -54,8 +57,9 @@ export class AgentBackgroundJobWorker {
       }).catch(() => controller.abort(new Error("background job lease lost")));
     }, 10_000);
 
+    let execution: Promise<Record<string, unknown>> | undefined;
     try {
-      const execution = handler(job, controller.signal);
+      execution = handler(job, controller.signal);
       const aborted = new Promise<never>((_resolve, reject) => {
         controller.signal.addEventListener("abort", () => {
           reject(controller.signal.reason instanceof Error
@@ -71,6 +75,19 @@ export class AgentBackgroundJobWorker {
         result,
       });
     } catch (error) {
+      // Drain the handler before failing/retrying so a lease takeover or retry cannot
+      // double-dispatch a still-running handler.
+      if (execution) {
+        await new Promise<void>((resolve) => {
+          const grace = setTimeout(resolve, 10_000);
+          execution!.catch(() => undefined).finally(() => { clearTimeout(grace); resolve(); });
+        });
+      }
+      const current = await this.options.jobs.getJob({ userId: job.userId }, job.id).catch(() => null);
+      if (current?.status === "cancel_requested") {
+        return this.options.jobs.cancelJob({ jobId: job.id, workerId: this.options.workerId, fencingToken: job.fencingToken })
+          .catch(() => job);
+      }
       const maxAttempts = Math.max(1, this.options.maxAttempts || 3);
       const retryAt = job.fencingToken < maxAttempts
         ? new Date(Date.now() + Math.max(1, this.options.retryDelayMs || 5_000))

@@ -54,6 +54,7 @@ describe("agent run recovery status messages", () => {
       depth: 0,
       ownerId: null,
       fencingToken: 2,
+      executionEpoch: 0,
       heartbeatAt: "2026-06-16T00:00:01.000Z",
       leaseExpiresAt: "2026-06-16T00:00:31.000Z",
       createdAt: "2026-06-16T00:00:00.000Z",

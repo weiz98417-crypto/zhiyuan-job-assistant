@@ -150,11 +150,44 @@ export class PostgresAgentBackgroundJobStore implements AgentBackgroundJobStore 
       const updated = await client.query(`
         UPDATE agent_background_jobs
         SET lease_expires_at = $4::timestamptz + ($5::integer * interval '1 millisecond'), updated_at = $4::timestamptz
-        WHERE id = $1 AND owner_id = $2 AND fencing_token = $3 AND status IN ('running', 'cancel_requested')
+        WHERE id = $1 AND owner_id = $2 AND fencing_token = $3 AND status = 'running'
         RETURNING *
       `, [command.jobId, command.workerId, command.fencingToken, now, Math.max(1, command.leaseMs || 30_000)]);
       if (!updated.rows[0]) throw new Error("Background job fencing token mismatch");
       return normalizeJob(updated.rows[0]);
+    });
+  }
+
+  async cancel(command: { jobId: string; workerId: string; fencingToken: number }): Promise<AgentBackgroundJobSnapshot> {
+    return this.withClient(async (client) => {
+      await client.query("BEGIN");
+      try {
+        const updated = await client.query(`
+          UPDATE agent_background_jobs
+          SET status = 'cancelled', owner_id = NULL, lease_expires_at = NULL, completed_at = now(), updated_at = now()
+          WHERE id = $1 AND owner_id = $2 AND fencing_token = $3
+          RETURNING *
+        `, [command.jobId, command.workerId, command.fencingToken]);
+        if (!updated.rows[0]) throw new Error("Background job fencing token mismatch");
+        const job = normalizeJob(updated.rows[0]);
+        await wakeRun(client, job.runId);
+        await client.query("COMMIT");
+        return job;
+      } catch (error) {
+        await client.query("ROLLBACK");
+        throw error;
+      }
+    });
+  }
+
+  async cancelForRun(principal: ExecutionPrincipal, runId: string): Promise<number> {
+    return this.withClient(async (client) => {
+      const result = await client.query(`
+        UPDATE agent_background_jobs
+        SET status = 'cancel_requested', wake_at = now(), updated_at = now()
+        WHERE run_id = $1 AND user_id = $2 AND status IN ('queued', 'waiting', 'running', 'cancel_requested')
+      `, [runId, principal.userId]);
+      return result.rowCount ?? 0;
     });
   }
 
