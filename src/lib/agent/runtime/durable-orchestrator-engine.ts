@@ -34,10 +34,12 @@ import {
 import { buildCareerPositioningArtifact, buildCareerPositioningFallback, buildCareerPositioningReview, renderCareerPositioningReview, requestsCareerPositioningReview, parseCareerPositioningReview, verifyCareerPositioningReview, hasUnsupportedPositioningClaims, isCareerPositioningConfirmation, isGenericCareerPositioningCompletion, isUsableCareerPositioningResponse, parseCareerPositioningScene, scopeCareerPositioningMessages, type PositioningMessage } from "@/lib/agent/career-positioning-result";
 import { loadAgentMode } from "@/lib/server/agent-mode-service";
 import { loadCareerPositioningScene } from "@/lib/server/career-positioning-service";
+import { completeGroundingPrefix, repairPositioningResponse, verifyPositioningGrounding } from "@/lib/agent/positioning-grounding";
 import { buildServerRunContextDirectives } from "@/lib/agent/runtime/server-run-context-directives";
 import { buildContractForTask, constrainTaskContract } from "@/lib/agent/run-admission";
-import { taskAgentId } from "@/lib/agent/guided-session-state";
-import { deriveIntentConstraints } from "@/lib/agent/intent-constraints";
+import { finishGuidedSession, isConfirmedGuidedTaskSwitch, isExplicitGuidedTaskCancel, startOrContinueGuidedSession, taskAgentId } from "@/lib/agent/guided-session-state";
+import { savePositioningGuidedSession } from "@/lib/server/positioning-guided-session";
+import { deriveIntentConstraints, mergeIntentConstraints, resolveConversationIntentConstraints } from "@/lib/agent/intent-constraints";
 import type { VerifiedActionResult } from "@/lib/agent/verified-action";
 import { projectDurableUiEvent } from "@/lib/agent/runtime/run-event-projection";
 import { projectAssistantText } from "@/lib/agent/assistant-text-projection";
@@ -120,6 +122,7 @@ interface StoredToolFailure {
   message: string;
   category: string;
   recoverable: false;
+  effectState?: "applied" | "unknown";
 }
 
 export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngine {
@@ -198,8 +201,11 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
       latestInput: durableMessages.at(-1)?.content || (restrictedContext ? "" : String(input.checkpoint?.context.latestInput || "")),
       inspectImages: this.options.inspectImages, signal: input.signal,
     });
+    const conversationConstraints = mergeIntentConstraints(storedContract?.routing?.intentConstraints,
+      resolveConversationIntentConstraints(allContextInputs.filter((turn) => turn.content.persistInConversation !== false).map((turn) => turn.content.content)),
+      durableMessages.at(-1)?.content || storedContract?.target || "");
     const originalContract = storedContract
-      ? constrainTaskContract(storedContract, deriveIntentConstraints(storedContract.target + "\n" + durableMessages.map((message) => message.content).join("\n")), storedContract.target + "\n" + durableMessages.map((message) => message.content).join("\n"))
+      ? constrainTaskContract({ ...storedContract, routing: { ...storedContract.routing, intentConstraints: conversationConstraints } }, conversationConstraints)
       : null;
     const checkpointMatchingScope = typeof input.checkpoint?.context.jdMatchResume === "boolean"
       ? input.checkpoint.context.jdMatchResume
@@ -503,6 +509,18 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
     } catch {
       // Envelope failures must never block execution — the admitted contract stands.
     }
+    const priorGuided = sessionDirectives?.activeGuidedSession;
+    if (!restrictedContext && !specialistHandoff && !goalHandoff && input.run.conversationId !== null) {
+      if (priorGuided?.taskType === "career_positioning_guidance"
+        && (isExplicitGuidedTaskCancel(latestInput) || isConfirmedGuidedTaskSwitch(latestInput))) {
+        await savePositioningGuidedSession(principal, input.run.conversationId,
+          finishGuidedSession(priorGuided, "cancelled")!, input.run.createdAt, input.run.id);
+      } else if (contract?.taskType === "career_positioning_guidance") {
+        await savePositioningGuidedSession(principal, input.run.conversationId,
+          startOrContinueGuidedSession({ existing: priorGuided, taskType: "career_positioning_guidance", agentId: "profile" }),
+          input.run.createdAt, input.run.id);
+      }
+    }
     if (resumeProposalAction) {
       const actionContract = buildContractForTask("resume_edit", latestInput, undefined, contract?.routing?.intentConstraints);
       contract = constrainTaskContract(createAgentTaskContract({ taskType: "resume_edit", target: latestInput,
@@ -718,6 +736,19 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
     if (positioningFramework.trim()) completedCriteria.add("guidance framework loaded");
     let streamedText = "";
     let lastTextEventAt = 0;
+    let positioningGroundingFailure: "unsupported" | "unavailable" | null = null;
+    let positioningUnsupportedClaims: string[] = [];
+    let positioningFinalVerificationOnly = false;
+    const checkPositioning = async (text: string, sources: PositioningMessage[], phase: "prefix" | "final") => {
+      const started = Date.now();
+      const result = await verifyPositioningGrounding({ messages: sources, text, signal: input.signal });
+      await this.options.runtime.recordEvent({ runId: input.run.id, workerId: input.run.ownerId!, fencingToken: input.run.fencingToken,
+        type: "run.positioning_grounding_checked", payload: { phase, status: result.status,
+          ...(result.status === "unavailable" ? { reason: result.reason } : {}),
+          claimCount: result.status === "unsupported" ? result.claims.length : 0,
+          candidateHash: createHash("sha256").update(text).digest("hex"), latencyMs: Date.now() - started } });
+      return result;
+    };
     const publishText = async (content: string, force = false) => {
       if (content === streamedText || !force && streamedText && content.length - streamedText.length < 80 && Date.now() - lastTextEventAt < 150) return;
       const recorded = await this.options.runtime.recordEvent({ runId: input.run.id, workerId: input.run.ownerId!, fencingToken: input.run.fencingToken,
@@ -807,14 +838,32 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
         }
         if (event.type === "text") {
           assistantText += String(event.content || "");
+          if (pendingRecoverableFailure || terminalToolFailure) continue;
           // Only advisory prose can be streamed before final effect verification.
           // Scan the accumulated text so split protocol/credentials cannot leak.
-          if (!contract || ["general_chat", "career_positioning_guidance"].includes(contract.taskType)) {
+          if (!contract || contract.taskType === "general_chat") {
             const preview = projectAssistantText(assistantText);
             const rejected = preview.blockedSensitiveValue || contract?.taskType === "career_positioning_guidance"
               && (positioningResetInLoop || isGenericCareerPositioningCompletion(preview.text)
                 || hasUnsupportedPositioningClaims(preview.text, positioningMessages));
             await publishText(rejected ? "" : preview.text, Boolean(rejected));
+          } else if (contract.taskType === "career_positioning_guidance" && !positioningResetInLoop) {
+            if (!positioningGroundingFailure) {
+              const prefix = completeGroundingPrefix(assistantText);
+              const preview = projectAssistantText(prefix);
+              if (!positioningFinalVerificationOnly && !preview.blockedSensitiveValue && !isGenericCareerPositioningCompletion(preview.text)
+                && preview.text.trim() && preview.text !== streamedText
+                && !hasUnsupportedPositioningClaims(preview.text, positioningMessages)) {
+                const grounding = await checkPositioning(preview.text, positioningMessages, "prefix");
+                if (input.signal.aborted) throw new Error("Agent execution cancelled");
+                if (grounding.status === "grounded") await publishText(preview.text);
+                else if (grounding.status === "unsupported") {
+                  positioningGroundingFailure = grounding.status;
+                  positioningUnsupportedClaims = grounding.claims;
+                  await publishText("", true);
+                } else positioningFinalVerificationOnly = true;
+              }
+            }
           }
         }
         if (event.type === "agent_switch") {
@@ -899,6 +948,13 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
               data: event.data,
             };
             const positioningData = asRecord(latestSuccessfulToolResult.data);
+            if (positioningConfirmation && contract?.taskType === "profile_update"
+              && priorGuided?.taskType === "career_positioning_guidance" && input.run.conversationId !== null
+              && latestSuccessfulToolResult.name === "mine_profile"
+              && positioningData.done === true && positioningData.readBackVerified === true) {
+              await savePositioningGuidedSession(principal, input.run.conversationId,
+                finishGuidedSession(priorGuided, "completed")!, input.run.createdAt, input.run.id);
+            }
             if (latestSuccessfulToolResult.name === "mine_profile" && positioningData.reset === true && positioningData.readBackVerified === true) {
               const resetScene = parseCareerPositioningScene(positioningData.careerPositioningScene);
               if (!resetScene) throw new Error("成功的定位重置缺少来源场次边界");
@@ -1053,8 +1109,31 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
     const assistantProjection = projectAssistantText(assistantText);
     assistantText = assistantProjection.blockedSensitiveValue ? "" : assistantProjection.text;
     if (contract?.taskType === "career_positioning_guidance" && !isUsableCareerPositioningResponse(assistantText, responseSources)) assistantText = "";
-    if (terminalToolFailure && !assistantText.trim()) {
-      assistantText = `操作未能完成：${terminalToolFailure.message}`;
+    if (contract?.taskType === "career_positioning_guidance" && assistantText.trim() && !terminalToolFailure) {
+      const grounding = await checkPositioning(assistantText, responseSources, "final");
+      if (input.signal.aborted) throw new Error("Agent execution cancelled");
+      if (grounding.status === "grounded") {
+        positioningGroundingFailure = null;
+      } else {
+        positioningGroundingFailure = grounding.status;
+        if (grounding.status === "unsupported") positioningUnsupportedClaims = grounding.claims;
+      }
+    }
+    if (positioningGroundingFailure === "unsupported" && !terminalToolFailure) {
+      const repaired = await repairPositioningResponse({ messages: responseSources, text: assistantText,
+        claims: positioningUnsupportedClaims, signal: input.signal });
+      if (input.signal.aborted) throw new Error("Agent execution cancelled");
+      if (repaired) {
+        assistantText = repaired;
+        positioningGroundingFailure = null;
+      }
+    }
+    if (positioningGroundingFailure && !terminalToolFailure) {
+      terminalToolFailure = { toolName: "positioning_grounding", category: "permanent", recoverable: false,
+        message: positioningGroundingFailure === "unsupported"
+          ? "这次回复包含尚未得到你的陈述支持的判断，我没有展示它。请重试，我会保留已知事实和未知项。"
+          : "这次无法完成回复的事实核对，我没有展示未经核对的结论。请稍后重试。" };
+      assistantText = "";
     }
     if (assistantText.trim()) {
       addAssistantCriteria(contract, completedCriteria);
@@ -1068,6 +1147,18 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
           hasUserVisibleArtifact,
         })
       : null;
+    const completedEffectCriteria = contractOutcome?.gate.completedCriteria.filter((criterion) => [
+      "report persisted", "offer/report persisted", "reference resume persisted", "candidate signals extracted",
+    ].includes(criterion)) || [];
+    if (contractOutcome?.status === "failed" && completedEffectCriteria.length > 0 && !terminalToolFailure) {
+      terminalToolFailure = {
+        toolName: "persisted_effect_verification",
+        category: "permanent",
+        recoverable: false,
+        effectState: completedEffectCriteria.includes("candidate signals extracted") ? "unknown" : "applied",
+        message: `已完成的写入不会自动重做，后续验证未通过：${contractOutcome.gate.unmetCriteria.join(", ")}`,
+      };
+    }
     const recoveryActionAttempts = asRecord(input.checkpoint?.budgets.actionAttempts);
     const contractRecoveryExhausted = Number(recoveryActionAttempts.safe_tool_replan || 0) >= 2;
     const contractFailureExhausted = contractOutcome?.status === "failed" && contractRecoveryExhausted && !terminalToolFailure;
@@ -1086,14 +1177,19 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
     if (contractFailureExhausted) {
       terminalToolFailure = { toolName: "response_delivery", category: "permanent", recoverable: false,
         message: "本轮未能生成有效且符合任务要求的回答，已停止自动恢复。原始输入仍保留，请重试本轮。" };
-      assistantText = terminalToolFailure.message;
+      assistantText = "";
     } else if ((contractNoticeRequired || terminalToolFailure && contractOutcome?.replaceAssistantMessage) && contractOutcome?.safeMessage) {
       assistantText = contractOutcome.safeMessage;
     } else if (contractOutcome?.status === "waiting_user" && !assistantText.trim() && contractOutcome.safeMessage) {
       assistantText = contractOutcome.safeMessage;
     }
-    for (const limitation of supportingResearchLimitations.values()) {
-      if (!assistantText.includes(limitation)) assistantText += (assistantText ? "\n\n" : "") + limitation;
+    if (terminalToolFailure) {
+      assistantText = "";
+      await publishText("", true);
+    } else {
+      for (const limitation of supportingResearchLimitations.values()) {
+        if (!assistantText.includes(limitation)) assistantText += (assistantText ? "\n\n" : "") + limitation;
+      }
     }
     const completionId = modelCompletionId;
     const positioningReview = !contractRecoveryPending && !terminalToolFailure
@@ -1101,6 +1197,9 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
       && requestsCareerPositioningReview(latestInput)
       ? buildCareerPositioningReview(responseSources, `run:${input.run.id}:completion:${completionId}:assistant`) : null;
     if (positioningReview) assistantText += "\n\n" + renderCareerPositioningReview(positioningReview);
+    if (contract?.taskType === "career_positioning_guidance" && assistantText.trim() && !terminalToolFailure && !positioningGroundingFailure) {
+      await publishText(assistantText, true);
+    }
     if (assistantText.trim() && !contractRecoveryPending) {
       projectedMessages.push({
         id: `run:${input.run.id}:completion:${completionId}:assistant`,
@@ -1236,18 +1335,39 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
     conversationMessages = executionConversationMessages(input.checkpoint?.context.conversationMessages),
   ): Promise<AgentRunExecutionResult> {
     const principal = { userId: input.run.userId };
+    const failedAssistantText = completion.failure ? completion.assistantText?.trim() : undefined;
+    const failedAssistantItemId = `run:${input.run.id}:completion:${completion.id}:assistant`;
+    const lastUserIndex = conversationMessages.reduce((last, message, index) => message.role === "user" ? index : last, -1);
+    conversationMessages = conversationMessages.filter((message, index) => {
+      if (message.role !== "assistant" || !completion.failure) return true;
+      const identifiedFailure = message.id === failedAssistantItemId || message.itemId === failedAssistantItemId;
+      const legacyFailure = !message.id && !message.itemId
+        && failedAssistantText
+        && index > lastUserIndex
+        && message.content.trim() === failedAssistantText;
+      return !identifiedFailure && !legacyFailure;
+    });
     const projection = projectAssistantText(completion.assistantText);
     const rejected = Boolean(completion.assistantText?.trim()) && (projection.blockedSensitiveValue || !projection.text.trim());
     if (rejected && completion.outcome === "succeeded") {
       throw new Error("Run output contained no valid user-visible answer; recovery is required");
     }
-    completion = { ...completion, assistantText: projection.blockedSensitiveValue ? undefined : projection.text };
+    completion = { ...completion, assistantText: completion.failure || projection.blockedSensitiveValue ? undefined : projection.text };
     conversationMessages = conversationMessages.flatMap((message) => {
       if (message.role !== "assistant") return [message];
       const projected = projectAssistantText(message.content);
       return projected.text.trim() && !projected.blockedSensitiveValue ? [{ ...message, content: projected.text }] : [];
     });
     const events = await this.listAllRunEvents(principal, input.run.id);
+    if (completion.failure && !events.some((event) => event.type === "run.response_failed" && event.payload.completionId === completion.id)) {
+      await this.options.runtime.recordEvent({
+        runId: input.run.id,
+        workerId: input.run.ownerId!,
+        fencingToken: input.run.fencingToken,
+        type: "run.response_failed",
+        payload: { completionId: completion.id, ...completion.failure },
+      });
+    }
     if (completion.contractEvaluation) {
       const evaluationAttempt = createHash("sha256").update(JSON.stringify(input.checkpoint?.budgets.actionAttempts || {})).digest("hex");
       const contractRecorded = events.some((event) => (
@@ -1280,7 +1400,7 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
         type: "run.model_output_complete", payload: { completionId: completion.id, charCount: completion.charCount, toolResultCount: completion.toolResultCount } });
     }
     await this.saveConversation(principal, input.run.conversationId, conversationMessages);
-    if ((["succeeded", "waiting_user", "cancelled"].includes(completion.outcome) || completion.failure) && completion.assistantText?.trim()) {
+    if (["succeeded", "waiting_user", "cancelled"].includes(completion.outcome) && completion.assistantText?.trim()) {
       const lastTextEvent = events.findLast((event) => (
         event.type === "run.ui_event"
         && event.payload.completionId === completion.id
@@ -1460,6 +1580,7 @@ function readStoredToolFailure(value: unknown): StoredToolFailure | undefined {
     message: String(record.message),
     category: String(record.category || "permanent"),
     recoverable: false,
+    ...(record.effectState === "applied" || record.effectState === "unknown" ? { effectState: record.effectState } : {}),
   };
 }
 
@@ -1469,9 +1590,9 @@ function permanentToolObservation(failure: StoredToolFailure) {
     category: "tool_permanent" as const,
     stage: "tool_execution",
     retryability: "never" as const,
-    effectState: "not_executed" as const,
+    effectState: failure.effectState || "not_executed" as const,
     fingerprint: `tool_permanent:${failure.toolName}:${normalized}`,
-    userSafeSummary: failure.message,
+    userSafeSummary: "这次操作未能完成。",
     diagnosticRef: failure.toolName,
     recoveryCapabilities: [],
   };

@@ -33,7 +33,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
       eventCursor = nextCursor;
     }
     const checkpoint = await runtime.getLatestCheckpoint(principal, id);
-    const assistant = latestAssistant(checkpoint?.context);
+    const assistant = latestAssistant(checkpoint?.context, run.id);
     const items = projectConversationItems({
       conversationId: run.conversationId,
       runId: run.id,
@@ -56,14 +56,26 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
   }
 }
 
-function latestAssistant(context: Record<string, unknown> | undefined): { content: string; itemId?: string; timestamp?: string } | undefined {
+function latestAssistant(context: Record<string, unknown> | undefined, runId: string): { content: string; itemId?: string; timestamp?: string } | undefined {
   const messages = context?.conversationMessages;
   if (!Array.isArray(messages)) return undefined;
-  const assistant = [...messages].reverse().find((message) => (
-    message && typeof message === "object" && !Array.isArray(message)
-    && (message as Record<string, unknown>).role === "assistant"
-    && typeof (message as Record<string, unknown>).content === "string"
-  ));
+  const completion = context?.modelCompletion && typeof context.modelCompletion === "object" && !Array.isArray(context.modelCompletion)
+    ? context.modelCompletion as Record<string, unknown> : {};
+  const failure = completion.failure && typeof completion.failure === "object" && !Array.isArray(completion.failure)
+    ? completion.failure as Record<string, unknown> : undefined;
+  const completionId = typeof completion.id === "string" ? completion.id : "";
+  const failedItemId = completionId ? `run:${runId}:completion:${completionId}:assistant` : "";
+  const failedText = typeof completion.assistantText === "string" ? completion.assistantText.trim() : "";
+  const assistant = [...messages].reverse().find((message) => {
+    if (!message || typeof message !== "object" || Array.isArray(message)) return false;
+    const candidate = message as Record<string, unknown>;
+    if (candidate.role !== "assistant" || typeof candidate.content !== "string") return false;
+    if (!failure) return true;
+    const candidateItemId = typeof candidate.itemId === "string" ? candidate.itemId : typeof candidate.id === "string" ? candidate.id : "";
+    if (failedItemId && candidateItemId === failedItemId) return false;
+    if (!candidateItemId && failedText && candidate.content.trim() === failedText) return false;
+    return true;
+  });
   if (!assistant || typeof assistant !== "object") return undefined;
   const message = assistant as Record<string, unknown>;
   return {

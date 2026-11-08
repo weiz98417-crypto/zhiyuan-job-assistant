@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const boundaries = vi.hoisted(() => ({
   runDurableJDEvaluation: vi.fn(),
+  evaluateJobDescription: vi.fn(),
   loadAgentMode: vi.fn(),
   loadInterviewStoryBank: vi.fn(),
 }));
@@ -9,6 +10,9 @@ const boundaries = vi.hoisted(() => ({
 vi.mock("@/lib/server/durable-jd-evaluation", () => ({
   runDurableJDEvaluation: boundaries.runDurableJDEvaluation,
   DurableJDEvaluationInputError: class extends Error {},
+}));
+vi.mock("@/lib/server/jd-evaluation-service", () => ({
+  evaluateJobDescription: boundaries.evaluateJobDescription,
 }));
 vi.mock("@/lib/server/agent-mode-service", () => ({
   loadAgentMode: boundaries.loadAgentMode,
@@ -32,8 +36,8 @@ describe("server model and framework tools", () => {
     vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("legacy HTTP must not be used"));
   });
 
-  it("uses durable JD evaluation for the legacy evaluation alias", async () => {
-    boundaries.runDurableJDEvaluation.mockResolvedValue({
+  it("never dispatches the read-only JD tool through the durable persistence pipeline", async () => {
+    boundaries.evaluateJobDescription.mockResolvedValue({
       company: "示例科技",
       role: "产品经理",
       overallScore: 4,
@@ -46,10 +50,9 @@ describe("server model and framework tools", () => {
     });
     const result = await evaluateJD.handler({ jdText: "完整 JD 内容".repeat(10) }, context);
     expect(result.success).toBe(true);
-    expect(boundaries.runDurableJDEvaluation).toHaveBeenCalledWith(
-      context.principal,
+    expect(boundaries.runDurableJDEvaluation).not.toHaveBeenCalled();
+    expect(boundaries.evaluateJobDescription).toHaveBeenCalledWith(
       expect.objectContaining({ jdText: expect.any(String) }),
-      { signal: context.signal },
     );
     expect(globalThis.fetch).not.toHaveBeenCalled();
   });

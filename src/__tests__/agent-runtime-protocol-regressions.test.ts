@@ -105,6 +105,17 @@ describe("agent runtime protocol regressions", () => {
     });
 
     expect(projectDurableUiEvent({
+      type: "subagent.error",
+      delegationId: "delegation-1",
+      agentId: "evaluate",
+      reason: "provider internal error: private backend detail",
+    })).toEqual({
+      type: "subagent.error",
+      delegationId: "delegation-1",
+      agentId: "evaluate",
+    });
+
+    expect(projectDurableUiEvent({
       type: "intent",
       agentId: "resume",
       modelTier: "fast",
@@ -114,7 +125,6 @@ describe("agent runtime protocol regressions", () => {
       type: "intent",
       agentId: "resume",
       modelTier: "fast",
-      audit: "llm:resume_query",
       clarify: false,
     });
   });
@@ -249,5 +259,19 @@ describe("agent runtime protocol regressions", () => {
       content: "可见结论<think>FIX16_SNAPSHOT_PRIVATE</think>", timestamp: "2026-10-28T00:00:00.000Z" }] });
     expect(JSON.stringify(snapshot)).not.toContain("FIX16_SNAPSHOT_PRIVATE");
     expect(JSON.stringify(snapshot)).toContain("可见结论");
+  });
+
+  it("does not project terminal or tool failure bubbles into the user items API", () => {
+    const items = projectConversationItems({ conversationId: 516, runId: "failed-run", events: [
+      { runId: "failed-run", sequence: 1, type: "run.ui_event", createdAt: "2026-10-28T00:00:00.000Z",
+        payload: { event: { type: "tool_error", name: "positioning_grounding", recoverable: false } } },
+      { runId: "failed-run", sequence: 2, type: "run.response_failed", createdAt: "2026-10-28T00:00:01.000Z",
+        payload: { message: "这次回复包含尚未得到你的陈述支持的判断" } },
+      { runId: "failed-run", sequence: 3, type: "run.status_changed", createdAt: "2026-10-28T00:00:02.000Z",
+        payload: { status: "failed" } },
+    ] });
+    expect(items).toEqual([]);
+    expect(JSON.stringify(items)).not.toContain("任务未完成");
+    expect(JSON.stringify(items)).not.toContain("positioning_grounding");
   });
 });

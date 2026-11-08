@@ -7,6 +7,9 @@ import * as intent from "@/lib/agent/intent-envelope";
 import * as directives from "@/lib/agent/runtime/server-run-context-directives";
 import * as modes from "@/lib/server/agent-mode-service";
 
+vi.mock("@/lib/server/positioning-guided-session", () => ({ savePositioningGuidedSession: vi.fn(async () => true) }));
+vi.mock("@/lib/agent/positioning-grounding", async (importOriginal) => ({ ...await importOriginal<typeof import("@/lib/agent/positioning-grounding")>(), verifyPositioningGrounding: vi.fn(async () => ({ status: "grounded" })) }));
+
 afterEach(() => vi.restoreAllMocks());
 
 async function execute(reply: string | string[], prior: ExecutionConversationMessage[], exhausted = false, contentOverride?: string) {
@@ -44,16 +47,16 @@ async function execute(reply: string | string[], prior: ExecutionConversationMes
 }
 
 describe("lifecycle positioning delivery", () => {
-  it("publishes a safe progressive snapshot before the generator finishes and keeps its final identity", async () => {
+  it("streams grounded sentence prefixes with a stable identity", async () => {
     const result = await execute(["你参与了周报口径整理。", "这项工作中你最享受的是哪部分？"], [{ role: "user", content: "我参与周报口径整理。" }]);
     const preview = result.beforeCompletion as Array<{ type: string; payload: Record<string, unknown> }>;
     expect(preview.some((event) => event.type === "run.model_output_complete")).toBe(false);
-    const first = preview.find((event) => event.type === "run.ui_event" && (event.payload.event as { type?: string })?.type === "text");
-    expect(first?.payload.event).toMatchObject({ content: "你参与了周报口径整理。", textMode: "replace" });
+    expect(preview.find((event) => event.type === "run.ui_event" && (event.payload.event as { type?: string })?.type === "text")?.payload.event)
+      .toMatchObject({ content: "你参与了周报口径整理。" });
     const textEvents = result.events.filter((event) => event.type === "run.ui_event" && (event.payload.event as { type?: string })?.type === "text");
     expect(textEvents.at(-1)?.payload.event).toMatchObject({ content: "你参与了周报口径整理。这项工作中你最享受的是哪部分？", textMode: "replace" });
     expect(new Set(textEvents.map((event) => (event.payload.event as { itemId: string }).itemId)).size).toBe(1);
-    expect(result.saved.findLast((message) => message.role === "assistant")?.itemId).toBe((first?.payload.event as { itemId: string }).itemId);
+    expect(result.saved.findLast((message) => message.role === "assistant")?.itemId).toBe((textEvents.at(-1)?.payload.event as { itemId: string }).itemId);
   });
 
   it.each([

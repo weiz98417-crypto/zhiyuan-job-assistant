@@ -310,6 +310,9 @@ async function callLLM(
       latencyMs: Date.now() - startedAt,
     });
   }
+  if (parsed.finishReason === "length") {
+    throw new AssistantOutputError("模型回复未完整生成，已停止本轮输出，请重试。");
+  }
   const dsml = extractDsmlToolCalls(parsed.text);
   const projection = projectAssistantText(parsed.text);
   if (projection.blockedSensitiveValue) throw new AssistantOutputError("模型回复包含敏感凭据，已阻止展示，请重试。");
@@ -1029,43 +1032,21 @@ export async function* agentLoopServer(opts: {
     }
 
     if (state.consecutiveFailures >= 2) {
-      yield { type: "phase", phase: "responding" };
-      yield { type: "text", content: `工具连续失败 ${state.consecutiveFailures} 次，请检查配置或稍后重试。` };
+      yield { type: "error", message: `工具连续失败 ${state.consecutiveFailures} 次` };
       yield { type: "done" };
       return;
     }
 
     if (autoRetryCount > MAX_AUTO_RETRY) {
-      yield { type: "phase", phase: "responding" };
-      yield { type: "text", content: `搜索暂不可用（已尝试 ${autoRetryCount} 次），以下是我基于已有知识的分析：` };
-      try {
-        const forceResp = await callLLM(
-          ctx,
-          activeSystemPrompt,
-          tools,
-          modelPreference,
-          modelRecovery,
-          resumeDiagnosis || currentJDImages.length > 0,
-          signal,
-          onModelUsage,
-        );
-        const clean = forceResp.text.trim();
-        if (clean) yield { type: "text", content: clean };
-      } catch { /* ignore */ }
+      yield { type: "error", message: `工具自动重试达到上限（${autoRetryCount} 次）` };
       yield { type: "done" };
       return;
     }
   }
 
   if (state.iteration >= config.maxIterations && state.phase !== "responding") {
-    state.phase = "responding";
-    yield { type: "phase", phase: "responding" };
-    if (intermediateSteps.length > 0) {
-      const lines = intermediateSteps.map(s => `- ${s.tool}: ${s.summary} [${s.category}]`);
-      yield { type: "text", content: `已尝试 ${intermediateSteps.length} 次工具调用，未能完成任务：\n${lines.join("\n")}\n\n请换个方式提问。` };
-    } else {
-      yield { type: "text", content: "达到处理上限，请重新提问。" };
-    }
+    const diagnostics = intermediateSteps.map((step) => `- ${step.tool}: ${step.summary} [${step.category}]`).join("\n");
+    yield { type: "error", message: `达到处理上限（${state.iteration}/${config.maxIterations}）${diagnostics ? `\n${diagnostics}` : ""}` };
   }
 
   yield { type: "done" };

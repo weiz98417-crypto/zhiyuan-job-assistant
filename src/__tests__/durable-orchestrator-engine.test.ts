@@ -1,10 +1,13 @@
 import { describe, expect, it, vi } from "vitest";
+vi.mock("@/lib/server/positioning-guided-session", () => ({ savePositioningGuidedSession: vi.fn(async () => true) }));
+vi.mock("@/lib/agent/positioning-grounding", async (importOriginal) => ({ ...await importOriginal<typeof import("@/lib/agent/positioning-grounding")>(), verifyPositioningGrounding: vi.fn(async () => ({ status: "grounded" })) }));
 import {
   DurableAgentRunService,
   InMemoryAgentRunStore,
 } from "@/lib/agent/runtime/durable-agent-run";
 import { DurableOrchestratorExecutionEngine } from "@/lib/agent/runtime/durable-orchestrator-engine";
 import { AgentWorker } from "@/lib/agent/runtime/agent-worker";
+import { readUserRunEventBatch } from "@/lib/agent/runtime/run-event-projection";
 import { createAgentTaskContract, type AgentTaskType } from "@/lib/agent/task-contract";
 import * as intentEnvelope from "@/lib/agent/intent-envelope";
 import { fixtureToolReceipt as toolReceipt } from "./fixtures/tool-receipt";
@@ -30,6 +33,67 @@ const USER_INPUT_TASKS: AgentTaskType[] = [
 ];
 
 describe("Durable Orchestrator execution engine", () => {
+  it("does not append a supporting research diagnostic after a terminal failure", async () => {
+    const runtime = new DurableAgentRunService(new InMemoryAgentRunStore());
+    const principal = { userId: "supporting-terminal-owner" };
+    await runtime.createRun(principal, { requestId: "supporting-terminal", conversationId: 517,
+      taskType: "general_chat", agentId: "general", input: { content: "核对材料后继续" },
+      contract: createAgentTaskContract({ taskType: "general_chat", target: "核对材料后继续" }) });
+    const run = (await runtime.claimNextRun({ workerId: "supporting-terminal-worker" }))!;
+    let saved: Array<{ role: string; content: string }> = [];
+    const diagnostic = "研究未完成：SUPPORTING_INTERNAL_DIAGNOSTIC_517";
+    const engine = new DurableOrchestratorExecutionEngine({ runtime, loadConversation: async () => [],
+      saveConversation: async (_principal, _conversationId, messages) => { saved = messages; },
+      orchestrate: async function* (input) {
+        yield* toolReceipt(input, { type: "tool_result", name: "delegate_research", success: false,
+          result: diagnostic, data: { delegationId: "supporting-517", dependency: "supporting", limitation: diagnostic } });
+        yield { type: "tool_error", name: "read_file", error: "主任务材料服务不可用", recoverable: false, category: "permanent" };
+      } });
+
+    expect((await engine.execute({ run, checkpoint: null, signal: new AbortController().signal })).outcome).toBe("failed");
+    expect(saved.filter((message) => message.role === "assistant")).toEqual([]);
+    const events = await runtime.listEvents(principal, run.id, 0);
+    expect(events).toEqual(expect.arrayContaining([
+      expect.objectContaining({ type: "run.response_failed", payload: expect.objectContaining({ message: "主任务材料服务不可用" }) }),
+    ]));
+    expect(JSON.stringify(events.filter((event) => event.type === "run.ui_event"))).not.toContain("SUPPORTING_INTERNAL_DIAGNOSTIC_517");
+  });
+
+  it.each(["legacy-text", "identified-without-text"])("does not republish or persist a failed %s completion on checkpoint recovery", async (scenario) => {
+    const runtime = new DurableAgentRunService(new InMemoryAgentRunStore());
+    const principal = { userId: "failed-completion-owner" };
+    await runtime.createRun(principal, { requestId: `failed-completion-${scenario}`, conversationId: 518,
+      taskType: "general_chat", agentId: "general", input: { content: "继续核对" } });
+    const run = (await runtime.claimNextRun({ workerId: "failed-completion-worker" }))!;
+    const inputs = await runtime.listPendingInputs(principal, run.id);
+    await runtime.consumeInputs({ runId: run.id, workerId: run.ownerId!, fencingToken: run.fencingToken, inputIds: inputs.map((input) => input.id) });
+    const diagnostic = "研究未完成：LEGACY_FAILURE_INTERNAL_518";
+    const checkpoint = await runtime.saveCheckpoint({ runId: run.id, workerId: run.ownerId!, fencingToken: run.fencingToken,
+      boundary: "after_model", context: { modelCompletion: { id: "failed-completion", outcome: "failed", charCount: diagnostic.length,
+        toolResultCount: 0, ...(scenario === "legacy-text" ? { assistantText: diagnostic } : {}),
+        failure: { toolName: "read_file", message: "后台原始失败诊断", category: "permanent", recoverable: false } },
+      conversationMessages: [
+        { role: "user", content: "历史问题" }, { role: "assistant", content: "已完成的历史回复" },
+        { role: "user", content: "继续核对" }, { role: "assistant", content: diagnostic,
+          ...(scenario === "identified-without-text" ? { itemId: `run:${run.id}:completion:failed-completion:assistant` } : {}) },
+      ] }, plan: {}, budgets: {}, factRefs: [] });
+    let saved: Array<{ role: string; content: string }> = [];
+    const orchestrate = vi.fn(async function* () { throw new Error("Must not regenerate a terminal completion"); });
+    const engine = new DurableOrchestratorExecutionEngine({ runtime, loadConversation: async () => [],
+      saveConversation: async (_principal, _conversationId, messages) => { saved = messages; }, orchestrate });
+
+    expect((await engine.execute({ run, checkpoint, signal: new AbortController().signal })).outcome).toBe("failed");
+    expect(orchestrate).not.toHaveBeenCalled();
+    expect(saved.filter((message) => message.role === "assistant")).toEqual([
+      expect.objectContaining({ content: "已完成的历史回复" }),
+    ]);
+    const events = await runtime.listEvents(principal, run.id, 0);
+    expect(events).toEqual(expect.arrayContaining([
+      expect.objectContaining({ type: "run.response_failed", payload: expect.objectContaining({ message: "后台原始失败诊断" }) }),
+    ]));
+    expect(JSON.stringify(events.filter((event) => event.type === "run.ui_event"))).not.toContain("LEGACY_FAILURE_INTERNAL_518");
+  });
+
   it.each(["<think>FIX16_PRIVATE</think>", "sk-fix16_dummy_credential_not_a_real_key"])("FIX-16 refuses an unsafe legacy after_model completion on recovery", async (content) => {
     const runtime = new DurableAgentRunService(new InMemoryAgentRunStore());
     const principal = { userId: "fix16-recovery-owner" };
@@ -427,7 +491,7 @@ describe("Durable Orchestrator execution engine", () => {
     expect(finalMessages.at(-1)?.content).not.toMatch(/落库|校验|契约|处理已经完成/);
   });
 
-  it("records two contract recoveries internally and writes one final user notice", async () => {
+  it("records two contract recoveries internally without writing diagnostics to the user transcript", async () => {
     const runtime = new DurableAgentRunService(new InMemoryAgentRunStore());
     const contract = createAgentTaskContract({ taskType: "file_export", target: "导出报告" });
     const created = await runtime.createRun(
@@ -466,8 +530,11 @@ describe("Durable Orchestrator execution engine", () => {
     expect(events.filter((event) => event.type === "run.contract_evaluated")).toHaveLength(3);
     expect(events.filter((event) => event.type === "run.recovery_decided")).toHaveLength(2);
     const assistantMessages = (savedConversations.at(-1) || []).filter((message) => message.role === "assistant");
-    expect(assistantMessages).toHaveLength(1);
-    expect(assistantMessages[0]?.content).not.toMatch(/报告已经导出|落库|校验|契约|成功条件/);
+    expect(assistantMessages).toHaveLength(0);
+    expect(JSON.stringify(events.filter((event) => event.type === "run.ui_event"))).not.toMatch(/报告已经导出|落库|校验|契约|成功条件/);
+    expect(events.filter((event) => event.type === "run.contract_evaluated").some((event) => (
+      Array.isArray(event.payload.unmetCriteria) && event.payload.unmetCriteria.length > 0
+    ))).toBe(true);
   });
 
   it("continues the same Run after the user supplies missing resume text", async () => {
@@ -820,15 +887,32 @@ describe("Durable Orchestrator execution engine", () => {
     ]);
   });
 
-  it("does not repeat a JD write when the report exists but read-back is unverified", async () => {
+  it.each<{
+    label: string;
+    taskType: AgentTaskType;
+    toolName: string;
+    data: Record<string, unknown>;
+    unmetCriterion: string;
+  }>([
+    { label: "JD", taskType: "jd_evaluation", toolName: "evaluate_jd_full", data: {
+      jdText: "这是一份包含职责和任职要求的足够长的岗位描述文本。",
+      blocks: Object.fromEntries("abcdefg".split("").map((key) => [key, `${key} 分析结果`])), reportNum: 7,
+    }, unmetCriterion: "saved report read-back verification passes" },
+    { label: "Offer", taskType: "offer_evaluation", toolName: "evaluate_offer", data: { id: 7, modules: [{ title: "薪资", content: "年薪 30 万" }] },
+      unmetCriterion: "saved offer/report read-back verification passes" },
+    { label: "reference resume", taskType: "reference_resume_save", toolName: "save_reference_resume", data: { id: 7, roleCategory: "产品经理", sections: [] },
+      unmetCriterion: "reference resume read-back verification passes" },
+    { label: "profile", taskType: "profile_update", toolName: "mine_profile", data: { done: true, collected: { strengths: ["用户研究"] } },
+      unmetCriterion: "profile or memory write read-back verification passes" },
+  ])("does not repeat a $label write when its effect is present but read-back is unverified", async ({ taskType, toolName, data, unmetCriterion }) => {
     const runtime = new DurableAgentRunService(new InMemoryAgentRunStore());
-    const contract = createAgentTaskContract({ taskType: "jd_evaluation", target: "评估 JD" });
+    const contract = createAgentTaskContract({ taskType, target: `test:${taskType}` });
     const created = await runtime.createRun(
       { userId: "user-jd-unverified" },
       {
         requestId: "request-jd-unverified",
         conversationId: 106,
-        taskType: "jd_evaluation",
+        taskType,
         agentId: "evaluate",
         input: { content: "评估这份 JD" },
         contract,
@@ -846,27 +930,37 @@ describe("Durable Orchestrator execution engine", () => {
         modelCalls += 1;
         yield* toolReceipt(input, {
           type: "tool_result",
-          name: "evaluate_jd_full",
+          name: toolName,
           success: true,
           result: "分析已生成",
-          data: {
-            jdText: "这是一份包含职责和任职要求的足够长的岗位描述文本。",
-            blocks: Object.fromEntries("abcdefg".split("").map((key) => [key, `${key} 分析结果`])),
-            reportNum: 7,
-          },
+          data,
         });
         yield { type: "text", content: "已保存 JD 评估报告。" };
       },
     });
     const worker = new AgentWorker({ workerId: "worker-jd-unverified", runtime, engine });
 
-    expect((await worker.runOnce())?.status).toBe("waiting_user");
+    const firstRun = await worker.runOnce();
+    const nextRun = await worker.runOnce();
+    expect(modelCalls).toBe(1);
+    expect(firstRun?.status).toBe("failed");
+    expect(firstRun?.lastObservation).toMatchObject({ retryability: "never",
+      effectState: taskType === "profile_update" ? "unknown" : "applied" });
+    expect(nextRun).toBeNull();
     const events = await runtime.listEvents({ userId: "user-jd-unverified" }, created.run.id, 0);
     expect(events.filter((event) => event.type === "run.recovery_decided")).toHaveLength(0);
-    expect(modelCalls).toBe(1);
-    expect(savedConversation.filter((message) => message.role === "assistant")).toEqual([
-      expect.objectContaining({ content: expect.not.stringContaining("已保存") }),
-    ]);
+    expect(events).toEqual(expect.arrayContaining([
+      expect.objectContaining({ type: "run.response_failed", payload: expect.objectContaining({
+        toolName: "persisted_effect_verification", message: expect.stringContaining(unmetCriterion),
+      }) }),
+    ]));
+    expect(savedConversation).toEqual(expect.arrayContaining([
+      expect.objectContaining({ role: "user", content: "评估这份 JD" }),
+    ]));
+    expect(savedConversation.filter((message) => message.role === "assistant")).toEqual([]);
+    expect(events.filter((event) => event.type === "run.ui_event" && (event.payload.event as { type?: string })?.type === "text")
+      .every((event) => !(event.payload.event as { content?: string }).content?.trim())).toBe(true);
+    expect(JSON.stringify(await readUserRunEventBatch(runtime, { userId: "user-jd-unverified" }, created.run.id, 0))).not.toContain(unmetCriterion);
   });
 
   it("consumes durable input and persists only redacted UI event envelopes", async () => {
@@ -1117,25 +1211,28 @@ describe("Durable Orchestrator execution engine", () => {
     expect(orchestrateCalls).toBe(2);
   });
 
-  it("preserves a non-recoverable tool failure instead of replanning the contract", async () => {
+  it.each(["resume_edit", "general_chat"] as const)("preserves a non-recoverable tool failure without streaming diagnostics for %s", async (taskType) => {
     const runtime = new DurableAgentRunService(new InMemoryAgentRunStore());
-    const contract = createAgentTaskContract({ taskType: "resume_edit", target: "优化简历" });
+    const contract = createAgentTaskContract({ taskType, target: "优化简历" });
     await runtime.createRun(
       { userId: "user-permanent-tool-failure" },
       {
         requestId: "request-permanent-tool-failure",
         conversationId: 52,
-        taskType: "resume_edit",
+        taskType,
         agentId: "resume",
         input: { content: "优化简历" },
         contract,
       },
     );
     const run = await runtime.claimNextRun({ workerId: "worker-permanent-tool-failure" });
+    const savedConversations: Array<Array<{ role: string; content: string }>> = [];
     const engine = new DurableOrchestratorExecutionEngine({
       runtime,
       loadConversation: async () => [],
-      saveConversation: async () => undefined,
+      saveConversation: async (_principal, _conversationId, messages) => {
+        savedConversations.push(messages);
+      },
       orchestrate: async function* () {
         yield {
           type: "tool_result",
@@ -1150,6 +1247,7 @@ describe("Durable Orchestrator execution engine", () => {
           recoverable: false,
           category: "permanent",
         };
+        yield { type: "text", content: "SYNTHETIC_INTERNAL_AUTH_DIAGNOSTIC" };
         yield { type: "done" };
       },
     });
@@ -1163,9 +1261,23 @@ describe("Durable Orchestrator execution engine", () => {
       failure: {
         category: "tool_permanent",
         retryability: "never",
-        userSafeSummary: "简历优化服务认证失败，请检查服务配置",
+        userSafeSummary: "这次操作未能完成。",
       },
     });
+    const principal = { userId: "user-permanent-tool-failure" };
+    const events = await runtime.listEvents(principal, run!.id, 0);
+    expect(events).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        type: "run.response_failed",
+        payload: expect.objectContaining({
+          toolName: "optimize_resume_section",
+          message: "简历优化服务认证失败，请检查服务配置",
+        }),
+      }),
+    ]));
+    expect(savedConversations.flat().filter((message) => message.role === "assistant")).toEqual([]);
+    expect(JSON.stringify(await readUserRunEventBatch(runtime, principal, run!.id, 0))).not.toContain("简历优化服务认证失败");
+    expect(JSON.stringify(await readUserRunEventBatch(runtime, principal, run!.id, 0))).not.toContain("SYNTHETIC_INTERNAL_AUTH_DIAGNOSTIC");
   });
 
   it("does not let an earlier wait-user directive hide a later permanent tool failure", async () => {
@@ -1311,7 +1423,29 @@ describe("Durable Orchestrator execution engine", () => {
       signal: new AbortController().signal,
     });
 
-    expect(observedContract).toEqual(contract);
+    expect(observedContract).toEqual({
+      ...contract,
+      routing: {
+        allowedTools: [
+          "check_ats_compatibility", "check_pipeline_health", "delegate_research", "detect_skill_gaps",
+          "get_application_context", "get_pipeline_status", "get_profile", "get_recent_activity",
+          "get_reference_detail", "parse_resume", "read_file", "search_applications", "transfer_to_agent",
+        ],
+        contextReadScope: {
+          version: "context-read/v1",
+          allowedSources: [
+            "profile", "cv", "jd", "jd_report", "offer", "offer_report", "reference_resume",
+            "interview", "story", "memory", "application", "history", "project_file",
+          ],
+        },
+        intentConstraints: {
+          writePolicy: "allowed",
+          noProfileWrite: false,
+          noResumeWrite: false,
+          noReferenceResumeWrite: false,
+        },
+      },
+    });
   });
 
   it("rebuilds model context from durable plan, gates, attempts, and fact references", async () => {

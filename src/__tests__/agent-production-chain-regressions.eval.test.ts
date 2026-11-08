@@ -141,7 +141,7 @@ describe("production Agent short/long-chain regressions", () => {
     expect(interviewLaunch).toContain("await loadCVDataFromServer()");
   });
 
-  it("persists the user turn and a safe failure message before a permanent tool failure closes the Run", async () => {
+  it("preserves the user turn and records a permanent tool failure without injecting an assistant notice", async () => {
     const runtime = new DurableAgentRunService(new InMemoryAgentRunStore());
     const contract = createAgentTaskContract({ taskType: "file_export", target: "导出报告" });
     await runtime.createRun({ userId: "prod-failure" }, {
@@ -170,8 +170,18 @@ describe("production Agent short/long-chain regressions", () => {
     expect(result.outcome).toBe("failed");
     expect(saved.at(-1)).toEqual(expect.arrayContaining([
       expect.objectContaining({ role: "user", content: "导出这个报告" }),
-      expect.objectContaining({ role: "assistant", content: expect.stringContaining("这次处理还没有完成") }),
     ]));
+    expect(saved.flat().filter((message) => message.role === "assistant")).toEqual([]);
+    const events = await runtime.listEvents({ userId: "prod-failure" }, run!.id, 0);
+    expect(events).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        type: "run.response_failed",
+        payload: expect.objectContaining({ toolName: "export_file", message: "导出服务不可用" }),
+      }),
+    ]));
+    const textEvents = events.filter((event) => event.type === "run.ui_event"
+      && (event.payload.event as { type?: string })?.type === "text");
+    expect(textEvents.every((event) => !(event.payload.event as { content?: string }).content?.trim())).toBe(true);
   });
 
   it("makes cancel_requested monotonic and heartbeat-ineligible", async () => {

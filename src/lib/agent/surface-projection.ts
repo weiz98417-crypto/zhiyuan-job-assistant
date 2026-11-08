@@ -1,6 +1,8 @@
 import type { AgentMessage } from "@/types";
 import { stableValue } from "@/lib/agent/transcript-merge";
 import { safeAssistantText } from "@/lib/agent/assistant-text-projection";
+import { buildInterviewFeedback, projectInterviewReview } from "@/lib/agent/interview-feedback";
+import { isInternalFailureNotice } from "@/lib/agent/run-recovery-message";
 
 export type SurfaceAudience =
   | "model_context"
@@ -114,7 +116,7 @@ const SAFE_PAYLOAD_FIELDS: Record<string, readonly string[]> = {
   file_download: ["downloadUrl", "filename", "size", "sha256", "readBackVerified", "artifactId", "version", "hash"],
   jd_report: ["reportId", "reportNum", "company", "role", "overallScore", "archetype", "date", "readBackVerified"],
   image_intake: ["status", "route", "reason", "confidence", "clarificationQuestion", "retryHint", "imagesCount", "perImage"],
-  interview_questions: ["questions", "company", "role", "mode", "sessionId", "readBackVerified"],
+  interview_questions: ["questions", "company", "role", "mode", "sessionId", "questionId", "engineSessionId", "checkpointVersion", "readBackVerified"],
   interview_session: ["sessionId", "company", "role", "mode", "status", "currentQuestion", "answered", "readBackVerified"],
   interview_score: ["sessionId", "score", "feedback", "dimensions", "readBackVerified", "bands", "overallBand", "evidence", "states", "review", "scoringVersion", "scoringStatus", "suggestions"],
   rejection_parse: ["parse", "candidateId", "ledgerStatus"],
@@ -161,7 +163,8 @@ const SAFE_NESTED_FIELDS = new Set([
   "artifactId", "variantId", "documentId", "reportId", "reportNum", "offerId", "jdId", "scanId", "sessionId",
   "filename", "downloadUrl", "size", "sha256", "truncated", "totalChars", "offset", "nextOffset", "hasMore",
   "companies", "companiesDone", "companiesTotal", "jobsFound", "jobsNew", "maxResults", "titlePositive", "titleNegative",
-  "salary", "min", "max", "currency", "period", "requestText",
+  "salary", "min", "max", "currency", "period", "taxBasis", "requestText",
+  "locations", "priority", "employment", "formal", "operationConstraints",
   "jobs", "offers", "questions", "dimensions", "redFlags", "missingInfo", "strategy", "winner", "blocks", "labels",
   "criteria", "profileDerived", "primaryAction", "actions", "nextActions", "event", "application", "candidates", "data",
   "cvSections", "goals", "refResumes", "dnaSummary", "memoryContext", "structuredCount", "semanticCount", "recoveredExistingScan",
@@ -271,6 +274,7 @@ export function projectAgentMessages(messages: AgentMessage[]): AgentMessage[] {
   const projected = messages.flatMap((message) => {
     if (message.role === "assistant") {
       const content = safeAssistantText(message.content);
+      if (message.itemId?.startsWith("run-terminal:") || message.toolName === "agent_run_status" || isInternalFailureNotice(content)) return [];
       if (!content.trim()) return [];
       return [{ ...message, content }];
     }
@@ -331,8 +335,11 @@ function sanitizePayload(payload: Record<string, unknown>): Record<string, unkno
   const allowedFields = SAFE_PAYLOAD_FIELDS[type];
   if (!allowedFields) return null;
   const output: Record<string, unknown> = { type };
+  const source = type === "interview_score" && isRecord(payload.review)
+    ? { ...payload, review: projectInterviewReview(payload), ...(typeof payload.feedback === "string" ? { feedback: buildInterviewFeedback(payload) } : {}) }
+    : payload;
   for (const key of allowedFields) {
-    const safeValue = sanitizeValue(payload[key], key, 0, true);
+    const safeValue = sanitizeValue(source[key], key, 0, true);
     if (safeValue !== undefined) output[key] = safeValue;
   }
   return output;
@@ -389,11 +396,17 @@ export function projectSessionRowForUser<T extends Record<string, unknown>>(row:
 }
 
 export function projectSessionMutationForPersistence<T extends Record<string, unknown>>(input: T): T {
-  if (!("messages" in input)) return { ...input };
+  const next: Record<string, unknown> = { ...input };
+  if (isRecord(next.agentState)) {
+    const { serverGuidedSession: ignored, ...clientState } = next.agentState;
+    void ignored;
+    next.agentState = clientState;
+  }
+  if (!("messages" in input)) return next as T;
   return {
-    ...input,
+    ...next,
     messages: projectAgentMessages(parseAgentMessages(input.messages)),
-  };
+  } as unknown as T;
 }
 
 function parseAgentMessages(value: unknown): AgentMessage[] {

@@ -33,6 +33,28 @@ describe("completion-aware conversation items route", () => {
     expect(result.data.items).toEqual([expect.objectContaining({ itemId: itemId("latest"), payload: { content: "最新回答。" } })]);
   });
 
+  it("does not project a legacy terminal failure checkpoint as user assistant text", async () => {
+    mocks.getLatestCheckpoint.mockResolvedValue({ context: { conversationMessages: [
+      { role: "user", content: "继续核对" },
+      { role: "assistant", itemId: itemId("failed"), content: "本次任务未成功完成。请检查已有结果后再重试；涉及保存或提交的操作，请先核对状态，避免重复执行。" },
+    ] } });
+    const result = await read();
+    expect(result.data.items).toEqual([]);
+  });
+
+  it("falls back to the last successful checkpoint response when the current completion failed", async () => {
+    mocks.getLatestCheckpoint.mockResolvedValue({ context: {
+      modelCompletion: { id: "failed", outcome: "failed", failure: { toolName: "read_file", message: "private backend diagnostic", recoverable: false } },
+      conversationMessages: [
+        { role: "assistant", itemId: itemId("success"), content: "之前的成功回答。" },
+        { role: "assistant", itemId: itemId("failed"), content: "private backend diagnostic" },
+      ],
+    } });
+    const result = await read();
+    expect(result.data.items).toEqual([expect.objectContaining({ itemId: itemId("success"), payload: { content: "之前的成功回答。" } })]);
+    expect(JSON.stringify(result.data.items)).not.toContain("private backend diagnostic");
+  });
+
   it("reads all event pages before projecting long multi-turn conversations and returning the cursor", async () => {
     const events = Array.from({ length: 502 }, (_, index) => {
       const sequence = index + 1;

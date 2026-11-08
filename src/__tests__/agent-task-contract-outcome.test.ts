@@ -75,18 +75,58 @@ describe("Run Contract delivery outcome", () => {
     expect(outcome.safeMessage).not.toMatch(/契约|校验|落库|成功条件|report persisted/);
   });
 
-  it("waits for user input instead of repeating an unverified JD write", () => {
-    const contract = createAgentTaskContract({ taskType: "jd_evaluation", target: "jd" });
-    const outcome = resolveTaskContractRunOutcome(contract, [
-      "source content extracted or fetched",
-      "A-G evaluation generated",
-      "report persisted",
-    ]);
+  it.each<{
+    taskType: AgentTaskType;
+    completedCriteria: string[];
+    readBackCriterion: string;
+  }>([
+    { taskType: "jd_evaluation", completedCriteria: ["source content extracted or fetched", "A-G evaluation generated", "report persisted"],
+      readBackCriterion: "saved report read-back verification passes" },
+    { taskType: "offer_evaluation", completedCriteria: ["offer content extracted or fetched", "offer modules generated", "offer/report persisted"],
+      readBackCriterion: "saved offer/report read-back verification passes" },
+    { taskType: "reference_resume_save", completedCriteria: ["source resume content present", "role category confirmed", "reference resume persisted"],
+      readBackCriterion: "reference resume read-back verification passes" },
+    { taskType: "profile_update", completedCriteria: ["candidate signals extracted", "signal validator passes"],
+      readBackCriterion: "profile or memory write read-back verification passes" },
+    { taskType: "profile_update", completedCriteria: ["candidate signals extracted"],
+      readBackCriterion: "profile or memory write read-back verification passes" },
+  ])("recovers an unverified $taskType write instead of asking the user to repair it", ({ taskType, completedCriteria, readBackCriterion }) => {
+    const contract = createAgentTaskContract({ taskType, target: `test:${taskType}` });
+    const outcome = resolveTaskContractRunOutcome(contract, completedCriteria);
 
-    expect(outcome.status).toBe("waiting_user");
-    expect(outcome.gate.unmetCriteria).toContain("saved report read-back verification passes");
-    expect(outcome.safeMessage).not.toMatch(/落库|校验|已保存/);
+    expect(outcome.status).toBe("failed");
+    expect(outcome.gate.canClaimSuccess).toBe(false);
+    expect(outcome.gate.completedCriteria).toEqual(completedCriteria);
+    expect(outcome.gate.unmetCriteria).toContain(readBackCriterion);
   });
+
+  it.each<{
+    taskType: AgentTaskType;
+    persistedCriterion: string;
+  }>([
+    { taskType: "jd_evaluation", persistedCriterion: "report persisted" },
+    { taskType: "offer_evaluation", persistedCriterion: "offer/report persisted" },
+    { taskType: "reference_resume_save", persistedCriterion: "reference resume persisted" },
+  ])("does not ask for a new source after an unverified $taskType write", ({ taskType, persistedCriterion }) => {
+    const contract = createAgentTaskContract({ taskType, target: `test:${taskType}` });
+    const outcome = resolveTaskContractRunOutcome(contract, [persistedCriterion]);
+
+    expect(outcome.status).toBe("failed");
+    expect(outcome.gate.completedCriteria).toEqual([persistedCriterion]);
+    expect(outcome.gate.unmetCriteria.length).toBeGreaterThan(0);
+  });
+
+  it.each<AgentTaskType>(["jd_evaluation", "offer_evaluation", "reference_resume_save", "profile_update"])(
+    "preserves an explicit material or approval request for %s",
+    (taskType) => {
+      const contract = createAgentTaskContract({ taskType, target: `test:${taskType}` });
+      const outcome = resolveTaskContractRunOutcome(contract, [], { requiresClarification: true, hasAssistantResponse: true });
+
+      expect(outcome.status).toBe("waiting_user");
+      expect(outcome.replaceAssistantMessage).toBe(false);
+      expect(outcome.safeMessage).toBeUndefined();
+    },
+  );
 
   it("does not downgrade a read-back verified report to a missing JD", () => {
     const contract = createAgentTaskContract({ taskType: "jd_evaluation", target: "评估字节跳动 JD" });

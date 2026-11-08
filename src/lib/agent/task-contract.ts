@@ -556,21 +556,23 @@ export function shouldAwaitUserAfterContractUnmet(
 ): boolean {
   const completed = new Set(completedCriteria);
   const unmet = new Set(unmetCriteria);
+  const internalProgressCriterion = contract.taskType === "jd_evaluation" ? "report persisted"
+    : contract.taskType === "offer_evaluation" ? "offer/report persisted"
+      : contract.taskType === "reference_resume_save" ? "reference resume persisted"
+        : contract.taskType === "profile_update" ? "candidate signals extracted" : undefined;
+  if (internalProgressCriterion && completed.has(internalProgressCriterion)) return false;
   if (unmet.has("operation source bound")) return true;
   if (contract.taskType === "resume_query") return unmet.has("resume context read");
   if (contract.taskType === "resume_diagnosis") return unmet.has("answer generated");
   if (contract.taskType === "jd_evaluation") {
-    return unmet.has("source content extracted or fetched") || completed.has("report persisted");
+    return unmet.has("source content extracted or fetched");
   }
   if (contract.taskType === "offer_evaluation") {
     if (contract.routing?.completionMode === "read_only_facts") return unmet.has("source material bound");
-    return unmet.has("offer content extracted or fetched") || completed.has("offer/report persisted");
+    return unmet.has("offer content extracted or fetched");
   }
   if (contract.taskType === "reference_resume_save") {
-    return unmet.has("source resume content present") || completed.has("reference resume persisted");
-  }
-  if (contract.taskType === "profile_update") {
-    return completed.has("candidate signals extracted") && unmet.has("profile or memory write read-back verification passes");
+    return unmet.has("source resume content present");
   }
   return false;
 }

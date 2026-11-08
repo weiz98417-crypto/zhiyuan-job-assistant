@@ -17,6 +17,37 @@ afterEach(() => {
 });
 
 describe("durable server Agent Loop gates", () => {
+  it.each(["prose", "native_tool"])("rejects a token-limited %s response before publishing or executing it", async (kind) => {
+    vi.stubEnv("DEEPSEEK_API_KEY", "test-key");
+    executeGovernedRuntimeTool.mockResolvedValue({ runDirective: "wait_user", attempt: { result: { success: true, data: {} } } });
+    const delta = kind === "native_tool"
+      ? { tool_calls: [{ index: 0, id: "truncated-native-call", function: { name: "get_profile", arguments: "{}" } }] }
+      : { content: "你的经历支持流程产品，但下一步还需要" };
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(`data: ${JSON.stringify({ choices: [{ delta, finish_reason: "length" }] })}\n\ndata: [DONE]\n\n`, {
+      headers: { "Content-Type": "text/event-stream" },
+    })));
+    const events = [];
+    for await (const event of agentLoopServer({ systemPrompt: "Answer safely.", messages: [{ role: "user", content: "分析下一步" }], tools: [],
+      executionContext: { principal: { userId: "truncated-owner" }, runId: "truncated-run", workerId: "truncated-worker", fencingToken: 1,
+        allowlist: ["get_profile"] } })) events.push(event);
+    expect(executeGovernedRuntimeTool).not.toHaveBeenCalled();
+    expect(events.some((event) => event.type === "error")).toBe(true);
+    expect(events.some((event) => event.type === "text" || event.type === "tool_call")).toBe(false);
+  });
+
+  it("publishes a complete response with the provider stop reason", async () => {
+    vi.stubEnv("DEEPSEEK_API_KEY", "test-key");
+    const content = "可以先核对实际岗位职责，再确定下一步。";
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(`data: ${JSON.stringify({ choices: [{ delta: { content }, finish_reason: "stop" }] })}\n\ndata: [DONE]\n\n`, {
+      headers: { "Content-Type": "text/event-stream" },
+    })));
+    const events = [];
+    for await (const event of agentLoopServer({ systemPrompt: "Answer safely.", messages: [{ role: "user", content: "分析下一步" }], tools: [] })) events.push(event);
+    expect(events.filter((event) => event.type === "text").map((event) => event.content).join("")).toBe(content);
+    expect(events.some((event) => event.type === "error")).toBe(false);
+    expect(events.some((event) => event.type === "done")).toBe(true);
+  });
+
   it("FIX-16 executes a complete JSON tool_call wrapper", async () => {
     vi.stubEnv("DEEPSEEK_API_KEY", "test-key");
     executeGovernedRuntimeTool.mockResolvedValue({ runDirective: "continue", attempt: { result: { success: true, llmSummary: "saved resume evidence", data: {} } } });

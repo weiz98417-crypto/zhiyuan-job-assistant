@@ -5,6 +5,7 @@ import {
   type AgentSurfaceEvent,
 } from "@/lib/agent/surface-projection";
 import { safeAssistantText } from "@/lib/agent/assistant-text-projection";
+import { isInternalFailureNotice } from "@/lib/agent/run-recovery-message";
 import type { AgentMessage } from "@/types";
 
 export type AgentItemStatus = "started" | "delta" | "completed" | "interrupted" | "failed" | "hidden";
@@ -248,19 +249,7 @@ export class ConversationItemProjector {
     if (event.type === "run.status_changed") {
       const status = String(payload.status || "");
       if (TERMINAL_RUN_STATUSES.has(status)) {
-        return this.upsert({
-          itemId: `${eventRunId}:terminal`,
-          dedupeKey: `${eventRunId}:terminal`,
-          type: "run_terminal",
-          displayState: status === "failed" ? "failed" : "visible",
-          runId: eventRunId,
-          eventCursor: event.sequence,
-          createdAt: at,
-          updatedAt: at,
-          payload: status === "failed"
-            ? { status, message: "任务未完成，请检查后重试。" }
-            : { status },
-        });
+        return null;
       }
       return this.upsert({
         itemId: `${eventRunId}:progress:status`,
@@ -316,7 +305,7 @@ export class ConversationItemProjector {
     if (!assistantItemId && latestItemId) return this.items.get(latestItemId) || null;
     const itemId = assistantItemId || `${runId}:assistant`;
     this.rawAssistantTextByItem.set(itemId, content);
-    if (!safeContent) {
+    if (!safeContent || isInternalFailureNotice(safeContent)) {
       this.items.delete(itemId);
       return null;
     }
@@ -380,7 +369,7 @@ export class ConversationItemProjector {
       const rawContent = (event.textMode === "replace" ? segment : `${this.rawAssistantTextByItem.get(itemId) || ""}${segment}`).slice(0, 80_000);
       this.rawAssistantTextByItem.set(itemId, rawContent);
       const content = safeAssistantText(rawContent);
-      if (!content) {
+      if (!content || isInternalFailureNotice(content)) {
         this.items.delete(itemId);
         return null;
       }
@@ -434,17 +423,7 @@ export class ConversationItemProjector {
       });
     }
     if (type === "tool_error") {
-      return this.upsert({
-        itemId: `${runId}:error:${sequence}`,
-        dedupeKey: `${runId}:error:${sequence}`,
-        type: "user_safe_error",
-        displayState: "failed",
-        runId,
-        eventCursor: sequence,
-        createdAt: at,
-        updatedAt: at,
-        payload: { message: "这一步未完成，请重试。", recoverable: event.recoverable !== false },
-      });
+      return null;
     }
     if (type === "agent_switch") {
       return this.upsert({

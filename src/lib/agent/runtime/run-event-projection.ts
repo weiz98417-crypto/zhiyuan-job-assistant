@@ -4,6 +4,7 @@ import {
   projectAgentMessages,
 } from "@/lib/agent/surface-projection";
 import { safeAssistantText } from "@/lib/agent/assistant-text-projection";
+import { isInternalFailureNotice } from "@/lib/agent/run-recovery-message";
 import type { AgentRunEvent, DurableAgentRunService, ExecutionPrincipal } from "@/lib/agent/runtime/durable-agent-run";
 
 export { safeAssistantText } from "@/lib/agent/assistant-text-projection";
@@ -126,7 +127,6 @@ export function projectDurableUiEvent(
       type,
       agentId: safeIdentifier(event.agentId),
       modelTier: safeIdentifier(event.modelTier),
-      ...(typeof event.audit === "string" ? { audit: safeText(event.audit, 240) } : {}),
       ...(typeof event.clarify === "boolean" ? { clarify: event.clarify } : {}),
     };
   }
@@ -174,7 +174,6 @@ export function projectDurableUiEvent(
       type,
       delegationId: safeIdentifier(event.delegationId),
       agentId: safeIdentifier(event.agentId),
-      reason: safeText(event.reason, 500),
     };
   }
   if (type === "subagent.consumed") return { type, delegationId: safeIdentifier(event.delegationId),
@@ -191,7 +190,8 @@ export function projectDurableUiEvent(
   }
   if (type === "text") {
     const content = typeof event.content === "string" ? event.content : "";
-    return { type, content: safeAssistantText(content), charCount: content.length,
+    const projectedText = safeAssistantText(content);
+    return { type, content: isInternalFailureNotice(projectedText) ? "" : projectedText, charCount: content.length,
       ...(event.textMode === "replace" ? { textMode: "replace" } : {}),
       ...(typeof event.itemId === "string" ? { itemId: event.itemId.slice(0, 180) } : {}) };
   }
