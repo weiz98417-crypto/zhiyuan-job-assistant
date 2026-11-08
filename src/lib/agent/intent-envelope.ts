@@ -212,6 +212,10 @@ export async function resolveIntentEnvelope(input: {
 
   for (const fast of FAST_PATHS) {
     if (fast.test(content)) {
+      if (isGuidedSessionActive(continuingTask)
+        && fast.task !== continuingTask.taskType
+        && !isExplicitGuidedTaskCancel(content)
+        && !isConfirmedGuidedTaskSwitch(content)) continue;
       audit.push(`envelope.fast_path:${fast.name}`);
       return {
         kind: "resolved",
@@ -252,8 +256,14 @@ export async function resolveIntentEnvelope(input: {
 
   const activeTask = input.activeGuidedSession;
   if (isGuidedSessionActive(activeTask) && !isExplicitGuidedTaskCancel(content) && !isConfirmedGuidedTaskSwitch(content)) {
-    if (isAmbiguousGuidedFollowUp(content) || llmTask === "general_chat"
-      || ((!llmTask || llmConfidence === "low") && !inferRequestedTaskFromText(content))) {
+    let requestedTask = inferRequestedTaskFromText(content);
+    if (activeTask.taskType === "career_positioning_guidance" && requestedTask === "interview_coaching") {
+      const positiveInterviewRequest = content.split(/[，,。；;！？!?\n]/).some((clause) =>
+        !/(?:不是|不要|不用|不想|无需|别|禁止).{0,12}(?:面试|追问)/.test(clause)
+        && /(?:模拟|练习|准备|开始|进行).{0,10}面试/.test(clause));
+      if (!positiveInterviewRequest) requestedTask = null;
+    }
+    if (isAmbiguousGuidedFollowUp(content) || !requestedTask || requestedTask === activeTask.taskType) {
       audit.push(`envelope.fast_path:guided_continuation:${activeTask.taskType}`);
       return {
         kind: "resolved",
@@ -267,7 +277,7 @@ export async function resolveIntentEnvelope(input: {
         },
       };
     }
-    const switchDecision = getGuidedSwitchDecision({ content, activeTask, requestedTaskType: llmTask });
+    const switchDecision = getGuidedSwitchDecision({ content, activeTask, requestedTaskType: requestedTask });
     if (switchDecision.shouldAskConfirmation && switchDecision.clarificationQuestion) {
       audit.push(`envelope.guided_switch_confirmation:${switchDecision.requestedTaskType}`);
       return {

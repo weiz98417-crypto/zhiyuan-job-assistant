@@ -48,7 +48,7 @@ export async function loadAgentMemorySource(userId: string, input: AgentMemorySo
     const sessionId = Number(sourceId);
     if (!Number.isSafeInteger(sessionId) || sessionId <= 0 || !input.runId || !input.requestId) return null;
     const context = await loadProfileSignalCaptureContext(userId, sessionId, input.runId, input.requestId);
-    return context && permitsProfileSignalCapture(context.content, context.priorUserContent)
+    return context && resolveProfileSignalCapturePolicy(context.content, context.priorUserContent).allowedWriteDomains.includes("memory_candidate")
       ? { text: context.content, personal: true, captureScope: {
         ...resolveProfileSignalCapturePolicy(context.content, context.priorUserContent),
         ownerId: userId, conversationId: sessionId, runId: input.runId, requestId: input.requestId,
@@ -66,7 +66,7 @@ export async function loadAgentMemorySource(userId: string, input: AgentMemorySo
       if (!scope || scope.ownerId !== userId || scope.version !== "profile-capture/v1"
         || scope.conversationId !== Number(signal.session_id) || typeof scope.runId !== "string" || typeof scope.requestId !== "string") return null;
       const context = await loadProfileSignalCaptureContext(userId, Number(signal.session_id), scope.runId, scope.requestId);
-      if (!context || !permitsProfileSignalCapture(context.content, context.priorUserContent)) return null;
+      if (!context || !resolveProfileSignalCapturePolicy(context.content, context.priorUserContent).allowedWriteDomains.includes("memory_candidate")) return null;
     }
     const text = typeof content.evidence === "string" ? content.evidence : "";
     return text && permitsProfileSignalCapture(text) ? { text, personal: true, captureScope: scope } : null;

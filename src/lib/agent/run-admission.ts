@@ -18,7 +18,7 @@ import type { ArtifactKind } from "@/lib/agent/task-journey";
 import { evaluateToolGovernance, getTaskContractPolicy, listToolNamesForTask } from "@/lib/agent/tool-governance";
 import type { AgentRunSnapshot, DurableRunInput } from "@/lib/agent/runtime/durable-agent-run";
 import type { IntentEnvelopeResolution } from "@/lib/agent/intent-envelope";
-import { deriveIntentConstraints, type IntentConstraints } from "@/lib/agent/intent-constraints";
+import { deriveIntentConstraints, mergeIntentConstraints, type IntentConstraints } from "@/lib/agent/intent-constraints";
 import { inferJDResumeMatchingDirective } from "@/lib/agent/jd-resume-scope-intent";
 import { requestsReadOnlyOfferFacts } from "@/lib/agent/runtime/run-read-only-offer-facts";
 import { resolveContextReadScope } from "@/lib/agent/context-read-scope";
@@ -57,6 +57,7 @@ export interface AgentRunAdmissionInput {
   activeRun?: Pick<AgentRunSnapshot, "id" | "taskType" | "status" | "contract"> | null;
   /** M2: resolved IntentEnvelope (structured LLM routing) for this turn. */
   envelope?: IntentEnvelopeResolution;
+  inheritedIntentConstraints?: IntentConstraints;
 }
 
 export interface AgentRunAdmissionDecision {
@@ -158,7 +159,7 @@ export function admitAgentRun(input: AgentRunAdmissionInput): AgentRunAdmissionD
     ? input.envelope.envelope.primaryTask
     : null;
   const envelopeAudit = input.envelope?.kind === "resolved" ? input.envelope.envelope.audit : [];
-  const route = routeAgentTask({
+  let route = routeAgentTask({
     agentId: normalizedHintAgentId(input.entryHints?.agentId, evidence),
     content,
     hasImages: Boolean(input.input.images?.length),
@@ -167,6 +168,9 @@ export function admitAgentRun(input: AgentRunAdmissionInput): AgentRunAdmissionD
     envelopeTask,
     envelopeAudit,
   });
+  if (!route.taskType && input.conversationId !== null && !input.activeRun) {
+    route = routeAgentTask({ agentId: "general", content, envelopeTask: "general_chat" });
+  }
   const boundedRoute = specializeResumeEditRoute(route, content);
   const taskType = boundedRoute.taskType;
   if (!taskType) {
@@ -184,7 +188,9 @@ export function admitAgentRun(input: AgentRunAdmissionInput): AgentRunAdmissionD
   }
 
   const agentId = taskAgentId(taskType);
-  const contract = createServerOwnedContract(taskType, content, boundedRoute, input.entryHints?.journeyArtifacts, input.envelope?.envelope.constraints);
+  const currentIntentConstraints = input.envelope?.envelope.constraints || deriveIntentConstraints(content);
+  const intentConstraints = mergeIntentConstraints(input.inheritedIntentConstraints, currentIntentConstraints, content);
+  const contract = createServerOwnedContract(taskType, content, boundedRoute, input.entryHints?.journeyArtifacts, intentConstraints);
   const primaryGoal = taskLabelZh(taskType);
   const constraints = boundedRoute.requiresClarification
     ? ["clarification_required"]
@@ -334,6 +340,7 @@ export function constrainTaskContract(contract: AgentTaskContract, constraints: 
     noProfileWrite: previous?.noProfileWrite === true || constraints.noProfileWrite,
     noResumeWrite: previous?.noResumeWrite === true || constraints.noResumeWrite,
     noReferenceResumeWrite: previous?.noReferenceResumeWrite === true || constraints.noReferenceResumeWrite,
+    ...((previous?.forbiddenAllWrites || constraints.forbiddenAllWrites) ? { forbiddenAllWrites: true } : {}),
     ...((previous?.approvalAllWrites || constraints.approvalAllWrites) ? { approvalAllWrites: true } : {}),
     ...((previous?.approvalWriteDomains?.length || constraints.approvalWriteDomains?.length)
       ? { approvalWriteDomains: [...new Set([...(previous?.approvalWriteDomains || []), ...(constraints.approvalWriteDomains || [])])] } : {}),
@@ -347,7 +354,7 @@ export function constrainTaskContract(contract: AgentTaskContract, constraints: 
     ...contract,
     routing: { ...contract.routing, intentConstraints: combined },
   };
-  if (combined.approvalAllWrites || combined.approvalWriteDomains?.length) boundedContract.requiresUserApproval = true;
+  if (boundedContract.writeScope?.length && (combined.approvalAllWrites || combined.approvalWriteDomains?.length)) boundedContract.requiresUserApproval = true;
   if (contract.taskType === "offer_evaluation" && combined.writePolicy === "forbidden"
     && (contract.routing?.completionMode === "read_only_facts" || requestsReadOnlyOfferFacts(intentText))) {
     boundedContract.requiresUserApproval = false;

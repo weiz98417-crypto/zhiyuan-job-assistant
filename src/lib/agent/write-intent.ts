@@ -28,6 +28,7 @@ export function detectNegatedWriteIntent(content: string): NegatedWriteTarget | 
     const mentionedTargets = targets.filter((target) => new RegExp(SUBJECTS[target], "i").test(clause));
     if (mentionedTargets.length === 1) return mentionedTargets[0];
     if (!mentionedTargets.length) {
+      if (/记忆|记住|报告|文件|投递|扫描|面试|\b(?:memory|report|file|application)\b/i.test(clause)) continue;
       const contextualTargets = targets.filter((target) => new RegExp(SUBJECTS[target], "i").test(text));
       if (contextualTargets.length === 1) return contextualTargets[0];
     }

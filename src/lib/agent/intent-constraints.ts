@@ -15,9 +15,69 @@ export interface IntentConstraints {
   noProfileWrite: boolean;
   noResumeWrite: boolean;
   noReferenceResumeWrite: boolean;
+  forbiddenAllWrites?: boolean;
   approvalWriteDomains?: TaskWriteDomain[];
   approvalAllWrites?: boolean;
   forbiddenWriteDomains?: TaskWriteDomain[];
+}
+
+const AUTHORIZATION_ALL_WRITES = /(?:现在|之后|接下来|本轮|本次|我明确).{0,8}(?:可以|允许|同意|确认|批准).{0,12}(?:所有|全部|任何).{0,12}(?:保存|写入|记录|更新|操作)|(?:现在|之后|接下来|本轮|本次|我明确).{0,8}(?:可以|允许|同意|确认|批准).{0,12}(?:保存|写入|记录|更新).{0,12}(?:所有|全部|任何)(?:信息|事实|内容|资料|数据)/i;
+const AUTHORIZATION_DOMAIN_PATTERNS: Array<[TaskWriteDomain, RegExp]> = [
+  ["profile", /(?:现在|之后|接下来|本轮|本次|我明确).{0,8}(?:可以|允许|同意|确认|批准).{0,12}(?:保存|写入|记录|更新|提取).{0,16}(?:求职画像|职业画像|个人画像|画像|职业事实|profile)/i],
+  ["memory_candidate", /(?:现在|之后|接下来|本轮|本次|我明确).{0,8}(?:可以|允许|同意|确认|批准).{0,12}(?:保存|写入|记录|提取|记住).{0,16}(?:长期记忆|记忆|memory)/i],
+  ["resume", /(?:现在|之后|接下来|本轮|本次|我明确).{0,8}(?:可以|允许|同意|确认|批准).{0,12}(?:保存|写入|更新|导入|覆盖).{0,16}(?:简历|履历|resume|cv)/i],
+  ["reference_resume", /(?:现在|之后|接下来|本轮|本次|我明确).{0,8}(?:可以|允许|同意|确认|批准).{0,12}(?:保存|写入|加入|沉淀).{0,16}(?:参考|优秀|标杆|样例|范例).{0,8}(?:简历|履历|resume|cv)/i],
+  ["report", /(?:现在|之后|接下来|本轮|本次|我明确).{0,8}(?:可以|允许|同意|确认|批准).{0,12}(?:保存|写入|生成|更新).{0,16}(?:报告|Offer|录用)/i],
+];
+const ALL_WRITE_DOMAINS: TaskWriteDomain[] = ["resume", "resume_proposal", "profile", "reference_resume", "report", "file", "job_search", "interview_session", "memory_candidate", "application"];
+
+export function explicitlyAuthorizedWriteDomains(content: string): { all: boolean; domains: TaskWriteDomain[] } {
+  content = content.replace(/```[\s\S]*?```|“[^”]*”|「[^」]*」|『[^』]*』|"[^"\n]*"|`[^`]*`/g, "");
+  const clauses = content.split(/[，,。；;\n]|(?:但是|但|同时|并且)/).filter((clause) => !/(?:不要|禁止|不允许|不得|请勿|不保存|不写入)/.test(clause));
+  const instructions = clauses.filter((clause) => /^\s*(?:现在|之后|接下来|本轮|本次|我明确)/.test(clause));
+  const domains = AUTHORIZATION_DOMAIN_PATTERNS.filter(([, pattern]) => instructions.some((clause) => pattern.test(clause))).map(([domain]) => domain);
+  return { all: instructions.some((clause) => AUTHORIZATION_ALL_WRITES.test(clause)), domains: [...new Set(domains)] };
+}
+
+export function mergeIntentConstraints(
+  previous: IntentConstraints | undefined,
+  current: IntentConstraints,
+  intentText: string,
+): IntentConstraints {
+  if (!previous) return current;
+  const authorization = explicitlyAuthorizedWriteDomains(intentText);
+  const authorized = new Set(authorization.domains);
+  const noProfileWrite = (previous.noProfileWrite && !authorization.all && !authorized.has("profile")) || current.noProfileWrite;
+  const noResumeWrite = (previous.noResumeWrite && !authorization.all && !authorized.has("resume")) || current.noResumeWrite;
+  const noReferenceResumeWrite = (previous.noReferenceResumeWrite && !authorization.all && !authorized.has("reference_resume")) || current.noReferenceResumeWrite;
+  const forbiddenWriteDomains = [...new Set([
+    ...(previous.forbiddenAllWrites && authorization.domains.length ? ALL_WRITE_DOMAINS : []),
+    ...(previous.forbiddenWriteDomains || []).filter((domain) => !authorization.all && !authorized.has(domain)),
+    ...(current.forbiddenWriteDomains || []),
+  ])].filter((domain) => !authorized.has(domain) || current.forbiddenWriteDomains?.includes(domain));
+  const forbiddenAllWrites = (previous.forbiddenAllWrites && !authorization.all && authorization.domains.length === 0) || current.forbiddenAllWrites;
+  const inheritedForbidden = previous.writePolicy === "forbidden" && !authorization.all && authorization.domains.length === 0;
+  const writePolicy: IntentWritePolicy = forbiddenAllWrites || inheritedForbidden || current.writePolicy === "forbidden"
+    ? "forbidden"
+    : previous.writePolicy === "proposal_only" || current.writePolicy === "proposal_only"
+      ? "proposal_only"
+      : "allowed";
+  return {
+    writePolicy,
+    noProfileWrite,
+    noResumeWrite,
+    noReferenceResumeWrite,
+    ...(forbiddenAllWrites ? { forbiddenAllWrites: true } : {}),
+    ...(current.approvalAllWrites || previous.approvalAllWrites ? { approvalAllWrites: true } : {}),
+    ...((current.approvalWriteDomains?.length || previous.approvalWriteDomains?.length)
+      ? { approvalWriteDomains: [...new Set([...(previous.approvalWriteDomains || []), ...(current.approvalWriteDomains || [])])] } : {}),
+    ...(forbiddenWriteDomains.length ? { forbiddenWriteDomains } : {}),
+  };
+}
+
+export function resolveConversationIntentConstraints(userContent: readonly string[]): IntentConstraints {
+  return userContent.reduce<IntentConstraints | undefined>((previous, text) =>
+    mergeIntentConstraints(previous, deriveIntentConstraints(text), text), undefined) || deriveIntentConstraints("");
 }
 
 export function deriveIntentConstraints(content: string): IntentConstraints {
@@ -45,12 +105,20 @@ export function deriveIntentConstraints(content: string): IntentConstraints {
     constraints.writePolicy = "forbidden";
   }
   if (hasSessionOnlyIntent(content) || /不保存任何数据/.test(content)) constraints.writePolicy = "forbidden";
+  if (hasSessionOnlyIntent(content) || /(?:不要|禁止|不允许|不得|请勿).{0,12}(?:任何|全部|所有).{0,12}(?:保存|写入|记录|更新|记住)/i.test(content)) {
+    constraints.forbiddenAllWrites = true;
+  }
   const forbiddenClauses = content.split(/[，,。；;\n]/).filter((clause) => (
-    /(?:不要|禁止|不允许|不得|请勿).{0,10}(?:保存|生成|写入|修改|更新|导入|导出|下载|记录)/.test(clause)
+    /(?:不要|禁止|不允许|不得|请勿|不用|无需|别|不再|不).{0,10}(?:保存|生成|写入|修改|更新|导入|导出|下载|记录)/.test(clause)
     && !/(?:之前|前|直到|确认后|批准后|审批后)/.test(clause)
   ));
   const forbiddenDomains = writeDomainsInText(forbiddenClauses.flatMap(extractForbiddenSegments).join("\n"));
   if (forbiddenDomains.length) constraints.forbiddenWriteDomains = forbiddenDomains;
+  if (forbiddenClauses.length && forbiddenDomains.length === 0 || content.split(/[，,。；;\n]/).some((clause) =>
+    /(?:不保存|不写入|不要保存|禁止写入)(?:任何|所有|全部)?(?:内容|数据|信息)?(?:[、\s]|$)/.test(clause) && writeDomainsInText(clause).length === 0)) {
+    constraints.writePolicy = "forbidden";
+    constraints.forbiddenAllWrites = true;
+  }
   const approvalClauses = content.split(/[。；;\n]/).filter((clause) => (
     !/(?:不需要|无需|不用|不要|不必).{0,6}(?:审批|批准|确认)/.test(clause)
     && /(?:先|之前|前|等待|等我|经我).{0,24}(?:审批|批准|确认|预览)|(?:审批|批准|确认).{0,12}(?:之后|后再|才|再保存|再写入)|先.{0,12}预览/.test(clause)
@@ -77,5 +145,5 @@ function extractForbiddenSegments(clause: string): string[] {
   return clause
     .split(/(?:但是|同时|并且|而且|以及|然后|但|并)/)
     .map((segment) => segment.trim())
-    .filter((segment) => /(?:不要|禁止|不允许|不得|请勿)/.test(segment));
+    .filter((segment) => /(?:不要|禁止|不允许|不得|请勿|不用|无需|别|不再|不)/.test(segment));
 }

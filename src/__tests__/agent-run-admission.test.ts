@@ -3,6 +3,11 @@ import { admitAgentRun } from "@/lib/agent/run-admission";
 import { evaluateToolGovernance } from "@/lib/agent/tool-governance";
 
 describe("Agent Run Admission", () => {
+  it("accepts a contextual follow-up in an existing conversation for worker-side routing", () => {
+    const decision = admitAgentRun({ conversationId: 13, input: { content: "是我做的，第一版是否推翻我没有可靠记录。" } });
+    expect(decision).toMatchObject({ kind: "start_new_run", taskType: "general_chat" });
+    expect(decision.contract?.writeScope).toEqual([]);
+  });
   it.each([
     "解释这份JD报告为什么要保存",
     "解释这份JD报告里的保存报告功能",

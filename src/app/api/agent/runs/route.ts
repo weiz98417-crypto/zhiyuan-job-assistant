@@ -10,6 +10,7 @@ import { resolveIntentEnvelope } from "@/lib/agent/intent-envelope";
 import type { AgentRunAdmissionDecision } from "@/lib/agent/run-admission";
 import type { AgentRunSnapshot } from "@/lib/agent/runtime/durable-agent-run";
 import { runReceipt } from "@/lib/agent/runtime/run-receipt";
+import { loadConversationIntentConstraints } from "@/lib/agent/runtime/conversation-intent-constraints";
 
 export async function GET(request: Request) {
   try {
@@ -95,6 +96,7 @@ export async function POST(request: Request) {
       images: images.length > 0 ? images : undefined,
       ...(body.input?.persistInConversation === false ? { persistInConversation: false } : {}),
     };
+    const inheritedIntentConstraints = await loadConversationIntentConstraints(runtime, { userId: user.userId }, conversationId ?? null);
     // 0.11.0-A: Run Admission is deterministic — zero model calls on the POST
     // path (sub-second receipt). The intent envelope runs as the first worker
     // step; clarify becomes a waiting-user run instead of a bare 202.
@@ -102,6 +104,7 @@ export async function POST(request: Request) {
       conversationId: conversationId ?? null,
       input,
       activeRun,
+      inheritedIntentConstraints,
       entryHints: {
         agentId: stringField(body.entryHints?.agentId) || stringField(body.agentId) || undefined,
         taskType: stringField(body.taskType) || undefined,

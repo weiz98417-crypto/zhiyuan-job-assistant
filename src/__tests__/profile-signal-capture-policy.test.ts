@@ -56,4 +56,13 @@ describe("profile signal capture consent", () => {
     ]));
     expect(maybeRawContext("我的工作是分析客户需求，在项目中协调研发资源，参与过多个数据产品交付。", 0, "42")).not.toBeNull();
   });
+
+  it("reauthorizes profile capture without reopening long-term memory", () => {
+    const history = ["不要保存画像或长期记忆。"];
+    const current = "现在允许保存画像，我精通 React。";
+    expect(resolveProfileSignalCapturePolicy(current, history).allowedWriteDomains).toEqual(["profile_signal", "profile"]);
+    expect(resolveProfileSignalCapturePolicy("我还用过 SQL。", [...history, current]).allowedWriteDomains).toEqual(["profile_signal", "profile"]);
+    expect(resolveProfileSignalCapturePolicy("现在允许保存长期记忆，我精通 React。", [...history, current]).allowedWriteDomains)
+      .toEqual(["profile_signal", "memory_candidate", "profile", "memory_index"]);
+  });
 });

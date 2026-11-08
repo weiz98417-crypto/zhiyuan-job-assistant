@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { admitAgentRun } from "@/lib/agent/run-admission";
+import { admitAgentRun, buildContractForTask } from "@/lib/agent/run-admission";
 import { evaluateToolGovernance } from "@/lib/agent/tool-governance";
 import * as intentEnvelope from "@/lib/agent/intent-envelope";
 import { DurableAgentRunService, InMemoryAgentRunStore } from "@/lib/agent/runtime/durable-agent-run";
@@ -7,6 +7,13 @@ import { DurableOrchestratorExecutionEngine } from "@/lib/agent/runtime/durable-
 import { createAgentTaskContract } from "@/lib/agent/task-contract";
 
 describe("AgentChat explicit write restrictions", () => {
+  it("treats a current-conversation JD analysis request as read-only", () => {
+    const content = "这是合成测试岗位。请只在当前对话分析这份 JD 和我的经历，不要保存 JD、画像、简历或长期记忆，不要替我投递。岗位职责：访谈用户并梳理流程，要求基础 SQL 和 Excel。";
+    const contract = buildContractForTask("jd_evaluation", content);
+    expect(contract).toMatchObject({ operation: "query", writeScope: [], requiresUserApproval: false });
+    expect(contract.routing?.intentConstraints).toMatchObject({ writePolicy: "forbidden", noProfileWrite: true });
+  });
+
   it("keeps Offer fact整理 read-only even when the resolved task normally writes reports", () => {
     const admission = admitAgentRun({
       conversationId: 12,

@@ -14,13 +14,14 @@ const mocks = vi.hoisted(() => ({
   createRun: vi.fn(),
   softDeleteSession: vi.fn(),
   pinSession: vi.fn(),
+  updateProfile: vi.fn(async () => undefined),
 }));
 
 vi.mock("next/navigation", () => ({
   useSearchParams: () => new URLSearchParams(mocks.search),
 }));
 vi.mock("@/lib/agent/migrate", () => ({ migrateExploreToAgent: mocks.migrate }));
-vi.mock("@/lib/profile-update", () => ({ triggerProfileUpdate: vi.fn(async () => undefined) }));
+vi.mock("@/lib/profile-update", () => ({ triggerProfileUpdate: mocks.updateProfile }));
 vi.mock("@/lib/agent/sessions", async (importOriginal) => ({
   ...await importOriginal<typeof import("@/lib/agent/sessions")>(),
   listSessions: mocks.listSessions,
@@ -80,6 +81,17 @@ afterEach(() => {
 });
 
 describe("Agent session readiness regression", () => {
+  it.each(["create", "select", "delete"])("does not rebuild the long-term profile when users %s a conversation", async (action) => {
+    const { result } = renderHook(() => useAgentConversation());
+    await waitFor(() => expect(result.current.conversationReady).toBe(true));
+    mocks.updateProfile.mockClear();
+    await act(async () => {
+      if (action === "create") await result.current.handleNewSession();
+      if (action === "select") await result.current.handleSelectSession(999);
+      if (action === "delete") await result.current.handleDeleteSession(999);
+    });
+    expect(mocks.updateProfile).not.toHaveBeenCalled();
+  });
   it("does not change the new page URL when a deleted conversation finishes after unmount", async () => {
     const original = renderHook(() => useAgentConversation());
     await waitFor(() => expect(original.result.current.conversationReady).toBe(true));

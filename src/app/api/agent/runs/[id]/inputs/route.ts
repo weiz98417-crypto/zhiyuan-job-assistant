@@ -7,6 +7,7 @@ import {
 import { admitAgentRun } from "@/lib/agent/run-admission";
 import type { AgentRunAdmissionDecision } from "@/lib/agent/run-admission";
 import { runReceipt } from "@/lib/agent/runtime/run-receipt";
+import { loadConversationIntentConstraints } from "@/lib/agent/runtime/conversation-intent-constraints";
 
 export async function POST(request: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
@@ -37,6 +38,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
       conversationId: run.conversationId,
       input,
       activeRun: run,
+      inheritedIntentConstraints: await loadConversationIntentConstraints(runtime, { userId: user.userId }, run.conversationId),
       entryHints: { source: "run_input" },
     });
     if (admission.kind !== "continue_current_run") {

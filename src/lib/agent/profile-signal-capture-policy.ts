@@ -1,4 +1,4 @@
-import { deriveIntentConstraints } from "@/lib/agent/intent-constraints";
+import { deriveIntentConstraints, explicitlyAuthorizedWriteDomains } from "@/lib/agent/intent-constraints";
 import { hasSessionOnlyIntent } from "@/lib/agent/session-only-intent";
 
 export type ProfileCaptureDomain = "profile_signal" | "memory_candidate" | "profile" | "memory_index";
@@ -32,23 +32,47 @@ function explicitlyReauthorizesProfileCapture(text: string): boolean {
 }
 
 export function resolveProfileSignalCapturePolicy(content: string, priorUserContent: readonly string[] = []): ProfileCapturePolicy {
-  let blocked = false;
+  const blockedDomains = new Set<ProfileCaptureDomain>();
   for (const text of [...priorUserContent, content]) {
-    if (!FICTIONAL.test(text) && !THIRD_PARTY.test(text) && explicitlyReauthorizesProfileCapture(text)) blocked = false;
+    const authorization = explicitlyAuthorizedWriteDomains(text);
+    if (!FICTIONAL.test(text) && !THIRD_PARTY.test(text) && explicitlyReauthorizesProfileCapture(text)) {
+      if (authorization.all) blockedDomains.clear();
+      if (authorization.domains.includes("profile") || /\bprofile\b/i.test(text)) {
+        blockedDomains.delete("profile_signal");
+        blockedDomains.delete("profile");
+      }
+      if (authorization.domains.includes("memory_candidate") || /\bmemory\b/i.test(text)) {
+        blockedDomains.delete("memory_candidate");
+        blockedDomains.delete("memory_index");
+      }
+    }
     const constraints = deriveIntentConstraints(text);
-    if (constraints.noProfileWrite || constraints.writePolicy === "forbidden" && !constraints.noResumeWrite && !constraints.noReferenceResumeWrite
-      || NO_PERSONAL_WRITE.test(text) || hasEnglishPersonalWriteProhibition(text) || hasSessionOnlyIntent(text) || FICTIONAL.test(text)) blocked = true;
+    if (constraints.forbiddenAllWrites || hasEnglishPersonalWriteProhibition(text) || hasSessionOnlyIntent(text) || FICTIONAL.test(text)
+      || constraints.writePolicy === "forbidden" && !constraints.noProfileWrite && !constraints.noResumeWrite && !constraints.noReferenceResumeWrite && !constraints.forbiddenWriteDomains?.length) {
+      PERSONAL_DOMAINS.forEach((domain) => blockedDomains.add(domain));
+    }
+    if (constraints.noProfileWrite || constraints.forbiddenWriteDomains?.includes("profile")) {
+      blockedDomains.add("profile_signal");
+      blockedDomains.add("profile");
+    }
+    if (constraints.forbiddenWriteDomains?.includes("memory_candidate")) {
+      blockedDomains.add("memory_candidate");
+      blockedDomains.add("memory_index");
+    }
+    if (NO_PERSONAL_WRITE.test(text) && !constraints.forbiddenWriteDomains?.length && !constraints.noResumeWrite && !constraints.noReferenceResumeWrite) {
+      PERSONAL_DOMAINS.forEach((domain) => blockedDomains.add(domain));
+    }
   }
   const fictional = FICTIONAL.test(content);
   const thirdParty = THIRD_PARTY.test(content);
   const operation = OPERATION.test(content);
-  const allowed = !blocked && !thirdParty && !operation;
+  const allowedWriteDomains = thirdParty || operation ? [] : PERSONAL_DOMAINS.filter((domain) => !blockedDomains.has(domain));
   return {
     version: "profile-capture/v1",
     subject: fictional ? "fictional" : thirdParty ? "third_party" : operation ? "unknown" : "self",
     purpose: fictional ? "practice" : thirdParty ? "quotation" : operation ? "operation" : "personal_fact",
-    allowedWriteDomains: allowed ? [...PERSONAL_DOMAINS] : [],
-    reason: blocked ? "personal_capture_forbidden" : thirdParty ? "source_not_self" : operation ? "operation_not_personal_fact" : "candidate_requires_confirmation",
+    allowedWriteDomains,
+    reason: allowedWriteDomains.length === 0 && blockedDomains.size ? "personal_capture_forbidden" : thirdParty ? "source_not_self" : operation ? "operation_not_personal_fact" : "candidate_requires_confirmation",
   };
 }
 
