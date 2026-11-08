@@ -310,9 +310,7 @@ async function callLLM(
       latencyMs: Date.now() - startedAt,
     });
   }
-  if (parsed.finishReason === "length") {
-    throw new AssistantOutputError("模型回复未完整生成，已停止本轮输出，请重试。");
-  }
+  // finish_reason=length is partial content, not an error: keep the generated text.
   const dsml = extractDsmlToolCalls(parsed.text);
   const projection = projectAssistantText(parsed.text);
   if (projection.blockedSensitiveValue) throw new AssistantOutputError("模型回复包含敏感凭据，已阻止展示，请重试。");
