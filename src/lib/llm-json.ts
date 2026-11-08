@@ -75,8 +75,8 @@ function parses(jsonText: string): boolean {
 }
 
 /** 宽松解析：成功返回对象，失败返回 null（不抛）。 */
-export function parseLlmJsonObject(text: string): Record<string, unknown> | null {
-  const value = parseLlmJsonValue(text);
+export function parseLlmJsonObject(text: string, options: { repairTruncated?: boolean } = {}): Record<string, unknown> | null {
+  const value = parseLlmJsonValue(text, options);
   return value !== null && typeof value === "object" && !Array.isArray(value)
     ? value as Record<string, unknown>
     : null;
@@ -84,8 +84,8 @@ export function parseLlmJsonObject(text: string): Record<string, unknown> | null
 
 /** 同 parseLlmJsonObject，但容忍任意顶层 JSON 值（数组等，如 <<FOLLOWUPS>> 标签包裹的
  *  列表、无视 response_format 返回的顶层数组）；失败 null（spec 32 增量）。 */
-export function parseLlmJsonValue(text: string): unknown | null {
-  const jsonText = repairedJsonText(text);
+export function parseLlmJsonValue(text: string, options: { repairTruncated?: boolean } = {}): unknown | null {
+  const jsonText = options.repairTruncated === false ? extractLlmJsonText(text) : repairedJsonText(text);
   if (jsonText === null) return null;
   try {
     return JSON.parse(jsonText) as unknown;

@@ -50,6 +50,7 @@ export interface ChatCompletionRequest {
   tools?: Array<{ type: string; function: object }>;
   temperature?: number;
   maxTokens?: number;
+  thinking?: { type: "enabled" | "disabled" };
   /** Non-streaming: returns full text (classifier-style). */
   stream: false;
   signal?: AbortSignal;
@@ -157,6 +158,7 @@ function buildBody(request: StreamingChatRequest | ChatCompletionRequest, model:
     temperature: request.temperature ?? 0.7,
     max_tokens: request.maxTokens ?? 16384,
     stream: request.stream,
+    ...(!request.stream && request.thinking ? { thinking: request.thinking } : {}),
     // Spec 18: ask the provider for a usage frame on the stream path so token cost is observable.
     ...(request.stream ? { stream_options: { include_usage: true } } : {}),
     ...(request.tools?.length ? { tools: request.tools } : {}),

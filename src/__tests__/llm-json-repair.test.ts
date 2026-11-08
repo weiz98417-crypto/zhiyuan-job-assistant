@@ -7,6 +7,14 @@ describe("llm-json 截断修复", () => {
     expect(parseLlmJsonObject('{"a":1}')).toEqual({ a: 1 });
   });
 
+  it("allows verification callers to reject truncated JSON without changing tolerant readers", () => {
+    const truncated = '{"status":"grounded","claims":[]';
+    expect(parseLlmJsonObject(truncated)).toEqual({ status: "grounded", claims: [] });
+    expect(parseLlmJsonObject(truncated, { repairTruncated: false })).toBeNull();
+    expect(parseLlmJsonObject(`${truncated}}`, { repairTruncated: false })).toEqual({ status: "grounded", claims: [] });
+    expect(parseLlmJsonObject('```json\n{"status":"grounded","claims":[]}\n```', { repairTruncated: false })).toEqual({ status: "grounded", claims: [] });
+  });
+
   it("markdown 围栏包裹直通", () => {
     expect(parseLlmJsonObject('```json\n{"a":"x"}\n```')).toEqual({ a: "x" });
   });
