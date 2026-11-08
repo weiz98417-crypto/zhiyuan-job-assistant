@@ -24,6 +24,7 @@
 - [研究：备用模型 Provider 能力、成本与接入方式](issues/04-research-provider-fallback.md)：默认不引入第二 provider，建议删除 `switch_provider`；仅当“DeepSeek 整体不可用仍可答题”是硬要求时，才加 `glm-5.3-flash` 且只服务只读问答/图片。
 - [研究：DeepSeek 流式、超时与限流行为](issues/03-research-deepseek-streaming.md)：60s 是绝对计时器且会砍断正文；thinking 默认开启 + `max_tokens=16384` 是另一截断源；建议 connect 10s / 首 delta 120s / 语义 idle 90s / backstop 900s，保留部分回答，首个 delta 后不自动重试。
 - [测试环境基线](issues/01-test-environment-baseline.md)：45441 专用 PG + Playwright Chromium 就绪（E2E-007 解除）；全量基线 4 失败文件/11 失败测试/2831 通过/333 跳过，exit 1，153s；141 个 ECONNREFUSED 清零，11 个真实失败与登记吻合（handoff 白名单 4→票15、lifecycle-positioning 5→票16、evaluate_jd 1→票16、manifest 标记 1→票16）；E2E-010 待用户给 DEEPSEEK_API_KEY。详见 [research/test-env-baseline.md](research/test-env-baseline.md)。
+- [工作区基线与未提交改动归组](issues/02-worktree-baseline.md)：用户确认后从 master@9fb5aa5 建 `fix/agent-runtime-reliability`，12 主题提交（a986127..e516f80）全量保留 83 改+46 未跟踪；git status 干净、tsc/build:worker exit 0；11 真实失败留待 15/16/18；05/06 解锁。详见 [research/worktree-baseline.md](research/worktree-baseline.md)。
 
 ## Not yet specified
 
@@ -32,7 +33,7 @@
 - 前端“运行状态/失败提示”的最终承载面：状态条、抽屉还是 toast（等 ticket 10 + 11）。
 - 全量测试的 CI/本地拓扑与时间预算（等 ticket 01 + 16）。
 - E2E 内容质量的验收阈值和自动裁判 rubric（等 ticket 18）。
-- 当前未提交契约改动中，哪些保留、哪些重写、哪些回退（等 ticket 02 + 16）。
+- 测试契约滞后项如何更新（handoff 白名单扩/收等票 15；lifecycle/manifest/evaluate_jd 断言等票 16）；未提交源码已由票 02 全量保留为主题提交。
 - 旧 loop 兼容壳最终是删除还是保留 410（等 ticket 17）。
 
 ## Out of scope
