@@ -1,0 +1,43 @@
+# Agent Runtime 全量修复地图
+
+## Destination
+
+把当前盘点的 Agent 运行时、恢复、事件通道、前端投影、上下文/工具/策略、测试基线和既有 E2E 观察全部关闭，并使仓库达到可发布基线：每个 ticket 以“已修复 / 明确接受风险 / 超出范围”三种方式之一结束，阶段门禁通过，全量测试与 E2E 有可重复结果。
+
+## Notes
+
+- **领域语言**：使用 `CONTEXT.md` 的术语：Agent Conversation、Conversation Turn、Agent Run、Run Admission、Projection、Durable Worker。ticket 和实现命名不要另造同义词。
+- **Tracker**：仓库约定 GitHub Issues；当前 `gh` 未登录，临时使用本地 Markdown tracker（`.scratch/agent-runtime-repair/`）。`gh auth login` 后把 map 和 tickets 镜像到 GitHub，编号保持不变。
+- **每个阶段的产出**：先形成决策，再在同一阶段落地代码 + 定向测试；改变产品行为或数据语义的决策必须在 ticket 里留下选择理由。
+- **阶段门禁**：`tsc` 通过 + 本阶段定向测试通过 + 无新增 lint error。全量 Vitest 只在阶段 5 和最终发布门禁执行。
+- **全量测试环境**：专用 PostgreSQL `127.0.0.1:45441` + Playwright；不要用主库 5432 跑测试。
+- **清零口径**：每张票只能以 fixed / accepted-risk（附理由和边界）/ out-of-scope 关闭，不允许“暂时不管”式关闭。
+- **工作区**：先完成工作区基线归组（ticket 02），再在干净基线上实施；不得把未完成的契约改动混入后续修复。
+- **后台记录**：`agent_run_events / steps / reviews / traces / eval candidates` 保留；前台 transcript 只承载最终业务答案和用户真正需要的卡片。
+- **技能**：决策票使用 grilling + domain-modeling；外部事实使用 research；UI/行为不确定时使用 prototype。
+- **并发**：同一时间最多推进一张决策票（research 除外），避免多个阶段互相污染。
+
+## Decisions so far
+
+<!-- 关闭的 ticket 在此追加一行：- [标题](issues/NN-slug.md): 一句话结论 -->
+
+- [研究：备用模型 Provider 能力、成本与接入方式](issues/04-research-provider-fallback.md)：默认不引入第二 provider，建议删除 `switch_provider`；仅当“DeepSeek 整体不可用仍可答题”是硬要求时，才加 `glm-5.3-flash` 且只服务只读问答/图片。
+- [研究：DeepSeek 流式、超时与限流行为](issues/03-research-deepseek-streaming.md)：60s 是绝对计时器且会砍断正文；thinking 默认开启 + `max_tokens=16384` 是另一截断源；建议 connect 10s / 首 delta 120s / 语义 idle 90s / backstop 900s，保留部分回答，首个 delta 后不自动重试。
+- [测试环境基线](issues/01-test-environment-baseline.md)：45441 专用 PG + Playwright Chromium 就绪（E2E-007 解除）；全量基线 4 失败文件/11 失败测试/2831 通过/333 跳过，exit 1，153s；141 个 ECONNREFUSED 清零，11 个真实失败与登记吻合（handoff 白名单 4→票15、lifecycle-positioning 5→票16、evaluate_jd 1→票16、manifest 标记 1→票16）；E2E-010 待用户给 DEEPSEEK_API_KEY。详见 [research/test-env-baseline.md](research/test-env-baseline.md)。
+
+## Not yet specified
+
+- 写类工具在取消/超时后的 reconciliation 细节（等 ticket 07）。
+- `RunEvidenceObserver` / `run_review` 是拆独立进程、独立 worker 还是仅独立连接池（等 ticket 09）。
+- 前端“运行状态/失败提示”的最终承载面：状态条、抽屉还是 toast（等 ticket 10 + 11）。
+- 全量测试的 CI/本地拓扑与时间预算（等 ticket 01 + 16）。
+- E2E 内容质量的验收阈值和自动裁判 rubric（等 ticket 18）。
+- 当前未提交契约改动中，哪些保留、哪些重写、哪些回退（等 ticket 02 + 16）。
+- 旧 loop 兼容壳最终是删除还是保留 410（等 ticket 17）。
+
+## Out of scope
+
+- 新增业务功能、页面重设计、与 Agent 运行时无关的业务模块重构。
+- 模型能力/产品策略本身的大改（例如新增一类求职服务），除非它直接阻塞本图 ticket。
+- 纯部署基础设施迁移（PM2 换型、云厂商迁移），除非它是测试或发布门禁的必要条件。
+- 历史文档中已废弃的浏览器 loop 叙述的全面重写（只在 ticket 17 做必要标注）。
