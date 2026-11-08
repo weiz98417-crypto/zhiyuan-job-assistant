@@ -26,8 +26,18 @@ export function offerBonusGuaranteeFromText(text: string): "guaranteed" | "uncer
   if (new RegExp(bonus + clause + uncertainty + "|" + uncertainty + clause + bonus).test(text)) return "uncertain";
   if (/(?:是否|能否|未(?:明确|确认|说明))[^\n。；;]{0,12}(?:保证|保底)|(?:保证|保底)[^\n。；;]{0,12}(?:未明确|未确认|待确认|未知)/.test(text)) return "unknown";
   if (/(?:奖金|年终)[^\n。；;]{0,30}(?:保证|保底)|(?:保证|保底)[^\n。；;]{0,30}(?:奖金|年终)/.test(text)) return "guaranteed";
-  if (/(?:明确)?(?:无|没有|不发放|不提供)(?:额外)?(?:年终奖?|奖金)/.test(text)) return "none";
+  if (/(?:明确)?(?:无|没有|不发放|不提供)(?:额外)?(?:年终奖|年终(?!奖)|奖金)(?!(?:的)?(?:相关)?(?:信息|消息|说明|记录|条款))/.test(text)) return "none";
   return "unknown";
+}
+
+export function offerBonusRangeFromText(text: string): { min: number; max: number; unit: "months" | "cny" } | null {
+  const match = text.match(/(?:奖金|年终奖?)\s*[:：]?\s*(\d+(?:\.\d+)?)\s*(?:到|至|[-–—~～])\s*(\d+(?:\.\d+)?)\s*(个月|月|万元|万|元|CNY|RMB|[kK])/i);
+  if (!match) return null;
+  const multiplier = /万/.test(match[3]) ? 10000 : /k/i.test(match[3]) ? 1000 : 1;
+  const min = Number(match[1]) * multiplier;
+  const max = Number(match[2]) * multiplier;
+  if (!Number.isFinite(min) || !Number.isFinite(max) || min > max) return null;
+  return { min, max, unit: /月/.test(match[3]) ? "months" : "cny" };
 }
 
 export function normalizeOfferBonusUnit(value: unknown): "months" | "cny" | "unknown" {

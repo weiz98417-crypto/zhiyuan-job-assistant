@@ -55,6 +55,9 @@ export function resolveTaskOperation(
     && /(?:保存|写入|应用|导出|下载|创建扫描).{0,20}(?:报告|文件|PDF|画像|参考简历|简历|扫描)|(?:报告|文件|画像|简历).{0,12}(?:保存|写入|应用|导出)/i.test(clause)
   ));
   if (explicitWrite && TASK_WRITE_DOMAINS[taskType].length > 0) return { operation: "execute", phase: "execute", writeScope: [...TASK_WRITE_DOMAINS[taskType]] };
+  if (taskType === "offer_evaluation" && /对比|比较|选哪个|哪份更|哪一个更/.test(text)) {
+    return { operation: "query", phase: "respond", writeScope: [] };
+  }
   const arithmetic = arithmeticResponse(text) !== null;
   const explanation = /解释|什么意思|为什么|怎么(?:用|操作|理解)|如何(?:使用|操作)|说明一下|explain|what does/i.test(text);
   const correction = /(?:改口|更正|纠正|说错|不是.{0,20}而是|改为|改成).{0,40}(?:仅本会话|仅会话|不保存|不要记|不写)|(?:仅本会话|仅会话).{0,40}(?:改为|改成|更正|纠正)/.test(text);

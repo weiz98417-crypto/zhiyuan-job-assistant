@@ -23,7 +23,7 @@ export interface OfferAgentEvaluationInput extends Record<string, unknown> {
 
 export interface OfferComparisonInput extends Record<string, unknown> {
   offerIds?: unknown[];
-  offers?: Array<Record<string, unknown>>;
+  offers?: Array<Record<string, unknown> | string>;
 }
 
 export interface OfferReportReadModel {
@@ -190,19 +190,52 @@ export async function compareOffersForAgent(
     if (row) snapshots.push(rowToSnapshot(row));
   }
   if (snapshots.length === 0 && Array.isArray(input.offers)) {
-    snapshots.push(...input.offers.map((offer) => normalizeOfferSnapshot({
-      ...paramsToSnapshot(offer),
-      company: stringValue(offer.company) || "未知公司",
-      role: stringValue(offer.role) || "未知岗位",
-      otherBenefits: stringValue(offer.benefits || offer.otherBenefits),
-      options: stringValue(offer.equity || offer.options),
-    })));
+    snapshots.push(...input.offers.map(offerComparisonSnapshot));
   }
   if (snapshots.length < 2) {
     throw new OfferAgentInputError("Offer 对比至少需要 2 个可解析 Offer");
   }
   const reports = snapshots.map(evaluateOfferSnapshot);
   return { reports, ranking: [...reports].sort((left, right) => right.overallScore - left.overallScore) };
+}
+
+export function bindOfferComparisonSource(input: OfferComparisonInput, source: string): OfferComparisonInput {
+  const markers = [...source.matchAll(/(?:^|[。；;\n])\s*(?:Offer\s*)?([A-Z]|\d+)\s*[：:]\s*/g)];
+  if (markers.length < 2) return input;
+  const offers = markers.map((marker, index) => {
+    const start = marker.index! + marker[0].length;
+    const end = markers[index + 1]?.index ?? source.length;
+    const terms = source.slice(start, end).split(/。\s*(?:[A-Z]\s*(?:是|为)|我的|请|工作制)/)[0];
+    const role = source.match(new RegExp(`(?:^|[。；;，,])\\s*${marker[1]}\\s*(?:是|为)\\s*([^。；;，,]+)`))?.[1]?.trim();
+    const label = `Offer ${marker[1]}`;
+    return { company: label, offerText: `${label}\n${terms}${role ? `\n岗位：${role}` : ""}` };
+  });
+  return { ...input, offerIds: [], offers };
+}
+
+export function offerComparisonSnapshot(value: unknown, index: number): OfferSnapshot {
+  const offer = typeof value === "string" ? { offerText: value } : objectValue(value);
+  if (!Object.keys(offer).length) throw new OfferAgentInputError(`第 ${index + 1} 份 Offer 条款格式无效`);
+  const offerText = stringValue(offer.offerText);
+  if (offerText) {
+    const groundedText = (key: string) => {
+      const value = stringValue(offer[key]);
+      return value && offerText.includes(value) ? value : "";
+    };
+    const snapshot = parseOfferText(offerText, {
+      company: groundedText("company") || extractCompany(offerText) || `Offer ${index + 1}`,
+      role: groundedText("role"),
+      location: groundedText("location"),
+      sourceLabel: offerText,
+    });
+    if (snapshot.monthlySalary <= 0) throw new OfferAgentInputError(`第 ${index + 1} 份 Offer 未提供可核实的月薪，不能生成零薪资比较`);
+    return snapshot;
+  }
+  return normalizeOfferSnapshot({
+    ...paramsToSnapshot(offer),
+    otherBenefits: stringValue(offer.benefits || offer.otherBenefits),
+    options: stringValue(offer.equity || offer.options),
+  });
 }
 
 export async function getOfferReportForAgent(
@@ -329,15 +362,18 @@ function defaultAdapters(): OfferAgentAdapters {
 function parseOfferText(text: string, params: Record<string, unknown>): OfferSnapshot {
   const salaryMatch = text.match(/(\d+(?:\.\d+)?)\s*[kK]\s*(?:\*|x|×)?\s*(1[2-6])?/);
   const salaryWanMatch = text.match(/月薪\s*(\d+(?:\.\d+)?)\s*万/);
+  const salaryCnyMatch = text.match(/(?:月薪|月工资|月基本工资)\s*[:：]?\s*(\d+(?:,\d{3})*(?:\.\d+)?)\s*(?:元|CNY|RMB)/i);
   const monthsMatch = text.match(/(1[2-6])\s*(?:薪|个月)/);
   const fundMatch = text.match(/公积金\s*(\d{1,2})\s*%/);
   const probationMatch = text.match(/试用期\s*(\d)\s*(?:个月|月)/);
+  const confirmedWorkload = text.split(/[\n，,。；;]/).filter(clause => !/未明确|未确认|未知|不确定|不(?:能)?接受|不是|非|底线/.test(clause)).join("；");
   return normalizeOfferSnapshot({
     ...paramsToSnapshot(params),
     company: stringValue(params.company) || extractCompany(text) || "未知公司",
     role: stringValue(params.role) || extractRole(text) || "未知岗位",
-    location: stringValue(params.location) || text.match(/(?:地点|城市|base)[:：]\s*([^\n，,]+)/i)?.[1]?.trim() || "",
-    monthlySalary: numberValue(params.monthlySalary, salaryMatch ? Number(salaryMatch[1]) : salaryWanMatch ? Number(salaryWanMatch[1]) * 10 : 0),
+    location: stringValue(params.location) || text.match(/(?:地点|城市|base)\s*[:：]?\s*([^\n，,。；;]+)/i)?.[1]?.trim()
+      || text.match(/(?:^|\n)\s*((?:北京|上海|深圳|广州|杭州|宁波|成都|南京|苏州|武汉)(?:[^\n，,。；;]{0,10})?)\s*[，,。；;]/)?.[1]?.trim() || "",
+    monthlySalary: numberValue(params.monthlySalary, salaryCnyMatch ? Number(salaryCnyMatch[1].replaceAll(",", "")) / 1000 : salaryWanMatch ? Number(salaryWanMatch[1]) * 10 : salaryMatch ? Number(salaryMatch[1]) : 0),
     monthsPerYear: numberValue(params.monthsPerYear, salaryMatch?.[2] ? Number(salaryMatch[2]) : monthsMatch ? Number(monthsMatch[1]) : 12),
     ...parseOfferBonus(text, params),
     hasSocialInsurance: offerSocialInsuranceFromText(text, params.hasSocialInsurance),
@@ -347,7 +383,8 @@ function parseOfferText(text: string, params: Record<string, unknown>): OfferSna
     options: stringValue(params.options) || text.match(/(?:期权|RSU|股票)[:：]?\s*([^\n]+)/i)?.[1]?.trim() || "",
     employmentForm: offerEmploymentFromText(text),
     equityType: offerEquityType(text, params.equityType),
-    overtimePolicy: enumValue(params.overtimePolicy, ["none", "occasional", "common", "intense", "unknown"], /大小周|996|高强度/.test(text) ? "intense" : "unknown") as OfferSnapshot["overtimePolicy"],
+    overtimePolicy: enumValue(params.overtimePolicy, ["none", "occasional", "common", "intense", "unknown"], /大小周|996|高强度/.test(confirmedWorkload) ? "intense" : "unknown") as OfferSnapshot["overtimePolicy"],
+    sourceLabel: stringValue(params.sourceLabel),
   });
 }
 
