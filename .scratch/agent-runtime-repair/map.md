@@ -33,12 +33,13 @@
 - [受限 scope 下 Handoff 恢复重放语义](issues/19-handoff-restricted-scope-replay.md)：票15 剩余 2/4 handoff 测试（default_readonly/default_empty）——受限输入改 scope→restoreGovernedHandoff 返回 null 丢弃交接→引擎重放空中断 completion 恒失败。需裁定受限 scope 恢复语义（重新绑定 or 重新授权）+ 空中断重放处理，使 4 测试全绿。
 - [测试基线恢复](issues/16-test-baseline-recovery.md)：全量 11 真实失败→2（lifecycle×5 测试契约更新适配票07 失败受众；evaluate_jd 只读化源码回归；manifest 2 漂移标记更新；handoff custom/default 票15 修；余 default_readonly/default_empty→票19）。额外修 fix24 回归（offer agent 缺 get_application_context，票15 交集暴露）。基线 2881 通过/2 失败/333 跳过 exit1 146s；门禁 `npx vitest run` 全绿待票19。详见 [research/test-baseline.md](research/test-baseline.md)。
 - [Worker 存活、后台任务与资源隔离](issues/09-worker-resource-isolation.md)：两个 runForever catch-all+指数退避（1s→30s 成功重置），入口监督式兜底（任一循环终止→drain  sibling→exit 1 交 PM2）；observer 独立池 max 2 + review judge 删 DEEPSEEK key 回退（无独立 key 跳过裁判）；scheduler write/ocr 全局 2+per-user 1、browser 保持 1、删 model 死配置；background_jobs 真实 attempts 列（fencing 回归纯围栏，takeover 不耗重试额度）；worker 池 POSTGRES_MAX_CONNECTIONS=8。新增 8 回归（7 单元+1 PG）全绿，tsc/eslint/build:worker 通过。详见 [research/worker-isolation-current-state.md](research/worker-isolation-current-state.md)。
+- [事件通道生命周期：SSE、轮询与 Watchdog](issues/10-event-channel-lifecycle.md)：进程级共享 LISTEN/NOTIFY fanout（事件追加 pg_notify agent_run_event）+2s backstop+15s 命名 ping；终态/waiting_user/paused 送达后服务端关流，等待会话零连接、游标回放续接；Last-Event-ID 支持；客户端退避重连 SSE（1/2/4s×3）→轮询兜底+30s SSE 探测，终态停止/等待 idle；requestJson 默认 15s 超时（轮询 10s）；45s 无帧 watchdog→静默重连+提示、90s→错误条带刷新/取消；observer effect 依赖收敛 runId+状态桶。12 新回归+127 受影响测试全绿，tsc/双 build 通过，无新增 lint error。详见 [research/event-channel-current-state.md](research/event-channel-current-state.md)。
 
 ## Not yet specified
 
 - 写类工具在取消/超时后的 reconciliation 细节（等 ticket 07）。
 - ~~`RunEvidenceObserver` / `run_review` 拓扑~~：票 09 已决——同进程 + 独立连接池 max 2，judge 需独立 key。
-- 前端“运行状态/失败提示”的最终承载面：状态条、抽屉还是 toast（等 ticket 10 + 11）。
+- 前端“运行状态/失败提示”承载面：票 10 已落地工具条上方内联条（watchdog）；最终精化等 ticket 11。
 - 全量测试的 CI/本地拓扑与时间预算（等 ticket 01 + 16）。
 - E2E 内容质量的验收阈值和自动裁判 rubric（等 ticket 18）。
 - 测试契约滞后项如何更新（handoff 白名单扩/收等票 15；lifecycle/manifest/evaluate_jd 断言等票 16）；未提交源码已由票 02 全量保留为主题提交。
