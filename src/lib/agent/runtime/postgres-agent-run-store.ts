@@ -1048,6 +1048,8 @@ async function insertEventAndOutbox(
     INSERT INTO agent_run_events (run_id, user_id, sequence, event_type, schema_version, payload_json)
     VALUES ($1, $2, $3, $4, 1, $5::jsonb)
   `, [input.runId, input.userId, input.sequence, input.type, payload]);
+  // Delivered on transaction commit; wakes web-process SSE fanout (ticket 10 Q1).
+  await client.query("SELECT pg_notify('agent_run_event', $1)", [input.runId]);
   await client.query(`
     INSERT INTO agent_run_outbox (run_id, user_id, event_sequence, topic, schema_version, payload_json)
     VALUES ($1, $2, $3, 'run_event', 1, $4::jsonb)

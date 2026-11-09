@@ -9,7 +9,7 @@ import AgentChat from "@/components/agent/AgentChat";
 import { DEFAULT_SUGGESTIONS } from "@/components/agent/SuggestionChips";
 import type { SuggestionChip } from "@/components/agent/SuggestionChips";
 import AgentPhaseTrack from "@/components/agent/assistant-ui/AgentPhaseTrack";
-import { AgentRunToolbar, RollbackProposalBanner } from "@/components/agent/AgentRunToolbar";
+import { AgentChannelHealthStrip, AgentRunToolbar, RollbackProposalBanner } from "@/components/agent/AgentRunToolbar";
 import { AnalystCanvas } from "@/components/agent/AnalystCanvas";
 import { Group as ResizeGroup, Panel as ResizePanel, Separator as ResizeSeparator } from "react-resizable-panels";
 import SessionList from "@/components/agent/SessionList";
@@ -26,6 +26,7 @@ function AgentPageInner() {
     setMessages,
     streaming,
     setStreaming,
+    channelHealth,
     streamText,
     setStreamText,
     phase,
@@ -211,6 +212,15 @@ function AgentPageInner() {
             {sessionLoadError || "正在加载对话…"}
             {sessionLoadError && <button type="button" onClick={() => window.location.reload()} className="ml-3 underline">重试</button>}
           </div>
+        )}
+
+        {activeRunNotice && showActiveRunToolbar && channelHealth !== "ok" && (
+          <AgentChannelHealthStrip
+            health={channelHealth}
+            action={activeRunAction}
+            onRefresh={handleResumeActiveRun}
+            onCancel={handleCancelActiveRun}
+          />
         )}
 
         {activeRunNotice && showActiveRunToolbar && (

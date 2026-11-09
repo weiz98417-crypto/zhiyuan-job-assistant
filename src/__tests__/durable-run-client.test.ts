@@ -299,57 +299,73 @@ describe("Durable Agent Run browser adapter", () => {
     );
   });
 
-  it("falls back from SSE to cursor polling without cancelling the Run", async () => {
-    let source: FakeEventSource | null = null;
-    class FakeEventSource {
-      onerror: (() => void) | null = null;
-      readonly listeners = new Map<string, Array<(event: MessageEvent) => void>>();
-      readonly close = vi.fn();
+  it("retries SSE with backoff, then falls back to cursor polling without cancelling the Run", async () => {
+    vi.useFakeTimers();
+    try {
+      let source: FakeEventSource | null = null;
+      let pendingFailures = 0;
+      class FakeEventSource {
+        onerror: (() => void) | null = null;
+        readonly listeners = new Map<string, Array<(event: MessageEvent) => void>>();
+        readonly close = vi.fn();
 
-      constructor(readonly url: string) {
-        source = this;
-      }
+        constructor(readonly url: string) {
+          source = this;
+          if (pendingFailures > 0) {
+            pendingFailures -= 1;
+            queueMicrotask(() => this.onerror?.());
+          }
+        }
 
-      addEventListener(type: string, listener: (event: MessageEvent) => void) {
-        const listeners = this.listeners.get(type) || [];
-        listeners.push(listener);
-        this.listeners.set(type, listeners);
-      }
+        addEventListener(type: string, listener: (event: MessageEvent) => void) {
+          const listeners = this.listeners.get(type) || [];
+          listeners.push(listener);
+          this.listeners.set(type, listeners);
+        }
 
-      emit(type: string, event: Record<string, unknown>) {
-        for (const listener of this.listeners.get(type) || []) {
-          listener(new MessageEvent(type, { data: JSON.stringify(event) }));
+        emit(type: string, event: Record<string, unknown>) {
+          for (const listener of this.listeners.get(type) || []) {
+            listener(new MessageEvent(type, { data: JSON.stringify(event) }));
+          }
         }
       }
+      vi.stubGlobal("EventSource", FakeEventSource);
+      const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) => Response.json({
+        success: true,
+        data: {
+          events: [{ runId: "run-1", sequence: 5, type: "run.status_changed", payload: { status: "succeeded" } }],
+          cursor: 5,
+        },
+      }));
+      vi.stubGlobal("fetch", fetchMock);
+      const received: number[] = [];
+
+      const stop = observeDurableAgentRun("run-1", {
+        afterCursor: 3,
+        pollIntervalMs: 5,
+        onEvents: (events) => received.push(...events.map((event) => event.sequence)),
+      });
+      source!.emit("run.ui_event", {
+        runId: "run-1",
+        sequence: 4,
+        type: "run.ui_event",
+        payload: { event: { type: "text", content: "处理中" } },
+      });
+      // Three failed reconnects (1s/2s/4s backoff) exhaust the SSE budget.
+      pendingFailures = 3;
+      source!.onerror?.();
+      await vi.advanceTimersByTimeAsync(1_000);
+      await vi.advanceTimersByTimeAsync(2_000);
+      await vi.advanceTimersByTimeAsync(4_000);
+      await vi.advanceTimersByTimeAsync(20);
+
+      expect(received).toEqual(expect.arrayContaining([4, 5]));
+      stop();
+
+      expect(fetchMock).toHaveBeenCalledWith("/api/agent/runs/run-1/events?after=4", expect.any(Object));
+      expect(fetchMock.mock.calls.some(([url]) => String(url).includes("/cancel"))).toBe(false);
+    } finally {
+      vi.useRealTimers();
     }
-    vi.stubGlobal("EventSource", FakeEventSource);
-    const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) => Response.json({
-      success: true,
-      data: {
-        events: [{ runId: "run-1", sequence: 5, type: "run.status_changed", payload: { status: "succeeded" } }],
-        cursor: 5,
-      },
-    }));
-    vi.stubGlobal("fetch", fetchMock);
-    const received: number[] = [];
-
-    const stop = observeDurableAgentRun("run-1", {
-      afterCursor: 3,
-      pollIntervalMs: 5,
-      onEvents: (events) => received.push(...events.map((event) => event.sequence)),
-    });
-    source!.emit("run.ui_event", {
-      runId: "run-1",
-      sequence: 4,
-      type: "run.ui_event",
-      payload: { event: { type: "text", content: "处理中" } },
-    });
-    source!.onerror?.();
-
-    await vi.waitFor(() => expect(received).toEqual(expect.arrayContaining([4, 5])));
-    stop();
-
-    expect(fetchMock).toHaveBeenCalledWith("/api/agent/runs/run-1/events?after=4", expect.any(Object));
-    expect(fetchMock.mock.calls.some(([url]) => String(url).includes("/cancel"))).toBe(false);
   });
 });

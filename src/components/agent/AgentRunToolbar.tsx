@@ -107,6 +107,54 @@ export function AgentRunToolbar({ status, phase, artifacts, action, onResume, on
   );
 }
 
+export interface AgentChannelHealthStripProps {
+  health: "reconnecting" | "stalled";
+  action: "resume" | "pause" | "cancel" | null;
+  onRefresh: () => void;
+  onCancel: () => void;
+}
+
+// Ticket 10 Q5: 45s without any channel frame surfaces here instead of an endless
+// spinner; "stalled" offers explicit refresh/cancel affordances.
+export function AgentChannelHealthStrip({ health, action, onRefresh, onCancel }: AgentChannelHealthStripProps) {
+  const stalled = health === "stalled";
+  return (
+    <div
+      data-testid="agent-channel-health-strip"
+      role={stalled ? "alert" : "status"}
+      className={`mt-2 flex flex-shrink-0 flex-wrap items-center gap-2 rounded-[var(--radius-sm)] border px-3 py-2 text-xs ${stalled
+        ? "border-red-200 bg-red-50 text-red-900 dark:border-red-900/60 dark:bg-red-950/30 dark:text-red-200"
+        : "border-amber-200 bg-amber-50 text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/30 dark:text-amber-200"}`}
+    >
+      <span className="min-w-0 flex-1">
+        {stalled ? "连接已中断，任务状态可能不是最新。" : "连接不稳定，正在自动重连…"}
+      </span>
+      {stalled && (
+        <>
+          <button
+            type="button"
+            onClick={onRefresh}
+            disabled={action !== null}
+            className="inline-flex h-7 items-center gap-1 rounded-[var(--radius-sm)] border border-current/30 px-2 transition-colors hover:bg-[var(--color-bg)] disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            <RotateCcw size={13} />
+            刷新
+          </button>
+          <button
+            type="button"
+            onClick={onCancel}
+            disabled={action !== null}
+            className="inline-flex h-7 items-center gap-1 rounded-[var(--radius-sm)] border border-current/30 px-2 transition-colors hover:bg-[var(--color-bg)] disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            <XCircle size={13} />
+            {action === "cancel" ? "取消中" : "取消"}
+          </button>
+        </>
+      )}
+    </div>
+  );
+}
+
 export interface RollbackProposalBannerProps {
   sectionId?: string;
   updatedAt?: string;

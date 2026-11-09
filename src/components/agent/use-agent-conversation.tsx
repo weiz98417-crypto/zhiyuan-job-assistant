@@ -36,6 +36,7 @@ import {
   listActiveDurableAgentRunsClient,
   listRecentDurableAgentRunsClient,
   observeDurableAgentRun,
+  type DurableRunChannelHealth,
   requestDurableAgentRunCancelClient,
   requestDurableAgentRunPauseClient,
   requestDurableAgentRunResumeClient,
@@ -183,6 +184,12 @@ export function useAgentConversation() {
   const [sessionSelectionPending, setSessionSelectionPending] = useState(false);
   const [storedRunNotice, setActiveRunNotice] = useState<ActiveRunNotice | null>(null);
   const activeRunNotice = storedRunNotice?.conversationId === currentSessionId ? storedRunNotice : null;
+  const [channelHealth, setChannelHealth] = useState<DurableRunChannelHealth>("ok");
+  const channelErrorRef = useRef<unknown>(null);
+  const activeRunNoticeRef = useRef<ActiveRunNotice | null>(activeRunNotice);
+  useEffect(() => {
+    activeRunNoticeRef.current = activeRunNotice;
+  }, [activeRunNotice]);
   const [activeRunAction, setActiveRunAction] = useState<"resume" | "pause" | "cancel" | null>(null);
   const [latestRollbackProposal, setLatestRollbackProposal] = useState<ResumeEditProposalDTO | null>(null);
   const [rollbackAction, setRollbackAction] = useState<"rollback" | null>(null);
@@ -537,12 +544,26 @@ export function useAgentConversation() {
     };
   }, [mounted, currentSessionId]);
 
+  // Ticket 10 Q6: key the observer on runId + coarse status bucket so artifact and
+  // status-payload updates do not tear down and rebuild the EventSource.
+  const observerNotice = mounted && activeRunNotice && NON_TERMINAL_DURABLE_RUN_STATUSES.has(activeRunNotice.status)
+    ? activeRunNotice : null;
+  const observerRunId = observerNotice?.id ?? null;
+  const observerStatusBucket = !observerNotice
+    ? "none"
+    : observerNotice.status === "waiting_user"
+      ? "waiting"
+      : observerNotice.status === "paused"
+        ? "paused"
+        : "streaming";
+
   useEffect(() => {
-    const notice = activeRunNotice;
-    if (!mounted || !notice || !NON_TERMINAL_DURABLE_RUN_STATUSES.has(notice.status)) return;
-    if (notice.conversationId !== currentSessionId) return;
+    const notice = activeRunNoticeRef.current;
+    if (!observerRunId || !notice || observerStatusBucket === "none") return;
     const runId = notice.id;
     const sessionId = currentSessionId;
+    setChannelHealth("ok");
+    channelErrorRef.current = null;
     const sessionGeneration = sessionGenerationRef.current;
     const generation = ++observerGenerationRef.current;
     const isCurrentConversation = () => sessionGenerationRef.current === sessionGeneration
@@ -579,6 +600,15 @@ export function useAgentConversation() {
         durableRunCursorsRef.current[runId] || 0,
         notice.status === "waiting_user" ? notice.eventCursor || 0 : 0,
       ),
+      initialStatus: notice.status,
+      onError(error) {
+        if (!isCurrentObserver()) return;
+        channelErrorRef.current = error;
+      },
+      onHealth(health) {
+        if (!isCurrentObserver()) return;
+        setChannelHealth(health);
+      },
       onEvents(events, cursor) {
         if (!isCurrentObserver()) return;
         durableRunCursorsRef.current[runId] = cursor;
@@ -775,7 +805,7 @@ export function useAgentConversation() {
       observerGenerationRef.current += 1;
       stopObserving();
     };
-  }, [activeRunNotice, currentSessionId, mounted]);
+  }, [observerRunId, observerStatusBucket, currentSessionId, mounted]);
 
               // 0.11.0-C (ADR-0036): status notices are UI-transient. The worker owns the
   // transcript; these messages render from run state and never hit the server.
@@ -1900,6 +1930,7 @@ export function useAgentConversation() {
     setMessages,
     streaming,
     setStreaming,
+    channelHealth,
     streamText,
     setStreamText,
     phase,

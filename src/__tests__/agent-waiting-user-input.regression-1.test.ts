@@ -8,8 +8,8 @@ import path from "node:path";
 describe("waiting_user Agent input regression", () => {
   it("enables user input while keeping the durable observer alive", () => {
     const source = readFileSync(path.join(process.cwd(), "src/components/agent/use-agent-conversation.tsx"), "utf8");
-    const start = source.indexOf("const notice = activeRunNotice;");
-    const end = source.indexOf("return observeDurableAgentRun(runId", start);
+    const start = source.indexOf("const notice = activeRunNoticeRef.current;");
+    const end = source.indexOf("}, [observerRunId, observerStatusBucket, currentSessionId, mounted]);", start);
     const observer = source.slice(start, end);
 
     expect(observer).toContain('setStreaming(notice.status !== "waiting_user")');

@@ -84,11 +84,15 @@ export class DurableRunRequestError extends Error {
   }
 }
 
+export type DurableRunChannelHealth = "ok" | "reconnecting" | "stalled";
+
 export interface DurableRunObserverOptions {
   afterCursor?: number;
   pollIntervalMs?: number;
+  initialStatus?: string | null;
   onEvents(events: AgentRunEvent[], cursor: number): void;
   onError?(error: unknown): void;
+  onHealth?(health: DurableRunChannelHealth): void;
 }
 
 const RUN_EVENT_TYPES = [
@@ -101,10 +105,20 @@ const RUN_EVENT_TYPES = [
   "run.cancel_requested",
   "run.gate_opened",
   "run.gate_resolved",
+  "run.paused",
+  "run.resumed",
 ];
+const TERMINAL_RUN_STATUSES = new Set(["succeeded", "failed", "cancelled"]);
+const IDLE_WAIT_RUN_STATUSES = new Set(["waiting_user", "paused"]);
+const SSE_RECONNECT_BACKOFF_MS = [1_000, 2_000, 4_000];
+const SSE_PROBE_INTERVAL_MS = 30_000;
+const CHANNEL_SILENCE_LIMIT_MS = 45_000;
+const CHANNEL_WATCHDOG_INTERVAL_MS = 5_000;
 const RUN_CREATE_REQUEST_TIMEOUT_MS = 15_000;
 const RUN_INPUT_REQUEST_TIMEOUT_MS = 15_000;
 const RUN_LOOKUP_REQUEST_TIMEOUT_MS = 5_000;
+const RUN_EVENT_POLL_TIMEOUT_MS = 10_000;
+const RUN_REQUEST_DEFAULT_TIMEOUT_MS = 15_000;
 
 interface JsonEnvelope<T> {
   success: boolean;
@@ -264,6 +278,8 @@ export async function pollDurableAgentRunEventsClient(
 ): Promise<DurableRunEventBatch | null> {
   const result = await requestJson<DurableRunEventBatch>(
     `/api/agent/runs/${encodeURIComponent(runId)}/events?after=${Math.max(0, Math.floor(afterCursor))}`,
+    undefined,
+    RUN_EVENT_POLL_TIMEOUT_MS,
   );
   return result?.data || null;
 }
@@ -285,9 +301,50 @@ export function observeDurableAgentRun(
   let cursor = Math.max(0, Math.floor(options.afterCursor || 0));
   let stopped = false;
   let polling = false;
-  let timer: ReturnType<typeof setTimeout> | null = null;
+  let mode: "sse" | "poll" | "idle" = "sse";
+  let lastStatus = options.initialStatus || null;
+  let lastFrameAt = Date.now();
+  let reconnectAttempts = 0;
+  let reportedHealth: DurableRunChannelHealth = "ok";
+  let pollTimer: ReturnType<typeof setTimeout> | null = null;
+  let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  let probeTimer: ReturnType<typeof setInterval> | null = null;
   let source: EventSource | null = null;
   const pollIntervalMs = Math.max(1, options.pollIntervalMs || 1_500);
+
+  const reportHealth = (health: DurableRunChannelHealth) => {
+    if (stopped || reportedHealth === health) return;
+    reportedHealth = health;
+    options.onHealth?.(health);
+  };
+
+  const closeSource = () => {
+    source?.close();
+    source = null;
+  };
+
+  const stop = () => {
+    if (stopped) return;
+    stopped = true;
+    closeSource();
+    if (pollTimer) clearTimeout(pollTimer);
+    if (reconnectTimer) clearTimeout(reconnectTimer);
+    if (probeTimer) clearInterval(probeTimer);
+    clearInterval(watchdogTimer);
+    pollTimer = reconnectTimer = null;
+    probeTimer = null;
+  };
+
+  const trackStatus = (event: AgentRunEvent) => {
+    if (event.type === "run.status_changed") {
+      const status = String(event.payload.status || "");
+      if (status) lastStatus = status;
+    } else if (event.type === "run.paused") {
+      lastStatus = "paused";
+    } else if (event.type === "run.resumed" || event.type === "run.input_accepted") {
+      lastStatus = "queued";
+    }
+  };
 
   const deliver = (events: AgentRunEvent[]) => {
     if (stopped) return;
@@ -296,37 +353,62 @@ export function observeDurableAgentRun(
       .sort((left, right) => left.sequence - right.sequence);
     if (next.length === 0) return;
     cursor = next.at(-1)!.sequence;
+    for (const event of next) trackStatus(event);
     options.onEvents(next, cursor);
+    if (lastStatus && TERMINAL_RUN_STATUSES.has(lastStatus)) stop();
   };
 
   const poll = async () => {
-    if (stopped) return;
+    if (stopped || mode !== "poll") return;
     polling = true;
     try {
       const batch = await pollDurableAgentRunEventsClient(runId, cursor);
       if (!batch) throw new Error("Durable Agent Run event polling failed");
+      lastFrameAt = Date.now();
       deliver(batch.events);
       cursor = Math.max(cursor, batch.cursor);
+      reportHealth("ok");
     } catch (error) {
       if (!stopped) options.onError?.(error);
     } finally {
       polling = false;
-      if (!stopped) timer = setTimeout(() => void poll(), pollIntervalMs);
+      if (!stopped && mode === "poll") pollTimer = setTimeout(() => void poll(), pollIntervalMs);
     }
   };
 
   const startPolling = () => {
-    if (stopped || polling || timer) return;
-    void poll();
+    if (stopped) return;
+    closeSource();
+    mode = "poll";
+    if (!polling) void poll();
+    // Probe SSE periodically so a recovered network returns to streaming instead
+    // of staying on polling forever (ticket 10 Q3).
+    if (!probeTimer && typeof EventSource !== "undefined") {
+      probeTimer = setInterval(() => {
+        if (!stopped && mode === "poll") openSse();
+      }, SSE_PROBE_INTERVAL_MS);
+    }
   };
 
-  if (typeof EventSource === "undefined") {
-    startPolling();
-  } else {
+  const openSse = () => {
+    if (stopped) return;
+    if (typeof EventSource === "undefined") {
+      startPolling();
+      return;
+    }
+    closeSource();
+    mode = "sse";
     source = new EventSource(
       `/api/agent/runs/${encodeURIComponent(runId)}/events?after=${cursor}`,
     );
+    source.onopen = () => {
+      reconnectAttempts = 0;
+      lastFrameAt = Date.now();
+      if (probeTimer) { clearInterval(probeTimer); probeTimer = null; }
+    };
     const receive = (message: MessageEvent<string>) => {
+      lastFrameAt = Date.now();
+      reportHealth("ok");
       try {
         deliver([JSON.parse(message.data) as AgentRunEvent]);
       } catch (error) {
@@ -336,28 +418,60 @@ export function observeDurableAgentRun(
     for (const type of RUN_EVENT_TYPES) {
       source.addEventListener(type, receive as EventListener);
     }
+    source.addEventListener("ping", () => {
+      lastFrameAt = Date.now();
+      reportHealth("ok");
+    });
     source.onerror = () => {
-      source?.close();
-      source = null;
-      startPolling();
+      closeSource();
+      if (stopped) return;
+      if (lastStatus && TERMINAL_RUN_STATUSES.has(lastStatus)) { stop(); return; }
+      // The server closes idle-waiting streams on purpose; the hook rebuilds the
+      // observer with a saved cursor when the user resumes (ticket 10 Q2).
+      if (lastStatus && IDLE_WAIT_RUN_STATUSES.has(lastStatus)) { mode = "idle"; return; }
+      options.onError?.(new Error("Agent Run event stream disconnected"));
+      if (reconnectAttempts < SSE_RECONNECT_BACKOFF_MS.length) {
+        const backoffMs = SSE_RECONNECT_BACKOFF_MS[reconnectAttempts];
+        reconnectAttempts += 1;
+        reconnectTimer = setTimeout(openSse, backoffMs);
+      } else {
+        startPolling();
+      }
     };
+  };
+
+  const watchdogTimer = setInterval(() => {
+    if (stopped || mode === "idle") return;
+    const silenceMs = Date.now() - lastFrameAt;
+    if (silenceMs < CHANNEL_SILENCE_LIMIT_MS) return;
+    if (reportedHealth === "ok") {
+      reportHealth("reconnecting");
+      reconnectAttempts = 0;
+      if (reconnectTimer) clearTimeout(reconnectTimer);
+      if (mode === "sse") openSse();
+      else startPolling();
+    } else if (reportedHealth === "reconnecting" && silenceMs >= CHANNEL_SILENCE_LIMIT_MS * 2) {
+      reportHealth("stalled");
+    }
+  }, CHANNEL_WATCHDOG_INTERVAL_MS);
+
+  if (lastStatus && IDLE_WAIT_RUN_STATUSES.has(lastStatus)) {
+    mode = "idle";
+  } else if (lastStatus && TERMINAL_RUN_STATUSES.has(lastStatus)) {
+    stop();
+  } else {
+    openSse();
   }
 
-  return () => {
-    stopped = true;
-    source?.close();
-    source = null;
-    if (timer) clearTimeout(timer);
-    timer = null;
-  };
+  return stop;
 }
 
 async function requestJson<T>(
   url: string,
   init?: RequestInit,
-  timeoutMs?: number,
+  timeoutMs: number = RUN_REQUEST_DEFAULT_TIMEOUT_MS,
 ): Promise<JsonEnvelope<T> | null> {
-  const timeoutController = timeoutMs ? new AbortController() : null;
+  const timeoutController = timeoutMs > 0 ? new AbortController() : null;
   const timeout = timeoutController
     ? setTimeout(() => timeoutController.abort(), timeoutMs)
     : null;
