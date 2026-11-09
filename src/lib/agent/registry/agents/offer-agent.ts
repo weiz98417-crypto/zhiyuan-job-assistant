@@ -8,6 +8,7 @@ import type { AgentDefinition, AgentPromptContext } from "@/lib/agent/registry/t
 
 const OFFER_TOOL_NAMES = [
   "evaluate_offer",
+  "get_application_context",
   "read_offer_report",
   "generate_offer_negotiation_strategy",
   "generate_offer_hr_question_list",

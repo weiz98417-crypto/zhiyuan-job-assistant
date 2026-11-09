@@ -1,7 +1,6 @@
-import {
-  DurableJDEvaluationInputError,
-  runDurableJDEvaluation,
-} from "@/lib/server/durable-jd-evaluation";
+import { fetchJDTextFromUrl } from "@/lib/server/durable-jd-evaluation";
+import { evaluateJobDescription } from "@/lib/server/jd-evaluation-service";
+import { inspectDocumentImages } from "@/lib/server-image-intake";
 import { formatFivePointScore, isFivePointScore } from "@/lib/score-scale";
 import type { ToolDefinition, ToolExecutionContext, ToolResult } from "../types";
 
@@ -29,20 +28,24 @@ async function handler(
 
   if (context) {
     try {
-      const result = await runDurableJDEvaluation(context.principal, {
-        jdText,
-        jdUrl,
-        images,
-        language,
-        cvVersion,
-      }, { signal: context.signal });
+      let evalText = typeof jdText === "string" ? jdText.trim() : "";
+      if (!hasText && hasUrl) {
+        evalText = (await fetchJDTextFromUrl(jdUrl!, context.signal)).trim();
+      } else if (!hasText && hasImages) {
+        const intake = await inspectDocumentImages(images!, { preferredDocumentType: "jd", signal: context.signal });
+        const structured = intake.structured && typeof intake.structured === "object"
+          ? intake.structured as Record<string, unknown> : {};
+        evalText = String(structured.body || intake.extractedText || "").trim();
+      }
+      const result = await evaluateJobDescription({ jdText: evalText, language, signal: context.signal });
       return { success: true, data: result, errorCategory: "ok" };
     } catch (error) {
-      const needsInput = error instanceof DurableJDEvaluationInputError;
+      const message = error instanceof Error ? error.message : "JD 评估失败";
+      const needsInput = /太短|请提供|缺少|未能.*提取/.test(message);
       return {
         success: false,
         data: null,
-        error: error instanceof Error ? error.message : "JD 评估失败",
+        error: message,
         errorCategory: needsInput ? "need_user_input" : "transient",
         recoverable: !needsInput,
       };

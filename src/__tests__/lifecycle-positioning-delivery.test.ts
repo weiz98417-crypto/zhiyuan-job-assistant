@@ -68,8 +68,10 @@ describe("lifecycle positioning delivery", () => {
       { role: "user", content: "我做运营支持，还没有求职方向。" },
     ], true, request);
     expect(result.result?.outcome).toBe("failed");
-    expect(result.saved.findLast((message) => message.role === "assistant")?.content).not.toContain("收束成阶段结果");
-    expect((result.events.at(-1)?.payload.event as { content?: string })?.content).toContain("未能生成有效");
+    expect(result.saved.filter((message) => message.role === "assistant")).toEqual([]);
+    const textEvents = result.events.filter((event) => event.type === "run.ui_event" && (event.payload.event as { type?: string })?.type === "text");
+    expect(textEvents.at(-1)?.payload.event).toMatchObject({ content: "" });
+    expect(result.events.find((event) => event.type === "run.response_failed")?.payload).toMatchObject({ toolName: "response_delivery", message: expect.stringContaining("未能生成有效") });
   });
   it("allows a requested stage summary when the user explicitly stops questions", async () => {
     const reply = "你在周报口径整理上有已陈述的经历，可以把运营分析作为待验证方向，下一步核验真实JD。";
@@ -94,17 +96,17 @@ describe("lifecycle positioning delivery", () => {
     ], true);
     expect(result.result?.outcome).toBe("failed");
     expect(result.checkpoint?.context.modelCompletion).toMatchObject({ contractEvaluation: { canClaimSuccess: false, outcome: "failed" } });
-    const reply = result.saved.findLast((message) => message.role === "assistant")?.content || "";
-    expect(reply).toContain("未能生成有效");
-    expect(reply).not.toMatch(/继续回答刚才|定位假设|核心优势/);
-    expect(result.events.some((event) => event.type === "run.ui_event" && (event.payload.event as { type?: string })?.type === "text")).toBe(true);
+    expect(result.saved.filter((message) => message.role === "assistant").map((message) => message.content)).toEqual(["你过去做过哪些工作？"]);
+    expect(result.events.find((event) => event.type === "run.response_failed")?.payload).toMatchObject({ message: expect.stringContaining("未能生成有效") });
+    const textEvents = result.events.filter((event) => event.type === "run.ui_event" && (event.payload.event as { type?: string })?.type === "text");
+    expect(textEvents.every((event) => ((event.payload.event as { content?: string })?.content ?? "") === "")).toBe(true);
   });
 
   it("rejects an unsupported personal skill claim instead of laundering it into a successful template", async () => {
     const result = await execute("你精通React，可以申请高级前端岗位。", [{ role: "user", content: "我只在自学入门React，没有项目。" }], true);
     expect(result.result?.outcome).toBe("failed");
     expect(JSON.stringify(result.events.filter((event) => event.type === "run.ui_event"))).not.toContain("你精通React");
-    expect(result.saved.findLast((message) => message.role === "assistant")?.content).not.toContain("你精通React");
+    expect(result.saved.filter((message) => message.role === "assistant")).toEqual([]);
   });
 
   it("preserves a supported proficiency statement and contextual question", async () => {
