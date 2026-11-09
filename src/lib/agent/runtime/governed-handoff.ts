@@ -142,7 +142,13 @@ export async function restoreGovernedHandoff(runtime: DurableAgentRunService, ru
     throw new Error("持久化主责交接的身份、目标、来源或权限不一致");
   }
   const tightenedContract = constrainTaskContract(frozenContract, contract.routing?.intentConstraints || deriveIntentConstraints(""));
-  if (stableJson(contract) !== stableJson(tightenedContract)) throw new Error("主责交接恢复只能收紧约束，不能更换目标或扩权");
+  // Semantic subset check (ticket 15): compare target/task/intent constraints, not the full
+  // JSON shape — the engine re-injects contextReadScope and re-derives allowedTools on every
+  // execute, so a stableJson equality wrongly rejects valid tightening-only recoveries.
+  const semanticMismatch = contract.target !== tightenedContract.target
+    || contract.taskType !== tightenedContract.taskType
+    || stableJson(contract.routing?.intentConstraints || {}) !== stableJson(tightenedContract.routing?.intentConstraints || {});
+  if (semanticMismatch) throw new Error("主责交接恢复只能收紧约束，不能更换目标或扩权");
   const messages = Array.isArray(checkpoint.context.conversationMessages) ? checkpoint.context.conversationMessages : [];
   const sourceMessage = messages.map(record).find((entry) => (entry.id || entry.itemId) === authorization.turnId && entry.role === "user");
   const verifiedAuthorization = readCollaborationAuthorization(sourceMessage ? [sourceMessage] : [], "handoff", targetAgentId, contract.target);

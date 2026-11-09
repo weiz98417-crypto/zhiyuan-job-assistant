@@ -109,7 +109,7 @@ export function deriveIntentConstraints(content: string): IntentConstraints {
     constraints.forbiddenAllWrites = true;
   }
   const forbiddenClauses = content.split(/[，,。；;\n]/).filter((clause) => (
-    /(?:不要|禁止|不允许|不得|请勿|不用|无需|别|不再|不).{0,10}(?:保存|生成|写入|修改|更新|导入|导出|下载|记录)/.test(clause)
+    /(?:不要|禁止|不允许|不得|请勿|不用|无需|别|不再).{0,10}(?:保存|生成|写入|修改|更新|导入|导出|下载|记录)/.test(clause)
     && !/(?:之前|前|直到|确认后|批准后|审批后)/.test(clause)
   ));
   const forbiddenDomains = writeDomainsInText(forbiddenClauses.flatMap(extractForbiddenSegments).join("\n"));
@@ -145,5 +145,5 @@ function extractForbiddenSegments(clause: string): string[] {
   return clause
     .split(/(?:但是|同时|并且|而且|以及|然后|但|并)/)
     .map((segment) => segment.trim())
-    .filter((segment) => /(?:不要|禁止|不允许|不得|请勿|不用|无需|别|不再|不)/.test(segment));
+    .filter((segment) => /(?:不要|禁止|不允许|不得|请勿|不用|无需|别|不再)/.test(segment));
 }

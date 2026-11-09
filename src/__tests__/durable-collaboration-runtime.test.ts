@@ -229,11 +229,12 @@ describe("Runtime governed collaboration", () => {
     const principal = { userId: "handoff-worker-recovery-owner" };
     const goal = "核对星河公司的经营风险";
     const content = "请交接给 evaluate 专家继续核对星河公司的经营风险。";
-    const original = createAgentTaskContract({ taskType: "general_chat", target: goal });
+    const taskType = adapter === "default_readonly" || adapter === "default_empty" ? "jd_evaluation" : "general_chat";
+    const original = createAgentTaskContract({ taskType, target: goal });
     const created = await runtime.createRun(principal, { requestId: "handoff-worker-recovery-turn", conversationId: 97,
-      taskType: "general_chat", agentId: "general", input: { content }, contract: original });
+      taskType, agentId: "general", input: { content }, contract: original });
     vi.spyOn(intentEnvelope, "resolveIntentEnvelope").mockResolvedValue({ kind: "resolved", source: "fast_path",
-      envelope: { primaryTask: "general_chat", confidence: "high", referencedMaterials: [], audit: [],
+      envelope: { primaryTask: taskType, confidence: "high", referencedMaterials: [], audit: [],
         constraints: { writePolicy: "allowed", noProfileWrite: false, noResumeWrite: false, noReferenceResumeWrite: false } } });
     const responses = [
       { choices: [{ delta: { tool_calls: [{ index: 0, id: "worker-handoff-call", function: { name: "transfer_to_agent",
@@ -262,7 +263,7 @@ describe("Runtime governed collaboration", () => {
       orchestrate: async function* (input) {
         receivingAgents.push(input.agentId);
         if (!source) source = await attachSource(runtime, principal, (await runtime.getRun(principal, input.runId))!);
-        const tools = input.toolAllowlist || initialTools;
+        const tools = input.toolAllowlist?.length ? input.toolAllowlist : initialTools;
         yield* agentLoopServer({ systemPrompt: "继续原目标，使用冻结来源与权限。", messages: input.messages,
           tools: registry.toOpenAITools(tools, true), taskContract: input.taskContract,
           executionContext: { principal, runId: input.runId, workerId: input.workerId, fencingToken: input.fencingToken,
@@ -291,7 +292,7 @@ describe("Runtime governed collaboration", () => {
     expect(restored?.status, JSON.stringify((await runtime.getLatestCheckpoint(principal, created.run.id))?.context.recovery))
       .toBe(adapter === "default_empty" ? "queued" : "succeeded");
     expect(restored).toMatchObject({ id: created.run.id, status: adapter === "default_empty" ? "queued" : "succeeded", agentId: "evaluate",
-      taskType: "general_chat", contract: { target: goal, program: original.program } });
+      taskType, contract: { target: goal, program: original.program } });
     const completion = await runtime.getLatestCheckpoint(principal, created.run.id);
     expect(completion?.context.specialistHandoff).toMatchObject({ handoffId: handoff.handoffId,
       authorization: handoff.authorization, sourceArtifactIds: handoff.sourceArtifactIds, allowedTools: frozenTools });

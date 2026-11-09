@@ -378,6 +378,13 @@ export async function* agentLoopServer(opts: {
   let toolWhitelist = Array.isArray(contractToolAllowlist)
     ? [...contractToolAllowlist]
     : agent?.toolNames?.length ? agent.toolNames : undefined;
+  // Least privilege: intersect the contract governance list with the caller's explicit
+  // authorization so a handoff cannot widen the caller's grant (ticket 15).
+  if (toolWhitelist && Array.isArray(executionContext?.allowlist) && executionContext!.allowlist.length > 0) {
+    const callerAllowlist = executionContext!.allowlist;
+    toolWhitelist = toolWhitelist.filter((name) => callerAllowlist.includes(name)
+      || name === "transfer_to_agent" || name === "delegate_research");
+  }
   const resumeDiagnosis = taskContract?.taskType === "resume_diagnosis";
   const jdWithoutResume = taskContract?.taskType === "jd_evaluation" && taskContract.routing?.jdMatchResume === false;
   const blockedResumeTools = new Set(["read_file", "get_profile"]);

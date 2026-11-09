@@ -391,9 +391,11 @@ function observationFromError(error: unknown): AgentRuntimeObservation {
             ? "tool_validation"
             : /postgres|database|deadlock|serialization/.test(lower)
               ? "database"
-              : /tool/.test(lower)
+              : /tool|handoff|交接审计/.test(lower)
                 ? "tool_transient"
-                : "unknown";
+                : /模型未返回|模型回复|未返回可展示|模型返回/.test(message)
+                  ? "provider"
+                  : "unknown";
   const recoveryCapabilities = needsReconciliation
     ? ["reconcile"]
     : contextOverflow
