@@ -1,7 +1,7 @@
 # 测试基线恢复：45441 全量套件与 11 个真实契约失败
 
 Type: task
-Status: open
+Status: resolved
 Blocked by: 01, 02
 
 ## Question
@@ -20,4 +20,10 @@ Blocked by: 01, 02
 
 ## Answer
 
-<!-- 完成时填写：全量数字、11 个失败归属、发布门禁命令 -->
+交付：[research/test-baseline.md](../research/test-baseline.md) + [vitest-baseline-ticket16.txt](../research/vitest-baseline-ticket16.txt) + [失败根因研究](../research/test-baseline-failures.md)。
+
+- **全量基线（2026-11-09）**：1 失败文件 / 2 失败测试 / 2881 通过 / 333 跳过（437 文件 / 3216 测试），exit 1，146s。141 环境阻断票 01 已清零。
+- **11 原始失败处置**：lifecycle×5（测试契约更新，适配票07 失败受众边界）✅；evaluate_jd×1（源码回归，evaluate-jd.ts 只读化改调 evaluateJobDescription）✅；manifest×1（2 漂移 testIds 更新）✅；handoff custom/default×2（票15）✅；handoff default_readonly/default_empty×2 → **票19**（受限-scope 引擎重放）。
+- **额外修复 fix24 回归×2**：票15 最小权限交集暴露 OFFER_TOOL_NAMES 缺 get_application_context（合同必需）→ offer agent 声明该工具，fix24 全 13 通过。
+- **净结果**：真实失败 11 → 2（仅余票19 handoff）。tsc/eslint/build:worker 干净。
+- **发布门禁**：`npx vitest run` 目标 0 failed + exit 0；当前 exit 1 仅因票19 的 2 个 handoff，全绿待票19。333 跳过为 opt-in 门控（专用 DB/Redis/key）。
