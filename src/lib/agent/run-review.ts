@@ -1141,7 +1141,9 @@ function withAdditionalEvidence(input: UpsertReviewInput, extraEvidence: AgentRu
 }
 
 async function callReviewLlmJudge(prompt: string): Promise<AgentRunLlmJudgeResult | null> {
-  const apiKey = process.env.AGENT_RUN_REVIEW_LLM_API_KEY || process.env.DEEPSEEK_API_KEY || "";
+  // Background review must never consume the main agent's model quota (ticket 09 Q2):
+  // the judge requires a dedicated key; without one it is skipped entirely.
+  const apiKey = process.env.AGENT_RUN_REVIEW_LLM_API_KEY || "";
   if (!apiKey) return null;
   const apiUrl = process.env.AGENT_RUN_REVIEW_LLM_API_URL || "https://api.deepseek.com/chat/completions";
   const model = "deepseek-flash";

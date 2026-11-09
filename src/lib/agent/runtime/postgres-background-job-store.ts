@@ -118,7 +118,7 @@ export class PostgresAgentBackgroundJobStore implements AgentBackgroundJobStore 
         const retrying = Boolean(command.retryAt);
         const updated = await client.query(`
           UPDATE agent_background_jobs
-          SET status = $4, error_json = $5::jsonb,
+          SET status = $4, error_json = $5::jsonb, attempts = attempts + 1,
               wake_at = COALESCE($6, wake_at), owner_id = NULL, lease_expires_at = NULL,
               completed_at = CASE WHEN $4 = 'failed' THEN now() ELSE NULL END,
               updated_at = now()
@@ -227,6 +227,7 @@ function normalizeJob(row: Record<string, unknown>): AgentBackgroundJobSnapshot 
     leaseExpiresAt: timestamp(row.lease_expires_at),
     ownerId: row.owner_id ? String(row.owner_id) : null,
     fencingToken: Number(row.fencing_token || 0),
+    attempts: Number(row.attempts || 0),
     createdAt: timestamp(row.created_at) || new Date().toISOString(),
     updatedAt: timestamp(row.updated_at) || new Date().toISOString(),
     completedAt: timestamp(row.completed_at),

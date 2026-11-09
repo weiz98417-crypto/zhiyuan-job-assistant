@@ -65,9 +65,21 @@ export class AgentWorker {
     const concurrency = Math.max(1, Math.floor(options.concurrency || 2));
     const pollIntervalMs = Math.max(1, Math.floor(options.pollIntervalMs || 1_000));
     const active = new Set<Promise<AgentRunSnapshot | null>>();
+    let failureBackoffMs = 0;
 
     const launch = () => {
-      const task = this.runOnce().finally(() => active.delete(task));
+      // A single failed attempt (e.g. DB hiccup during claim) must not kill the loop;
+      // back off and keep polling. PM2 restarts are reserved for process-level faults.
+      const task = this.runOnce()
+        .then((result) => { failureBackoffMs = 0; return result; })
+        .catch(async (error) => {
+          failureBackoffMs = Math.min(30_000, failureBackoffMs > 0 ? failureBackoffMs * 2 : 1_000);
+          const message = error instanceof Error ? error.message : "run attempt failed";
+          console.error(`[agent-worker] run attempt failed, backing off ${failureBackoffMs}ms: ${message}`);
+          await delay(failureBackoffMs, options.signal);
+          return null;
+        })
+        .finally(() => active.delete(task));
       active.add(task);
     };
 

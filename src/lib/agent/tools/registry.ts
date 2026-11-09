@@ -204,7 +204,7 @@ export class ToolRegistry {
           });
           throw err;
         }
-      }, controller.signal);
+      }, controller.signal, context?.principal.userId);
       return enforceReadBackSuccessGate(name, result, params);
     } catch (err) {
       if (err instanceof AgentWriteAuthorizationError) return { success: false, data: null, error: err.message,

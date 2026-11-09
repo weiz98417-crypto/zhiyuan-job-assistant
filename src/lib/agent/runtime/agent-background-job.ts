@@ -24,6 +24,7 @@ export interface AgentBackgroundJobSnapshot {
   leaseExpiresAt: string | null;
   ownerId: string | null;
   fencingToken: number;
+  attempts: number;
   createdAt: string;
   updatedAt: string;
   completedAt: string | null;
@@ -148,6 +149,7 @@ export class InMemoryAgentBackgroundJobStore implements AgentBackgroundJobStore 
       leaseExpiresAt: null,
       ownerId: null,
       fencingToken: 0,
+      attempts: 0,
       createdAt: now.toISOString(),
       updatedAt: now.toISOString(),
       completedAt: null,
@@ -194,6 +196,7 @@ export class InMemoryAgentBackgroundJobStore implements AgentBackgroundJobStore 
     const job = this.owned(command.jobId, command.workerId, command.fencingToken);
     const now = new Date();
     job.status = command.retryAt ? "waiting" : "failed";
+    job.attempts += 1;
     job.error = { ...command.error };
     job.ownerId = null;
     job.leaseExpiresAt = null;

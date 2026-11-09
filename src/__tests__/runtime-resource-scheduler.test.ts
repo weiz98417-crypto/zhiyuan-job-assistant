@@ -3,7 +3,7 @@ import { RuntimeResourceScheduler } from "@/lib/agent/runtime/runtime-resource-s
 
 describe("Runtime resource scheduler", () => {
   it("bounds each resource independently and releases queued work", async () => {
-    const scheduler = new RuntimeResourceScheduler({ model: 2, ocr: 1, write: 1, tool: 4 });
+    const scheduler = new RuntimeResourceScheduler({ ocr: 1, write: 1, tool: 4 });
     const releases: Array<() => void> = [];
     let active = 0;
     let maxActive = 0;

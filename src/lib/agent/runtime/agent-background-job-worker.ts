@@ -89,7 +89,9 @@ export class AgentBackgroundJobWorker {
           .catch(() => job);
       }
       const maxAttempts = Math.max(1, this.options.maxAttempts || 3);
-      const retryAt = job.fencingToken < maxAttempts
+      // attempts counts failed dispatches only; lease takeovers bump fencing_token
+      // but must not consume retry budget (ticket 09 Q4).
+      const retryAt = job.attempts + 1 < maxAttempts
         ? new Date(Date.now() + Math.max(1, this.options.retryDelayMs || 5_000))
         : undefined;
       return this.options.jobs.failJob({
@@ -116,12 +118,25 @@ export class AgentBackgroundJobWorker {
     const concurrency = Math.max(1, Math.floor(options.concurrency || 1));
     const pollIntervalMs = Math.max(1, Math.floor(options.pollIntervalMs || 1_000));
     const active = new Set<Promise<AgentBackgroundJobSnapshot | null>>();
+    let failureBackoffMs = 0;
     const launch = () => {
-      const task = this.runOnce().finally(() => active.delete(task));
+      // Same liveness contract as AgentWorker: a failed claim/attempt backs off
+      // instead of killing the loop.
+      const task = this.runOnce()
+        .then((result) => { failureBackoffMs = 0; return result; })
+        .catch(async (error) => {
+          failureBackoffMs = Math.min(30_000, failureBackoffMs > 0 ? failureBackoffMs * 2 : 1_000);
+          const message = error instanceof Error ? error.message : "background job attempt failed";
+          console.error(`[agent-background-worker] attempt failed, backing off ${failureBackoffMs}ms: ${message}`);
+          await delay(failureBackoffMs, options.signal);
+          return null;
+        })
+        .finally(() => active.delete(task));
       active.add(task);
     };
     while (!this.draining && !options.signal?.aborted) {
       while (active.size < concurrency && !this.draining && !options.signal?.aborted) launch();
+      if (active.size === 0) break;
       const result = await Promise.race(active);
       if (result === null) await delay(pollIntervalMs, options.signal);
     }

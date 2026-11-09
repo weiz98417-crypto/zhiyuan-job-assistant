@@ -66,6 +66,7 @@ module.exports = {
         AGENT_RUNTIME_MODE: process.env.AGENT_RUNTIME_MODE || "worker_all",
         AGENT_ARTIFACT_DIR: artifactDirectory,
         AGENT_WORKER_CONCURRENCY: "2",
+        POSTGRES_MAX_CONNECTIONS: process.env.POSTGRES_MAX_CONNECTIONS || "8",
         DEEPSEEK_API_KEY: process.env.DEEPSEEK_API_KEY,
         DEEPSEEK_MODEL: "deepseek-flash",
       },

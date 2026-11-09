@@ -51,6 +51,20 @@ export function getPostgresPool(): Pool {
   return pool;
 }
 
+export function createPostgresPool(overrides: Partial<PoolConfig> = {}): Pool {
+  getDatabaseDriver();
+  return new Pool({ ...getPoolConfig(), ...overrides });
+}
+
+export async function withPoolClient<T>(owner: Pool, fn: (client: PoolClient) => Promise<T>): Promise<T> {
+  const client = await owner.connect();
+  try {
+    return await fn(client);
+  } finally {
+    client.release();
+  }
+}
+
 export async function getPostgresClient(): Promise<PoolClient> {
   return getPostgresPool().connect();
 }

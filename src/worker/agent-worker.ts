@@ -21,7 +21,8 @@ import { reconcileGovernedRuntimeTools } from "@/lib/agent/runtime/governed-tool
 import { purgeExpiredTraces } from "@/lib/agent/runtime/agent-trace-store";
 import { reconcileFinishedDigestRuns, triggerDueScheduledRuns } from "@/lib/agent/runtime/scheduled-runs";
 import { expirePendingMemoryCandidates } from "@/lib/memory/admission";
-import { isPostgresConfigured } from "@/lib/postgres";
+import { isPostgresConfigured, createPostgresPool, withPoolClient } from "@/lib/postgres";
+import type { Pool, PoolClient } from "pg";
 import { registerMCPTools } from "@/lib/agent/mcp/tools";
 
 dotenv.config({ path: ".env.local" });
@@ -53,8 +54,16 @@ const backgroundWorker = new AgentBackgroundJobWorker({
 const shutdown = new AbortController();
 const retention = new AgentRuntimeRetentionService();
 const maintenance = new AgentRuntimeMaintenanceService();
+// Evidence observer gets its own small pool so background review can never starve
+// main-run connections (ticket 09 Q2). Created lazily to keep no-DB startup intact.
+let observerPool: Pool | null = null;
+const observerWithClient = <T>(fn: (client: PoolClient) => Promise<T>): Promise<T> => {
+  observerPool ??= createPostgresPool({ max: positiveInteger(process.env.AGENT_OBSERVER_POOL_MAX, 2) });
+  return withPoolClient(observerPool, fn);
+};
+const closeObserverPool = async (): Promise<void> => { await observerPool?.end(); };
 const observer = new RunEvidenceObserver(
-  new PostgresRunOutboxStore(),
+  new PostgresRunOutboxStore(observerWithClient),
   createRunEvidenceHandlers(),
 );
 let observerRunning = false;
@@ -126,28 +135,47 @@ try {
 
 process.send?.("ready");
 
+// Each loop self-heals per-attempt failures; if a loop still terminates, drain the
+// sibling and exit non-zero so PM2 restarts the process instead of leaving a zombie
+// with one dead loop and one healthy timer.
+const supervise = (label: string, loop: Promise<void>): Promise<void> => loop
+  .then(() => {
+    if (!shutdown.signal.aborted) {
+      console.error(`[agent-worker] ${label} loop terminated unexpectedly`);
+      process.exitCode = 1;
+    }
+  })
+  .catch((error) => {
+    const message = error instanceof Error ? error.message : `${label} loop failed`;
+    console.error(`[agent-worker] ${message}`);
+    process.exitCode = 1;
+  })
+  .finally(() => {
+    worker.drain();
+    backgroundWorker.drain();
+    shutdown.abort();
+  });
+
 try {
-  await Promise.all([
-    worker.runForever({
+  await Promise.allSettled([
+    supervise("agent", worker.runForever({
       concurrency: positiveInteger(process.env.AGENT_WORKER_CONCURRENCY, 2),
       pollIntervalMs: positiveInteger(process.env.AGENT_WORKER_POLL_MS, 1_000),
       signal: shutdown.signal,
       waitForWork: (signal) => wakeSource.wait(signal),
-    }),
-    backgroundWorker.runForever({
+    })),
+    supervise("background", backgroundWorker.runForever({
       concurrency: positiveInteger(process.env.AGENT_BACKGROUND_JOB_CONCURRENCY, 1),
       pollIntervalMs: positiveInteger(process.env.AGENT_BACKGROUND_JOB_POLL_MS, 1_000),
       signal: shutdown.signal,
-    }),
+    })),
   ]);
-} catch (error) {
-  const message = error instanceof Error ? error.message : "Agent Worker failed";
-  console.error(`[agent-worker] ${message}`);
-  process.exitCode = 1;
 } finally {
   clearInterval(observerTimer);
   clearInterval(retentionTimer);
+  clearInterval(schedulerTimer);
   await wakeSource.close();
+  await closeObserverPool();
 }
 
 function positiveInteger(value: string | undefined, fallback: number): number {
