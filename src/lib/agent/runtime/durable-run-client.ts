@@ -107,6 +107,7 @@ const RUN_EVENT_TYPES = [
   "run.gate_resolved",
   "run.paused",
   "run.resumed",
+  "run.response_failed",
 ];
 const TERMINAL_RUN_STATUSES = new Set(["succeeded", "failed", "cancelled"]);
 const IDLE_WAIT_RUN_STATUSES = new Set(["waiting_user", "paused"]);

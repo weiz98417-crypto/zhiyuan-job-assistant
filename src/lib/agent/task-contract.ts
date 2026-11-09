@@ -5,6 +5,7 @@ import type { IntentConstraints } from "@/lib/agent/intent-constraints";
 import type { ContextReadScope } from "@/lib/agent/context-read-scope";
 import { isConversationalOperation, operationNeedsSource, type TaskOperationPlan } from "@/lib/agent/task-operation";
 import { readApplicationOfferFollowup } from "@/lib/agent/offer-handoff";
+import { registerInternalFailureNotice } from "@/lib/agent/run-recovery-message";
 
 export type AgentTaskType =
   | "general_chat"
@@ -91,6 +92,9 @@ export interface TaskContractRunOutcome {
   gate: TaskContractGateResult;
   replaceAssistantMessage: boolean;
   safeMessage?: string;
+  // Ticket 11 Q2: needs_input prompts are user-facing business content and may be
+  // persisted; internal_failure copy belongs to evidence only, never the transcript.
+  safeMessageAudience?: "needs_input" | "internal_failure";
 }
 
 export type RunContractEnforcement = "advisory" | "verified_effect";
@@ -632,6 +636,7 @@ export function resolveTaskContractRunOutcome(
       safeMessage: options.hasAssistantResponse
         ? undefined
         : "简历优化草稿已经生成，尚未写入当前简历。请查看方案后确认应用、继续调整或取消。",
+      safeMessageAudience: "needs_input",
     };
   }
 
@@ -641,13 +646,16 @@ export function resolveTaskContractRunOutcome(
       gate,
       replaceAssistantMessage: true,
       safeMessage: gate.safeMessage,
+      safeMessageAudience: "needs_input",
     };
   }
 
+  if (gate.safeMessage) registerInternalFailureNotice(gate.safeMessage);
   return {
     status: "failed",
     gate,
     replaceAssistantMessage: true,
     safeMessage: gate.safeMessage,
+    safeMessageAudience: "internal_failure",
   };
 }

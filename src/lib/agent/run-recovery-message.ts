@@ -1,8 +1,44 @@
 import type { AgentMessage } from "@/types";
 import type { AgentRunSnapshot } from "@/lib/agent/runtime/durable-agent-run";
 
+// Single source of truth for internal failure copy (ticket 11 Q3). Generators
+// register their exact output; the shared prefix list also covers historical
+// messages and cross-process reads (web projection never sees worker registrations).
+export const INTERNAL_FAILURE_NOTICE_PREFIXES = [
+  "本次任务未成功完成",
+  "本次任务已结束，但没有收到可展示的回复",
+  "操作未能完成：",
+  "AI 请求失败:",
+  "抱歉，操作未能完成。请换个方式提问或稍后重试。",
+  "这次操作未能完成。",
+  "这次处理还没有完成。你可以继续补充信息或告诉我下一步要做什么",
+  "这次回复包含尚未得到你的陈述支持的判断",
+  "这次无法完成回复的事实核对",
+  "本轮未能生成有效",
+  "这轮没有生成可展示的回复。你的原始消息已保留",
+  "工具连续失败",
+  "工具自动重试达到上限",
+  "达到处理上限",
+  "模型回复未完整生成",
+  "模型返回的工具调用协议不完整",
+  "模型未返回可展示的答案",
+  "模型回复包含敏感凭据",
+  "模型响应中断",
+  "Resume diagnosis model returned an empty response",
+  "所有模型均不可用",
+] as const;
+
+const registeredInternalNotices = new Set<string>();
+
+export function registerInternalFailureNotice<T extends string>(text: T): T {
+  registeredInternalNotices.add(text.trim());
+  return text;
+}
+
 export function isInternalFailureNotice(content: string): boolean {
-  return /^(?:本次任务未成功完成|本次任务已结束，但没有收到可展示的回复|操作未能完成：|AI 请求失败:|抱歉，操作未能完成。请换个方式提问或稍后重试。|这次操作未能完成。|这次处理还没有完成。你可以继续补充信息或告诉我下一步要做什么|这次回复包含尚未得到你的陈述支持的判断|这次无法完成回复的事实核对|本轮未能生成有效(?:且符合任务要求的回答|的定位回答)|这轮没有生成可展示的回复。你的原始消息已保留|工具连续失败|工具自动重试达到上限|达到处理上限|模型回复未完整生成|模型返回的工具调用协议不完整|模型未返回可展示的答案|模型回复包含敏感凭据|模型响应中断|Resume diagnosis model returned an empty response|所有模型均不可用)/.test(content.trim());
+  const trimmed = content.trim();
+  return registeredInternalNotices.has(trimmed)
+    || INTERNAL_FAILURE_NOTICE_PREFIXES.some((prefix) => trimmed.startsWith(prefix));
 }
 
 export function shortRunId(id: string): string {

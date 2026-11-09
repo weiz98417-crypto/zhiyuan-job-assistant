@@ -663,6 +663,12 @@ export function useAgentConversation() {
             }
             continue;
           }
+          if (runEvent.type === "run.response_failed") {
+            // Ticket 11 Q5: transient receipt only; payload diagnostics stay in
+            // admin evidence and the generic copy never enters the transcript.
+            toast?.showToast("本轮未能完成，你的输入已保留，可直接重试。", "error");
+            continue;
+          }
           if (runEvent.type !== "run.ui_event") continue;
           const uiEvent = runEvent.payload.event;
           if (!uiEvent || typeof uiEvent !== "object" || !("type" in uiEvent)) continue;
@@ -1540,17 +1546,15 @@ export function useAgentConversation() {
         if (created?.admission?.kind === "defer_switch") {
           setStreaming(false);
           setPhase(null);
+          // Ticket 11 Q6: switch-point receipts are status, not business answers;
+          // drop the optimistic placeholder and toast instead of writing a bubble.
           setMessages((current) => {
             const next = [...current];
             const lastIndex = next.length - 1;
-            if (next[lastIndex]?.role === "assistant" && !next[lastIndex]?.content) {
-              next[lastIndex] = {
-                ...next[lastIndex],
-                content: created.admission?.safeMessage || "当前任务尚未到达安全切换点，请先完成、取消或暂停它。",
-              };
-            }
+            if (next[lastIndex]?.role === "assistant" && !next[lastIndex]?.content) next.pop();
             return next;
           });
+          toast?.showToast(created.admission?.safeMessage || "当前任务尚未到达安全切换点，请先完成、取消或暂停它。", "info");
           return;
         }
         const createdRun = created?.run || null;

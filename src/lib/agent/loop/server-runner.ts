@@ -25,6 +25,7 @@ import { enforceToolGovernance } from "@/lib/agent/tool-governance";
 import { executeGovernedRuntimeTool } from "@/lib/agent/runtime/governed-tool-runtime";
 import { extractDsmlToolCalls } from "@/lib/agent/loop/dsml-tool-calls";
 import { AssistantOutputError, projectAssistantText } from "@/lib/agent/assistant-text-projection";
+import { registerInternalFailureNotice } from "@/lib/agent/run-recovery-message";
 import type { RunAttachmentMaterial } from "@/lib/agent/runtime/run-attachment-material";
 import { ResearchDelegationService, type ResearchDelegationContract } from "@/lib/agent/runtime/research-delegation";
 import { getDurableAgentRuntime } from "@/lib/agent/runtime/runtime-factory";
@@ -304,10 +305,10 @@ async function callLLM(
   // finish_reason=length is partial content, not an error: keep the generated text.
   const dsml = extractDsmlToolCalls(parsed.text);
   const projection = projectAssistantText(parsed.text);
-  if (projection.blockedSensitiveValue) throw new AssistantOutputError("模型回复包含敏感凭据，已阻止展示，请重试。");
-  if (dsml.invalid) throw new AssistantOutputError("模型返回的工具调用协议不完整，未执行操作，请重试。");
+  if (projection.blockedSensitiveValue) throw new AssistantOutputError(registerInternalFailureNotice("模型回复包含敏感凭据，已阻止展示，请重试。"));
+  if (dsml.invalid) throw new AssistantOutputError(registerInternalFailureNotice("模型返回的工具调用协议不完整，未执行操作，请重试。"));
   if (parsed.toolCalls.length === 0 && dsml.toolCalls.length === 0 && !projection.text.trim()) {
-    throw new AssistantOutputError("模型未返回可展示的答案或有效工具调用，请重试。");
+    throw new AssistantOutputError(registerInternalFailureNotice("模型未返回可展示的答案或有效工具调用，请重试。"));
   }
   return {
     text: dsml.text,
@@ -1026,13 +1027,13 @@ export async function* agentLoopServer(opts: {
     }
 
     if (state.consecutiveFailures >= 2) {
-      yield { type: "error", message: `工具连续失败 ${state.consecutiveFailures} 次` };
+      yield { type: "error", message: registerInternalFailureNotice(`工具连续失败 ${state.consecutiveFailures} 次`) };
       yield { type: "done" };
       return;
     }
 
     if (autoRetryCount > MAX_AUTO_RETRY) {
-      yield { type: "error", message: `工具自动重试达到上限（${autoRetryCount} 次）` };
+      yield { type: "error", message: registerInternalFailureNotice(`工具自动重试达到上限（${autoRetryCount} 次）`) };
       yield { type: "done" };
       return;
     }
@@ -1040,7 +1041,7 @@ export async function* agentLoopServer(opts: {
 
   if (state.iteration >= config.maxIterations && state.phase !== "responding") {
     const diagnostics = intermediateSteps.map((step) => `- ${step.tool}: ${step.summary} [${step.category}]`).join("\n");
-    yield { type: "error", message: `达到处理上限（${state.iteration}/${config.maxIterations}）${diagnostics ? `\n${diagnostics}` : ""}` };
+    yield { type: "error", message: registerInternalFailureNotice(`达到处理上限（${state.iteration}/${config.maxIterations}）${diagnostics ? `\n${diagnostics}` : ""}`) };
   }
 
   yield { type: "done" };

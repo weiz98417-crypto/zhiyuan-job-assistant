@@ -1,6 +1,12 @@
 import type { AgentRunSnapshot } from "@/lib/agent/runtime/durable-agent-run";
 
-export function runReceipt(run: AgentRunSnapshot): AgentRunSnapshot {
+// Ticket 11 Q4: user-facing receipts keep functional fields (eventCursor for
+// channel resume, ids for card actions) but never lease/fencing diagnostics.
+// Admin endpoints serve the full snapshot separately.
+export type UserRunReceipt = Omit<AgentRunSnapshot,
+  "snapshotVersion" | "ownerId" | "fencingToken" | "executionEpoch" | "heartbeatAt" | "leaseExpiresAt" | "wakeAt">;
+
+export function runReceipt(run: AgentRunSnapshot): UserRunReceipt {
   const contract = run.contract && typeof run.contract === "object" && !Array.isArray(run.contract)
     ? run.contract as Record<string, unknown>
     : {};
@@ -27,7 +33,6 @@ export function runReceipt(run: AgentRunSnapshot): AgentRunSnapshot {
     taskType: run.taskType,
     agentId: run.agentId,
     status: run.status,
-    snapshotVersion: run.snapshotVersion,
     eventCursor: run.eventCursor,
     contract: { journey: { graphVersion: String(journey.graphVersion || "").slice(0, 64), artifacts } },
     budgets: {},
@@ -36,12 +41,6 @@ export function runReceipt(run: AgentRunSnapshot): AgentRunSnapshot {
     runtimeMode: run.runtimeMode,
     parentRunId: run.parentRunId,
     depth: run.depth,
-    ownerId: run.ownerId,
-    fencingToken: run.fencingToken,
-    executionEpoch: run.executionEpoch,
-    heartbeatAt: run.heartbeatAt,
-    leaseExpiresAt: run.leaseExpiresAt,
-    wakeAt: run.wakeAt,
     createdAt: run.createdAt,
     updatedAt: run.updatedAt,
   };

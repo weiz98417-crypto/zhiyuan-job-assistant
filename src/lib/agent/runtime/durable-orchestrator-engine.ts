@@ -62,6 +62,7 @@ import { arithmeticResponse, hasOperationSource, isTaskContinuation, operationAt
 import { projectSessionPreferences, sessionPreferencesResponse } from "@/lib/agent/runtime/run-session-preferences";
 import { buildResumeEditProposalActionPlan } from "@/lib/agent/resume-save-guard";
 import { readApplicationOfferFollowup } from "@/lib/agent/offer-handoff";
+import { isInternalFailureNotice, registerInternalFailureNotice } from "@/lib/agent/run-recovery-message";
 import { verifyGoalHandoff } from "./goal-handoff-admission";
 
 type Orchestrate = (input: {
@@ -1129,9 +1130,9 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
     }
     if (positioningGroundingFailure && !terminalToolFailure) {
       terminalToolFailure = { toolName: "positioning_grounding", category: "permanent", recoverable: false,
-        message: positioningGroundingFailure === "unsupported"
+        message: registerInternalFailureNotice(positioningGroundingFailure === "unsupported"
           ? "这次回复包含尚未得到你的陈述支持的判断，我没有展示它。请重试，我会保留已知事实和未知项。"
-          : "这次无法完成回复的事实核对，我没有展示未经核对的结论。请稍后重试。" };
+          : "这次无法完成回复的事实核对，我没有展示未经核对的结论。请稍后重试。") };
       assistantText = "";
     }
     if (assistantText.trim()) {
@@ -1175,9 +1176,10 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
     if (contractRecoveryPending) await publishText("", true);
     if (contractFailureExhausted) {
       terminalToolFailure = { toolName: "response_delivery", category: "permanent", recoverable: false,
-        message: "本轮未能生成有效且符合任务要求的回答，已停止自动恢复。原始输入仍保留，请重试本轮。" };
+        message: registerInternalFailureNotice("本轮未能生成有效且符合任务要求的回答，已停止自动恢复。原始输入仍保留，请重试本轮。") };
       assistantText = "";
-    } else if ((contractNoticeRequired || terminalToolFailure && contractOutcome?.replaceAssistantMessage) && contractOutcome?.safeMessage) {
+    } else if ((contractNoticeRequired || terminalToolFailure && contractOutcome?.replaceAssistantMessage)
+      && contractOutcome?.safeMessage && contractOutcome.safeMessageAudience !== "internal_failure") {
       assistantText = contractOutcome.safeMessage;
     } else if (contractOutcome?.status === "waiting_user" && !assistantText.trim() && contractOutcome.safeMessage) {
       assistantText = contractOutcome.safeMessage;
@@ -1355,11 +1357,15 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
     if (rejected && completion.outcome === "succeeded") {
       throw new Error("Run output contained no valid user-visible answer; recovery is required");
     }
-    completion = { ...completion, assistantText: completion.failure || projection.blockedSensitiveValue ? undefined : projection.text };
+    // Write-time audience backstop (ticket 11 Q1): internal failure copy never
+    // reaches sessions.messages, even if a future caller forgets the routing.
+    const internalNotice = Boolean(projection.text.trim()) && isInternalFailureNotice(projection.text);
+    completion = { ...completion, assistantText: completion.failure || projection.blockedSensitiveValue || internalNotice ? undefined : projection.text };
     conversationMessages = conversationMessages.flatMap((message) => {
       if (message.role !== "assistant") return [message];
       const projected = projectAssistantText(message.content);
-      return projected.text.trim() && !projected.blockedSensitiveValue ? [{ ...message, content: projected.text }] : [];
+      return projected.text.trim() && !projected.blockedSensitiveValue && !isInternalFailureNotice(projected.text)
+        ? [{ ...message, content: projected.text }] : [];
     });
     const events = await this.listAllRunEvents(principal, input.run.id);
     if (completion.failure && !events.some((event) => event.type === "run.response_failed" && event.payload.completionId === completion.id)) {
