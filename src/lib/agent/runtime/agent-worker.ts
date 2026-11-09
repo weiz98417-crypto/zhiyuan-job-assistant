@@ -105,7 +105,7 @@ export class AgentWorker {
     const controller = new AbortController();
     let execution: Promise<AgentRunExecutionResult> | undefined;
     const budgets = budgetState(checkpoint?.budgets || run.budgets);
-    const attemptDeadlineMs = Math.max(1, this.options.attemptDeadlineMs || 180_000);
+    const attemptDeadlineMs = Math.max(1, this.options.attemptDeadlineMs || 960_000);
     const deadlineTimer = setTimeout(() => {
       controller.abort(cancelError("deadline", "provider timeout: model attempt deadline exceeded"));
     }, attemptDeadlineMs);
@@ -280,7 +280,7 @@ export class AgentWorker {
           workerId: this.options.workerId,
           fencingToken: run.fencingToken,
           type: "run.recovery_decided",
-          payload: { observation, decision },
+          payload: { observation, decision, budgets: decidedBudgets },
         });
         await this.options.runtime.saveCheckpoint({
           runId: run.id,
@@ -312,11 +312,13 @@ export class AgentWorker {
           fencingToken: run.fencingToken,
           nextStatus: "recovering",
         });
+        const requeueBackoffMs = Math.min(30_000, 1000 * 2 ** Math.max(0, decidedBudgets.modelAttempts - 1));
         return this.options.runtime.transitionRun({
           runId: run.id,
           workerId: this.options.workerId,
           fencingToken: run.fencingToken,
           nextStatus: decision.nextStatus === "waiting_user" ? "waiting_user" : "queued",
+          wakeAt: decision.nextStatus === "waiting_user" ? undefined : new Date(Date.now() + requeueBackoffMs),
         });
       } catch (recoveryError) {
         // The run was reclaimed by another worker mid-recovery: stop quietly instead

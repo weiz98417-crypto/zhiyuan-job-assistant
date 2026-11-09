@@ -293,6 +293,7 @@ export class PostgresAgentRunStore implements AgentRunStore {
               retention_expires_at = CASE WHEN $3 THEN now() + interval '30 days' ELSE retention_expires_at END,
               owner_id = CASE WHEN $6 THEN NULL ELSE owner_id END,
               lease_expires_at = CASE WHEN $6 THEN NULL ELSE lease_expires_at END,
+              wake_at = CASE WHEN $2 = 'queued' THEN COALESCE($9::timestamptz, now()) ELSE wake_at END,
               last_observation_json = COALESCE($7::jsonb, last_observation_json),
               error_json = COALESCE($8::jsonb, error_json),
               updated_at = now()
@@ -307,6 +308,7 @@ export class PostgresAgentRunStore implements AgentRunStore {
           releasesOwner,
           command.observation ? json(command.observation) : null,
           command.error ? json(command.error) : null,
+          command.wakeAt || null,
         ]);
         if (!updated.rows[0]) throw new Error("Stale Agent Run owner");
         const run = normalizeRun(updated.rows[0]);
@@ -1084,6 +1086,7 @@ function normalizeRun(row: Record<string, unknown>): AgentRunSnapshot {
     executionEpoch: Number(row.execution_epoch || 0),
     heartbeatAt: isoOrNull(row.heartbeat_at),
     leaseExpiresAt: isoOrNull(row.lease_expires_at),
+    wakeAt: iso(row.wake_at),
     createdAt: iso(row.created_at),
     updatedAt: iso(row.updated_at),
   };

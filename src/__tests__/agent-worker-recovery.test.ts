@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   DurableAgentRunService,
   InMemoryAgentRunStore,
@@ -7,7 +7,10 @@ import { AgentWorker } from "@/lib/agent/runtime/agent-worker";
 import { DurableOrchestratorExecutionEngine } from "@/lib/agent/runtime/durable-orchestrator-engine";
 
 describe("Agent Worker recovery", () => {
+  afterEach(() => { vi.useRealTimers(); });
+
   it("requeues a transient provider failure and completes on the next safe attempt", async () => {
+    vi.useFakeTimers();
     const runtime = new DurableAgentRunService(new InMemoryAgentRunStore());
     const created = await runtime.createRun(
       { userId: "user-1" },
@@ -29,6 +32,7 @@ describe("Agent Worker recovery", () => {
     };
 
     await new AgentWorker({ workerId: "worker-a", runtime, engine }).runOnce();
+    vi.setSystemTime(Date.now() + 1100);
     await new AgentWorker({ workerId: "worker-b", runtime, engine }).runOnce();
     const completed = await runtime.getRun({ userId: "user-1" }, created.run.id);
 
@@ -36,6 +40,7 @@ describe("Agent Worker recovery", () => {
   });
 
   it("resumes the original durable input after an orchestrator failure", async () => {
+    vi.useFakeTimers();
     const runtime = new DurableAgentRunService(new InMemoryAgentRunStore());
     const created = await runtime.createRun(
       { userId: "user-resume-input" },
@@ -65,6 +70,7 @@ describe("Agent Worker recovery", () => {
     });
 
     await new AgentWorker({ workerId: "worker-input-a", runtime, engine }).runOnce();
+    vi.setSystemTime(Date.now() + 1100);
     await new AgentWorker({ workerId: "worker-input-b", runtime, engine }).runOnce();
     const completed = await runtime.getRun({ userId: "user-resume-input" }, created.run.id);
 
@@ -147,6 +153,7 @@ describe("Agent Worker recovery", () => {
   });
 
   it("terminates after bounded provider recovery instead of requeueing forever", async () => {
+    vi.useFakeTimers();
     const runtime = new DurableAgentRunService(new InMemoryAgentRunStore());
     const created = await runtime.createRun(
       { userId: "user-bounded" },
@@ -168,6 +175,7 @@ describe("Agent Worker recovery", () => {
 
     for (let attempt = 0; attempt < 6; attempt += 1) {
       await new AgentWorker({ workerId: `worker-${attempt}`, runtime, engine }).runOnce();
+      vi.setSystemTime(Date.now() + 5000);
     }
     const run = await runtime.getRun({ userId: "user-bounded" }, created.run.id);
 

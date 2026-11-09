@@ -40,7 +40,7 @@ const worker = new AgentWorker({
     contextSource: new PostgresRunContextSource(),
     inspectImages: inspectDocumentImages,
   }),
-  attemptDeadlineMs: positiveInteger(process.env.AGENT_WORKER_ATTEMPT_DEADLINE_MS, 180_000),
+  attemptDeadlineMs: positiveInteger(process.env.AGENT_WORKER_ATTEMPT_DEADLINE_MS, 960_000),
   reconcileOutstanding: reconcileGovernedRuntimeTools,
   shouldPauseClaims: () => truthy(process.env.AGENT_WORKER_PAUSE_CLAIMS),
 });

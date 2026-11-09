@@ -37,8 +37,8 @@ export const DEFAULT_RECOVERY_LIMITS = {
   sameToolArgsAttempts: 2,
   fingerprintRecoveries: 3,
   noProgressCycles: 3,
-  modelCycles: 24,
-  activeWallMs: 30 * 60 * 1_000,
+  modelCycles: 12,
+  activeWallMs: 10 * 60 * 1_000,
   waitingUserMs: 7 * 24 * 60 * 60 * 1_000,
   childDepth: 2,
   activeChildren: 4,
@@ -158,7 +158,7 @@ export class RecoverySupervisor {
       ? "parameter_repair"
       : "safe_tool_replan";
     if (
-      ["tool_transient", "tool_validation", "database", "governance_unavailable", "contract_unmet", "unknown"].includes(observation.category)
+      ["tool_transient", "tool_validation", "database", "governance_unavailable", "contract_unmet"].includes(observation.category)
       && actionAttempts(budgets, replanAction) < 2
     ) {
       return {

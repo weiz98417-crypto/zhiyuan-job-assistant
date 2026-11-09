@@ -41,6 +41,7 @@ export function runReceipt(run: AgentRunSnapshot): AgentRunSnapshot {
     executionEpoch: run.executionEpoch,
     heartbeatAt: run.heartbeatAt,
     leaseExpiresAt: run.leaseExpiresAt,
+    wakeAt: run.wakeAt,
     createdAt: run.createdAt,
     updatedAt: run.updatedAt,
   };

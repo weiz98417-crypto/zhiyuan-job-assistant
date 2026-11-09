@@ -57,6 +57,7 @@ describe("agent run recovery status messages", () => {
       executionEpoch: 0,
       heartbeatAt: "2026-06-16T00:00:01.000Z",
       leaseExpiresAt: "2026-06-16T00:00:31.000Z",
+      wakeAt: "2026-06-16T00:00:00.000Z",
       createdAt: "2026-06-16T00:00:00.000Z",
       updatedAt: "2026-06-16T00:00:01.000Z",
     });

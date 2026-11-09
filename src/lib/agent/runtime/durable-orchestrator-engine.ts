@@ -23,6 +23,7 @@ import {
 import {
   RuntimeCircuitBreaker,
   sharedRuntimeCircuitBreaker,
+  isProviderFailure,
 } from "@/lib/agent/runtime/runtime-circuit-breaker";
 import {
   createAgentTaskContract,
@@ -787,7 +788,7 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
       while (true) {
         const next = await withAgentReadScope(input.run.userId, contextReadScope, async () => {
           try {
-            return await this.circuitBreaker.execute("provider:orchestrator", () => stream.next());
+            return await this.circuitBreaker.execute(`provider:${input.run.userId}`, () => stream.next(), isProviderFailure);
           } finally {
             const accesses = drainAgentReadAccesses();
             if (accesses.length) await this.options.runtime.recordEvent({

@@ -31,7 +31,7 @@ export class RuntimeCircuitBreaker {
     this.now = options.now || Date.now;
   }
 
-  async execute<T>(key: string, operation: () => Promise<T>): Promise<T> {
+  async execute<T>(key: string, operation: () => Promise<T>, countsAsFailure?: (error: unknown) => boolean): Promise<T> {
     const state = this.states.get(key) || { failures: 0, openedAt: null, probeInFlight: false };
     this.states.set(key, state);
     const now = this.now();
@@ -45,12 +45,22 @@ export class RuntimeCircuitBreaker {
       this.states.delete(key);
       return result;
     } catch (error) {
-      state.failures += 1;
       state.probeInFlight = false;
-      if (halfOpen || state.failures >= this.failureThreshold) state.openedAt = now;
+      if (!countsAsFailure || countsAsFailure(error)) {
+        state.failures += 1;
+        if (halfOpen || state.failures >= this.failureThreshold) state.openedAt = now;
+      }
       throw error;
     }
   }
 }
 
 export const sharedRuntimeCircuitBreaker = new RuntimeCircuitBreaker();
+
+/** Provider/transport transient failures count toward the circuit; application,
+ *  policy, contract, and context-overflow errors do not (they are per-run, not outage). */
+export function isProviderFailure(error: unknown): boolean {
+  const message = error instanceof Error ? error.message.toLowerCase() : "";
+  if (/context length|context window|maximum context|too many tokens|token limit/.test(message)) return false;
+  return /timeout|network|connection|socket|econnreset|429|5\d\d/.test(message);
+}

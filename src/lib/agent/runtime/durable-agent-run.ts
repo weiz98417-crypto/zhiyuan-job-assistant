@@ -54,6 +54,7 @@ export interface AgentRunSnapshot {
   executionEpoch: number;
   heartbeatAt: string | null;
   leaseExpiresAt: string | null;
+  wakeAt: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -94,6 +95,7 @@ export interface TransitionAgentRunCommand {
   nextStatus: AgentRunStatus;
   observation?: AgentRuntimeObservation;
   error?: Record<string, unknown>;
+  wakeAt?: Date;
 }
 
 export interface AgentRunControlCommand {
@@ -489,6 +491,7 @@ export class InMemoryAgentRunStore implements AgentRunStore {
       executionEpoch: 0,
       heartbeatAt: null,
       leaseExpiresAt: null,
+      wakeAt: now,
       createdAt: now,
       updatedAt: now,
     };
@@ -563,6 +566,9 @@ export class InMemoryAgentRunStore implements AgentRunStore {
     if (command.error) run.error = { ...command.error };
     run.snapshotVersion += 1;
     run.updatedAt = new Date().toISOString();
+    if (run.status === "queued") {
+      run.wakeAt = (command.wakeAt || new Date()).toISOString();
+    }
     if (run.status === "waiting_user" || run.status === "queued" || run.status === "paused") {
       run.ownerId = null;
       run.leaseExpiresAt = null;
