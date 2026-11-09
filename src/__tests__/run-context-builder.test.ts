@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { buildRunContext } from "@/lib/agent/runtime/run-context";
-import { compactExecutionConversation } from "@/lib/agent/runtime/execution-session-service";
+import { compactConversation, estimateConversationTokens } from "@/lib/agent/runtime/context-budget";
 
 describe("Run Context builder", () => {
   it("excludes interrupted model output while preserving durable fact references", () => {
@@ -30,12 +30,12 @@ describe("Run Context builder", () => {
       content: `${index}:${"上下文".repeat(700)}`,
     }));
 
-    const result = compactExecutionConversation(messages, 6_000);
+    const result = compactConversation(messages, { budgetTokens: 12_000 });
 
     expect(result.compacted).toBe(true);
     expect(result.omittedCount).toBeGreaterThan(0);
     expect(result.messages[0].content).toContain("CONTEXT_COMPACTION");
     expect(result.messages.at(-1)?.content).toContain("11:");
-    expect(result.messages.reduce((sum, message) => sum + message.content.length, 0)).toBeLessThanOrEqual(6_100);
+    expect(estimateConversationTokens(result.messages)).toBeLessThanOrEqual(12_100);
   });
 });

@@ -14,7 +14,6 @@ import type {
   AgentRunExecutionResult,
 } from "@/lib/agent/runtime/agent-worker";
 import {
-  compactExecutionConversation,
   loadExecutionConversation,
   parseInterviewState,
   reconcileExecutionRunGates,
@@ -64,6 +63,7 @@ import { projectSessionPreferences, sessionPreferencesResponse } from "@/lib/age
 import { buildResumeEditProposalActionPlan } from "@/lib/agent/resume-save-guard";
 import { readApplicationOfferFollowup } from "@/lib/agent/offer-handoff";
 import { isInternalFailureNotice, registerInternalFailureNotice } from "@/lib/agent/run-recovery-message";
+import { clampCalibration, compactConversation, contextInputBudgetTokens, estimateConversationTokens } from "@/lib/agent/runtime/context-budget";
 import { verifyGoalHandoff } from "./goal-handoff-admission";
 
 type Orchestrate = (input: {
@@ -87,6 +87,8 @@ type Orchestrate = (input: {
   /** Server-rebuilt prompt context sections (interview binding / rebind / guided). */
   promptContextInjection?: string;
   contextReadScope?: ContextReadScope;
+  /** Ticket 13 Q5: provider usage for context-estimator calibration. */
+  onModelUsage?: (report: { promptTokens: number; completionTokens: number; reasoningTokens?: number }) => void;
 }) => AsyncIterable<Record<string, unknown> & { type: string }>;
 
 export interface DurableOrchestratorExecutionEngineOptions {
@@ -324,11 +326,14 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
       attachment.transcriptMessages,
     );
     const forceCompaction = String(recoveryDecision.action || "") === "compact_context";
-    const configuredContextLimit = Number(process.env.AGENT_CONTEXT_MAX_CHARS || 48_000);
-    const contextLimit = forceCompaction
-      ? Math.min(24_000, configuredContextLimit)
-      : configuredContextLimit;
-    const executionContext = compactExecutionConversation(messages, contextLimit);
+    // Ticket 13 Q2: one token budget derived from the configured model window;
+    // compact_context halves it instead of using a separate hard-coded ceiling.
+    const carriedContextCalibration = asRecord(input.checkpoint?.context.contextCalibration);
+    const contextCalibration = clampCalibration(Number(carriedContextCalibration.factor) || 1);
+    const budgetTokens = forceCompaction
+      ? Math.floor(contextInputBudgetTokens() / 2)
+      : contextInputBudgetTokens();
+    const executionContext = compactConversation(messages, { budgetTokens, calibration: contextCalibration });
     const latestDurableMessage = durableMessages.at(-1);
     const latestInputRequestId = pendingInputs.at(-1)?.requestId
       || String(input.checkpoint?.context.latestInputRequestId || input.run.requestId);
@@ -387,6 +392,7 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
           gateResponseSequence,
           scanSequence: identityScanSequence,
         },
+        ...(Object.keys(carriedContextCalibration).length > 0 ? { contextCalibration: carriedContextCalibration } : {}),
         attachmentMaterial: attachment.material,
         taskContract: originalContract,
         jdMatchResume,
@@ -666,6 +672,7 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
           gateResponseSequence,
           scanSequence: identityScanSequence,
         },
+        ...(Object.keys(carriedContextCalibration).length > 0 ? { contextCalibration: carriedContextCalibration } : {}),
         attachmentMaterial: attachment.material,
         taskContract: contract,
         jdMatchResume,
@@ -701,9 +708,9 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
         timestamp,
       };
       const completedConversationMessages = [...conversationMessages, assistantMessage];
-      const completedRunContext = compactExecutionConversation(
+      const completedRunContext = compactConversation(
         [...executionContext.messages, assistantMessage],
-        contextLimit,
+        { budgetTokens, calibration: contextCalibration },
       );
       const contractOutcome = resolveTaskContractRunOutcome(
         contract,
@@ -771,6 +778,8 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
     let positioningGroundingFailure: "unsupported" | "unavailable" | null = null;
     let positioningUnsupportedClaims: string[] = [];
     let positioningFinalVerificationOnly = false;
+    let modelUsage: { promptTokens: number; completionTokens: number; reasoningTokens?: number } | null = null;
+    const readModelUsage = () => modelUsage;
     const checkPositioning = async (text: string, sources: PositioningMessage[], phase: "prefix" | "final") => {
       const started = Date.now();
       const result = await verifyPositioningGrounding({ messages: sources, text, signal: input.signal });
@@ -807,6 +816,7 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
       attachmentMaterial: attachment.envelope?.kind === "resolved" ? attachment.material : undefined,
       interviewState: directives?.interviewState,
       interviewRebindAction: directives?.interviewRebindAction || undefined,
+      onModelUsage: (report) => { modelUsage = report; },
       promptContextInjection: [directives ? `${directives.interviewContext}${directives.rebindContext}${directives.guidedDirective}` : "",
         positioningFramework ? `\nPositioning framework (server loaded):\n${positioningFramework}\nUse the conversation's actual user statements. Continue from the latest answer; do not restart or repeat already answered questions. A user constraint or correction is not a completed exploration stage. Preserve unknowns, learning status and personal/team ownership. Give one contextual question or substantive analysis; a tool completion notice is not an answer. Framework loading does not authorize profile or memory writes.\n` : ""].join("\n") || undefined,
       frozenToolCall: applicationFollowup
@@ -1248,7 +1258,7 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
     const completedConversationMessages = contractRecoveryPending
       ? conversationMessages
       : [...conversationMessages, ...projectedMessages];
-    const completedRunContext = compactExecutionConversation([
+    const completedRunContext = compactConversation([
       ...executionContext.messages,
       ...projectedMessages.map(({ role, content, images, toolName, timestamp }) => ({
         role,
@@ -1257,7 +1267,7 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
         toolName,
         timestamp,
       })),
-    ], contextLimit);
+    ], { budgetTokens, calibration: contextCalibration });
     const completion: StoredModelCompletion = {
       contextReadScope,
       id: completionId,
@@ -1283,6 +1293,22 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
         : undefined,
     };
     if (input.signal.aborted) throw new Error("Agent execution cancelled");
+    // Ticket 13 Q5: learn the estimator error from provider usage for the next turn.
+    const usageCalibration = (() => {
+      const usage = readModelUsage();
+      const sentEstimate = estimateConversationTokens(executionContext.messages);
+      if (usage && usage.promptTokens > 0 && sentEstimate > 0) {
+        return {
+          factor: clampCalibration(usage.promptTokens / sentEstimate),
+          promptTokens: usage.promptTokens,
+          completionTokens: usage.completionTokens,
+          reasoningTokens: usage.reasoningTokens || 0,
+          estimatedTokens: sentEstimate,
+          sampledAt: new Date().toISOString(),
+        };
+      }
+      return Object.keys(carriedContextCalibration).length > 0 ? carriedContextCalibration : null;
+    })();
     await this.options.runtime.saveCheckpoint({
       runId: input.run.id,
       workerId: input.run.ownerId!,
@@ -1299,6 +1325,7 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
         jdSourceKey: jdScope?.sourceKey,
         compacted: completedRunContext.compacted,
         omittedMessageCount: completedRunContext.omittedCount,
+        ...(usageCalibration ? { contextCalibration: usageCalibration } : {}),
         modelCompletion: completion,
         taskContract: contract,
         attachmentMaterial: attachment.material,
@@ -1354,6 +1381,8 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
         jdSourceKey: input.jdSourceKey,
         compacted: input.compacted,
         omittedMessageCount: input.omittedMessageCount,
+        ...(Object.keys(asRecord(input.input.checkpoint?.context.contextCalibration)).length > 0
+          ? { contextCalibration: asRecord(input.input.checkpoint?.context.contextCalibration) } : {}),
         interruptedModelOutput: {
           id: randomUUID(),
           text: input.assistantText,
@@ -1781,6 +1810,7 @@ function addAssistantCriteria(contract: AgentTaskContract | null, completed: Set
 function defaultOrchestrate(input: Parameters<Orchestrate>[0]): AsyncIterable<SSEEvent & { type: string }> {
   return orchestrateGen(input.content, {
     sessionId: input.sessionId,
+    onModelUsage: input.onModelUsage,
     messages: input.messages.map((message) => ({
       role: message.role,
       content: message.content,

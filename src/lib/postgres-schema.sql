@@ -1518,6 +1518,7 @@ CREATE TABLE IF NOT EXISTS agent_observations (
   model TEXT NOT NULL DEFAULT '',
   prompt_tokens INTEGER,
   completion_tokens INTEGER,
+  reasoning_tokens INTEGER NOT NULL DEFAULT 0,
   total_tokens INTEGER,
   latency_ms INTEGER,
   level TEXT NOT NULL DEFAULT 'default',
@@ -1526,6 +1527,7 @@ CREATE TABLE IF NOT EXISTS agent_observations (
 );
 CREATE INDEX IF NOT EXISTS idx_agent_observations_run ON agent_observations (run_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_agent_observations_kind ON agent_observations (kind, created_at DESC);
+ALTER TABLE agent_observations ADD COLUMN IF NOT EXISTS reasoning_tokens INTEGER NOT NULL DEFAULT 0;
 
 -- Spec 19: scheduled unattended runs (岗位精选 / ADR-0039).
 -- The scheduler only wakes runs; it never executes work. Timezone is fixed-offset

@@ -17,6 +17,7 @@ export interface ModelGenerationInput {
   model: string;
   promptTokens: number;
   completionTokens: number;
+  reasoningTokens?: number;
   latencyMs: number;
   status?: "ok" | "error";
 }
@@ -68,15 +69,16 @@ export async function recordModelGeneration(input: ModelGenerationInput, injecte
   }
   const promptTokens = nonNegative(input.promptTokens);
   const completionTokens = nonNegative(input.completionTokens);
+  const reasoningTokens = nonNegative(input.reasoningTokens || 0);
   const run = async (client: TraceClient) => {
     await upsertTraceRow(client, runId, input.userId);
     await client.query(`
       INSERT INTO agent_observations (
-        id, run_id, kind, name, status, model, prompt_tokens, completion_tokens, total_tokens, latency_ms, level
-      ) VALUES ($1, $2, 'generation', $3, $4, $5, $6, $7, $8, $9, 'default')
+        id, run_id, kind, name, status, model, prompt_tokens, completion_tokens, reasoning_tokens, total_tokens, latency_ms, level
+      ) VALUES ($1, $2, 'generation', $3, $4, $5, $6, $7, $8, $9, $10, 'default')
     `, [
       randomUUID(), runId, "model_call", input.status === "error" ? "error" : "ok",
-      bounded(input.model), promptTokens, completionTokens, promptTokens + completionTokens,
+      bounded(input.model), promptTokens, completionTokens, reasoningTokens, promptTokens + completionTokens,
       nonNegative(input.latencyMs),
     ]);
   };

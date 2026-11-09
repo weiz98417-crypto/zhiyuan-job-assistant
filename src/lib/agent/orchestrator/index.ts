@@ -52,6 +52,8 @@ export interface OrchestratorContext {
   /** M1 gap closure: server-rebuilt prompt sections (interview/rebind/guided). */
   promptContextInjection?: string;
   contextReadScope?: ContextReadScope;
+  /** Ticket 13 Q5: durable engine context-calibration hook for provider usage. */
+  onModelUsage?: (report: { promptTokens: number; completionTokens: number; reasoningTokens?: number }) => void;
 }
 
 export interface OrchestratorResult {
@@ -270,10 +272,13 @@ export async function* orchestrateGen(
             model: report.modelUsed,
             promptTokens: report.promptTokens,
             completionTokens: report.completionTokens,
+            ...(report.reasoningTokens !== undefined ? { reasoningTokens: report.reasoningTokens } : {}),
             latencyMs: report.latencyMs,
           }).catch((error) => {
             console.error(`[agent-trace] model generation trace failed: ${error instanceof Error ? error.message : error}`);
           });
+          // Ticket 13 Q5: usage also feeds the durable engine's context calibration.
+          ctx.onModelUsage?.(report);
         }
       : undefined,
   });

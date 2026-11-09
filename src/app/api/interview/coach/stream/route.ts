@@ -1,6 +1,7 @@
 /* ── POST /api/interview/coach/stream — 多轮流式教练对话 SSE ── */
 
 import { checkApiKey, streamDeepSeekChunks, extractSectionsFromBuffer } from "@/lib/stream-utils";
+import { compactConversation, contextInputBudgetTokens } from "@/lib/agent/runtime/context-budget";
 import { parseLlmJsonValue } from "@/lib/llm-json";
 import type { CoachMode, CoachMessage, QuestionPracticeContext } from "@/types";
 import { COACH_MODES } from "@/types";
@@ -99,12 +100,13 @@ export async function POST(request: Request) {
         .map((m) => ({ role: m.role, content: m.content.slice(0, 5000) })),
     ];
 
-    // Limit history to ~15 messages (plus system)
-    if (apiMessages.length > 16) {
-      const trimmed = [apiMessages[0], ...apiMessages.slice(-15)];
-      apiMessages.length = 0;
-      apiMessages.push(...trimmed);
-    }
+    // Ticket 13 Q4: token-budgeted, pin-aware compaction replaces the blind
+    // 15-message trim so the coach system prompt and latest turn always survive.
+    const compacted = compactConversation(apiMessages, {
+      budgetTokens: contextInputBudgetTokens(), calibration: 1,
+    });
+    apiMessages.length = 0;
+    apiMessages.push(...compacted.messages);
 
     const encoder = new TextEncoder();
     const emittedSections = new Set<string>();

@@ -26,6 +26,7 @@ import { executeGovernedRuntimeTool } from "@/lib/agent/runtime/governed-tool-ru
 import { extractDsmlToolCalls } from "@/lib/agent/loop/dsml-tool-calls";
 import { AssistantOutputError, projectAssistantText } from "@/lib/agent/assistant-text-projection";
 import { registerInternalFailureNotice } from "@/lib/agent/run-recovery-message";
+import { compactConversation, contextInputBudgetTokens, estimateConversationTokens, estimateTextTokens } from "@/lib/agent/runtime/context-budget";
 import type { RunAttachmentMaterial } from "@/lib/agent/runtime/run-attachment-material";
 import { ResearchDelegationService, type ResearchDelegationContract } from "@/lib/agent/runtime/research-delegation";
 import { getDurableAgentRuntime } from "@/lib/agent/runtime/runtime-factory";
@@ -271,6 +272,7 @@ export interface ModelUsageReport {
   modelUsed: string;
   promptTokens: number;
   completionTokens: number;
+  reasoningTokens?: number;
   latencyMs: number;
 }
 
@@ -299,6 +301,7 @@ async function callLLM(
       modelUsed: result.modelUsed,
       promptTokens: parsed.usage.promptTokens,
       completionTokens: parsed.usage.completionTokens,
+      ...(parsed.usage.reasoningTokens !== undefined ? { reasoningTokens: parsed.usage.reasoningTokens } : {}),
       latencyMs: Date.now() - startedAt,
     });
   }
@@ -318,14 +321,9 @@ async function callLLM(
 
 /* ── Agent Loop ── */
 
-const MAX_CONTEXT_TOKENS = 64000;
-
 function estimateTokens(messages: { role: string; content: string }[]): number {
-  // CJK-aware: Chinese chars ≈ 1.5-2 tokens, English chars ≈ 0.25 tokens.
-  // Replacing CJK with "aa" brings chars-to-token ratio to ~1:1 for mixed text.
-  return messages.reduce((sum, m) => sum + m.content.replace(/[\u4e00-\u9fff]/g, 'aa').length, 0);
+  return estimateConversationTokens(messages);
 }
-
 export async function* agentLoopServer(opts: {
   agent?: AgentDefinition;
   systemPrompt: string;
@@ -344,6 +342,7 @@ export async function* agentLoopServer(opts: {
   onModelUsage?: (report: ModelUsageReport) => void;
 }): AsyncGenerator<SSEEvent> {
   const { systemPrompt, messages, config = DEFAULT_LOOP_CONFIG, signal, interviewState, interviewRebindAction, taskContract, executionContext, onModelUsage } = opts;
+  const maxContextTokens = contextInputBudgetTokens();
   const contextReadScope = executionContext?.contextReadScope || taskContract?.routing?.contextReadScope;
   if (
     taskContract?.taskType === "interview_coaching"
@@ -412,7 +411,7 @@ export async function* agentLoopServer(opts: {
   const state: LoopState = {
     iteration: 0,
     consecutiveFailures: 0,
-    contextSize: estimateTokens(messages) + activeSystemPrompt.replace(/[\u4e00-\u9fff]/g, 'aa').length,
+    contextSize: estimateConversationTokens(messages) + estimateTextTokens(activeSystemPrompt),
     phase: "understanding",
   };
 
@@ -444,9 +443,11 @@ export async function* agentLoopServer(opts: {
     }
     state.iteration++;
 
-    if (state.contextSize > MAX_CONTEXT_TOKENS) {
-      ctx = ctx.slice(-15);
-      state.contextSize = estimateTokens(ctx);
+    if (state.contextSize > maxContextTokens) {
+      // Ticket 13 Q4: pin-aware, whole-turn compaction replaces the blind
+      // slice(-15) so the contract, latest user turn and tool pair survive.
+      ctx = compactConversation(ctx, { budgetTokens: maxContextTokens, calibration: 1 }).messages;
+      state.contextSize = estimateConversationTokens(ctx);
     }
 
     const phase: AgentPhase = state.iteration === 1 ? "understanding" : "reflecting";
