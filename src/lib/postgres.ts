@@ -30,6 +30,10 @@ function getPoolConfig(): PoolConfig {
     max: Number(process.env.POSTGRES_MAX_CONNECTIONS || DEFAULT_MAX_CONNECTIONS),
     idleTimeoutMillis: 30_000,
     connectionTimeoutMillis: 10_000,
+    // Server-side hard cap so a slow query cannot pin a pool slot forever
+    // (ticket 12 Q2); query_timeout is the client-side backstop.
+    options: `-c statement_timeout=${positivePostgresInteger(process.env.POSTGRES_STATEMENT_TIMEOUT_MS, 15_000)}`,
+    query_timeout: positivePostgresInteger(process.env.POSTGRES_QUERY_TIMEOUT_MS, 20_000),
     types: {
       getTypeParser(oid, format) {
         if (oid === 20) return (value: string) => {
@@ -57,11 +61,13 @@ export function createPostgresPool(overrides: Partial<PoolConfig> = {}): Pool {
 }
 
 export async function withPoolClient<T>(owner: Pool, fn: (client: PoolClient) => Promise<T>): Promise<T> {
+  const startedAt = Date.now();
   const client = await owner.connect();
   try {
     return await fn(client);
   } finally {
     client.release();
+    reportSlowPostgresOperation("withPoolClient", startedAt);
   }
 }
 
@@ -123,10 +129,23 @@ export async function bootstrapPostgresSchema(schemaPath = getPostgresSchemaPath
 }
 
 export async function withPostgresClient<T>(fn: (client: PoolClient) => Promise<T>): Promise<T> {
+  const startedAt = Date.now();
   const client = await getPostgresClient();
   try {
     return await fn(client);
   } finally {
     client.release();
+    reportSlowPostgresOperation("withPostgresClient", startedAt);
   }
+}
+
+function positivePostgresInteger(value: string | undefined, fallback: number): number {
+  const parsed = Number(value);
+  return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : fallback;
+}
+
+function reportSlowPostgresOperation(label: string, startedAt: number): void {
+  const threshold = positivePostgresInteger(process.env.POSTGRES_SLOW_QUERY_MS, 2_000);
+  const elapsedMs = Date.now() - startedAt;
+  if (elapsedMs >= threshold) console.warn(`[postgres] slow operation ${label}: ${elapsedMs}ms`);
 }

@@ -7,6 +7,7 @@ import type { InterviewRebindResolution } from "@/lib/agent/interview-rebind-pol
 import type {
   DurableAgentRunService,
   AgentRunEvent,
+  AgentRunEventSummary,
 } from "@/lib/agent/runtime/durable-agent-run";
 import type {
   AgentRunExecutionEngine,
@@ -333,12 +334,33 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
       || String(input.checkpoint?.context.latestInputRequestId || input.run.requestId);
     // A resolved confirmation starts a new delivery phase without adding a user
     // input. Its durable event also keeps that phase stable across model retries.
-    const deliveryEvents = await this.listAllRunEvents(principal, input.run.id);
-    const inputCursor = deliveryEvents.findLast((event) => event.type === "run.input_accepted"
-      && event.payload.requestId === latestInputRequestId)?.sequence || 0;
-    const gateResponse = deliveryEvents.findLast((event) => event.sequence > inputCursor
-      && (event.type === "run.gate_resolved" || event.type === "run.gate_expired"));
-    const deliveryIdentity = [input.run.id, latestInputRequestId, ...(gateResponse ? [gateResponse.sequence] : [])];
+    // Ticket 12 Q3: reuse the stored delivery identity unless a gate resolved or
+    // expired since the recorded scan; otherwise scan metadata-only summaries.
+    const storedIdentity = readDeliveryIdentity(input.checkpoint?.context.deliveryIdentity);
+    let inputCursor = 0;
+    let gateResponseSequence: number | null = null;
+    let identityScanSequence = 0;
+    let identityReused = false;
+    if (storedIdentity && storedIdentity.requestId === latestInputRequestId) {
+      const newerGates = await this.options.runtime.listEventSummaries(
+        principal, input.run.id, storedIdentity.scanSequence, ["run.gate_resolved", "run.gate_expired"]);
+      if (newerGates.length === 0) {
+        inputCursor = storedIdentity.inputCursor;
+        gateResponseSequence = storedIdentity.gateResponseSequence;
+        identityScanSequence = storedIdentity.scanSequence;
+        identityReused = true;
+      }
+    }
+    if (!identityReused) {
+      const deliveryEvents = await this.listRunEventSummaries(principal, input.run.id);
+      inputCursor = deliveryEvents.findLast((event) => event.type === "run.input_accepted"
+        && event.requestId === latestInputRequestId)?.sequence || 0;
+      const gateResponse = deliveryEvents.findLast((event) => event.sequence > inputCursor
+        && (event.type === "run.gate_resolved" || event.type === "run.gate_expired"));
+      gateResponseSequence = gateResponse?.sequence ?? null;
+      identityScanSequence = deliveryEvents.at(-1)?.sequence || 0;
+    }
+    const deliveryIdentity = [input.run.id, latestInputRequestId, ...(gateResponseSequence ? [gateResponseSequence] : [])];
     const modelCompletionId = createHash("sha256").update(JSON.stringify(deliveryIdentity)).digest("hex");
     const latestInput = latestDurableMessage?.content
       || (latestDurableMessage?.images?.length ? "请分析我刚才发送的图片。" : "")
@@ -359,6 +381,12 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
         latestInput,
         latestInputRequestId,
         activeModelCompletion: { id: modelCompletionId, requestId: latestInputRequestId },
+        deliveryIdentity: {
+          requestId: latestInputRequestId,
+          inputCursor,
+          gateResponseSequence,
+          scanSequence: identityScanSequence,
+        },
         attachmentMaterial: attachment.material,
         taskContract: originalContract,
         jdMatchResume,
@@ -632,6 +660,12 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
         latestInput,
         latestInputRequestId,
         activeModelCompletion: { id: modelCompletionId, requestId: latestInputRequestId },
+        deliveryIdentity: {
+          requestId: latestInputRequestId,
+          inputCursor,
+          gateResponseSequence,
+          scanSequence: identityScanSequence,
+        },
         attachmentMaterial: attachment.material,
         taskContract: contract,
         jdMatchResume,
@@ -713,7 +747,7 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
         budgets: input.checkpoint?.budgets || input.run.budgets,
         factRefs: directFactRefs,
       });
-      return this.finalizeStoredCompletion(input, completion, completedConversationMessages);
+      return this.finalizeStoredCompletion(input, completion, completedConversationMessages, inputCursor);
     }
     // M1 gap closure: rebuild the interview/guided prompt context server-side
     // (previously assembled by the browser for the deleted legacy loop).
@@ -1274,7 +1308,7 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
       budgets: input.checkpoint?.budgets || input.run.budgets,
       factRefs: rebuiltContext.factRefs,
     });
-    return this.finalizeStoredCompletion(input, completion, completedConversationMessages);
+    return this.finalizeStoredCompletion(input, completion, completedConversationMessages, inputCursor);
   }
 
   private async saveInterruptedOutput(input: {
@@ -1337,6 +1371,7 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
     input: Parameters<AgentRunExecutionEngine["execute"]>[0],
     completion: StoredModelCompletion,
     conversationMessages = executionConversationMessages(input.checkpoint?.context.conversationMessages),
+    eventFloorCursor = 0,
   ): Promise<AgentRunExecutionResult> {
     if (input.signal.aborted) throw new Error("Agent execution cancelled");
     const principal = { userId: input.run.userId };
@@ -1367,8 +1402,10 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
       return projected.text.trim() && !projected.blockedSensitiveValue && !isInternalFailureNotice(projected.text)
         ? [{ ...message, content: projected.text }] : [];
     });
-    const events = await this.listAllRunEvents(principal, input.run.id);
-    if (completion.failure && !events.some((event) => event.type === "run.response_failed" && event.payload.completionId === completion.id)) {
+    // Completion-scoped idempotency checks only need events written after this
+    // delivery phase started (ticket 12 Q3), so the scan starts at the input cursor.
+    const events = await this.listRunEventSummaries(principal, input.run.id, eventFloorCursor);
+    if (completion.failure && !events.some((event) => event.type === "run.response_failed" && event.completionId === completion.id)) {
       await this.options.runtime.recordEvent({
         runId: input.run.id,
         workerId: input.run.ownerId!,
@@ -1382,8 +1419,8 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
       const evaluationAttempt = createHash("sha256").update(JSON.stringify(input.checkpoint?.budgets.actionAttempts || {})).digest("hex");
       const contractRecorded = events.some((event) => (
         event.type === "run.contract_evaluated"
-        && event.payload.completionId === completion.id
-        && event.payload.evaluationAttempt === evaluationAttempt
+        && event.completionId === completion.id
+        && event.evaluationAttempt === evaluationAttempt
       ));
       if (!contractRecorded) {
         await this.options.runtime.recordEvent({
@@ -1406,19 +1443,19 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
     }
     // A recoverable failed attempt has no completed user response. Publish the
     // completion only after the final outcome, while retaining every evaluation.
-    if (!events.some((event) => event.type === "run.model_output_complete" && event.payload.completionId === completion.id)) {
+    if (!events.some((event) => event.type === "run.model_output_complete" && event.completionId === completion.id)) {
       await this.options.runtime.recordEvent({ runId: input.run.id, workerId: input.run.ownerId!, fencingToken: input.run.fencingToken,
         executionEpoch: input.run.executionEpoch,
         type: "run.model_output_complete", payload: { completionId: completion.id, charCount: completion.charCount, toolResultCount: completion.toolResultCount } });
     }
     await this.saveConversation(principal, input.run.conversationId, conversationMessages);
     if (["succeeded", "waiting_user", "cancelled"].includes(completion.outcome) && completion.assistantText?.trim()) {
-      const lastTextEvent = events.findLast((event) => (
+      const lastTextHash = events.findLast((event) => (
         event.type === "run.ui_event"
-        && event.payload.completionId === completion.id
-        && (event.payload.event as Record<string, unknown> | undefined)?.type === "text"
-      ));
-      const textRecorded = (lastTextEvent?.payload.event as Record<string, unknown> | undefined)?.content === completion.assistantText;
+        && event.completionId === completion.id
+        && Boolean(event.textHash)
+      ))?.textHash;
+      const textRecorded = lastTextHash === createHash("md5").update(completion.assistantText).digest("hex");
       if (!textRecorded) {
         await this.options.runtime.recordEvent({
           runId: input.run.id,
@@ -1440,17 +1477,52 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
     };
   }
 
-  private async listAllRunEvents(principal: { userId: string }, runId: string): Promise<AgentRunEvent[]> {
-    const events: AgentRunEvent[] = [];
-    let cursor = 0;
+  private async listRunEventSummaries(
+    principal: { userId: string },
+    runId: string,
+    afterCursor = 0,
+    types?: string[],
+  ): Promise<AgentRunEventSummary[]> {
+    const summaries: AgentRunEventSummary[] = [];
+    let cursor = afterCursor;
     for (;;) {
-      const batch = await this.options.runtime.listEvents(principal, runId, cursor);
-      const nextCursor = batch.at(-1)?.sequence || cursor;
-      if (nextCursor <= cursor) return events;
-      events.push(...batch);
+      const batch = await this.options.runtime.listEventSummaries(principal, runId, cursor, types);
+      if (batch.length === 0) return summaries;
+      const nextCursor = batch.at(-1)!.sequence;
+      if (nextCursor <= cursor) return summaries;
+      summaries.push(...batch);
+      if (summaries.length >= RUN_EVENT_SCAN_LIMIT) {
+        console.warn(`[agent-engine] run event summary scan capped at ${RUN_EVENT_SCAN_LIMIT} for ${runId}`);
+        return summaries;
+      }
       cursor = nextCursor;
     }
   }
+}
+
+const RUN_EVENT_SCAN_LIMIT = 5_000;
+
+interface StoredDeliveryIdentity {
+  requestId: string;
+  inputCursor: number;
+  gateResponseSequence: number | null;
+  scanSequence: number;
+}
+
+function readDeliveryIdentity(value: unknown): StoredDeliveryIdentity | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const record = value as Record<string, unknown>;
+  const requestId = typeof record.requestId === "string" ? record.requestId : "";
+  const inputCursor = Number(record.inputCursor);
+  const scanSequence = Number(record.scanSequence);
+  if (!requestId || !Number.isFinite(inputCursor) || !Number.isFinite(scanSequence)) return null;
+  const gateSequence = Number(record.gateResponseSequence);
+  return {
+    requestId,
+    inputCursor,
+    gateResponseSequence: record.gateResponseSequence == null || !Number.isFinite(gateSequence) ? null : gateSequence,
+    scanSequence,
+  };
 }
 
 function asTaskContract(value: unknown): AgentTaskContract | null {

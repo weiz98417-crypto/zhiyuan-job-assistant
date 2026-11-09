@@ -7,6 +7,7 @@ import { isTerminalAgentRunStatus } from "@/lib/agent/runtime/types";
 import type {
   AgentRunCheckpoint,
   AgentRunEvent,
+  AgentRunEventSummary,
   AgentRunGate,
   AgentRunInputRecord,
   AgentRunSnapshot,
@@ -344,6 +345,37 @@ export class PostgresAgentRunStore implements AgentRunStore {
         LIMIT 500
       `, [runId, principal.userId, afterCursor]);
       return result.rows.map(normalizeEvent);
+    });
+  }
+
+  async listEventSummaries(
+    principal: ExecutionPrincipal,
+    runId: string,
+    afterCursor: number,
+    types?: string[],
+  ): Promise<AgentRunEventSummary[]> {
+    return this.withClient(async (client) => {
+      const result = await client.query(`
+        SELECT event.sequence, event.event_type,
+               COALESCE(event.payload_json->>'requestId', '') AS request_id,
+               COALESCE(event.payload_json->>'completionId', '') AS completion_id,
+               COALESCE(event.payload_json->>'evaluationAttempt', '') AS evaluation_attempt,
+               COALESCE(md5(event.payload_json->'event'->>'content'), '') AS text_hash
+        FROM agent_run_events event
+        JOIN agent_runs run ON run.id = event.run_id
+        WHERE event.run_id = $1 AND run.user_id = $2 AND event.sequence > $3
+          AND ($4::text[] IS NULL OR event.event_type = ANY($4::text[]))
+        ORDER BY event.sequence ASC
+        LIMIT 500
+      `, [runId, principal.userId, afterCursor, types && types.length > 0 ? types : null]);
+      return result.rows.map((row) => ({
+        sequence: Number(row.sequence),
+        type: String(row.event_type),
+        requestId: String(row.request_id || ""),
+        completionId: String(row.completion_id || ""),
+        evaluationAttempt: String(row.evaluation_attempt || ""),
+        textHash: String(row.text_hash || ""),
+      }));
     });
   }
 

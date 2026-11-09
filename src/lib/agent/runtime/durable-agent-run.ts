@@ -1,4 +1,4 @@
-import { randomUUID } from "crypto";
+import { createHash, randomUUID } from "crypto";
 import { transitionAgentRun } from "@/lib/agent/runtime/state-machine";
 import { acceptsContinuationInput, nextAgentRunStatusForContinuationInput } from "@/lib/agent/runtime/run-continuation";
 import {
@@ -72,6 +72,17 @@ export interface AgentRunEvent {
   schemaVersion: number;
   payload: Record<string, unknown>;
   createdAt: string;
+}
+
+// Metadata-only projection for idempotency and delivery-identity checks; large
+// run.ui_event text payloads are excluded (ticket 12 Q3).
+export interface AgentRunEventSummary {
+  sequence: number;
+  type: string;
+  requestId: string;
+  completionId: string;
+  evaluationAttempt: string;
+  textHash: string;
 }
 
 export interface ClaimAgentRunCommand {
@@ -215,6 +226,12 @@ export interface AgentRunStore {
     runId: string,
     afterCursor: number,
   ): Promise<AgentRunEvent[]>;
+  listEventSummaries(
+    principal: ExecutionPrincipal,
+    runId: string,
+    afterCursor: number,
+    types?: string[],
+  ): Promise<AgentRunEventSummary[]>;
   saveCheckpoint(command: SaveAgentRunCheckpointCommand): Promise<AgentRunCheckpoint>;
   getLatestCheckpoint(
     principal: ExecutionPrincipal,
@@ -297,6 +314,15 @@ export class DurableAgentRunService {
     afterCursor = 0,
   ): Promise<AgentRunEvent[]> {
     return this.store.listEvents(principal, runId, Math.max(0, Math.floor(afterCursor)));
+  }
+
+  listEventSummaries(
+    principal: ExecutionPrincipal,
+    runId: string,
+    afterCursor = 0,
+    types?: string[],
+  ): Promise<AgentRunEventSummary[]> {
+    return this.store.listEventSummaries(principal, runId, Math.max(0, Math.floor(afterCursor)), types);
   }
 
   saveCheckpoint(command: SaveAgentRunCheckpointCommand): Promise<AgentRunCheckpoint> {
@@ -590,6 +616,27 @@ export class InMemoryAgentRunStore implements AgentRunStore {
     return (this.eventsByRun.get(runId) || [])
       .filter((event) => event.sequence > afterCursor)
       .map((event) => ({ ...event, payload: { ...event.payload } }));
+  }
+
+  async listEventSummaries(
+    principal: ExecutionPrincipal,
+    runId: string,
+    afterCursor: number,
+    types?: string[],
+  ): Promise<AgentRunEventSummary[]> {
+    const events = await this.listEvents(principal, runId, afterCursor);
+    return events
+      .filter((event) => !types || types.length === 0 || types.includes(event.type))
+      .map((event) => ({
+        sequence: event.sequence,
+        type: event.type,
+        requestId: typeof event.payload.requestId === "string" ? event.payload.requestId : "",
+        completionId: typeof event.payload.completionId === "string" ? event.payload.completionId : "",
+        evaluationAttempt: typeof event.payload.evaluationAttempt === "string" ? event.payload.evaluationAttempt : "",
+        textHash: typeof (event.payload.event as Record<string, unknown> | undefined)?.content === "string"
+          ? createHash("md5").update(String((event.payload.event as Record<string, unknown>).content)).digest("hex")
+          : "",
+      }));
   }
 
   async saveCheckpoint(command: SaveAgentRunCheckpointCommand): Promise<AgentRunCheckpoint> {

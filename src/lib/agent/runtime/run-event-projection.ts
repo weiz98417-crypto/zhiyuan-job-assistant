@@ -22,22 +22,24 @@ export class UserRunEventReader {
   private cursor = 0;
   private rawText = "";
   private completionId = "";
+  private emittedText = false;
 
   constructor(private readonly runtime: Pick<DurableAgentRunService, "listEvents">,
     private readonly principal: ExecutionPrincipal, private readonly runId: string) {}
 
   async read(afterCursor: number): Promise<AgentRunEvent[]> {
-    if (afterCursor < this.cursor) { this.cursor = 0; this.rawText = ""; this.completionId = ""; }
+    if (afterCursor < this.cursor) { this.cursor = 0; this.rawText = ""; this.completionId = ""; this.emittedText = false; }
     while (true) {
       const batch = await this.runtime.listEvents(this.principal, this.runId, this.cursor);
       if (!batch.length) return [];
-      const projected = batch.map((event) => {
+      const entries = batch.map((event) => {
         if (event.type === "run.input_accepted" || event.type === "run.model_output_complete") {
           this.rawText = "";
           this.completionId = typeof event.payload.completionId === "string" ? event.payload.completionId : "";
         }
-        if (event.type !== "run.ui_event") return { ...event, payload: projectLifecycleEvent(event) };
+        if (event.type !== "run.ui_event") return { event: { ...event, payload: projectLifecycleEvent(event) } };
         const uiEvent = record(event.payload.event);
+        let textProjection: { content: string; textMode: "replace" | "delta"; fullText: string; itemId?: string } | null = null;
         if (uiEvent.type === "text") {
           const completionId = typeof event.payload.completionId === "string" ? event.payload.completionId : "";
           if (completionId && completionId !== this.completionId) {
@@ -45,19 +47,47 @@ export class UserRunEventReader {
             this.completionId = completionId;
           }
           const content = typeof uiEvent.content === "string" ? uiEvent.content : "";
-          this.rawText = (uiEvent.textMode === "replace" ? content : this.rawText + content).slice(0, 80_000);
+          const previousText = this.rawText;
+          const nextText = (uiEvent.textMode === "replace" ? content : previousText + content).slice(0, 80_000);
+          // Stored events carry full replace snapshots; emit only the appended
+          // suffix over the wire (ticket 12 Q4) and fall back to a full replace
+          // whenever the new text does not extend the previous one.
+          const appendOnly = nextText.length >= previousText.length && nextText.startsWith(previousText);
+          textProjection = {
+            content: appendOnly ? nextText.slice(previousText.length) : nextText,
+            textMode: appendOnly ? "delta" : "replace",
+            fullText: nextText,
+            itemId: typeof uiEvent.itemId === "string" ? uiEvent.itemId : undefined,
+          };
+          this.rawText = nextText;
         }
-        return { ...event, payload: { event: {
+        return { event: { ...event, payload: { event: {
           ...projectDurableUiEvent({ ...uiEvent, type: String(uiEvent.type || "unknown"),
-            ...(uiEvent.type === "text" ? { content: this.rawText,
-              itemId: uiEvent.itemId || (this.completionId ? `run:${this.runId}:completion:${this.completionId}:assistant` : undefined) } : {}) }),
-          ...(uiEvent.type === "text" ? { textMode: "replace" } : {}),
-        } } };
+            ...(textProjection ? { content: textProjection.content,
+              itemId: textProjection.itemId || (this.completionId ? `run:${this.runId}:completion:${this.completionId}:assistant` : undefined) } : {}) }),
+          ...(textProjection ? { textMode: textProjection.textMode } : {}),
+        } } }, text: textProjection };
       });
       const lastCursor = batch.at(-1)!.sequence;
       if (lastCursor <= this.cursor) throw new Error("Run event cursor did not advance");
       this.cursor = lastCursor;
-      if (lastCursor > afterCursor) return projected.filter((event) => event.sequence > afterCursor);
+      if (lastCursor > afterCursor) {
+        const emitted = entries.filter((entry) => entry.event.sequence > afterCursor);
+        // A subscribing consumer may have no text state yet; its first text frame
+        // must be the full snapshot, then suffixes suffice until the stream resets.
+        if (!this.emittedText) {
+          const firstText = emitted.find((entry) => entry.text);
+          if (firstText?.text) {
+            firstText.event = { ...firstText.event, payload: { event: {
+              ...projectDurableUiEvent({ type: "text", content: firstText.text.fullText,
+                itemId: firstText.text.itemId || (this.completionId ? `run:${this.runId}:completion:${this.completionId}:assistant` : undefined) }),
+              textMode: "replace",
+            } } };
+            this.emittedText = true;
+          }
+        }
+        return emitted.map((entry) => entry.event);
+      }
     }
   }
 }

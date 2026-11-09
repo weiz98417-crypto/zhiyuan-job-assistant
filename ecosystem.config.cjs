@@ -42,6 +42,8 @@ module.exports = {
         AGENT_ARTIFACT_DIR: artifactDirectory,
         DEEPSEEK_API_KEY: process.env.DEEPSEEK_API_KEY,
         DEEPSEEK_MODEL: "deepseek-flash",
+        // Ticket 12 Q1: web keeps a shared pool of 10 (LISTEN fanout holds one).
+        POSTGRES_MAX_CONNECTIONS: process.env.POSTGRES_MAX_CONNECTIONS || "10",
       },
     },
     {
