@@ -1,5 +1,7 @@
 # 11 -- Agent 聊天页完整功能拆解
 
+> **Superseded（票 17）**：本文「双 runner：server-runner 生产主路径、client-runner 兼容路径」描述已失效。client-runner 已移除，浏览器不再执行 ReAct loop；生产由 durable Worker 独占 Run 执行（ADR-0023/ADR-0026，[28-Durable Agent Run 与自恢复运行时](../feature-system/28-Durable-Agent-Run%E4%B8%8E%E8%87%AA%E6%81%A2%E5%A4%8D%E8%BF%90%E8%A1%8C%E6%97%B6.md)）。以下记录演进过程，不作为当前架构事实源。
+
 页面：`src/app/agent/page.tsx`  
 核心模块：`src/lib/agent/`、`src/app/api/agent/*`  
 当前运行态：局域网环境已切到 PostgreSQL/pgvector；SQLite 仍保留为本地 fallback、迁移源和归档读取路径。
