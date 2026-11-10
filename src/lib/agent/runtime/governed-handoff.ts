@@ -121,7 +121,19 @@ export async function restoreGovernedHandoff(runtime: DurableAgentRunService, ru
   const planned = record(checkpoint?.plan.specialistHandoff);
   const handoff = Object.keys(saved).length ? saved : Object.keys(planned).length ? planned : record(audited?.payload.handoff);
   if (!Object.keys(handoff).length) return null;
-  if (isRestrictedContextReadScope(scope) && stableJson(handoff.contextReadScope) !== stableJson(scope)) return null;
+  // Scope recovery semantics (ticket 19): an originally UNRESTRICTED handoff may be
+  // restored under a newly restricted scope (tightening-only) — the authorization
+  // and source checks below re-validate under the tighter scope and the engine
+  // re-derives the effective tool grant. A handoff originally frozen under a
+  // restricted scope (per the audited event) must still match the current scope
+  // exactly, so a stripped/tampered saved scope or a broadening is rejected.
+  const frozenScope = handoff.contextReadScope as ContextReadScope | undefined;
+  const auditedScope = record(audited?.payload.handoff).contextReadScope as ContextReadScope | undefined;
+  if (auditedScope) {
+    if (stableJson(frozenScope) !== stableJson(scope) || stableJson(auditedScope) !== stableJson(scope)) return null;
+  } else if (frozenScope && stableJson(frozenScope) !== stableJson(scope)) {
+    return null;
+  }
   const contract = run.contract as AgentTaskContract;
   const frozenContract = handoff.contract as AgentTaskContract;
   const authorization = record(handoff.authorization);

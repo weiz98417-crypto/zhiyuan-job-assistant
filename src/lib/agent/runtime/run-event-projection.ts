@@ -36,6 +36,7 @@ export class UserRunEventReader {
         if (event.type === "run.input_accepted" || event.type === "run.model_output_complete") {
           this.rawText = "";
           this.completionId = typeof event.payload.completionId === "string" ? event.payload.completionId : "";
+          this.emittedText = false;
         }
         if (event.type !== "run.ui_event") return { event: { ...event, payload: projectLifecycleEvent(event) } };
         const uiEvent = record(event.payload.event);
@@ -45,6 +46,7 @@ export class UserRunEventReader {
           if (completionId && completionId !== this.completionId) {
             this.rawText = "";
             this.completionId = completionId;
+            this.emittedText = false;
           }
           const content = typeof uiEvent.content === "string" ? uiEvent.content : "";
           const previousText = this.rawText;
