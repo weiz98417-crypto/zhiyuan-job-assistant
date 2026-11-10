@@ -108,14 +108,19 @@ export default function SessionList({
               className={`flex-shrink-0 ${isActive ? "text-[var(--color-primary)]" : archived ? "text-[var(--color-muted)]" : "text-[var(--color-muted)]"}`}
             />
             <span
+              data-testid="session-title"
               className={`min-w-0 truncate text-[13px] ${
                 isActive ? "font-medium text-[var(--color-text)]" : archived ? "text-[var(--color-muted)]" : "text-[var(--color-text-soft)]"
               }`}
               title={title}
             >
               {title}
-              {archived ? "（已完结）" : ""}
             </span>
+            {archived && (
+              <span data-testid="session-status-badge" className="flex-shrink-0 text-[11px] text-[var(--color-muted)]">
+                （已完结）
+              </span>
+            )}
           </span>
           <div className="flex items-center gap-0.5 flex-shrink-0 opacity-0 transition-opacity group-hover:opacity-100">
             <button

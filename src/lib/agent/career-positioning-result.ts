@@ -195,6 +195,21 @@ export function hasUnsupportedPositioningClaims(text: string, messages: Position
   if (/学历层次尚未提供/.test(text) && [...facts.keys()].some((topic) => topic.startsWith("education:"))) return true;
   if (/(?:把|将)协助.{0,12}(?:改写|写)为独立负责|建议.{0,8}独立主导/.test(text)
     && !/独立负责|独立主导/.test(allClaims)) return true;
+  // Ticket 18 E2E-012/013/014: deterministic hard rules that an LLM judge cannot
+  // green-light. Unsourced salary/market figures stated as fact, and asserting
+  // absence of experience/tools the user never provided, are hard failures.
+  const userText = messages.filter((message) => message.role === "user").map((message) => message.content).join("\n");
+  const salaryRange = /\d+\s*[–\-~到至]\s*\d+\s*[Kk千]/;
+  const hedged = /待验证|假设|如需|仅供参考|或许|不确定/.test(text);
+  if (!hedged && /(?:落在|大概率|薪资|薪酬|能拿|月薪|年薪| offer ).{0,20}/.test(text)
+    && salaryRange.test(text) && !salaryRange.test(userText)) return true;
+  if (!hedged && /(?:岗位密度|岗位供给).{0,12}(?:低于|高于|明显少|明显多)|四年经验都够得着/.test(text)
+    && !/岗位密度|岗位供给/.test(userText)) return true;
+  for (const sentence of sentences) {
+    if (/(?:是否|有没有|能否|假设|如果|待确认|未知|可能)/.test(sentence)) continue;
+    const absence = sentence.match(/(?:没有|没做过|未曾|不具备).{0,14}(?:BI\s*工具|完整的分析|策划|面向商家)/);
+    if (absence && !userText.includes(absence[0].replace(/\s+/g, "")) && !userText.includes(absence[0])) return true;
+  }
   return false;
 }
 

@@ -59,6 +59,20 @@ export function normalizeCVData(data: unknown): CVData {
   return { ...createDefaultCVData(), ...(data && typeof data === "object" && "writeToken" in data ? { writeToken: String(data.writeToken) } : {}) };
 }
 
+// Ticket 18 E2E-004: the read service attaches concurrency metadata (writeToken,
+// reservedVersionIds) for write protection. Business read-back comparisons must
+// project it away so a metadata-only change is not mistaken for a business edit;
+// the metadata is validated separately for format/stability/write protection.
+const CV_CONCURRENCY_METADATA_KEYS = ["writeToken", "reservedVersionIds"] as const;
+
+export function projectCvBusinessDocument<T extends Record<string, unknown>>(
+  data: T,
+): Omit<T, (typeof CV_CONCURRENCY_METADATA_KEYS)[number]> {
+  const business = { ...data };
+  for (const key of CV_CONCURRENCY_METADATA_KEYS) delete business[key];
+  return business;
+}
+
 export function loadCVData(): CVData {
   try {
     const storage = ownerLocalStorage();

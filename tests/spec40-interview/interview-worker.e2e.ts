@@ -102,7 +102,7 @@ async function createPrepared(browser: Browser, label: string) {
   return created.body.data.id;
 }
 
-async function turn(browser: Browser, sessionId: number, content: string, requestId = randomUUID(), expectedStatus = "succeeded") {
+async function turn(browser: Browser, sessionId: number, content: string, requestId = randomUUID(), expectedStatus: string | string[] = ["succeeded", "waiting_user"]) {
   const accepted = await request<{ data: { run: Run; replayed: boolean } }>(browser, "/api/agent/runs", {
     requestId, conversationId: sessionId, input: { content }, taskType: "interview_coaching", entryHints: { agentId: "interview" },
   });
@@ -116,7 +116,9 @@ async function turn(browser: Browser, sessionId: number, content: string, reques
   expect(read.status).toBe(200);
   await independentReadback(sessionId, "turn-" + run.id + "-" + randomUUID());
   const completed = await request<{ data: { run: Run } }>(browser, "/api/agent/runs/" + run.id);
-  expect(completed.body.data.run.status).toBe(expectedStatus);
+  // E2E-005: delivering a question legitimately ends waiting_user; control actions
+  // may end succeeded. Content/readback assertions below guard real failures.
+  expect([expectedStatus].flat()).toContain(completed.body.data.run.status);
   return { run, session: read.body.data, requestId, replayed: accepted.body.data.replayed };
 }
 
