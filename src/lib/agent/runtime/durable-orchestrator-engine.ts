@@ -8,6 +8,7 @@ import type {
   DurableAgentRunService,
   AgentRunEvent,
   AgentRunEventSummary,
+  AgentRunSnapshot,
 } from "@/lib/agent/runtime/durable-agent-run";
 import type {
   AgentRunExecutionEngine,
@@ -76,6 +77,7 @@ type Orchestrate = (input: {
   requestId?: string;
   workerId: string;
   fencingToken: number;
+  executionEpoch?: number;
   taskContract: AgentTaskContract | null;
   toolAllowlist?: readonly string[];
   frozenToolCall?: { name: string; args: Record<string, unknown> };
@@ -406,7 +408,9 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
       budgets: input.checkpoint?.budgets || input.run.budgets,
       factRefs: rebuiltContext.factRefs,
     });
-    await this.saveConversation(principal, input.run.conversationId, conversationMessages).catch(() => undefined);
+    await this.assertWriteFence(input.run)
+      .then(() => this.saveConversation(principal, input.run.conversationId, conversationMessages))
+      .catch(() => undefined);
     await this.options.runtime.consumeInputs({
       runId: input.run.id,
       workerId: input.run.ownerId!,
@@ -545,9 +549,11 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
     if (!restrictedContext && !specialistHandoff && !goalHandoff && input.run.conversationId !== null) {
       if (priorGuided?.taskType === "career_positioning_guidance"
         && (isExplicitGuidedTaskCancel(latestInput) || isConfirmedGuidedTaskSwitch(latestInput))) {
+        await this.assertWriteFence(input.run);
         await savePositioningGuidedSession(principal, input.run.conversationId,
           finishGuidedSession(priorGuided, "cancelled")!, input.run.createdAt, input.run.id);
       } else if (contract?.taskType === "career_positioning_guidance") {
+        await this.assertWriteFence(input.run);
         await savePositioningGuidedSession(principal, input.run.conversationId,
           startOrContinueGuidedSession({ existing: priorGuided, taskType: "career_positioning_guidance", agentId: "profile" }),
           input.run.createdAt, input.run.id);
@@ -809,6 +815,7 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
       requestId: latestInputRequestId,
       workerId: input.run.ownerId!,
       fencingToken: input.run.fencingToken,
+      executionEpoch: input.run.executionEpoch,
       taskContract: contract,
       contextReadScope,
       toolAllowlist: specialistHandoff ? (specialistHandoff.allowedTools as string[])
@@ -993,6 +1000,7 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
               && priorGuided?.taskType === "career_positioning_guidance" && input.run.conversationId !== null
               && latestSuccessfulToolResult.name === "mine_profile"
               && positioningData.done === true && positioningData.readBackVerified === true) {
+              await this.assertWriteFence(input.run);
               await savePositioningGuidedSession(principal, input.run.conversationId,
                 finishGuidedSession(priorGuided, "completed")!, input.run.createdAt, input.run.id);
             }
@@ -1396,6 +1404,17 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
     });
   }
 
+  // F9: bypass writes (conversation/guided-session) must pass the same run fence
+  // as events/checkpoints instead of relying only on adjacent fenced writes.
+  private async assertWriteFence(run: AgentRunSnapshot): Promise<void> {
+    await this.options.runtime.assertWriteFence({
+      runId: run.id,
+      workerId: run.ownerId!,
+      fencingToken: run.fencingToken,
+      executionEpoch: run.executionEpoch,
+    });
+  }
+
   private async finalizeStoredCompletion(
     input: Parameters<AgentRunExecutionEngine["execute"]>[0],
     completion: StoredModelCompletion,
@@ -1466,6 +1485,7 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
         });
       }
       if (completion.contractEvaluation.outcome === "failed" && !completion.failure) {
+        await this.assertWriteFence(input.run);
         await this.saveConversation(principal, input.run.conversationId, conversationMessages);
         throw new Error(`Run Contract unmet: ${completion.contractEvaluation.unmetCriteria.join(", ")}`);
       }
@@ -1477,6 +1497,7 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
         executionEpoch: input.run.executionEpoch,
         type: "run.model_output_complete", payload: { completionId: completion.id, charCount: completion.charCount, toolResultCount: completion.toolResultCount } });
     }
+    await this.assertWriteFence(input.run);
     await this.saveConversation(principal, input.run.conversationId, conversationMessages);
     if (["succeeded", "waiting_user", "cancelled"].includes(completion.outcome) && completion.assistantText?.trim()) {
       const lastTextHash = events.findLast((event) => (
@@ -1822,6 +1843,7 @@ function defaultOrchestrate(input: Parameters<Orchestrate>[0]): AsyncIterable<SS
     requestId: input.requestId,
     workerId: input.workerId,
     fencingToken: input.fencingToken,
+    executionEpoch: input.executionEpoch,
     taskContract: input.taskContract && input.toolAllowlist ? { ...input.taskContract,
       routing: { ...input.taskContract.routing, allowedTools: [...input.toolAllowlist] } } : input.taskContract,
     frozenToolCall: input.frozenToolCall,

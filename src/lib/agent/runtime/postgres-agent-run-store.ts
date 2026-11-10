@@ -27,6 +27,13 @@ import type {
 
 type WithClient = <T>(fn: (client: PoolClient) => Promise<T>) => Promise<T>;
 
+// F9: shared write-fence predicate ($1=runId $2=workerId $3=fencingToken; epochParam is the optional epoch placeholder).
+function runWriteFenceSql(epochParam: string): string {
+  return `fencing_token = $3
+    AND (${epochParam}::bigint IS NULL OR execution_epoch = ${epochParam}::bigint)
+    AND (owner_id = $2 OR (status = 'waiting_user' AND owner_id IS NULL AND last_worker_id = $2))`;
+}
+
 export class PostgresAgentRunStore implements AgentRunStore {
   constructor(private readonly withClient: WithClient = withProfileCaptureClient) {}
 
@@ -294,6 +301,7 @@ export class PostgresAgentRunStore implements AgentRunStore {
               retention_expires_at = CASE WHEN $3 THEN now() + interval '30 days' ELSE retention_expires_at END,
               owner_id = CASE WHEN $6 THEN NULL ELSE owner_id END,
               lease_expires_at = CASE WHEN $6 THEN NULL ELSE lease_expires_at END,
+              last_worker_id = CASE WHEN $6 THEN $4::text ELSE last_worker_id END,
               wake_at = CASE WHEN $2 = 'queued' THEN COALESCE($9::timestamptz, now()) ELSE wake_at END,
               last_observation_json = COALESCE($7::jsonb, last_observation_json),
               error_json = COALESCE($8::jsonb, error_json),
@@ -393,12 +401,7 @@ export class PostgresAgentRunStore implements AgentRunStore {
               contract_json = COALESCE($7::jsonb, contract_json),
               updated_at = now()
           WHERE id = $1
-            AND fencing_token = $3
-            AND (
-              (owner_id = $2
-                AND ($8::bigint IS NULL OR execution_epoch = $8::bigint))
-              OR (status = 'waiting_user' AND owner_id IS NULL)
-            )
+            AND ${runWriteFenceSql("$8")}
           RETURNING *
         `, [command.runId, command.workerId, command.fencingToken, json(command.budgets),
           command.effectiveTask?.contract.taskType || null, command.effectiveTask?.agentId || null,
@@ -673,6 +676,7 @@ export class PostgresAgentRunStore implements AgentRunStore {
           SET status = $2,
               owner_id = NULL,
               lease_expires_at = NULL,
+              last_worker_id = $3,
               snapshot_version = snapshot_version + 1,
               event_sequence = event_sequence + 1,
               updated_at = now()
@@ -943,12 +947,7 @@ export class PostgresAgentRunStore implements AgentRunStore {
               event_sequence = event_sequence + 1,
               updated_at = now()
           WHERE id = $1
-            AND fencing_token = $3
-            AND (
-              (owner_id = $2
-                AND ($4::bigint IS NULL OR execution_epoch = $4::bigint))
-              OR (status = 'waiting_user' AND owner_id IS NULL)
-            )
+            AND ${runWriteFenceSql("$4")}
           RETURNING *
         `, [command.runId, command.workerId, command.fencingToken, command.executionEpoch ?? null]);
         if (!updated.rows[0]) throw new Error("Stale Agent Run owner");
@@ -974,6 +973,17 @@ export class PostgresAgentRunStore implements AgentRunStore {
         await client.query("ROLLBACK");
         throw error;
       }
+    });
+  }
+
+  async assertWriteFence(command: { runId: string; workerId: string; fencingToken: number; executionEpoch?: number }): Promise<void> {
+    await this.withClient(async (client) => {
+      const result = await client.query(`
+        SELECT 1 FROM agent_runs
+        WHERE id = $1
+          AND ${runWriteFenceSql("$4")}
+      `, [command.runId, command.workerId, command.fencingToken, command.executionEpoch ?? null]);
+      if (!result.rows[0]) throw new Error("Stale Agent Run owner");
     });
   }
 

@@ -71,3 +71,78 @@ describe("ticket 07 A: cancellation write fence", () => {
       .rejects.toThrow("Stale");
   });
 });
+
+describe("ticket 20 F9: waiting_user workerId binding + assertWriteFence", () => {
+  const gateCommand = (run: { id: string; fencingToken: number }) => ({
+    runId: run.id,
+    workerId: "worker-1",
+    fencingToken: run.fencingToken,
+    toolName: "update_profile",
+    risk: "high",
+    scopeHash: "scope-f9",
+    request: { toolName: "update_profile", args: {} },
+  });
+
+  it("rejects a different worker's event/checkpoint writes during waiting_user", async () => {
+    const { runtime, run } = await claimedRun();
+    await runtime.transitionRun({ runId: run.id, workerId: "worker-1", fencingToken: run.fencingToken, nextStatus: "waiting_user" });
+    await expect(runtime.recordEvent({
+      runId: run.id, workerId: "worker-2", fencingToken: run.fencingToken, type: "run.intruder", payload: {},
+    })).rejects.toThrow("Stale");
+    await expect(runtime.saveCheckpoint({
+      runId: run.id, workerId: "worker-2", fencingToken: run.fencingToken,
+      boundary: "after_model", context: {}, plan: {}, budgets: {}, factRefs: [],
+    })).rejects.toThrow("Stale");
+  });
+
+  it("binds the gate-opener branch to the worker that opened the gate", async () => {
+    const { runtime, run } = await claimedRun();
+    await runtime.openGate(gateCommand(run));
+    await expect(runtime.recordEvent({
+      runId: run.id, workerId: "worker-1", fencingToken: run.fencingToken, type: "run.gate_finalization", payload: {},
+    })).resolves.toBeTruthy();
+    await expect(runtime.recordEvent({
+      runId: run.id, workerId: "worker-2", fencingToken: run.fencingToken, type: "run.intruder", payload: {},
+    })).rejects.toThrow("Stale");
+    await expect(runtime.saveCheckpoint({
+      runId: run.id, workerId: "worker-2", fencingToken: run.fencingToken,
+      boundary: "model_interrupted", context: {}, plan: {}, budgets: {}, factRefs: [],
+    })).rejects.toThrow("Stale");
+  });
+
+  it("invalidates the old gate opener once another worker reclaims the run", async () => {
+    const { runtime, run } = await claimedRun();
+    const gate = await runtime.openGate(gateCommand(run));
+    await runtime.respondGate({ userId: "user-1" }, gate.id, "gate-response-f9", "approved");
+    const reclaimed = await runtime.claimNextRun({ workerId: "worker-2" });
+    expect(reclaimed?.id).toBe(run.id);
+    expect(reclaimed!.fencingToken).toBeGreaterThan(run.fencingToken);
+    await expect(runtime.recordEvent({
+      runId: run.id, workerId: "worker-1", fencingToken: run.fencingToken, type: "run.old_opener", payload: {},
+    })).rejects.toThrow("Stale");
+  });
+
+  it("assertWriteFence mirrors the event fence for the owning worker", async () => {
+    const { runtime, run } = await claimedRun();
+    await expect(runtime.assertWriteFence({
+      runId: run.id, workerId: "worker-1", fencingToken: run.fencingToken, executionEpoch: run.executionEpoch,
+    })).resolves.toBeUndefined();
+    await expect(runtime.assertWriteFence({ runId: run.id, workerId: "worker-2", fencingToken: run.fencingToken }))
+      .rejects.toThrow("Stale");
+    await expect(runtime.assertWriteFence({ runId: run.id, workerId: "worker-1", fencingToken: run.fencingToken + 1 }))
+      .rejects.toThrow("Stale");
+    await expect(runtime.assertWriteFence({
+      runId: run.id, workerId: "worker-1", fencingToken: run.fencingToken, executionEpoch: run.executionEpoch + 1,
+    })).rejects.toThrow("Stale");
+  });
+
+  it("assertWriteFence accepts the gate opener during waiting_user and rejects other workers", async () => {
+    const { runtime, run } = await claimedRun();
+    await runtime.openGate(gateCommand(run));
+    await expect(runtime.assertWriteFence({
+      runId: run.id, workerId: "worker-1", fencingToken: run.fencingToken, executionEpoch: run.executionEpoch,
+    })).resolves.toBeUndefined();
+    await expect(runtime.assertWriteFence({ runId: run.id, workerId: "worker-2", fencingToken: run.fencingToken }))
+      .rejects.toThrow("Stale");
+  });
+});

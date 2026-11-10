@@ -41,6 +41,7 @@ export interface OrchestratorContext {
   requestId?: string;
   workerId?: string;
   fencingToken?: number;
+  executionEpoch?: number;
   taskContract?: AgentTaskContract | null;
   durable?: boolean;
   frozenToolCall?: { name: string; args: Record<string, unknown> };
@@ -266,15 +267,30 @@ export async function* orchestrateGen(
     onModelUsage: ctx.runId
       ? (report) => {
           // Spec 18: metadata-only generation observation; failures are loud, never silent.
-          recordModelGeneration({
-            runId: ctx.runId,
-            userId: ctx.principal?.userId,
-            model: report.modelUsed,
-            promptTokens: report.promptTokens,
-            completionTokens: report.completionTokens,
-            ...(report.reasoningTokens !== undefined ? { reasoningTokens: report.reasoningTokens } : {}),
-            latencyMs: report.latencyMs,
-          }).catch((error) => {
+          // F9: a stale execution must not attribute trace observations to the run.
+          const trace = async () => {
+            if (ctx.workerId && ctx.fencingToken !== undefined) {
+              const factory = await import("@/lib/agent/runtime/runtime-factory");
+              if (factory.isDurableAgentRuntimeAvailable()) {
+                await factory.getDurableAgentRuntime().assertWriteFence({
+                  runId: ctx.runId!,
+                  workerId: ctx.workerId,
+                  fencingToken: ctx.fencingToken,
+                  ...(ctx.executionEpoch !== undefined ? { executionEpoch: ctx.executionEpoch } : {}),
+                });
+              }
+            }
+            await recordModelGeneration({
+              runId: ctx.runId,
+              userId: ctx.principal?.userId,
+              model: report.modelUsed,
+              promptTokens: report.promptTokens,
+              completionTokens: report.completionTokens,
+              ...(report.reasoningTokens !== undefined ? { reasoningTokens: report.reasoningTokens } : {}),
+              latencyMs: report.latencyMs,
+            });
+          };
+          trace().catch((error) => {
             console.error(`[agent-trace] model generation trace failed: ${error instanceof Error ? error.message : error}`);
           });
           // Ticket 13 Q5: usage also feeds the durable engine's context calibration.
