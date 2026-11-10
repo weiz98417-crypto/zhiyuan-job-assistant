@@ -202,6 +202,9 @@ export function useAgentConversation() {
   const handoffKeyRef = useRef<string>("");
   const handoffSessionCreateKeyRef = useRef<string>("");
   const createdHandoffSessionIdRef = useRef<number | null>(null);
+  // Render-time mirror of the ref (ticket 17): conversationReady must read state,
+  // not ref.current, to satisfy react-hooks/refs and re-render when it changes.
+  const [createdHandoffSessionId, setCreatedHandoffSessionId] = useState<number | null>(null);
   const manualSessionSwitchRef = useRef<number | null>(null);
   const durableRunCursorsRef = useRef<Record<string, number>>({});
   const pendingRunInputRef = useRef<{
@@ -472,6 +475,7 @@ export function useAgentConversation() {
       const id = await createSession([], { title });
       if (!conversationInstanceActiveRef.current) return;
       createdHandoffSessionIdRef.current = id;
+      setCreatedHandoffSessionId(id);
       clearSessionActivity();
       currentSessionIdRef.current = id;
       setCurrentSessionId(id);
@@ -865,12 +869,14 @@ export function useAgentConversation() {
     if (nextUrl === `${window.location.pathname}${window.location.search}${window.location.hash}`) return;
     replaceAgentSessionUrl(window.location.href, { consumeHandoff: true }, window.history);
     createdHandoffSessionIdRef.current = null;
+    setCreatedHandoffSessionId(null);
   }, []);
 
   const replaceUrlForSelectedSession = useCallback((sessionId: number) => {
     if (!conversationInstanceActiveRef.current) return;
     replaceAgentSessionUrl(window.location.href, { sessionId, consumeHandoff: true }, window.history);
     createdHandoffSessionIdRef.current = null;
+    setCreatedHandoffSessionId(null);
     handoffSessionCreateKeyRef.current = "";
   }, []);
 
@@ -976,7 +982,7 @@ export function useAgentConversation() {
     && (requestedSessionId === null || Number(requestedSessionId) === currentSessionId)
     && (searchParams.get("newSession") !== "1" || requestedSessionId !== null
       || !(searchParams.get("jdId") || searchParams.get("offerId") || searchParams.get("offerReportId") || searchParams.get("applicationId"))
-      || createdHandoffSessionIdRef.current === currentSessionId);
+      || createdHandoffSessionId === currentSessionId);
 
   const sendMessage = useCallback(
     async (content: string, images?: string[], options?: SendMessageOptions) => {

@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { useEffect } from "react";
 import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
 import Dexie from "dexie";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
@@ -26,7 +27,7 @@ import { useAgentConversation } from "@/components/agent/use-agent-conversation"
 
 const at = "2026-11-04T10:00:00.000Z";
 const content = "补充本轮材料，仅用于当前会话，不要保存画像或记忆。";
-let conversation: ReturnType<typeof useAgentConversation>;
+const conversation: { current: ReturnType<typeof useAgentConversation> } = { current: null as unknown as ReturnType<typeof useAgentConversation> };
 let mode: "conflict" | "timeout" | "accepted";
 let serverMessages: AgentMessage[];
 let run: AgentRunSnapshot;
@@ -34,10 +35,11 @@ let posts: Array<{ requestId: string; input: { content: string; images: string[]
 let accepted: Set<string>;
 
 function BoundaryChat() {
-  conversation = useAgentConversation();
-  return <AgentChat currentSessionId={conversation.currentSessionId} conversationReady={conversation.conversationReady}
-    messages={conversation.messages} streaming={conversation.streaming} phase={conversation.phase}
-    runStatus={conversation.activeRunNotice?.status} onSend={conversation.sendMessage} emptyState={null} />;
+  const value = useAgentConversation();
+  useEffect(() => { conversation.current = value; }, [value]);
+  return <AgentChat currentSessionId={value.currentSessionId} conversationReady={value.conversationReady}
+    messages={value.messages} streaming={value.streaming} phase={value.phase}
+    runStatus={value.activeRunNotice?.status} onSend={value.sendMessage} emptyState={null} />;
 }
 function session(): ChatSession {
   return { id: 703, title: "Input boundary", pinned: false, createdAt: at, updatedAt: at, messages: serverMessages };
@@ -90,7 +92,7 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 async function ready() {
-  await waitFor(() => expect(conversation.activeRunNotice?.id).toBe(run.id));
+  await waitFor(() => expect(conversation.current.activeRunNotice?.id).toBe(run.id));
   await waitFor(() => expect((screen.getByRole("textbox") as HTMLTextAreaElement).disabled).toBe(false));
 }
 async function writeWithAttachment() {
@@ -102,9 +104,9 @@ async function writeWithAttachment() {
 }
 async function assertNotDelivered() {
   await waitFor(() => expect(screen.getByText("消息发送失败，内容已保留，请重试。")).toBeTruthy());
-  expect(conversation.messages.filter((message) => message.role === "user" && message.content === content)).toEqual([]);
-  expect(conversation.messages.some((message) => message.content.includes("未确认送达"))).toBe(false);
-  expect(conversation.streaming).toBe(false);
+  expect(conversation.current.messages.filter((message) => message.role === "user" && message.content === content)).toEqual([]);
+  expect(conversation.current.messages.some((message) => message.content.includes("未确认送达"))).toBe(false);
+  expect(conversation.current.streaming).toBe(false);
   expect(accepted.size).toBe(0);
   expect((screen.getByRole("textbox") as HTMLTextAreaElement).value).toBe(content);
   expect(screen.getByText("共 1 个文件")).toBeTruthy();
@@ -127,14 +129,14 @@ describe("LF-003 rejected input delivery boundary", () => {
     await ready();
     await waitFor(() => expect((screen.getByRole("textbox") as HTMLTextAreaElement).value).toBe(content));
     expect(screen.getByText("共 1 个文件")).toBeTruthy();
-    expect(conversation.messages.filter((message) => message.role === "user" && message.content === content)).toEqual([]);
+    expect(conversation.current.messages.filter((message) => message.role === "user" && message.content === content)).toEqual([]);
     expect(accepted.size).toBe(0);
     mode = "accepted";
     fireEvent.click(screen.getByRole("button", { name: "发送消息" }));
     await waitFor(() => expect(accepted.size).toBe(1));
     expect(posts[2]).toEqual(posts[0]);
     expect(posts[2].requestId).toBe(firstRequestId);
-    expect(conversation.messages.filter((message) => message.role === "user" && message.content === content)).toHaveLength(1);
+    expect(conversation.current.messages.filter((message) => message.role === "user" && message.content === content)).toHaveLength(1);
     expect(mocks.updateSession.mock.calls.some(([, patch]) => patch?.messages)).toBe(false);
   });
 
@@ -152,6 +154,6 @@ describe("LF-003 rejected input delivery boundary", () => {
     fireEvent.click(screen.getByRole("button", { name: "发送消息" }));
     await waitFor(() => expect(accepted.size).toBe(1));
     expect(posts[2]).toEqual(posts[0]);
-    expect(conversation.messages.filter((message) => message.role === "user" && message.content === content)).toHaveLength(1);
+    expect(conversation.current.messages.filter((message) => message.role === "user" && message.content === content)).toHaveLength(1);
   });
 });
