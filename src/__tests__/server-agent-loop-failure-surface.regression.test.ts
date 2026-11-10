@@ -29,7 +29,7 @@ afterEach(() => {
 });
 
 describe("server Agent Loop internal failure audience", () => {
-  it("reports iteration exhaustion without turning tool diagnostics into assistant text", async () => {
+  it("reports iteration exhaustion as a user-safe reply without leaking tool diagnostics", async () => {
     executeGovernedRuntimeTool.mockResolvedValue({
       runDirective: "continue",
       attempt: { result: { success: true, data: {}, llmSummary: "SYNTHETIC_TOOL_DETAIL", errorCategory: "ok" } },
@@ -44,12 +44,15 @@ describe("server Agent Loop internal failure audience", () => {
     })) events.push(event);
 
     expect(executeGovernedRuntimeTool).toHaveBeenCalledTimes(1);
-    expect(events.filter((event) => event.type === "text")).toEqual([]);
-    expect(events).toContainEqual(expect.objectContaining({ type: "error", message: expect.stringContaining("SYNTHETIC_TOOL_DETAIL") }));
+    expect(events.filter((event) => event.type === "error")).toEqual([]);
+    const texts = events.filter((event) => event.type === "text");
+    expect(texts).toHaveLength(1);
+    expect(String(texts[0].content)).toContain("这次任务暂时没能完成");
+    expect(String(texts[0].content)).not.toContain("SYNTHETIC_TOOL_DETAIL");
     expect(events.at(-1)).toEqual({ type: "done" });
   });
 
-  it("reports an empty iteration budget as an internal error", async () => {
+  it("reports an empty iteration budget as a user-safe reply", async () => {
     const events: SSEEvent[] = [];
     for await (const event of agentLoopServer({
       systemPrompt: "Answer the question.",
@@ -59,12 +62,13 @@ describe("server Agent Loop internal failure audience", () => {
     })) events.push(event);
 
     expect(executeGovernedRuntimeTool).not.toHaveBeenCalled();
-    expect(events.filter((event) => event.type === "text")).toEqual([]);
-    expect(events).toContainEqual(expect.objectContaining({ type: "error" }));
+    expect(events.filter((event) => event.type === "error")).toEqual([]);
+    expect(events.filter((event) => event.type === "text").map((event) => String(event.content)))
+      .toContain("这次任务暂时没能完成。请补充更具体的信息或换个方式描述需求，我会继续帮你处理。");
     expect(events.at(-1)).toEqual({ type: "done" });
   });
 
-  it("reports consecutive tool failures without adding a configuration warning to the conversation", async () => {
+  it("reports consecutive tool failures as a safe terminal reply, not a whole-run error", async () => {
     vi.stubEnv("DEEPSEEK_API_KEY", "test-key");
     vi.stubEnv("ZHIPU_API_KEY", "");
     const toolCalls = ["first-call", "second-call"].map((id, index) => ({
@@ -89,8 +93,9 @@ describe("server Agent Loop internal failure audience", () => {
     })) events.push(event);
 
     expect(executeGovernedRuntimeTool).toHaveBeenCalledTimes(2);
-    expect(events.filter((event) => event.type === "text")).toEqual([]);
-    expect(events).toContainEqual(expect.objectContaining({ type: "error", message: expect.stringContaining("连续失败") }));
+    expect(events.filter((event) => event.type === "error")).toEqual([]);
+    expect(events.filter((event) => event.type === "text").map((event) => String(event.content)))
+      .toContain("这次任务暂时没能完成。请补充更具体的信息或换个方式描述需求，我会继续帮你处理。");
     expect(events.at(-1)).toEqual({ type: "done" });
   });
 

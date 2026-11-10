@@ -324,6 +324,12 @@ async function callLLM(
 function estimateTokens(messages: { role: string; content: string }[]): number {
   return estimateConversationTokens(messages);
 }
+
+// Ticket 14 Q3: user-safe terminal copy for exhausted loop budgets. These are
+// needs_input guidance (persistable), deliberately distinct from the internal
+// failure prefixes so the transcript projection keeps them.
+const LOOP_FAILURE_SAFE_REPLY = "这次任务暂时没能完成。请补充更具体的信息或换个方式描述需求，我会继续帮你处理。";
+const LOOP_DENIAL_SAFE_REPLY = "当前操作超出了已授权的范围。请告诉我你希望如何继续，或补充必要的授权信息。";
 export async function* agentLoopServer(opts: {
   agent?: AgentDefinition;
   systemPrompt: string;
@@ -425,8 +431,10 @@ export async function* agentLoopServer(opts: {
     if (latestUser) latestUser.images = [...opts.attachmentMaterial.images];
   }
   let autoRetryCount = 0;
+  let policyDenialCount = 0;
   let forceTextOnly = false; // Set after degradeToUser: next LLM response is text-only, no tools
   const MAX_AUTO_RETRY = 2;
+  const MAX_POLICY_DENIALS = 3;
   const intermediateSteps: { tool: string; params: string; category: ErrorCategory; summary: string }[] = [];
   const successfulTools = new Set<string>();
   const completedProgramCriteria = new Set<string>();
@@ -614,7 +622,20 @@ export async function* agentLoopServer(opts: {
     // Execute tool calls
     for (const tc of toolCalls) {
       let params: Record<string, unknown>;
-      try { params = JSON.parse(tc.arguments); } catch { continue; }
+      try {
+        params = JSON.parse(tc.arguments);
+      } catch (parseError) {
+        // Ticket 14 Q1: never silently drop a malformed call; feed the validation
+        // error plus the parameter schema back so the model can correct it.
+        const schema = getTool(tc.name)?.parameters || {};
+        const reason = parseError instanceof Error ? parseError.message : "参数解析失败";
+        const message = `工具 ${tc.name} 的参数不是合法 JSON：${reason}。请按参数 schema 重新生成调用。`;
+        yield { type: "tool_error", name: tc.name, error: message, recoverable: true, category: "transient" };
+        ctx.push({ role: "user", content: `<!-- tool:${tc.name} result -->${message}\n参数 schema：${JSON.stringify(schema)}` });
+        state.consecutiveFailures++;
+        state.contextSize = estimateTokens(ctx);
+        continue;
+      }
       if (tc.name === "read_file") {
         params = normalizeReadFileParams({
           taskType: taskContract?.taskType,
@@ -625,6 +646,7 @@ export async function* agentLoopServer(opts: {
       if (taskContract?.taskType === "jd_evaluation" && blockedResumeTools.has(tc.name)) {
         yield { type: "tool_error", name: tc.name, error: "JD 评估由专用工具统一处理简历匹配", recoverable: true, category: "policy_denied" };
         ctx.push({ role: "user", content: "请调用 JD 评估工具继续；简历匹配由该工具按当前 JD 的用户偏好处理。" });
+        policyDenialCount++;
         continue;
       }
       injectLatestImagesForImageTool(tc.name, params, ctx);
@@ -790,6 +812,7 @@ export async function* agentLoopServer(opts: {
           yield { type: "tool_result", name: tc.name, result: formatted, success: false };
           yield { type: "tool_error", name: tc.name, error: toolResult.error || "工具调用被策略拦截", recoverable: true };
           ctx.push({ role: "user", content: `[TOOL_DENIED tool=${tc.name}] ${toolResult.llmSummary || toolResult.error || "工具调用被策略拦截"}\n请改用尚未尝试且被允许的安全路径；如果缺少批准，只询问一个精确问题。` });
+          policyDenialCount++;
           continue;
         }
 
@@ -805,6 +828,7 @@ export async function* agentLoopServer(opts: {
           yield { type: "tool_result", name: tc.name, result: formatted, success: false, data: toolResult.data, uiPayload: toolResult.uiPayload, verifiedAction: toolResult.verifiedAction };
           yield { type: "tool_error", name: tc.name, error: toolResult.error || "工具调用被治理策略阻止", recoverable: true };
           ctx.push({ role: "user", content: `[TOOL_DENIED tool=${tc.name}] ${toolResult.llmSummary || toolResult.error || "工具调用被治理策略阻止"}\n请改用尚未尝试且被允许的安全路径；如果缺少批准，只询问一个精确问题。` });
+          policyDenialCount++;
           continue;
         }
 
@@ -925,6 +949,8 @@ export async function* agentLoopServer(opts: {
         }
       } else if (category !== "policy_denied") {
         state.consecutiveFailures++;
+      } else {
+        policyDenialCount++;
       }
 
       // M3 loop protocol: declared-terminal tools end the run with their own
@@ -1027,22 +1053,43 @@ export async function* agentLoopServer(opts: {
       state.contextSize = estimateTokens(ctx);
     }
 
+    if (policyDenialCount >= MAX_POLICY_DENIALS) {
+      intermediateSteps.push({ tool: "loop_guard", params: "", category: "policy_denied",
+        summary: `策略拒绝 ${policyDenialCount} 次，安全收口并请求授权` });
+      state.phase = "responding";
+      yield { type: "phase", phase: "responding" };
+      yield { type: "text", content: LOOP_DENIAL_SAFE_REPLY };
+      yield { type: "done" };
+      return;
+    }
+
     if (state.consecutiveFailures >= 2) {
-      yield { type: "error", message: registerInternalFailureNotice(`工具连续失败 ${state.consecutiveFailures} 次`) };
+      intermediateSteps.push({ tool: "loop_guard", params: "", category: "permanent",
+        summary: `工具连续失败 ${state.consecutiveFailures} 次，安全收口` });
+      state.phase = "responding";
+      yield { type: "phase", phase: "responding" };
+      yield { type: "text", content: LOOP_FAILURE_SAFE_REPLY };
       yield { type: "done" };
       return;
     }
 
     if (autoRetryCount > MAX_AUTO_RETRY) {
-      yield { type: "error", message: registerInternalFailureNotice(`工具自动重试达到上限（${autoRetryCount} 次）`) };
+      intermediateSteps.push({ tool: "loop_guard", params: "", category: "permanent",
+        summary: `工具自动重试达到上限（${autoRetryCount} 次），安全收口` });
+      state.phase = "responding";
+      yield { type: "phase", phase: "responding" };
+      yield { type: "text", content: LOOP_FAILURE_SAFE_REPLY };
       yield { type: "done" };
       return;
     }
   }
 
   if (state.iteration >= config.maxIterations && state.phase !== "responding") {
-    const diagnostics = intermediateSteps.map((step) => `- ${step.tool}: ${step.summary} [${step.category}]`).join("\n");
-    yield { type: "error", message: registerInternalFailureNotice(`达到处理上限（${state.iteration}/${config.maxIterations}）${diagnostics ? `\n${diagnostics}` : ""}`) };
+    intermediateSteps.push({ tool: "loop_guard", params: "", category: "permanent",
+      summary: `达到处理上限（${state.iteration}/${config.maxIterations}），安全收口` });
+    state.phase = "responding";
+    yield { type: "phase", phase: "responding" };
+    yield { type: "text", content: LOOP_FAILURE_SAFE_REPLY };
   }
 
   yield { type: "done" };
