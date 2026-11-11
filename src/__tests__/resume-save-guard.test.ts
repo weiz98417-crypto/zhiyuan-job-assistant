@@ -467,3 +467,32 @@ SQL / 数据分析
     );
   });
 });
+
+describe("票21 F31：简历节标题放行，其余 markdown 禁令保留", () => {
+  it("接受带 ## 标题的技能节（导入格式每节 content 自带标题）", () => {
+    const result = validateResumeSectionContent(
+      "skills",
+      "## 技能\n\n- 数据：SQL（熟练，窗口函数/复杂关联）、Python 数据分析（pandas）\n- 工具：Axure、Figma、Jira",
+    );
+    expect(result.valid).toBe(true);
+  });
+
+  it("接受带多级标题的工作经历节", () => {
+    const result = validateResumeSectionContent(
+      "experience",
+      "## 工作经历\n\n### 杭州云扇科技有限公司 | 产品运营专员 | 2023.07 - 至今\n\n- 负责商家后台产品线运营，覆盖 12000+ 活跃商家；搭建商家分层运营体系，核心功能使用率从 41% 提升至 63%。",
+    );
+    expect(result.valid).toBe(true);
+  });
+
+  it("仍拒绝代码块", () => {
+    const result = validateResumeSectionContent("skills", "## 技能\n\n```\nSQL\n```\n\n- 数据：SQL 熟练、Python 数据分析、Excel 数据透视");
+    expect(result.valid).toBe(false);
+    expect(result.reason).toContain("fenced code blocks");
+  });
+
+  it("仍拒绝修改对照表", () => {
+    const result = validateResumeSectionContent("skills", "## 技能\n\n| 修改前 | 修改后 | 原因 |\n| --- | --- | --- |\n| SQL | SQL 熟练 | 强化 |");
+    expect(result.valid).toBe(false);
+  });
+});

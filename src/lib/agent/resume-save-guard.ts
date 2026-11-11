@@ -102,6 +102,9 @@ export function validateResumeSectionContent(
   const generic = validateDocumentFieldContent(trimmed, {
     minCompactLength: options.skipMinLength ? 1 : minLength,
     targetLabel: section,
+    // 简历导入格式每节 content 自带标题（## 技能 / ## 工作经历），优化产物保留原结构必然带标题。
+    // 只放行标题，代码块/修改对照表/markdown 表格三条禁令仍生效。
+    allowMarkdownHeadings: true,
   });
   if (!generic.valid) return { valid: false, reason: generic.reason || "内容未通过写入校验" };
 
