@@ -24,8 +24,11 @@ export async function completeEvidenceBoundEvaluation<Report extends EvidenceChe
   return report;
 }
 
-export function findJDEvaluationContradictions(report: EvidenceCheckedReport, cvText?: string): string[] {
-  const marketErrors = Object.entries(report.blocks).filter(([key]) => key !== "d").flatMap(([, content]) => clauses(content))
+// 技能与掌握程度词之间允许空格/括号/顿号（"SQL（熟练，…）"、"熟练运用 SQL"），
+// 但不允许句读逗号，避免相邻技能的熟练度串味。
+const LEVEL_GAP = "[\\s（(、：:·\\-]{0,3}";
+
+export function findJDEvaluationContradictions(report: EvidenceCheckedReport, cvText?: string): string[] {  const marketErrors = Object.entries(report.blocks).filter(([key]) => key !== "d").flatMap(([, content]) => clauses(content))
     .some((clause) => /市场|行业|market/i.test(clause) && /\d/.test(clause) && /中位|均值|平均|薪资|薪酬|median|salary|compensation/i.test(clause))
     ? ["市场数字须在 D 板块引用服务端核对的来源与口径，不能在其他板块生成无依据的市场统计。"] : [];
   if (cvText === undefined) return marketErrors;
@@ -47,7 +50,7 @@ export function findJDEvaluationContradictions(report: EvidenceCheckedReport, cv
     const sourceLine = sourceLines.at(-1) || "";
     const absence = new RegExp(`(?:没有|无|缺乏|缺少|不会|不具备|未掌握|尚未掌握|不掌握)\\s*(?:任何|基本的?|相关的?|使用)?\\s*${escaped}|${escaped}\\s*(?:技能|能力|经验|基础)?\\s*(?:缺失|缺乏|缺少|不会|未掌握|尚未掌握|不具备|没有)|\\b(?:lacks?|no|without|missing|cannot use|does not know)\\s+${escaped}\\b`, "i");
     const documentAbsence = new RegExp(`未(?:提及|体现|记载|提供|展示|出现).{0,6}${escaped}|${escaped}\\s*(?:技能|能力|经验)?\\s*未(?:提及|体现|记载|提供|出现)|${escaped}\\s*:\\s*(?:missing|absent)`, "i");
-    const mastery = new RegExp(`(?:精通|熟练掌握|熟练使用|擅长|掌握|会使用|proficient in|expert in|skilled in|knows)\\s*${escaped}|${escaped}\\s*(?:技能|能力)?\\s*(?:精通|熟练|娴熟|已掌握|proficient|expert)|(?:具备|拥有|丰富).{0,8}${escaped}.{0,8}(?:经验|能力)|${escaped}.{0,8}(?:经验丰富|开发经验|使用经验)`, "i");
+    const mastery = new RegExp(`(?:精通|熟练掌握|熟练使用|熟练运用|擅长|掌握|会使用|proficient in|expert in|skilled in|knows)${LEVEL_GAP}${escaped}|${escaped}${LEVEL_GAP}(?:技能|能力)?${LEVEL_GAP}(?:精通|熟练|娴熟|已掌握|proficient|expert)|(?:具备|拥有|丰富).{0,8}${escaped}.{0,8}(?:经验|能力)|${escaped}.{0,8}(?:经验丰富|开发经验|使用经验)`, "i");
     for (const clause of generated.filter((item) => mention.test(item))) {
       const explicitlyAbsent = absence.test(sourceLine);
       if ((absence.test(clause) && !explicitlyAbsent) || (documentAbsence.test(clause) && sourceLines.length > 0)) {

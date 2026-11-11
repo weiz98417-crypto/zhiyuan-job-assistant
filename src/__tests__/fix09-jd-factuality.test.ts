@@ -57,6 +57,14 @@ describe("FIX-09 JD evaluation evidence boundary", () => {
     expect(report.blocks.b).toContain("不代表没有硕博学历");
   });
 
+  it("credits parenthesised skill notation as stated mastery rather than a promotion", async () => {
+    const bracketedCv = "学历：本科。技能：数据：SQL（熟练，窗口函数/复杂关联）。项目：主导商家数据分析，把新商家核心功能使用率从41%提升到63%。";
+    const report = await evaluateJobDescription({ jdText, cvText: bracketedCv }, {
+      completion: { complete: async () => response({ b: "你的 SQL 技能熟练，能独立完成复杂取数。" }) },
+    });
+    expect(report.blocks.b).toContain("SQL 技能熟练");
+  });
+
   it("keeps an explicit denial of leadership from authorizing a leadership claim", async () => {
     await expect(evaluateJobDescription({ jdText, cvText: `${cvText}没有独立主导项目。` }, {
       completion: { complete: async () => response({ e: "候选人独立负责整个项目。" }) },
