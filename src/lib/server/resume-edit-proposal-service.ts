@@ -59,7 +59,13 @@ export async function createResumeEditProposalForUser(
     ? await repositories.resumeDrafts.get(input.draftId, principal.userId)
     : undefined;
   if (input.draftId && !draft) {
-    throw new ResumeProposalServiceError("not_found", "简历草稿不存在或不属于当前用户");
+    // 票21 F33：模型常把 artifactId 当 draftId 传（两者共享哈希后缀）。回灌该 artifact 下的真实草稿 id，
+    // 让调用方一次改对，而不是把参数错误升级成整条 Run 终态失败（票14：坏参数应回灌可重试）。
+    const siblings = await repositories.resumeDrafts.listByArtifact(input.draftId, principal.userId).catch(() => []);
+    const hint = siblings.length
+      ? `传入的 "${input.draftId}" 是 artifactId 而非 draftId。该 artifact 下可用草稿：${siblings.map((item) => `${item.id}（${item.title}）`).join("；")}。请用其中一个 draftId 重试。`
+      : `可用草稿 id 形如 draft_1_<hash>，请从 optimize_resume_section 返回的 draftIds 中取用。`;
+    throw new ResumeProposalServiceError("not_found", `简历草稿不存在或不属于当前用户。${hint}`);
   }
   const draftContent = draft ? parseDraftContent(draft.content_json, draft.patches_json) : null;
   const sectionId = (draftContent?.sectionId || input.sectionId) as ResumeSectionId;

@@ -7,8 +7,8 @@ import type {
 import {
   buildVerifiedActionFailure,
   buildVerifiedActionSuccess,
-  validateDocumentFieldContent,
 } from "@/lib/agent/verified-action";
+import { validateResumeDocumentField } from "@/lib/agent/resume-save-guard";
 import {
   applyResumeEditProposalForUser,
   reconcileResumeEditProposalForUser,
@@ -72,10 +72,7 @@ async function handler(
         ? await applyResumeEditProposalForUser(context.principal, proposalId, { baseVersion: params.baseVersion, baseHash: params.baseHash,
           proposedHash: params.proposedHash, sectionId: params.sectionId as ResumeEditProposalSnapshot["sectionId"], patchHash: params.patchHash })
         : await applyResumeEditProposalForUser(context.principal, proposalId);
-      const documentValidation = validateDocumentFieldContent(data.appliedContent, {
-        minCompactLength: 1,
-        targetLabel: data.sectionId,
-      });
+      const documentValidation = validateResumeDocumentField(data.appliedContent, data.sectionId);
       const verifiedAction = buildVerifiedActionSuccess({
         action: "apply_resume_edit_proposal",
         targetType: "cv",
@@ -137,10 +134,7 @@ async function handler(
   const data = json.data as Record<string, unknown>;
   const sectionId = String(data.sectionId || "");
   const appliedContent = String(data.appliedContent || "");
-  const documentValidation = validateDocumentFieldContent(appliedContent, {
-    minCompactLength: 1,
-    targetLabel: sectionId,
-  });
+  const documentValidation = validateResumeDocumentField(appliedContent, sectionId);
   const verifiedAction = buildVerifiedActionSuccess({
     action: "apply_resume_edit_proposal",
     targetType: "cv",

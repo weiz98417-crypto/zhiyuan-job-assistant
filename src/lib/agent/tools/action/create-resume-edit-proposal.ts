@@ -1,12 +1,11 @@
 import type { ToolDefinition, ToolExecutionContext, ToolResult } from "../types";
-import { validateResumeSectionContent, type ResumeSectionId } from "@/lib/agent/resume-save-guard";
+import { validateResumeDocumentField, validateResumeSectionContent, type ResumeSectionId } from "@/lib/agent/resume-save-guard";
 import {
   buildVerifiedActionFailure,
   buildVerifiedActionSuccess,
   stableContentHash,
-  validateDocumentFieldContent,
 } from "@/lib/agent/verified-action";
-import { createResumeEditProposalForUser } from "@/lib/server/resume-edit-proposal-service";
+import { createResumeEditProposalForUser, ResumeProposalServiceError } from "@/lib/server/resume-edit-proposal-service";
 
 const SECTION_MAP: Record<string, ResumeSectionId> = {
   "个人概述": "summary", "概述": "summary", summary: "summary",
@@ -47,10 +46,7 @@ async function handler(
         expectedBaseVersion: String(params.baseVersion || params.expectedBaseVersion || ""),
         requestId: context.requestId,
       });
-      const contentValidation = validateDocumentFieldContent(proposal.proposedContent, {
-        minCompactLength: 1,
-        targetLabel: proposal.sectionId,
-      });
+      const contentValidation = validateResumeDocumentField(proposal.proposedContent, proposal.sectionId);
       const verifiedAction = buildVerifiedActionSuccess({
         action: "create_resume_edit_proposal",
         targetType: "cv",
@@ -74,12 +70,16 @@ async function handler(
       };
     } catch (error) {
       const message = error instanceof Error ? error.message : "创建简历修改提案失败";
+      // 票21 F33：draftId 传错（如误用 artifactId）属可纠正的参数错误，回灌可用 id 后允许重试，
+      // 不升级成整条 Run 终态失败（票14：坏参数 error+schema 回灌+计失败）。
+      const badDraftId = error instanceof ResumeProposalServiceError && error.code === "not_found";
+      const needsInput = !badDraftId && /变化|不存在|无效|为空|找不到/.test(message);
       return {
         success: false,
         data: null,
         error: message,
-        errorCategory: /变化|不存在|无效|为空|找不到/.test(message) ? "need_user_input" : "transient",
-        recoverable: !/变化|不存在|无效|为空|找不到/.test(message),
+        errorCategory: badDraftId ? "transient" : needsInput ? "need_user_input" : "transient",
+        recoverable: badDraftId || !needsInput,
         verifiedAction: buildVerifiedActionFailure({
           action: "create_resume_edit_proposal",
           targetType: "cv",
@@ -146,10 +146,7 @@ async function handler(
     readBackError = error instanceof Error ? error.message : "proposal read-back failed";
   }
 
-  const documentValidation = validateDocumentFieldContent(effectiveProposedContent, {
-    minCompactLength: 1,
-    targetLabel: effectiveSectionId,
-  });
+  const documentValidation = validateResumeDocumentField(effectiveProposedContent, effectiveSectionId);
   const readBackContent = typeof readBack?.proposedContent === "string" ? readBack.proposedContent : "";
   const verifiedAction = readBack
     ? buildVerifiedActionSuccess({

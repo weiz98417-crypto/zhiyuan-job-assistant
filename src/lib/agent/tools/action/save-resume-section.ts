@@ -1,5 +1,5 @@
 import type { ToolDefinition, ToolExecutionContext, ToolResult } from "../types";
-import { validateResumeSectionContent, type ResumeSectionId } from "@/lib/agent/resume-save-guard";
+import { validateResumeDocumentField, validateResumeSectionContent, type ResumeSectionId } from "@/lib/agent/resume-save-guard";
 import {
   createResumeEditProposalForUser,
   ResumeProposalServiceError,
@@ -8,7 +8,6 @@ import {
   buildVerifiedActionFailure,
   buildVerifiedActionSuccess,
   stableContentHash,
-  validateDocumentFieldContent,
 } from "@/lib/agent/verified-action";
 
 const SECTION_MAP: Record<string, ResumeSectionId> = {
@@ -183,10 +182,7 @@ async function handler(
   }
 
   const readBackContent = typeof readBack?.proposedContent === "string" ? readBack.proposedContent : "";
-  const documentValidation = validateDocumentFieldContent(proposedContent, {
-    minCompactLength: 1,
-    targetLabel: sectionId,
-  });
+  const documentValidation = validateResumeDocumentField(proposedContent, sectionId);
   const verifiedAction = readBack
     ? buildVerifiedActionSuccess({
         action: "save_resume_section",

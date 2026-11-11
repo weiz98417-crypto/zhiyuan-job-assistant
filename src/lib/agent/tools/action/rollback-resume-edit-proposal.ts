@@ -7,8 +7,8 @@ import type {
 import {
   buildVerifiedActionFailure,
   buildVerifiedActionSuccess,
-  validateDocumentFieldContent,
 } from "@/lib/agent/verified-action";
+import { validateResumeDocumentField } from "@/lib/agent/resume-save-guard";
 import {
   reconcileResumeEditProposalForUser,
   rollbackResumeEditProposalForUser,
@@ -67,10 +67,7 @@ async function handler(
   if (context) {
     try {
       const data = await rollbackResumeEditProposalForUser(context.principal, proposalId);
-      const documentValidation = validateDocumentFieldContent(data.restoredContent, {
-        minCompactLength: 1,
-        targetLabel: data.sectionId,
-      });
+      const documentValidation = validateResumeDocumentField(data.restoredContent, data.sectionId);
       const verifiedAction = buildVerifiedActionSuccess({
         action: "rollback_resume_edit_proposal",
         targetType: "cv",
@@ -131,10 +128,7 @@ async function handler(
   const data = json.data as Record<string, unknown>;
   const sectionId = String(data.sectionId || "");
   const restoredContent = String(data.restoredContent || "");
-  const documentValidation = validateDocumentFieldContent(restoredContent, {
-    minCompactLength: 1,
-    targetLabel: sectionId,
-  });
+  const documentValidation = validateResumeDocumentField(restoredContent, sectionId);
   const verifiedAction = buildVerifiedActionSuccess({
     action: "rollback_resume_edit_proposal",
     targetType: "cv",

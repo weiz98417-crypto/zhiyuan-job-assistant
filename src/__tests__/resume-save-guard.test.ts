@@ -4,6 +4,7 @@ import {
   buildResumeSavePlan,
   claimsResumeSaved,
   sanitizeUnsupportedResumeSaveClaim,
+  validateResumeDocumentField,
   validateResumeSectionContent,
 } from "@/lib/agent/resume-save-guard";
 import { saveResumeSection } from "@/lib/agent/tools/action/save-resume-section";
@@ -465,6 +466,20 @@ SQL / 数据分析
       "/api/cv/edit-proposals",
       expect.objectContaining({ method: "POST" }),
     );
+  });
+});
+
+describe("票21 F31：简历正文校验统一入口（create/apply/rollback/save 共用）", () => {
+  it("放行标题并保留 checks 供 verifiedAction 使用", () => {
+    const result = validateResumeDocumentField("## 技能\n\n- 数据：SQL（熟练）、Python 数据分析（pandas）", "skills");
+    expect(result.valid).toBe(true);
+    expect(Array.isArray(result.checks)).toBe(true);
+    expect(result.checks.every((check) => check.ok)).toBe(true);
+  });
+
+  it("仍拒绝代码块与修改对照表", () => {
+    expect(validateResumeDocumentField("## 技能\n\n```\nSQL\n```", "skills").valid).toBe(false);
+    expect(validateResumeDocumentField("## 技能\n\n| 修改前 | 修改后 | 原因 |\n| --- | --- | --- |", "skills").valid).toBe(false);
   });
 });
 

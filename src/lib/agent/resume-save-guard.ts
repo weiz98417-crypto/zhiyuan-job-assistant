@@ -111,6 +111,17 @@ export function validateResumeSectionContent(
   return { valid: true };
 }
 
+/** 简历正文的文档字段校验统一入口（票21 F31）。
+ *  简历导入格式每节 content 自带标题，故放行标题；代码块/修改对照表/markdown 表格三条禁令保留。
+ *  所有处理简历正文的写入工具都走这里，避免逐个调用点漏传 allowMarkdownHeadings。 */
+export function validateResumeDocumentField(content: string, targetLabel: string) {
+  return validateDocumentFieldContent(content, {
+    minCompactLength: 1,
+    targetLabel,
+    allowMarkdownHeadings: true,
+  });
+}
+
 function extractAfterRevisionMarker(text: string): string | null {
   const marker = text.match(/(?:✅|✔️?)?\s*(?:改为|修改后|新版|优化后)\s*[：:]/i);
   if (!marker || marker.index === undefined) return null;
