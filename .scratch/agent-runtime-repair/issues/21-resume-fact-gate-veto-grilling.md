@@ -157,6 +157,38 @@ faithfulness/unsupported（**item 全为空，只有 reason**）：
 
 [ADR-0048](../../../docs/adr/0048-production-soft-gate-vetoes-demote-not-discard.md)：生产软门 veto 降级而非淘汰。记录 7 项决策、eval/生产分缝是**有意为之**（不得再被「复用适配器」重新合并）、apply 确认是承重结构不可绕过，以及「修一道门露出下一道」的两个连带缺陷（标题禁令、假重试文案）。ADR-0041 的 Status 加了 Clarified by 指针。
 
+### Agent 入口复测：四轮迭代挖出并修掉 F32/F33/F34，全链路 succeeded
+
+**为何必须单独复测**：/cv 走 `api/cv/optimize-section` 直调 service，**绕过 agent 写入授权与契约**；Agent 路径经治理，故 /cv 通过不代表 Agent 通过。
+
+| 轮 | 结果 | 暴露 |
+| --- | --- | --- |
+| 1 | failed，草稿 0 | **F32** 风险声明 `read-only`/`targets:[]` 与实现（持久化草稿）矛盾 → `assertAgentWriteAllowed` 拒绝 |
+| 2 | failed，草稿 9 | **F33** 模型把 artifactId 当 draftId；`not_found` → `recoverable:false` → run 死亡 |
+| 3 | failed，提案 2 | **F34** 标题禁令在提案链另有 **7 个直调点** → `verifiedAction.success=false` → 契约判据不满足 |
+| 4 | **succeeded**，草稿 11 / 提案 3 | — |
+
+**F32**（Q35=(a) 用户裁定）：`action-tool-risk` 改 `low-risk-write` + `targets:["cv"]`，summary/successContract 承认草稿持久化。**`effect` 保持 `guide`**（改 write 会让 general_chat 的 read_only 策略拒绝 optimize）；**`requiresVerifiedWrite` 保持 false**（读回硬门只看 risk 等级，升级会触发 F9 那类无适配器缺口）。授权校验只看 action-tool-risk 的 targets，不看 governance effect。
+
+**F33**（Q36=(b)+(c)）：`not_found` 改可恢复 + 回灌该 artifact 下真实 draftId 列表；`llmSummary` 把 draftId 前置并明确「artifactId 不可当 draftId 传」。**不做自动选草稿**——一个 artifact 下有定向/通用两个，自动选等于替用户决定，违反「用户显式确认」原则。
+
+**F34**：新增统一入口 `validateResumeDocumentField(content, targetLabel)`（放行标题、保留其余三条禁令、返回完整 checks），**7 处全部收口**（create×2 / apply×2 / rollback×2 / save×1）。上次只修 `validateResumeSectionContent` 一个入口正是漏掉它的原因——**放宽规则必须枚举全部调用点**。
+
+**最终验证（第四轮 + 应用链路）**：
+- `create_resume_edit_proposal` `effect_state=verified`，提案 `status=pending`、内容保留 `## 技能`
+- 聊天列渲染提案卡 + 「已回读校验」+ 「申请应用」/「废弃」——**Q10 批准链路首次完整触达**
+- 点「申请应用」→ 审批门正确弹出并落库（approval/high/pending）→ 批准 → gate `approved`、提案 `applied`、run `succeeded`
+- **CV 真的写入**：hash `d5af548f…`→`4f491287…`，新增 **v2**（activeVersion=v2）、**v1 原样保留**（len 1686→3426 是版本历史非内容异常），v2 技能节与提案逐字一致
+- **F30 效果直接可见**：助手说明明确写「未加入 RAG、向量检索、prompt 工程等你没有写过的内容；这些是 JD 要求，但不在你的原始技能里，不能凭空补」；占位为 `[XX] 次取数`（数值语境，符合 Q32）
+
+**门禁**：tsc 仅 2 既有错误、eslint 0 问题、23+59 测试通过；F32/F33/F34 三组新回归均 red→green 带对照组。
+
+### 新发现 F35（P1，未修，待 Q37 裁定）
+
+「已应用」卡显示 `当前内容：无`/`建议修改：无`，「回滚」按钮 `disabled=true` 且无原因说明 → **回滚链路无法从 UI 触达**。
+根因（DB+代码双证）：applied 卡 uiPayload 只有 `type/baseHash/sectionId/baseVersion/readBackVerified`；`ResumeEditProposalApplyResult` 实际返回的 `proposal/previousContent/appliedContent/appliedHash/appliedVersion/cvData` **在 `SAFE_NESTED_FIELDS` 中命中数全为 0**，全被投影层剥掉 → 卡片 `id=""` → `disabled={!id}` 恒真。**结构性保证，非偶发**。
+建议补 7 个键（`cvData` 不补：整份简历、卡片不需要、体积大），属前台/后台边界改动待用户确认。
+
 ### 剩余步骤
 
 7. 标注式呈现（Q14/Q31）+ /cv 详情（Q7）+ 聊天列结论链接与提案卡（Q10）
