@@ -497,7 +497,7 @@ export const TOOL_GOVERNANCE_REGISTRY: Record<string, ToolGovernance> = {
     documentTypes: ["resume"],
     requiresUserConfirmation: false,
     requiresReadBack: false,
-    successContract: "Generate resume optimization draft without durable save.",
+    successContract: "Generate resume optimization variants and persist them as read-back-verified draft artifacts; live CV changes require the proposal apply path.",
     userVisibleNameZh: "优化简历段落",
   }),
   prepare_interview_full: meta({
