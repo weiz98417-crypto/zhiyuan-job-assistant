@@ -153,10 +153,15 @@ faithfulness/unsupported（**item 全为空，只有 reason**）：
 
 **验证**：`ticket21-placeholder-boundary.test.ts` 12 例，两组 red→green 均已验证（白名单缩回只认 `[XX]` → 2 失败；短路数值语境豁免 → 2 失败）。门禁：tsc 仅 2 既有错误、eslint 0 问题、**83 测试通过（10 文件）**。
 
+### 步骤 9 已完成（ADR）
+
+[ADR-0048](../../../docs/adr/0048-production-soft-gate-vetoes-demote-not-discard.md)：生产软门 veto 降级而非淘汰。记录 7 项决策、eval/生产分缝是**有意为之**（不得再被「复用适配器」重新合并）、apply 确认是承重结构不可绕过，以及「修一道门露出下一道」的两个连带缺陷（标题禁令、假重试文案）。ADR-0041 的 Status 加了 Clarified by 指针。
+
 ### 剩余步骤
 
 7. 标注式呈现（Q14/Q31）+ /cv 详情（Q7）+ 聊天列结论链接与提案卡（Q10）
-9. 补 ADR（Q17）
+
+**新会话第一优先**：Agent 入口 `optimize_resume_section` 共用已修好的 service，但**修好后从未复测**（只验了 /cv 路径）。先跑一次确认它也能落草稿，顺便验 Q10 那条从未被触达的批准/应用/回滚链路。
 
 ## 无需再问的实施细节（无产品取舍）
 

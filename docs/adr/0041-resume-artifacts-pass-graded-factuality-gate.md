@@ -6,6 +6,8 @@ Date: 2026-10-03
 
 Accepted
 
+Clarified by [ADR-0048](0048-production-soft-gate-vetoes-demote-not-discard.md): the soft gate's "advisory-only rather than blocking" applies to judge vetoes as well as low scores; the eval-layer zero-tolerance veto was never authorised for production discard.
+
 ## Context
 
 The 2026-10 capability review found that resume optimization and generation products pass only a format guard (placeholder and conversation-residue blocking in resume-save-guard) before reaching the user. The faithfulness scorer and fabricated-array veto already exist in the agent-eval module but have zero production call sites — the code comments themselves say they run only on eval fixtures. Meanwhile fabricated numbers are the top reason users distrust AI resume editing, and the product's own integrity-evidence pipeline proves deterministic checking is in reach: ingestion already computes 100%-required number coverage.
