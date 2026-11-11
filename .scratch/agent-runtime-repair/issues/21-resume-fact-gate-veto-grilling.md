@@ -142,9 +142,19 @@ faithfulness/unsupported（**item 全为空，只有 reason**）：
 
 **顺带发现（步骤6 要处理）**：路由 `placeholderCount` 正则是 `/\[XX(?::[^\]]*)?\]/g`，**只认 `[XX]`/`[XX:...]`，不认 Q32 定的 `[待补充]`/`[待确认]`**，需与占位白名单对齐。
 
+### 步骤 6 已完成并实测验证（占位硬门 + 生成端契约）
+
+- **占位封闭白名单**：`resume-factuality.ts` 新增 `RESUME_PLACEHOLDER_PATTERN`（`[XX]`/`[XX:…]`/`[待补充]`/`[待确认]`）+ `countResumePlaceholders`；路由 `placeholderCount` 改用同一函数，**修掉只认 `[XX]` 的不一致**。
+- **占位只对数值生效（Q32 的硬门部分）**：新增 `findNonNumericPlaceholders`，用「后接计量单位/量词」或「前接量化动词」判定数值语境，非数值占位（如 `[XX] 类协作工具`）判违规 → 标记 advisory + 原因，**确定性判定，不依赖判官**。接入优化链，与既有 advisoryReason 合并。
+- **生成端证据边界（F30）**：`judge-engine.ts` 新增 `buildEvidenceBoundaryRules(enablePlaceholders)`，置于 parts 前部，声明优先级高于 JD 滤网/关键词注入/参考风格。禁止把 JD 要求写成候选人能力、禁止抬高职责层级、禁止扩大原文范围、占位不得替代名词（带实测反例）；按 Q5 分支——开启量化推断只放宽数值，未开启则不得新增任何事实。
+- 顺带修 prompt 自相矛盾：输出规则原写「content 是纯文本（不要用 markdown）」，与 F31 放行标题冲突，改为「保留原文板块标题与列表结构，不新增代码块/对照表/表格」。
+
+**实测效果（F30 约束生效）**：同一简历+JD 重跑，定向方案编造条目 **21/14 → 4**，通用方案 **0 条且 advisory=false**（可一键应用）。剩余 4 条中一条正是 `[XX] 类协作工具`——**模型把占位用在工具名上**，判官正确判定「占位符不应作为技能出现」，这条实测证据直接驱动了 `findNonNumericPlaceholders` 的实现。
+
+**验证**：`ticket21-placeholder-boundary.test.ts` 12 例，两组 red→green 均已验证（白名单缩回只认 `[XX]` → 2 失败；短路数值语境豁免 → 2 失败）。门禁：tsc 仅 2 既有错误、eslint 0 问题、**83 测试通过（10 文件）**。
+
 ### 剩余步骤
 
-6. 占位确定性硬门（Q4/Q32，含上述 placeholderCount 对齐）+ 生成端 prompt 契约对齐（Q1/Q5/Q30=F30）
 7. 标注式呈现（Q14/Q31）+ /cv 详情（Q7）+ 聊天列结论链接与提案卡（Q10）
 9. 补 ADR（Q17）
 
