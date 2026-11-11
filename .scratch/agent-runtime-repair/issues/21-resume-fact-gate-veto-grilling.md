@@ -1,0 +1,115 @@
+# 简历事实门 veto 口径归位（F16 / F28 / F29）
+
+Type: grilling
+Status: open
+Blocked by: 埋点重跑结果（占位白名单成员、advisory 应用守卫机制两项待收口）
+
+## Question
+
+简历 AI 优化在 Agent 与 /cv 两条入口 100% 失败，`resume_edit_proposals` 始终 0 行。
+根因：`llm-scorers.ts:123` `vetoFor()` 只要判官 `fabricated`/`unsupported` 数组非空即否决，无严重度阈值，生产中直接淘汰产物。
+
+需定：产物契约、判定口径、否决后处置、用户可见性、修复范围、实施顺序。
+
+证据与实测台账：[.scratch/e2e-lifecycle/findings.md](../../e2e-lifecycle/findings.md)、[REPORT.md](../../e2e-lifecycle/REPORT.md)
+
+## 关键事实（子代理核实，2026-11-11）
+
+1. **ADR-0041:18 软门原文**：「a low score demotes the proposal to **advisory-only rather than blocking**」；Spec 24:25 同。**通篇无「任一编造项即否决」**。
+2. **零容忍 veto 是 eval 层刻意设计**：Spec 15:28、ADR-0042:11（"fabricated-array non-empty → fail regardless of total"）；Spec 15:29 明确「仅在 eval 样本集运行，**不评线上真实流量**」；Spec 15:48「不临时放宽 veto 约定，须回评审」。
+3. **把 eval veto 接成生产硬淘汰，在 ADR-0041/Spec 24/31 中无显式决议**，属 Spec 24:25「复用 Spec 15 适配器（不重写）」的实现层延伸。→ 生产改回「veto→降级」是**口径归位**，不算推翻 ADR。
+4. **代码已有 advisory 降级路径**：低分无 veto → 「仅供参考：」标题持久化（`resume-optimization-service.ts:225-233 / :272 / :287-294`）。
+5. **软门无重试**：`:213-238` 每方案只判一次；失败文案「重试后仍失败」是从硬门抄来的**假文案**（硬门才重试 1 次，`:173-207`）。
+6. **F28 门禁不可审计**：判官原始 JSON 任何地方都没落库。`llm-scorers.ts:152-161` 只留 score/reason/vetoCode，数组在 `vetoFor()` 内即丢弃；`resume-optimization-service.ts:216-234` 连 `quality.evidence` 也扔了。DB 穷尽排查（error_json / verifier_json / agent_observations / 全库事件类型）均无。
+7. **F29**：抛错(:253)早于 `createArtifact`(:304) → `resume_drafts` 也 0 行，`provenanceRetried` 随 draft 丢失，`fact_gate_repair` 指标无数据源；该标志落 artifact 级(:288) 与 Spec 30 WP5:62 要求的 per-variant 不一致。
+8. **SCORER_PLANS**（`llm-scorers.ts:61-65`）：resume_edit **与 resume_query** 同 blocking:true；jd_evaluation blocking:false（永不 veto，故本轮通过）；offer_evaluation / interview_coaching / career_positioning_guidance **无 plan → 直接放行**。`BLOCKING_SCORE_THRESHOLD=0.8`、`ADVISORY=0.75`；`releaseAllowed = 无veto && score达标`(:241-242)。全仓无 severity/weight 可复用。
+9. **/cv 入口不产生 agent_run**：走 `src/app/api/cv/optimize-section/route.ts` 直调服务。本库 2 个 resume_edit run 均为 `projects` 节。
+10. **「编造判定重复两串」不是 bug**：`:252` 按方案 join `；`，2 个方案各 veto 一次即 2 串。
+
+## Answer（已达成共识部分，2026-11-11 grilling，用户逐轮「按推荐/全部同意」）
+
+| Q | 决策 |
+| --- | --- |
+| Q1 | **(b) 改写 + 显式占位增补**：措辞结构自由改；新增事实必须 `[XX]` 占位 + 待用户确认。前端 /cv 面板已承诺此契约（「允许 AI 推断量化数据（用 [XX] 占位，由我确认）」），后端却按纯改写执行——**前后端契约不一致是真正根因** |
+| Q2 | **(b) 保留被拒草稿 + 展示判官具体条目**，默认不应用。不静默丢弃（否则用户无法判断是编造还是误杀） |
+| Q3 | **(a) 只改简历族**，不波及 JD/offer/面试（三者本轮实测通过，无证据需放松） |
+| Q4 | **(b) 占位由确定性硬门认定**（封闭白名单正则），判官只判「是否新增事实」，两者与运算后才否决。与既有「硬门确定性 + 软门 LLM」分层一致，可测试可回归 |
+| Q5 | **(b) 勾选「允许推断量化」只放宽量化数字占位**；经历/技能/职责/公司/时间的新增仍一律否决。数字有溯源硬门兜底，经历类没有，风险不对称 |
+| Q6 | 原定 (b) 逐条剔除 → **经 Q14 重算改为标注不剔除** |
+| Q7 | **(b) /cv 页内联展示详情**，Agent 聊天列只给结论 + 跳转链接。符合前台/后台边界；F20 已实证长内容塞卡片不可读 |
+| Q8 | **(a) /cv 页内直接编辑占位**。追问是 /cv 已有独立勾选项「先追问再优化」，不该变默认；占位填实是高频微操作，走聊天往返成本过高 |
+| Q9 | **取消**（Q14 改为不删内容 → 无需复判）。取向：不再给判官第二次否决机会 |
+| Q10 | **(b) Agent 入口产出提案卡，走既有批准/应用链路**。`create/apply/discard/rollback_resume_edit_proposal` 四工具均已注册，链路建好但从未被触达；卡片只给摘要+剔除/标注条数+链接 |
+| Q11 | **(B) 恢复 ADR-0041 原文语义：veto → advisory 降级，不再淘汰。判官检测一行不改**，复用已有降级路径。硬门（数字溯源）维持零容忍。理由：口径归位非推翻 ADR、改动面最小、**完全不放松检测**（化解「悄悄削弱安全线」顾虑）、与 Q2 同构 |
+| Q12 | **(a) 先加埋点重跑拿真实判定，再验证修复**。F28 意味着现在无法证明修复没放松安全线；埋点也是 Q2 展示条目的必要前提，非额外成本 |
+| Q13 | **(b) resume_edit 与 resume_query 一起改**（同族同 plan，只改一个会口径分裂；query 只读，降级风险更低） |
+| Q14 | **(a) 标注不剔除**：保留方案全文 + 高亮/列出判官指出的条目。判官检测不改则判定必含误杀（F8 同类），剔除等于让误杀删掉用户合法内容；且剔除后用户无法判断「编造 vs 误杀」 |
+| Q15 | **(b) advisory 允许应用，但需显式二次确认**，确认界面必须列出可疑条目。禁止应用=换个方式全灭；无条件应用=给编造开一键入口。**硬门失败的仍禁止应用** |
+| Q16 | **(b) 落生产侧 per-variant `factuality` 字段 + 后台证据**，不塞 eval 层表（Spec 15:29 eval/生产分离）。顺带修 F29 落点不一致。前台只投影条目摘要+reason，不投影判官完整内部输出 |
+| Q17 | **(a) 补一份 ADR** 记录「生产软门 veto 处置归位为 advisory 降级」，引用 ADR-0041:18，明确 **eval 层 veto 不变**。偏离成因正是「复用适配器」被顺手延伸且无决议留痕 |
+| Q18 | **(a) 只删假文案，软门不加重试**；硬门重试 1 次不变。B 路径下 veto 不淘汰，同判官同输入重试无收益，只增延迟与成本 |
+
+## 埋点重跑结果（2026-11-11，Q12 第一步已执行）
+
+埋点已落地（纯观测，未改判定行为）：`llm-scorers.ts` 新增 `QualityFlaggedItem` + `extractFlagged()`，捕获 `fabricated/unsupported/missingFacts/contradictions` 四类数组；`scoreAgentOutput` 汇总并打 `[quality-scorer-flagged]` 日志（**在淘汰前**，故失败路径也能留证）；`resume-optimization-service.ts` 把 `flagged` 写进 per-variant `factuality`（Q16=(b)）。tsc 无新增错误。
+
+重跑 /cv 技能节优化 → **仍失败**，`resume_drafts`/`resume_edit_proposals` 仍 0 行（F29 再次实证：抛错早于 createArtifact）。但**首次拿到真实判定**：
+
+### 判官判得对——不是误杀，模型真的在编造
+
+两个方案共 15 条判定，全部有具体依据。**核心模式：把 JD 要求的技能写成候选人已有能力。**
+
+hallucination/fabricated（有 item，可定位）：
+- 「熟悉 RAG 检索增强生成链路（知识抽取→审核→更新→检索→生成）」→ RAG 只在 JD（source-7）里，候选人材料只有 FAQ 整理/知识更新/质检
+- 「了解向量检索与 Prompt Engineering 基础方法」→ 两者均只在 JD 关键词里
+- 「能定义评测集与 badcase 闭环机制」→ 源材料只说「与算法团队协作优化意图识别 bad case」，「评测集」未出现，「闭环机制」属额外延伸（**协助→主导升级**）
+- 「知识库运营指标体系（含"采纳率"等 [XX] 项核心指标）」→ 「采纳率」与指标数量无依据，源材料只有命中率与人工转接率
+- 「可阅读英文产品文档与技术文档」→ 源材料只写「可阅读英文产品文档」，**凭空扩大范围**
+- 「指标定义能力」→ 源材料只体现数据归因/SQL/A/B 实验
+
+faithfulness/unsupported（**item 全为空，只有 reason**）：
+- 「SOURCE 仅显示岗位 JD 关键词包含 RAG/检索增强生成，未说明候选人具备 RAG 链路经验」
+- 「SOURCE 仅在一个项目中给出命中率和人工转接率，未提及采纳率、指标体系建设能力或具体指标数量，**且 [XX] 为占位符**」
+- 「材料仅支持『数据归因』（运营决策数据归因率提升至 90%），未提及指标定义/指标体系搭建经历」
+
+### 对已定共识的影响
+
+1. **Q1 的推荐前提部分错误**：我推荐 (b) 时称「前后端契约不一致是真正根因」，暗示判官在误杀改写。实测**判官判定正确**，真正根因是 **生成端在编造** + **生产处置把正确判定变成全灭**。Q1=(b) 的契约本身仍成立，但它不是「判官太严」的解药。
+2. **Q11=(B) 更加正确且必要**：路径 A（只否决未标注新增事实）**救不了本案例**——这些编造大多没有占位标注，A 下仍会被否决、能力照样不可用。B 把它们降级为 advisory + 标注展示，用户能看到「模型声称你熟悉 RAG，但你简历里没有」并自行决定，这才是正确处置。
+3. **Q14=(a) 标注不剔除获强证据支持**：这些条目正是用户需要看到的知情内容，剔除会掩盖问题。
+4. **Q5=(b) 获印证**：模型**已在用 `[XX]`**，但占位只遮数值、没遮新增事实名（「采纳率」）。→ 占位不能用来合法化新增事实/技能/指标名。
+5. **新缺陷 F30（P1，生成端）**：模型把 JD 关键词当成候选人能力写进简历，违反 Q1=(b) 契约。属生成端 prompt 缺陷，与判官口径无关。
+6. **实施约束**：faithfulness 的 `item` 全空 → Q14 的「标注具体条目」在该评分器侧**无法定位原文句子**，只有 hallucination 侧可定位。
+
+## 待收口 → **frontier 已清空**（2026-11-11，埋点重跑后收口）
+
+| Q | 决策 |
+| --- | --- |
+| Q30 | **(b) 同时修生成端 prompt（F30）**：禁止把 JD 要求写成候选人已有能力、新增事实必须占位。**与 B 的降级处置互补而非替代**——修 prompt 不保证模型 100% 遵守，降级仍是必要兜底。(a) 只改处置等于把判官工作转嫁用户（每次人工剔十几条编造，名义可用实际没法用） |
+| Q31 | **(a) faithfulness 只展示 reason，不改判官 prompt**。reason 已足够具体；(b) 违反 Q11=(B)「判官检测一行不改」且判官可能为填 item 而编造原文片段；(c) 模糊匹配不可靠，匹配错比不匹配更糟。**展示形态**：hallucination 给「原文片段 + reason」，faithfulness 只给 reason |
+| Q32 | **占位白名单 = `[XX]` + `[待补充]` + `[待确认]`** 三个封闭成员，且**占位只对「数值」生效**——「采纳率等 [XX] 项指标」里的「采纳率」是新增事实名，占位不能合法化它。与 Q5=(b) 一致，也解释判官为何见 `[XX]` 仍判编造：**判官是对的，不为它放松** |
+| Q33 | **(a) 整份应用 + 二次确认列出全部可疑条目**。理由：① Q14=(a) 已定标注不剔除，(b)/(c) 都是剔除变体，冲突；② faithfulness 定位不到原文（Q31），(b) 会造成「一半能排除一半不能」的不一致体验；③ (c) 15 次点击摩擦会让人放弃，等于换方式全灭；④ 与 Q15=(b)「把权威交给知情用户」一致，**硬门失败仍禁止应用** |
+
+## 实施顺序（共识）
+
+1. ~~埋点：判官原始 `parsed` + `quality.evidence` 落 per-variant `factuality`（Q12/Q16）~~ **已完成**（纯观测，未改判定行为；tsc 无新增错误；重跑已取真实判定）
+2. ~~重跑取真实判定 → 收口占位白名单与应用守卫~~ **已完成**（Q32/Q33）
+3. **生产 veto → advisory 降级**（Q11），resume_edit + resume_query（Q13）；复用已有「仅供参考」路径
+4. **删假文案「重试后仍失败」**（Q18），软门不加重试，硬门重试 1 次不变
+5. **F29**：硬门全灭仍 throw 时改为先落草稿再报错，证据不丢
+6. **占位确定性硬门**（Q4/Q32：三成员封闭白名单、只对数值生效）+ **生成端 prompt 契约对齐**（Q1/Q5/Q30）
+7. **标注式呈现**（Q14/Q31：hallucination 给片段+reason、faithfulness 只给 reason）+ /cv 详情（Q7）+ 聊天列结论链接与提案卡（Q10）
+8. **advisory 应用守卫**（Q15/Q33：整份应用 + 二次确认列全部可疑条目 + 硬门失败禁止应用）
+9. **补 ADR**（Q17：生产软门 veto 处置归位为 advisory 降级，引用 ADR-0041:18，明确 eval 层 veto 不变）
+
+## 无需再问的实施细节（无产品取舍）
+
+- F29 草稿丢失：B 路径下 veto 不再 throw，失败路径基本消失；仅硬门全灭时需先落草稿再报错。
+- F30 生成端 prompt：按 Q30=(b) 加约束 + 配回归用例。
+
+## 更正记录（早前误判，已同步回台账）
+
+- 「重试仍走同一判官」→ 软门**无重试**，文案造假
+- 「编造判定重复拼接是 append bug」→ 按方案 join，正常行为
+- 「F17 归因 ADR-0036 改 toast」→ ADR-0036 实为 transcript-single-writer，docs/adr 下 grep toast 为空；真实链路 `durable-orchestrator-engine.ts:1722-1735`
+- 「诊断信息其实存在只是没投影」→ **F28：连后台都没存**，比原判断严重

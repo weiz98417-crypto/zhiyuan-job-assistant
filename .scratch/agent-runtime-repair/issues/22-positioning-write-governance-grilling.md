@@ -1,0 +1,81 @@
+# 定位任务写入治理归位（F6 / F2 / F22 / F24 / F25）
+
+Type: grilling
+Status: open
+Blocked by: F6 治理事实子代理（effect 解析 / 合法写画像路径 / 拒绝与开 gate 先后 / agent 说明书 / ADR 背书 / state 存储位置）
+
+## Question
+
+自我定位七轮访谈产出的定位卡**写不进画像**：
+`agent_tool_attempts` 两条 `mine_profile` risk=high、status=**denied**、effect_state=not_dispatched，blockedBy=`tool_governance`、contractPolicy=`guidance`，错误「当前操作 query 未授权工具 mine_profile 的写入范围」。
+
+矛盾：`tool-governance.ts` 的 `TASK_CONTRACT_POLICY.career_positioning_guidance = "guidance"`，`isEffectAllowedByPolicy("guidance")` 只放行 `read|guide`；而 `mine_profile` 收尾 effect 是 `high_risk_write` → **直接拒绝，连审批门都不开**。
+但 `guided-session-state.ts:427` 的退出条件写着「用户确认定位卡并**写入画像**」。**策略说只读，验收标准说要写。**
+
+需定：哪边是原意图、怎么改、以及 `mine_profile` 簇的连带缺陷。
+
+## 关键事实（子代理核实，2026-11-11，路径相对仓库根）
+
+1. **收尾 action = `complete`**（另有 reset）。`tool-governance.ts:815-820` 仅 `start|stage_prompt|answer` 返回 guide；complete 落注册表 L480-491：`effect:"high_risk_write"`、`writeDomain:"profile"`、`allowedTaskTypes:["career_positioning_guidance","profile_update"]`、`agentAllowlist:["profile"]`、`requiresUserConfirmation:false`、`requiresReadBack:true`、successContract「durable completion must pass profile write verification」、conflictPriority=50。
+2. **写入实现**：`tools/action/mine-profile.ts:51` 五 action；complete → `server/profile-sop-service.ts:73` → `server/career-positioning-service.ts:83` `repositories.profiles.upsert`（goals_json 写定位字段）+ L98 `signals.insert(source:"dingwei")`，均带读回校验。
+3. **profile_update 已能合法写画像**：策略全表 L760-774（read_only=general_chat/resume_query/resume_diagnosis/job_digest；guidance=career_positioning_guidance；high_risk_verified_write=resume_edit/jd_evaluation/offer_evaluation/**profile_update**/reference_resume_save；verified_write=interview_coaching/job_search；export_verified=file_export）。L847 放行非 admin；**mine_profile 已在 profile_update 工具集**（L484）；`task-operation.ts:20` 其 `writeScope=["profile"]`；`task-contract.ts:479-487` **已备好 mine_profile 读回完成判据**。→ 路由技术可行、脚手架已存在。
+4. **先拒绝，gate 根本不开**：`loop/server-runner.ts:742` 先 enforceToolGovernance → `runtime/governed-tool-attempt.ts:198-215` 直接 denied/not_dispatched，**gate 逻辑 L217 才开始**。且**第一刀是 writeScope**：`task-operation.ts:18` 定位 `writeScope=[]` → operation=query（L72）→ L884-888 报「当前操作 query 未授权…写入范围」（**与实测文案逐字吻合**）；guidance 策略是第二刀（L943/L844）。`requiresUserWriteApproval`（L823-831）仅由 intentConstraints.approval* 触发。
+5. **再授权机制**：不在 guided-session-state.ts。`profile-signal-capture-policy.ts:31`（句首「现在/之后/本轮…可以/允许…保存/写入…画像」）+ `intent-constraints.ts:26`；`CONFIRM_RE` = `career-positioning-result.ts:161` `/^(确认|可以|好的|保存|确认保存|…)[。.!！\s]*$/i` **全句锚定**。**解锁后 effect 不变**（只看 action），仅解除 noProfileWrite/采集禁令（`career-positioning-service.ts:41`）。
+6. **agent 说明书**：`registry/agents/profile/agent.md:31`「收尾——调用 mine_profile → 展示画像」**未提保存**；`profile-agent.ts:28`「只有用户明确要求保存时才进入画像写入」、L115「不得自动调用 complete/reset…审批和回读通过才可宣称画像已保存」。→ 原意图 = **用户明确授权后写**，非纯只读。
+7. **设计文档背书（无 ADR 直接规定，但三处互证）**：`docs/agent-system-specs/03:21`「职业定位…保留只读…不被不必要的 Gate 打断」；`01:16` 否定写入仍应只读引导；`docs/agent-system-architecture-solution-2026-08-30.md:312` 定位=对话型「可选定位 Artifact」、`:321` profile_update=确定性「写入、读回」、`:510`「职业定位 → **画像更新**或拒绝写入」。→ **定位本体只读，写入交接 profile_update**。
+8. **F24 串味根因**：mine_profile **无独立状态表**，进度由**会话消息即时重放**（`profile-sop-service.ts:90-122`）；消息存 `sessions.messages_json` / `session_memory`（`execution-session-service.ts:24-40`，key=userId+conversationId）；场次边界在 `sessions.agent_state_json.careerPositioningScene`，**为 null 时返回全部消息**（`career-positioning-result.ts:60`）→ 同会话面试问答被启发式计入 `stage_N`，branch 兜底 `"C"`（L121）。**跨任务共用消息流 + fail-open 默认，非 state key 冲突**。
+
+## Answer（已达成共识部分，2026-11-11 grilling，用户逐轮「全部同意」）
+
+| Q | 决策 |
+| --- | --- |
+| Q19 | **原定 (c) 保持 guidance + 收尾开审批门 → 子代理事实推翻，重开改判 (b)：定位本体只读，收尾交接 `profile_update` 执行写入**，改 `guided-session-state.ts:427` 验收标准。推翻依据见下「关键事实」1/3/4/6/7。(c) 现码走不通：两层拒绝都在 gate 之前；(a)/(c) 都要推翻 Spec 03:21「定位只读、不被 Gate 打断」。(b) 是接通已有脚手架而非新建机制，且不动票 14/15 刚收口的治理拒绝/gate 顺序 |
+| Q20 | **(c) prompt 约束 + 确定性校验双管**治 F2 谎报「已保存」。本项目已有同类先例：E2E-013/014 的「确定性硬规则先于 LLM judge」（`hasUnsupportedPositioningClaims` 经 `isUsableCareerPositioningResponse` 门禁，硬失败不可被绿灯覆盖）。谎报保存与「把未提供经历断言成不存在」同属诚实性问题，光靠 prompt 不可靠——本轮已实证 agent 照样说了没做。具体检测规则参照 `career-positioning-result.ts` 现有硬规则写法 |
+| Q21 | **(a) F22 引导提问投影成 assistant 纯文本消息**，工具卡降为 status 或不显示。理由：① 引导提问**就是对话正文**，用户直接接着答，卡片割裂对话流；② F20 已实证长内容塞卡片不可读；③ **要求模型自己复述（选项 c）不可靠**——本轮实测 `charCount=0`，模型根本没输出文本，把用户能否看到问题寄托在模型合规性上等于没修。**实现要点**：给 `prompt` 开**白名单字段**通道，**不放开整个 `data`**（`stage`/`branch`/`collected` 仍须隐藏，属内部状态，且 F24 证明 `collected` 可能混着别任务语料） |
+| Q22 | **(c) F25 保留「用户原文」要求，但把失败改成可恢复**：允许逐字子串、禁止改写归纳；调用失败时提示模型用原文重试，**不判整条 run 永久死亡**。理由：① 原文要求的安全目的正当（防模型替用户补造确认），取消会削弱画像写入证据链；② 「一次转述即整条 run 永久失败」违背本项目既有原则——/admin/agent-runs 页面原文写着「治理动作不会把普通故障升级成整条 Run 阻断」，F25 正是反例；③ 与票 21 的 Q9（不复判）不冲突：那是「不给判官第二次否决机会」，这是「给工具调用一次纠正机会」，对象不同 |
+
+| Q23 | **(a) F24 fail-closed**：`careerPositioningScene` 为 null 时**返回空**而非全部消息，宁可少采不可串味。(b) 按任务归属过滤作为后续；(c) 独立状态存储是大改，不塞进本次。理由：把面试回答当定位证据写进画像是**证据链污染**，比「采不到」严重——画像会出现用户从未在定位语境说过的内容，且后续所有推荐/评估都基于它。代价是 scene 未建立时进度归零、用户需重述，可接受 |
+
+| Q24 | **(b) 用户明确确认后才交接**：展示定位卡 → 用户确认保存 → 交接 profile_update → 审批 + 读回。不自动交接。理由：① `profile-agent.ts:28`/L115 既有约束已这么写，(a) 等于推翻它；② 与票21 Q15=(b) 同构；③ 定位是探索性对话，用户可能只想看卡不想固化，自动交接把探索变成既成事实。**代价**：现状 `CONFIRM_RE` 全句锚定，「那就按这个保存吧」命中不了 → 选 (b) **必须**同时放宽确认识别（Q27） |
+| Q25 | **(b) F23 显式「请记住」→ 直接写记忆候选**（`memory_admission_candidates`），用户在 /memory 确认后生效；**不启动 mine_profile 挖掘访谈**。理由：① /memory 页已承诺「你仍可单次明确请求『请记住』」且有「待确认候选」区；② 用户已明确给出事实，再启动七轮挖掘荒谬，也是 F24 串味诱因之一；③ `memory_*` 七表全 0 行而三闸 open → 候选写入链路从未被触达，与 `resume_edit_proposals` 0 行同类病；④ (c) 跳过候选态直接固化，与「默认不生效、须确认」原则冲突。结构化底线（薪资/城市/外包）可在确认后同步进画像底线条件字段，但入口不该是挖掘访谈 |
+
+| Q26 | **(a) 验收标准改「用户确认定位卡并交接画像更新」**。理由：(c) 跨任务判据会让定位 run 因 profile_update 失败而失败，是票14「治理动作不把普通故障升级成整条 Run 阻断」的反例；(b) 太松，确认了但没交接则 F6 换形式复发；(a) 把成功标准划在定位自己能控制的边界，下游写入成败由 profile_update 自己的契约（`task-contract.ts:479-487` 读回判据）负责 |
+| Q27 | **(c) 定位卡上给确定性「保存画像」按钮**，(a) 扩充短语表+去全句锚定降为兜底。理由：① 保存画像是高危写入授权，不该靠正则猜——F5 的 FICTIONAL 正则误伤是同类教训，放宽锚定扩大误判面（「先别保存」可能被误判成确认）；② 按钮确定性、可测试，与既有 RunGateCard 批准/拒绝模式一致；③ (b) LLM 语义判定与票21 Q4=(b)「确定性环节不塞主观判断」取向相反 |
+| Q28 | **(b) 提供一次性重放/补写能力，由用户显式触发**（建立 scene 边界 → 重放定位消息 → 交接写入）。理由：(c) 自动写入用户长期资料违背 Q24=(b) 与全票原则；(a) 让修复前做过定位的用户白做七轮，且 fail-closed 后进度归零体验更差。**本测试库用此能力做验收**：重放会话1定位消息→交接→验证读回。**重放必须受 Q23=(a) 约束：只重放定位场次边界内消息，不得带入面试语料** |
+
+| Q29 | **(a) 一次确认**：定位卡「保存画像」按钮点击即视为授权，交接时把「用户已授权」事实传给 profile_update，不再开审批门；写入后**展示读回结果**。理由：① 按钮文案已是具体知情授权，第二个门信息量相同、纯摩擦；② `requiresReadBack:true` 本就要求读回，展示实际写入内容比再点一次批准更有知情价值；③ 读回失败如实报错不宣称已保存，由 Q20=(c) 确定性校验兜底。**硬约束**：授权传递不得违反票15「交接不扩权」——传的是用户授权事实，不是扩大工具白名单，profile_update 工具集/scope 仍走既有交集校验，需回归测试守住。(c) 画像回滚入口未查是否存在，不在本问假设 |
+
+## 待收口 → **frontier 已清空**（2026-11-11，Q19–Q29 共 11 项决策全部落地）
+
+## 实施顺序（共识）
+
+1. **F24 fail-closed**（Q23）：`careerPositioningScene` 为 null 时返回空而非全部消息，止住跨任务语料污染
+2. **F22 引导提问投影**（Q21）：给 `prompt` 开白名单字段通道成 assistant 纯文本；`stage`/`branch`/`collected` 仍隐藏
+3. **F25 可恢复**（Q22）：保留原文要求（允许逐字子串、禁改写归纳），调用失败提示模型用原文重试，不判整条 run 永久死亡
+4. **定位收尾交接 profile_update**（Q19/Q24/Q29）：定位卡加「保存画像」按钮 → 点击即授权 → 交接（传授权事实，不扩权）→ 写入 + 读回展示，不再开第二个审批门
+5. **验收标准改「用户确认定位卡并交接画像更新」**（Q26，`guided-session-state.ts:427`）
+6. **确认识别**（Q27）：按钮为主路径，扩充短语表 + 去全句锚定作兜底
+7. **F2 谎报治理**（Q20）：prompt 约束 + 确定性校验（参照 `career-positioning-result.ts` 现有硬规则写法）
+8. **F23 显式「请记住」→ 记忆候选**（Q25）：不启动 mine_profile 挖掘；候选→/memory 确认→生效；结构化底线确认后同步进画像字段
+9. **历史会话补救能力**（Q28）：一次性重放/补写，用户显式触发；重放严格受 Q23 场次边界约束。**用本库会话1做验收**
+
+## 连带缺陷清单（本票范围内）
+
+| 编号 | 缺陷 | 状态 |
+| --- | --- | --- |
+| F6 | guidance 策略硬拒收尾写入，不开审批门（P0） | 方向已定 Q19=(c)，落地待事实 |
+| F2 | 助手谎报「已保存」但无写入调用/落库（P1） | 已定 Q20=(c) |
+| F22 | 引导提问被投影层判 silent 整个丢弃，run 永久 waiting_user（P0） | 已定 Q21=(a) |
+| F24 | 画像挖掘续跑串用面试语料（P1） | 待事实 |
+| F25 | 模型转述用户原话即 `need_user_input` + `recoverable=false` → run failed（P1） | 已定 Q22=(c) |
+| F23 | 显式「请记住」无落地路径，`memory_*` 七表全 0 行而三闸均 open（P1） | **未 grill**，与本票共用 mine_profile 入口，需在收口时一并判定是否同因 |
+
+## 与票 21 的关系
+
+两票共用同一条产品原则：**写入用户长期资料（简历/画像）默认不生效，须用户显式确认；确认界面必须展示可疑项；确定性硬门零容忍不放松，LLM 软门只降级不销毁。**
+票 21 的 Q15=(b) 与本票 Q19=(c) 是同一原则在两个能力上的落地。
+
+## 证据
+
+实测台账：[.scratch/e2e-lifecycle/findings.md](../../e2e-lifecycle/findings.md)（F6/F2/F22/F23/F24/F25 各条带 DB 实证与代码行号）
+关键 run：`7105f71e-63b0-4b16-a3a8-b649202243a7`（profile_update，waiting_user → failed）

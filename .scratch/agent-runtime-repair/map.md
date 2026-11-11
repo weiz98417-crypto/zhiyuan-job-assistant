@@ -52,6 +52,9 @@
 - E2E 内容质量的验收阈值和自动裁判 rubric（等 ticket 18）。
 - 测试契约滞后项如何更新（handoff 白名单扩/收等票 15；lifecycle/manifest/evaluate_jd 断言等票 16）；未提交源码已由票 02 全量保留为主题提交。
 - 旧 loop 兼容壳最终是删除还是保留 410（等 ticket 17）。
+- **简历事实门 veto 口径归位**（[票 21](issues/21-resume-fact-gate-veto-grilling.md)，grilling 进行中）：F16 两入口 100% 失败。已定 18 项共识——核心是 **veto → advisory 降级而非淘汰**（ADR-0041:18 原文语义归位，判官检测不改、硬门零容忍不动）、**埋点先行**（F28 判官原始判定不落库→门禁不可审计）、标注不剔除、advisory 需显式二次确认才可应用、resume_edit+resume_query 同改、补 ADR。**待收口 2 项**卡在埋点重跑结果：占位白名单成员、应用守卫机制。
+- **定位任务写入治理归位**（[票 22](issues/22-positioning-write-governance-grilling.md)，grilling 进行中）：F6 guidance 策略硬拒收尾写入 vs 验收标准「写入画像」矛盾。已定 4 项——**保持 guidance 只读 + 收尾开审批门**（两边都成立，验收标准不改）、F2 谎报用 prompt+确定性校验双管、F22 引导提问投影成 assistant 纯文本（白名单字段，不放开整个 data）、F25 保留原文要求但失败改可恢复。**待收口 4 项**卡在治理事实子代理：审批门落地形态、再授权正则存废、七轮访谈内容补救、F24 语料串味修法。
+- 两票共用原则：**写入用户长期资料默认不生效、须用户显式确认、确认界面展示可疑项；确定性硬门零容忍不放松，LLM 软门只降级不销毁。**
 
 ## Out of scope
 
