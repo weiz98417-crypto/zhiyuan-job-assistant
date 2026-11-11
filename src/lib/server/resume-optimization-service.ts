@@ -207,7 +207,8 @@ export async function optimizeResumeSectionForAgent(
   }
 
   // 软门：faithfulness/hallucination（Spec 15 评分器推进生产 verify 位）。
-  // veto（编造数组非空）→ 淘汰；低分无 veto → 降级「仅供参考」提案。
+  // ADR-0041:18 原文语义：低分或 veto 都只把提案降级为「仅供参考」，不阻断、不淘汰。
+  // 零容忍 veto 属 eval 层纪律（Spec 15:29 明确不评线上真实流量），生产侧不销毁产物。
   const factualityByContent = new Map<string, { advisory: boolean; faithfulnessScore?: number; advisoryReason?: string; flagged?: QualityFlaggedItem[] }>();
   const scoringCandidates = candidateVariants.slice(0, 3); // 通常 2-3 个方案；上限防判官成本失控
   for (const variant of scoringCandidates) {
@@ -224,7 +225,7 @@ export async function optimizeResumeSectionForAgent(
       // 生产软门直接用合并分对阈值判定（ADR-0041：低分降级「仅供参考」，不阻断）。
       const lowScore = !vetoed && quality.score < BLOCKING_SCORE_THRESHOLD;
       factualityByContent.set(stableResumeHash(content), {
-        advisory: lowScore,
+        advisory: vetoed || lowScore,
         faithfulnessScore: quality.score,
         flagged: quality.flagged || [],
         advisoryReason: vetoed
@@ -237,7 +238,6 @@ export async function optimizeResumeSectionForAgent(
       // 判官不可用不阻塞主链路（软门语义）；无记录 = 未评分
     }
   }
-  // veto（编造数组非空）→ 淘汰该方案；低分无 veto → 保留但降级「仅供参考」。
   // 判官配额外（第 4-6 个方案）不裸进草稿：强制降级「仅供参考」（P1-1）
   for (const variant of candidateVariants) {
     const contentHash = stableResumeHash(stringValue(variant.content));
@@ -245,21 +245,15 @@ export async function optimizeResumeSectionForAgent(
       factualityByContent.set(contentHash, { advisory: true, advisoryReason: "判官评分配额外，未评分——按仅供参考处理" });
     }
   }
-  const survivingVariants = candidateVariants.filter((variant) => {
-    const factuality = factualityByContent.get(stableResumeHash(stringValue(variant.content)));
-    return !factuality || !factuality.advisoryReason?.startsWith("编造判定");
-  });
-  if (survivingVariants.length === 0) {
-    const reasons = [...factualityByContent.values()].map((entry) => entry.advisoryReason).filter(Boolean).join("；");
-    throw new ResumeOptimizationInputError(`产物未通过忠实度校验（重试后仍失败），${input.sectionId} 保持原文未改动。${reasons}`);
-  }
-  candidateVariants = survivingVariants;
 
   const activeDocument = await repositories.resumeDocuments.getActive(principal.userId);
   const drafts: ResumeDraftRecord[] = candidateVariants.flatMap((variant, index) => {
     const content = stringValue(variant.content);
     const validation = validateResumeSectionContent(input.sectionId, content);
-    if (!validation.valid) return [];
+    if (!validation.valid) {
+      console.warn(`[resume-optimize-invalid] ${input.sectionId} variant=${index + 1} reason=${validation.reason} chars=${content.replace(/\s/g, "").length}`);
+      return [];
+    }
     const provenance = provenanceOf(content);
     const factuality = factualityByContent.get(stableResumeHash(content));
     const advisory = factuality?.advisory === true;
@@ -290,6 +284,7 @@ export async function optimizeResumeSectionForAgent(
         factuality: {
           provenanceChecked: provenance.checked,
           provenanceOk: provenance.ok,
+          provenanceRetried: retriedHere,
           faithfulnessScore: factuality?.faithfulnessScore,
           advisoryReason: factuality?.advisoryReason,
           flagged: factuality?.flagged || [],
@@ -326,7 +321,7 @@ export interface OptimizedVariant {
   approach: string;
   content: string;
   advisory?: boolean;
-  factuality?: { provenanceChecked?: number; faithfulnessScore?: number; advisoryReason?: string };
+  factuality?: { provenanceChecked?: number; faithfulnessScore?: number; advisoryReason?: string; flagged?: QualityFlaggedItem[] };
 }
 
 function buildResult(
@@ -361,7 +356,7 @@ function buildResult(
         content: stringValue(content.content),
         ...(content.advisory === true ? { advisory: true as const } : {}),
         ...(Object.keys(factuality).length > 0
-          ? { factuality: factuality as { provenanceChecked?: number; faithfulnessScore?: number; advisoryReason?: string } }
+          ? { factuality: factuality as OptimizedVariant["factuality"] }
           : {}),
       };
     }),

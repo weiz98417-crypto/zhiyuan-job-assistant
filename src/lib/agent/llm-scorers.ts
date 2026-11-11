@@ -146,11 +146,17 @@ function passingThreshold(taskType: AgentTaskType): number {
   return SCORER_PLANS[taskType]?.blocking ? BLOCKING_SCORE_THRESHOLD : ADVISORY_SCORE_THRESHOLD;
 }
 
-const FLAGGED_KEYS = ["fabricated", "unsupported", "missingFacts", "contradictions"] as const;
+/** 每个评分器只取自己 prompt 约定的数组键，避免把 fabricated 条目标成 faithfulness（会破坏前台按 scorer 决定展示形态）。 */
+const FLAGGED_KEYS_BY_SCORER: Record<QualityScorerName, readonly string[]> = {
+  hallucination: ["fabricated"],
+  faithfulness: ["unsupported"],
+  factuality: ["missingFacts", "contradictions"],
+  relevancy: ["missing"],
+};
 
 function extractFlagged(name: QualityScorerName, parsed: Record<string, unknown>): QualityFlaggedItem[] {
   const items: QualityFlaggedItem[] = [];
-  for (const kind of FLAGGED_KEYS) {
+  for (const kind of FLAGGED_KEYS_BY_SCORER[name] || []) {
     const value = parsed[kind];
     if (!Array.isArray(value)) continue;
     for (const entry of value.slice(0, 20)) {

@@ -6,7 +6,7 @@ import { validateResumeSectionContent, type ResumeSectionId } from "@/lib/agent/
 import { getDataRepositories } from "@/lib/data-repositories";
 import { parseLlmJsonObject } from "@/lib/llm-json";
 import { llmRetry } from "@/lib/llm-retry";
-import { scoreAgentOutput, BLOCKING_SCORE_THRESHOLD } from "@/lib/agent/llm-scorers";
+import { scoreAgentOutput, BLOCKING_SCORE_THRESHOLD, type QualityFlaggedItem } from "@/lib/agent/llm-scorers";
 import { checkNumberProvenance, filterSectionsByProvenance, formatProvenanceFeedback } from "@/lib/server/resume-factuality";
 import { stableResumeHash, type ResumeDraftRecord } from "@/lib/resume/document";
 
@@ -134,9 +134,9 @@ export async function generateResumeDraftForAgent(
     }
   }
   // 软门：faithfulness/hallucination（spec 31，与优化链 resume-optimization-service.ts 软门同语义）。
-  // veto（编造数组非空）→ 淘汰该 section；低分无 veto → 降级「仅供参考」；判官不可用 → 未评分放行（不阻塞）。
+  // ADR-0041:18 原文语义：veto 与低分都只降级「仅供参考」，不淘汰 section；判官不可用 → 未评分放行（不阻塞）。
   // 生成链 section ≤5 且内容互异（非同题变体），故逐一评分、不设优化链的 3 个变体评分上限。
-  const factualityByContent = new Map<string, { vetoed: boolean; advisory: boolean; faithfulnessScore?: number; advisoryReason?: string }>();
+  const factualityByContent = new Map<string, { advisory: boolean; faithfulnessScore?: number; advisoryReason?: string; flagged?: QualityFlaggedItem[] }>();
   for (const section of passing) {
     try {
       const quality = await scoreAgentOutput({
@@ -148,9 +148,9 @@ export async function generateResumeDraftForAgent(
       const vetoed = quality.hardVetoes.length > 0;
       const lowScore = !vetoed && quality.score < BLOCKING_SCORE_THRESHOLD;
       factualityByContent.set(stableResumeHash(section.content), {
-        vetoed,
-        advisory: lowScore,
+        advisory: vetoed || lowScore,
         faithfulnessScore: quality.score,
+        flagged: quality.flagged || [],
         advisoryReason: vetoed
           ? `编造判定：${quality.hardVetoes.join(",")}`
           : lowScore
@@ -161,17 +161,9 @@ export async function generateResumeDraftForAgent(
       // 判官不可用不阻塞主链路（软门语义）；无记录 = 未评分
     }
   }
-  // 淘汰判定用结构化 vetoed 标志，不用 advisoryReason 文案前缀（文案是展示层，不当控制流）
-  const survivingSections = passing.filter((section) => {
-    return !factualityByContent.get(stableResumeHash(section.content))?.vetoed;
-  });
-  if (survivingSections.length === 0 && passing.length > 0) {
-    const reasons = [...factualityByContent.values()].map((entry) => entry.advisoryReason).filter(Boolean).join("；");
-    throw new ResumeGenerationInputError(`产物未通过忠实度校验（重试后仍失败），生成草稿已放弃、原简历未改动。${reasons}`);
-  }
 
   const activeDocument = await repositories.resumeDocuments.getActive(principal.userId);
-  const drafts: ResumeDraftRecord[] = survivingSections.flatMap((section, index) => {
+  const drafts: ResumeDraftRecord[] = passing.flatMap((section, index) => {
     const validation = validateResumeSectionContent(section.id, section.content);
     if (!validation.valid) return [];
     const factuality = factualityByContent.get(stableResumeHash(section.content));
@@ -202,6 +194,7 @@ export async function generateResumeDraftForAgent(
         factuality: {
           faithfulnessScore: factuality?.faithfulnessScore,
           advisoryReason: factuality?.advisoryReason,
+          flagged: factuality?.flagged || [],
         },
       }),
       integrity_json: JSON.stringify({ contentHash: stableResumeHash(section.content), valid: true }),
