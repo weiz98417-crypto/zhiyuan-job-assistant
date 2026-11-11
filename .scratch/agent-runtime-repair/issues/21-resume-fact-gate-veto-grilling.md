@@ -102,6 +102,52 @@ faithfulness/unsupported（**item 全为空，只有 reason**）：
 8. **advisory 应用守卫**（Q15/Q33：整份应用 + 二次确认列全部可疑条目 + 硬门失败禁止应用）
 9. **补 ADR**（Q17：生产软门 veto 处置归位为 advisory 降级，引用 ADR-0041:18，明确 eval 层 veto 不变）
 
+## 实施进展（2026-11-11）
+
+### 步骤 3–5 已完成并实测验证
+
+- **veto→advisory 降级**：两个生产调用点都改了——`resume-optimization-service.ts` 与 **`resume-generation-service.ts`**（后者有相同淘汰模式，也传 `taskType:"resume_edit"`）。**纠正 Q13 的落点认知**：`resume_query` 虽有 blocking plan 但**无生产调用点**，「同族」实际指这两个 service。
+- **假文案已彻底消失**：两处软门 throw 均移除。残留的「重试 1 次后仍失败」属硬门，确实重试一次，文案准确。
+- **步骤5 无需改代码**：软门不再 throw → 草稿与 `provenanceRetried` 自然保留；硬门 throw 消息本就列出编造嫌疑数字。把硬门失败内容落成草稿会违反 Q15「硬门失败禁止应用」，故不做。
+- 顺带修 `retriedHere` 算了却没用（Spec 30 WP5 要求的 per-variant 落点）。
+- **埋点自身缺陷被测试暴露并修正**：`extractFlagged` 原对每个评分器抽全部四类键，会把 `fabricated` 条目标成 `scorer:"faithfulness"`，破坏 Q31 展示逻辑。改为 `FLAGGED_KEYS_BY_SCORER` 按评分器取对应键。
+
+### Q34（新增决策）：F31 标题禁令
+
+修好 F16 后重跑暴露**第二道全灭门**：`优化方案均未通过完整性校验`。加诊断日志取到真因 `Markdown headings are not allowed in this document field.`——`verified-action.ts:94` 禁任何标题，而 `cv_data` **每节 content 都以标题开头**（DB 实证），模型保留原结构必然被拒。
+
+**用户裁定 (a) 整体放行标题**。实现比预想更精准：`verified-action.ts:132` **已有 `allowMarkdownHeadings` 选项**，只是 `validateResumeSectionContent` 没传。故只在该处传 `true`——简历节放行标题，**其他文档字段守卫不动，代码块/修改对照表/markdown 表格三条禁令保留**。
+
+### 验证结果
+
+- 门禁：tsc 仅 2 个既有错误（`e2e.lifecycle-repair.config.ts` 缺 optional peer dep，与本次无关）、eslint 0 问题、**64 测试通过（9 文件）**。
+- 新回归均验证 **red→green**：`ticket21-veto-advisory-downgrade.test.ts`（3 例，临时改回 `advisory: lowScore` → 2 失败、对照组通过）；`resume-save-guard.test.ts` 新增 4 例（临时改 `allowMarkdownHeadings: false` → 2 失败，两条「仍拒绝代码块/对照表」通过，证明其余禁令未被动）。
+- **实测端到端跑通**：`POST /api/cv/optimize-section 200`，`resume_drafts` **2 行**（此前恒 0）。DB 实证：title「仅供参考：定向」/「仅供参考：通用」、`advisory=true`、`advisoryReason=编造判定：…`、`factuality.flagged` **21 条 / 1 条**（F28 证据保留）、`provenanceRetried` per-variant 落位。
+- 页面渲染：两方案均带「仅供参考」标记 + 编造判定原因 + 完整内容（`## 技能` 标题保留、`[XX]` 占位在位）+「选用此方案」按钮。
+- 过程中一次 `简历优化服务暂时不可用` + `CV analyze API error: AI 返回格式解析失败` 属**模型侧瞬时故障**（该轮 10.3s 无评分日志，匹配度从 62% 掉到 15%），重试即恢复，非本次改动引入。
+
+### 步骤 8 已完成并实测验证（advisory 应用守卫）
+
+**核实到的真实缺口**：`/cv` 的「选用此方案」→ `onSelect` → `updateSection`（`page.tsx:1237`/`:594`）**一键直接写入编辑器 state，无二次确认、不展示可疑条目**。带 21 条编造判定的 advisory 方案可被静默应用后保存进简历，直接违反 Q15/Q33。（`updateSection` 只改本地 state，真正落库靠后续保存，故非「一键写服务端」，但缺口成立。）
+
+**实现**：
+- `factuality.flagged` 透传链路打通：`OptimizedVariant.factuality` 与前端 `OptimizeVariant.factuality` 均补 `flagged` 声明；`buildResult` 的窄化 cast 改为 `OptimizedVariant["factuality"]`；路由用 `...variant` 展开本就透传，无需改。
+- `optimize-panel.tsx` 新增 `pendingAdvisory` state：advisory 方案点击「选用此方案」**不直接应用**，弹 `role="alertdialog"` 列出全部可疑条目 + 「我已核对，仍要应用」/「取消」；非 advisory 方案保持一键应用（不加多余摩擦）。
+- 展示形态按 Q31：`item` 非空给「片段 — reason」，`item` 为空（faithfulness）只给 reason；`flagged` 为空时回退展示 `advisoryReason`。
+
+**验证**：
+- 新增 `ticket21-advisory-apply-guard.test.tsx`（4 例，jsdom + testing-library），**red→green 已验证**（临时短路 advisory 分支 → 3 失败，非 advisory 对照组通过）。
+- 门禁：tsc 仅 2 既有错误、eslint 0 问题、**68 测试通过（10 文件）**。
+- **浏览器实测**：确认框正确渲染「判官指出 6 处无材料依据的内容」+ 3 条 faithfulness（仅 reason）+ 3 条 hallucination（片段+reason）+ 两个按钮；点「取消」→ 对话框关闭、面板仍在、方案未应用。
+
+**顺带发现（步骤6 要处理）**：路由 `placeholderCount` 正则是 `/\[XX(?::[^\]]*)?\]/g`，**只认 `[XX]`/`[XX:...]`，不认 Q32 定的 `[待补充]`/`[待确认]`**，需与占位白名单对齐。
+
+### 剩余步骤
+
+6. 占位确定性硬门（Q4/Q32，含上述 placeholderCount 对齐）+ 生成端 prompt 契约对齐（Q1/Q5/Q30=F30）
+7. 标注式呈现（Q14/Q31）+ /cv 详情（Q7）+ 聊天列结论链接与提案卡（Q10）
+9. 补 ADR（Q17）
+
 ## 无需再问的实施细节（无产品取舍）
 
 - F29 草稿丢失：B 路径下 veto 不再 throw，失败路径基本消失；仅硬门全灭时需先落草稿再报错。
