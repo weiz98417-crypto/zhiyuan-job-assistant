@@ -100,6 +100,17 @@ describe("convertTranscript(任务 2.1)", () => {
     expect(converted).toHaveLength(2);
   });
 
+  it("keeps evaluate_jd_full approval-gate items so the run stays approvable", () => {
+    const items: AgentMessage[] = [
+      toolMsg("evaluate_jd_full", { type: "jd_report" }),
+      toolMsg("evaluate_jd_full", { type: "run_gate", gateId: "g1", runId: "r1", status: "pending" }),
+    ];
+    const converted = convertTranscript(items);
+    expect(converted).toHaveLength(1);
+    const parts = converted[0]?.content as ReadonlyArray<{ type: string; result?: { uiPayload?: { type?: string } } }>;
+    expect(parts[0]?.result?.uiPayload?.type).toBe("run_gate");
+  });
+
   it("zero-flicker: streamed content growth keeps stable message ids (index-based fallbacks)", () => {
     const before = convertTranscript([userMsg("hi"), assistantMsg("部分")], { idPrefix: "s7" });
     const after = convertTranscript([userMsg("hi"), assistantMsg("部分,补全后的更长回复")], { idPrefix: "s7" });

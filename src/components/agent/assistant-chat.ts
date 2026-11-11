@@ -79,6 +79,13 @@ function convertToolMessage(message: AgentMessage, idPrefix: string, index: numb
   };
 }
 
+/** 审批门条目不受聊天列去重抑制:丢掉它运行会永久停在 waiting_user,用户无从批准。 */
+function isRunGateItem(message: AgentMessage): boolean {
+  const result = isRecord(message.toolResult) ? message.toolResult : null;
+  const payload = result && isRecord(result.uiPayload) ? result.uiPayload : null;
+  return payload?.type === "run_gate";
+}
+
 /** 对话条目 → ThreadMessageLike;相邻主责变化通过 metadata.custom.agentLabel 交给渲染层。 */
 export function convertTranscript(
   items: readonly AgentTranscriptItem[],
@@ -87,7 +94,7 @@ export function convertTranscript(
   const visible = items.flatMap((item): AgentTranscriptItem[] => isProcessEvent(item) ? [item] : projectAgentMessages([item])).filter((item) => {
     if (isProcessEvent(item)) return true;
     if (item.role === "assistant" && !item.content.trim()) return false;
-    if (item.role === "tool" && item.toolName === "evaluate_jd_full") return false;
+    if (item.role === "tool" && item.toolName === "evaluate_jd_full" && !isRunGateItem(item)) return false;
     return true;
   });
 
