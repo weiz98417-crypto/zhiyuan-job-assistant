@@ -3,7 +3,7 @@ import type { ExecutionPrincipal } from "@/lib/agent/runtime/durable-agent-run";
 import { assembleAgentMemoryContext } from "@/lib/agent/memory-context";
 import { stableContentHash } from "@/lib/agent/verified-action";
 import { validateResumeSectionContent, type ResumeSectionId } from "@/lib/agent/resume-save-guard";
-import { scoreAgentOutput, BLOCKING_SCORE_THRESHOLD } from "@/lib/agent/llm-scorers";
+import { scoreAgentOutput, BLOCKING_SCORE_THRESHOLD, type QualityFlaggedItem } from "@/lib/agent/llm-scorers";
 import type { ChatCompletionRequest, ChatResult } from "@/lib/ai/model-gateway";
 import { getDataRepositories } from "@/lib/data-repositories";
 import { retrieveExcellentResumePatternMemory } from "@/lib/excellent-resume-patterns";
@@ -208,7 +208,7 @@ export async function optimizeResumeSectionForAgent(
 
   // 软门：faithfulness/hallucination（Spec 15 评分器推进生产 verify 位）。
   // veto（编造数组非空）→ 淘汰；低分无 veto → 降级「仅供参考」提案。
-  const factualityByContent = new Map<string, { advisory: boolean; faithfulnessScore?: number; advisoryReason?: string }>();
+  const factualityByContent = new Map<string, { advisory: boolean; faithfulnessScore?: number; advisoryReason?: string; flagged?: QualityFlaggedItem[] }>();
   const scoringCandidates = candidateVariants.slice(0, 3); // 通常 2-3 个方案；上限防判官成本失控
   for (const variant of scoringCandidates) {
     const content = stringValue(variant.content);
@@ -226,6 +226,7 @@ export async function optimizeResumeSectionForAgent(
       factualityByContent.set(stableResumeHash(content), {
         advisory: lowScore,
         faithfulnessScore: quality.score,
+        flagged: quality.flagged || [],
         advisoryReason: vetoed
           ? `编造判定：${quality.hardVetoes.join(",")}`
           : lowScore
@@ -291,6 +292,7 @@ export async function optimizeResumeSectionForAgent(
           provenanceOk: provenance.ok,
           faithfulnessScore: factuality?.faithfulnessScore,
           advisoryReason: factuality?.advisoryReason,
+          flagged: factuality?.flagged || [],
         },
       }),
       integrity_json: JSON.stringify({

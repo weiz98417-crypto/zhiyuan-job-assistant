@@ -34,6 +34,16 @@ export interface QualityScorerResult {
   passed: boolean;
   reason: string;
   vetoCode?: QualityVetoCode;
+  /** 判官原始判定条目（F28：此前在 vetoFor 内即丢弃，导致门禁不可审计）。 */
+  flagged?: QualityFlaggedItem[];
+}
+
+export interface QualityFlaggedItem {
+  scorer: QualityScorerName;
+  /** 判官输出数组的键：fabricated / unsupported / missingFacts / contradictions。 */
+  kind: string;
+  item: string;
+  reason: string;
 }
 
 export interface QualityScoreResult {
@@ -46,6 +56,8 @@ export interface QualityScoreResult {
   hardVetoes: string[];
   qualityWarnings: string[];
   evidence: string[];
+  /** 判官原始判定条目汇总（F28 埋点；供生产侧 per-variant factuality 持久化）。 */
+  flagged?: QualityFlaggedItem[];
   usage: { promptTokens: number; completionTokens: number; totalTokens: number };
 }
 
@@ -134,6 +146,24 @@ function passingThreshold(taskType: AgentTaskType): number {
   return SCORER_PLANS[taskType]?.blocking ? BLOCKING_SCORE_THRESHOLD : ADVISORY_SCORE_THRESHOLD;
 }
 
+const FLAGGED_KEYS = ["fabricated", "unsupported", "missingFacts", "contradictions"] as const;
+
+function extractFlagged(name: QualityScorerName, parsed: Record<string, unknown>): QualityFlaggedItem[] {
+  const items: QualityFlaggedItem[] = [];
+  for (const kind of FLAGGED_KEYS) {
+    const value = parsed[kind];
+    if (!Array.isArray(value)) continue;
+    for (const entry of value.slice(0, 20)) {
+      const record = entry && typeof entry === "object" ? entry as Record<string, unknown> : {};
+      const item = typeof record.item === "string" ? record.item : typeof entry === "string" ? entry : "";
+      const reason = typeof record.reason === "string" ? record.reason : "";
+      if (!item && !reason) continue;
+      items.push({ scorer: name, kind, item: item.slice(0, 400), reason: reason.slice(0, 400) });
+    }
+  }
+  return items;
+}
+
 async function runScorer(
   name: QualityScorerName,
   input: QualityScorerInput,
@@ -158,6 +188,7 @@ async function runScorer(
     passed: score >= passingThreshold(input.taskType),
     reason,
     vetoCode: vetoFor(name, parsed),
+    flagged: extractFlagged(name, parsed),
   };
 }
 
@@ -208,8 +239,11 @@ export async function scoreAgentOutput(
     ? []
     : results.filter((result) => !result.passed).map((result) => `llm_${result.scorer}_below_threshold`);
   const evidence = results.map((result) => `llm_${result.scorer}=${result.score}${result.reason ? `:${result.reason}` : ""}`);
+  const flagged = results.flatMap((result) => result.flagged || []);
 
   console.log(`[quality-scorer] ${input.taskType} prompt=${usage.promptTokens} completion=${usage.completionTokens} total=${usage.totalTokens}`);
+  // F28 埋点：判官原始条目此前任何地方都不落库，门禁不可审计。失败路径在落库前抛错，故此处先留证据。
+  if (flagged.length) console.log(`[quality-scorer-flagged] ${input.taskType} ${JSON.stringify(flagged)}`);
 
   return {
     scorerVersion: LLM_SCORER_VERSION,
@@ -219,6 +253,7 @@ export async function scoreAgentOutput(
     hardVetoes,
     qualityWarnings,
     evidence,
+    flagged,
     usage,
   };
 }
