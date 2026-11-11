@@ -10,7 +10,7 @@ import { retrieveExcellentResumePatternMemory } from "@/lib/excellent-resume-pat
 import { buildJudgePrompt, getTemperatureByEffort } from "@/lib/judge-engine";
 import { retrieveReferenceResumeSnippets } from "@/lib/reference-resume-vector";
 import { stableResumeHash, type ResumeDraftRecord } from "@/lib/resume/document";
-import { checkNumberProvenance, formatProvenanceFeedback } from "@/lib/server/resume-factuality";
+import { checkNumberProvenance, formatProvenanceFeedback, findNonNumericPlaceholders } from "@/lib/server/resume-factuality";
 import { requestResumeOptimizationModel } from "@/lib/server/resume-optimization-model";
 import type { Operation } from "@/types";
 
@@ -244,6 +244,20 @@ export async function optimizeResumeSectionForAgent(
     if (!factualityByContent.has(contentHash)) {
       factualityByContent.set(contentHash, { advisory: true, advisoryReason: "判官评分配额外，未评分——按仅供参考处理" });
     }
+  }
+  // 票21 Q32：占位只对数值生效。确定性校验，不依赖判官主观判断（实测模型曾产出「[XX] 类协作工具」）。
+  for (const variant of candidateVariants) {
+    const content = stringValue(variant.content);
+    const offenders = findNonNumericPlaceholders(content);
+    if (offenders.length === 0) continue;
+    const contentHash = stableResumeHash(content);
+    const existing = factualityByContent.get(contentHash);
+    const reason = `占位符未用于数值：${offenders.slice(0, 4).join("、")}`;
+    factualityByContent.set(contentHash, {
+      ...existing,
+      advisory: true,
+      advisoryReason: existing?.advisoryReason ? `${existing.advisoryReason}；${reason}` : reason,
+    });
   }
 
   const activeDocument = await repositories.resumeDocuments.getActive(principal.userId);

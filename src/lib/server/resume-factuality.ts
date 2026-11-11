@@ -37,6 +37,36 @@ const PRODUCT_VERSION_RE = /[A-Za-z]+-?\d+(?:\.\d+)?[A-Za-z]*/g;
  *  交替分支长单位优先（eng 二轮 S2）——「3千万」先匹配「千万」（3e7），不能被「千」截胡成 3000。 */
 const CN_UNIT_RE = /(\d+(?:\.\d+)?)(千万|百万|十万|亿|万|千)/g;
 
+/** 票21 Q4/Q32：占位符封闭白名单，确定性认定「已标注」，不交给判官主观判断。
+ *  占位只对**数值**生效——「采纳率等 [XX] 项指标」里的「采纳率」若是原文没有的新事实，占位不能使其合法。
+ *  仅用于 String.match（/g 正则不要用于 .test，lastIndex 会有状态）。 */
+export const RESUME_PLACEHOLDER_PATTERN = /\[(?:XX(?::[^\]]*)?|待补充|待确认)\]/g;
+
+export function countResumePlaceholders(content: string): number {
+  return ((content || "").match(RESUME_PLACEHOLDER_PATTERN) || []).length;
+}
+
+/** 占位符后允许出现的计量单位/量词（数值语境）。 */
+const PLACEHOLDER_UNIT_AFTER = /^(?:\+|~|-|±)?\s*(?:%|％|个百分点|倍|万|亿|千|次|个|人|天|条|份|场|元|块|名|位|家|款|篇|页|行|台|小时|分钟|秒|周|月|年|日|轮|版|次\/|K|k|M|QPS|DAU|MAU)/;
+/** 占位符前允许出现的量化动词/统计口径（数值语境）。 */
+const PLACEHOLDER_VERB_BEFORE = /(?:提升|提高|降低|减少|缩短|增长|增加|达到|覆盖|支撑|处理|管理|带领|累计|日均|月均|年均|节省|优化至|降至|升至|约|近|超)\s*$/;
+
+/** 票21 Q32：占位只对**数值**生效。返回不在数值语境里的占位片段（如「[XX] 类协作工具」把占位当技能名用）。
+ *  实测证据：模型曾产出「[XX] 类协作工具」，判官正确判定「占位符不应作为技能出现」。 */
+export function findNonNumericPlaceholders(content: string): string[] {
+  const text = content || "";
+  const offenders: string[] = [];
+  const pattern = new RegExp(RESUME_PLACEHOLDER_PATTERN.source, "g");
+  let match: RegExpExecArray | null;
+  while ((match = pattern.exec(text)) !== null) {
+    const before = text.slice(Math.max(0, match.index - 12), match.index);
+    const after = text.slice(match.index + match[0].length, match.index + match[0].length + 12);
+    if (PLACEHOLDER_UNIT_AFTER.test(after) || PLACEHOLDER_VERB_BEFORE.test(before)) continue;
+    offenders.push(`${match[0]} ${after.trim().slice(0, 10)}`.trim());
+  }
+  return offenders;
+}
+
 /** 提取文本中的数字 token（归一化后）。中文数字与产品名/版本号内嵌数字不参与；万/亿/千折算为位值数字。 */
 export function extractNumberTokens(text: string): string[] {
   const cleaned = normalizeDigits(text || "")

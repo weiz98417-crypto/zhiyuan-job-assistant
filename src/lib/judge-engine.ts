@@ -292,6 +292,24 @@ export function buildPlaceholderRules(enabled: boolean, effort: number): string 
 - 推断原则：基于行业常识和上下文合理推断维度，但不代入具体数字`;
 }
 
+/** 票21 Q1/Q5/Q30（F30）：证据边界。实测判官判定正确——模型把 JD 要求写成候选人已有能力
+ *  （RAG/向量检索/Prompt Engineering）、把「协同优化 bad case」升级成「能定义评测集与闭环机制」、
+ *  把「可阅读英文产品文档」扩成「与技术文档」。此约束优先级高于 JD 滤网与关键词注入。 */
+export function buildEvidenceBoundaryRules(enablePlaceholders: boolean): string {
+  return `## 证据边界（最高优先级，不可被 JD 滤网、关键词注入或参考简历风格覆盖）
+
+- JD 的要求与关键词只用于决定「强调原文哪些**已有**经历」，**不得写成候选人已具备的能力**。
+  原文没有的技能/工具/方法（例如 RAG、向量检索、Prompt Engineering、评测集构建），禁止写成「熟悉/了解/掌握/能/具备」。
+- 不得抬高职责层级：原文的「协助/协同/参与」不能改成「主导/负责/定义/搭建/建立」。
+- 不得扩大原文范围：原文「可阅读英文产品文档」不能写成「产品文档与技术文档」；原文未提的指标名（如「采纳率」）不能新增。
+- 占位符只遮**数值本身**，不能用来合法化新增的事实名。「采纳率等 [XX] 项指标」中若「采纳率」原文没有，仍然违规。
+- 占位符**不得替代技能名、工具名、平台名或任何名词**。错误示例：「[XX] 类协作工具」「熟悉 [XX] 平台」；正确示例：「日均支撑 [XX] 次取数」「覆盖率提升 [XX] 个百分点」。
+- ${enablePlaceholders
+    ? "允许补充的只有**量化数值**，且必须用 [XX] / [XX: 依据] / [待补充] / [待确认] 标注；经历、技能、职责、公司、时间一律不得新增。"
+    : "未开启量化推断：不得新增任何原文没有的事实、技能、职责或数字，只优化已有内容的表述与结构。"}
+- 保留原文的板块标题与结构（如「## 技能」），不要为了「纯文本」要求删掉标题。`;
+}
+
 /* ── Role-Aware Writing Guidance (delegated to knowledge module) ── */
 
 export function buildRoleGuidance(
@@ -396,6 +414,7 @@ ${questionAnswers.map(qa => `- **${qa.question}** → ${qa.answer}`).join("\n")}
 2. JD 滤网（JD 决定「重点放哪」）
 3. Effort（执行深度）：以上所有指令的执行深度，由 Effort 控制`,
     profileContext,
+    buildEvidenceBoundaryRules(enablePlaceholders),
     buildRoleGuidance(userProfile, roleDirection),
     buildOperationPrompt(operation, enablePlaceholders),
     buildJDFilterPrompt(targetJD),
@@ -448,7 +467,7 @@ ${sectionContent}`,
 1. 方案之间必须要有明显差异${hasJD ? "（定向方案与通用方案在内容侧重上明显不同）" : ""}
 2. ${enablePlaceholders ? "用 [XX] 占位符标注推断的量化值" : "不要添加原文中没有的量化数据"}
 3. 随着 Effort 升高，方案之间的差异也要增大
-4. 输出必须是合法的 JSON，content 字段中是纯文本（不要用 markdown）
+4. 输出必须是合法的 JSON，content 字段保留原文的板块标题与列表结构（如「## 技能」），不要新增代码块、修改对照表或 markdown 表格
 5. 参考偏好历史调整风格倾向`;
 
   return systemPrompt + "\n\n" + outputInstruction;

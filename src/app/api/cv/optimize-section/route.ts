@@ -5,6 +5,7 @@ import {
   ResumeOptimizationInputError,
 } from "@/lib/server/resume-optimization-service";
 import type { ResumeSectionId } from "@/lib/agent/resume-save-guard";
+import { countResumePlaceholders } from "@/lib/server/resume-factuality";
 
 const SECTION_IDS = new Set<ResumeSectionId>(["summary", "experience", "projects", "education", "skills"]);
 
@@ -70,7 +71,7 @@ export async function POST(request: Request) {
         ...result,
         variants: result.variants.map((variant) => ({
           ...variant,
-          placeholderCount: (variant.content.match(/\[XX(?::[^\]]*)?\]/g) || []).length,
+          placeholderCount: countResumePlaceholders(variant.content),
         })),
       },
     });
