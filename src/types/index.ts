@@ -415,6 +415,8 @@ export interface OptimizeVariant {
     provenanceChecked?: number;
     faithfulnessScore?: number;
     advisoryReason?: string;
+    /** 判官原始判定条目；advisory 方案应用前必须向用户展示（票21 Q15/Q33）。 */
+    flagged?: Array<{ scorer: string; kind: string; item: string; reason: string }>;
   };
 }
 

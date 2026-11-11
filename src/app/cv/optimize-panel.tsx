@@ -64,6 +64,8 @@ export default function OptimizePanel({
   const [enablePlaceholders, setEnablePlaceholders] = useState(true);
   const [enableQuestions, setEnableQuestions] = useState(false);
   const [variants, setVariants] = useState<OptimizeVariant[] | null>(null);
+  // 票21 Q15/Q33：advisory 方案应用前必须二次确认并展示全部可疑条目，不静默写入。
+  const [pendingAdvisory, setPendingAdvisory] = useState<OptimizeVariant | null>(null);
   const [referenceMemory, setReferenceMemory] = useState<ReferenceMemoryUsage | null>(null);
   const [selectedRefIds, setSelectedRefIds] = useState<number[]>([]);
   const [loading, setLoading] = useState(false);
@@ -568,6 +570,10 @@ export default function OptimizePanel({
                       variant="primary"
                       size="sm"
                       onClick={() => {
+                        if (v.advisory === true) {
+                          setPendingAdvisory(v);
+                          return;
+                        }
                         acceptedRef.current = true;
                         recordPreference("accept", v.label, sectionContent, v.content);
                         onSelect(v.content);
@@ -576,6 +582,51 @@ export default function OptimizePanel({
                       <Check size={12} className="mr-1" />
                       选用此方案
                     </WarmButton>
+                    {pendingAdvisory?.label === v.label && (
+                      <div
+                        role="alertdialog"
+                        aria-label="应用仅供参考方案前请核对"
+                        className="mt-2 p-3 rounded-[var(--radius-sm)] border border-amber-300 dark:border-amber-700 bg-amber-50/70 dark:bg-amber-950/20"
+                      >
+                        <p className="text-xs font-medium text-amber-800 dark:text-amber-300 mb-1.5">
+                          此方案被判「仅供参考」：判官指出 {(pendingAdvisory.factuality?.flagged || []).length} 处无材料依据的内容。
+                          应用后这些表述会进入你的简历，请逐条核对是否属实。
+                        </p>
+                        <ul className="space-y-1 mb-2 max-h-48 overflow-y-auto">
+                          {(pendingAdvisory.factuality?.flagged || []).map((item, index) => (
+                            <li key={`${item.scorer}-${item.kind}-${index}`} className="text-[11px] leading-relaxed text-[var(--color-text)]">
+                              <span className="font-medium">{item.item || item.reason}</span>
+                              {item.item && item.reason && (
+                                <span className="text-[var(--color-muted)]"> — {item.reason}</span>
+                              )}
+                            </li>
+                          ))}
+                          {(pendingAdvisory.factuality?.flagged || []).length === 0 && (
+                            <li className="text-[11px] text-[var(--color-muted)]">
+                              {pendingAdvisory.factuality?.advisoryReason || "未取到判定条目，请谨慎应用。"}
+                            </li>
+                          )}
+                        </ul>
+                        <div className="flex items-center gap-2">
+                          <WarmButton
+                            variant="primary"
+                            size="sm"
+                            onClick={() => {
+                              acceptedRef.current = true;
+                              recordPreference("accept", pendingAdvisory.label, sectionContent, pendingAdvisory.content);
+                              const content = pendingAdvisory.content;
+                              setPendingAdvisory(null);
+                              onSelect(content);
+                            }}
+                          >
+                            我已核对，仍要应用
+                          </WarmButton>
+                          <WarmButton variant="ghost" size="sm" onClick={() => setPendingAdvisory(null)}>
+                            取消
+                          </WarmButton>
+                        </div>
+                      </div>
+                    )}
                   </motion.div>
                 );
               })}
