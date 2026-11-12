@@ -1,7 +1,8 @@
 import type { ExecutionPrincipal } from "@/lib/agent/runtime/durable-agent-run";
 import { loadExecutionConversation } from "@/lib/agent/runtime/execution-session-service";
 import { getDataRepositories } from "@/lib/data-repositories";
-import { isCareerPositioningConfirmation, parseCareerPositioningScene, parseCareerPositioningReview, verifyCareerPositioningReview, scopeCareerPositioningMessages, verifyCareerPositioningSources, type CareerPositioningScene } from "@/lib/agent/career-positioning-result";
+import { isCareerPositioningConfirmation, buildCareerPositioningArtifact, parseCareerPositioningScene, parseCareerPositioningReview, verifyCareerPositioningReview, scopeCareerPositioningMessages, verifyCareerPositioningSources, type CareerPositioningScene, type PositioningMessage } from "@/lib/agent/career-positioning-result";
+import { stableContentHash } from "@/lib/agent/verified-action";
 import { createHash } from "node:crypto";
 import { permitsProfileSignalCapture } from "@/lib/agent/profile-signal-capture-policy";
 import { acquireProfileCaptureScope } from "@/lib/server/profile-capture-lifecycle";
@@ -29,6 +30,44 @@ export async function saveCareerPositioningScene(principal: ExecutionPrincipal, 
         AND (agent_state_json -> 'careerPositioningScene') IS NULL
     `, [conversationId, principal.userId, JSON.stringify(scene)]);
   });
+}
+
+// Ticket 22 step 9 (Q28): one-time remediation for positioning sessions that finished before the
+// scene boundary existed. The user explicitly triggers it; it establishes the boundary at a chosen
+// historical user turn (default: the first user turn of the positioning conversation) so the scoped
+// replay contains only positioning messages — never interview corpus carried in the same session.
+export async function establishHistoricalPositioningScene(
+  principal: ExecutionPrincipal,
+  conversationId: number,
+  boundaryTurnId?: string,
+): Promise<{ scene: CareerPositioningScene; alreadyEstablished: boolean; scopedMessageCount: number; artifactBuildable: boolean }> {
+  if (!Number.isSafeInteger(conversationId) || conversationId <= 0) throw new Error("无效的定位来源会话");
+  const conversation = await getDataRepositories().sessions.get(conversationId, principal.userId);
+  if (!conversation) throw new Error("定位来源会话不存在或不属于当前账号");
+  const positioning: PositioningMessage[] = (await loadExecutionConversation(principal, conversationId)).flatMap((message) =>
+    message.role === "user" || message.role === "assistant" || message.role === "tool"
+      ? [{ role: message.role, content: message.content, itemId: message.itemId || message.id, toolName: message.toolName, toolResult: message.toolResult }]
+      : []);
+  const existing = parseCareerPositioningScene(parseObject(conversation.agent_state_json ?? conversation.agentState).careerPositioningScene);
+  if (existing) {
+    const scoped = scopeCareerPositioningMessages(positioning, existing);
+    return { scene: existing, alreadyEstablished: true, scopedMessageCount: scoped.length, artifactBuildable: Boolean(buildCareerPositioningArtifact(scoped)) };
+  }
+  const boundaryTurn = boundaryTurnId
+    ? positioning.find((message) => message.role === "user" && message.itemId === boundaryTurnId)
+    : positioning.find((message) => message.role === "user" && message.content.trim());
+  if (!boundaryTurn?.itemId || !boundaryTurn.content.trim()) throw new Error("找不到可建立场次边界的历史用户原文");
+  const nextScene: CareerPositioningScene = {
+    kind: "career_positioning_scene", version: 1,
+    startAfterTurnId: boundaryTurn.itemId, startAfterContent: boundaryTurn.content,
+    startAfterContentHash: stableContentHash(boundaryTurn.content),
+  };
+  await saveCareerPositioningScene(principal, conversationId, nextScene);
+  const readBack = await getDataRepositories().sessions.get(conversationId, principal.userId);
+  const scene = parseCareerPositioningScene(parseObject(readBack?.agent_state_json ?? readBack?.agentState).careerPositioningScene);
+  if (!scene) throw new Error("历史场次边界建立读回校验失败");
+  const scoped = scopeCareerPositioningMessages(positioning, scene);
+  return { scene, alreadyEstablished: false, scopedMessageCount: scoped.length, artifactBuildable: Boolean(buildCareerPositioningArtifact(scoped)) };
 }
 
 export async function confirmCareerPositioning(principal: ExecutionPrincipal, input: {

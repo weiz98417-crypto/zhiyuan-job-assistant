@@ -306,4 +306,42 @@ describe("career positioning scene auto-establishment (ticket 22 F24)", () => {
     expect(JSON.stringify(progress.collected)).not.toContain("800条商家FAQ");
     expect(progress.collected).toMatchObject({ stage_0: "我想做AI产品" });
   });
+
+  it("历史定位会话：显式补救建立场次边界并重放定位消息（步骤9）", async () => {
+    const { repositories, conversationId } = await freshConversation([
+      { role: "user", itemId: "opening", content: "帮我做自我定位" },
+      { role: "assistant", itemId: "q1", content: "你最希望得到什么？" },
+      { role: "user", itemId: "goal", content: "我想做AI产品" },
+      { role: "user", itemId: "skill", content: "我还在学React，不会Python" },
+      { role: "user", itemId: "close", content: "先给我阶段性结论" },
+    ]);
+    const { establishHistoricalPositioningScene } = await import("@/lib/server/career-positioning-service");
+    const result = await establishHistoricalPositioningScene({ userId: USER_ID }, conversationId);
+    expect(result.alreadyEstablished).toBe(false);
+    expect(result.scene).toMatchObject({ startAfterTurnId: "opening", startAfterContent: "帮我做自我定位" });
+    expect(result.scopedMessageCount).toBeGreaterThan(0);
+    expect(result.artifactBuildable).toBe(true);
+    const state = JSON.parse((await repositories.sessions.get(conversationId, USER_ID))!.agent_state_json as string);
+    expect(state.careerPositioningScene).toMatchObject({ startAfterTurnId: "opening" });
+    const again = await establishHistoricalPositioningScene({ userId: USER_ID }, conversationId);
+    expect(again.alreadyEstablished).toBe(true);
+    expect(again.scene).toEqual(result.scene);
+  });
+
+  it("历史补救受边界约束：显式 boundaryTurnId 排除之前的面试语料（步骤9）", async () => {
+    const { conversationId } = await freshConversation([
+      { role: "user", itemId: "interview", content: "我把800条商家FAQ结构化。" },
+      { role: "assistant", itemId: "iq", content: "面试追问：检索策略？" },
+      { role: "user", itemId: "positioning-start", content: "重新开始定位，帮我自我定位" },
+      { role: "user", itemId: "goal", content: "我想做AI产品" },
+      { role: "user", itemId: "skill2", content: "我正在学SQL" },
+      { role: "user", itemId: "close2", content: "先给我阶段性结论" },
+    ]);
+    const { establishHistoricalPositioningScene } = await import("@/lib/server/career-positioning-service");
+    const result = await establishHistoricalPositioningScene({ userId: USER_ID }, conversationId, "positioning-start");
+    expect(result.scene).toMatchObject({ startAfterTurnId: "positioning-start" });
+    // only the three turns after the boundary are replayed — the interview corpus is excluded
+    expect(result.scopedMessageCount).toBe(3);
+    expect(result.artifactBuildable).toBe(true);
+  });
 });
