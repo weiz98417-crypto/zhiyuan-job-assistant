@@ -1,8 +1,8 @@
 # 简历事实门 veto 口径归位（F16 / F28 / F29）
 
 Type: grilling
-Status: open
-Blocked by: 埋点重跑结果（占位白名单成员、advisory 应用守卫机制两项待收口）
+Status: resolved
+Blocked by: 埋点重跑收口（已解除）
 
 ## Question
 
