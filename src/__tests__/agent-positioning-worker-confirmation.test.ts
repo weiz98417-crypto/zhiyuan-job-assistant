@@ -80,7 +80,10 @@ describe("positioning confirmation through the Worker", () => {
     ];
     const displayed = buildCareerPositioningFallback({ messages: userMessages, assistantText: "定位结论：AI 产品经理" })!;
     expect(displayed).toContain("来源证据");
-    let transcript: ExecutionConversationMessage[] = [...userMessages, { role: "assistant", content: displayed }];
+    const sceneTurn = { role: "user" as const, content: "重新开始定位", itemId: "confirm-scene" };
+    const scene = { kind: "career_positioning_scene" as const, version: 1 as const,
+      startAfterTurnId: sceneTurn.itemId, startAfterContent: sceneTurn.content, startAfterContentHash: stableContentHash(sceneTurn.content) };
+    let transcript: ExecutionConversationMessage[] = [sceneTurn, ...userMessages, { role: "assistant", content: displayed }];
     const contract = buildContractForTask("career_positioning_guidance", "自我定位", undefined, {
       writePolicy: forbidden ? "forbidden" : "allowed", noProfileWrite: false, noResumeWrite: false, noReferenceResumeWrite: false,
     });
@@ -88,7 +91,7 @@ describe("positioning confirmation through the Worker", () => {
       taskType: "career_positioning_guidance", agentId: "profile", input: { content: "确认保存" }, contract });
     const activeSession = startOrContinueGuidedSession({ taskType: "career_positioning_guidance" });
     vi.spyOn(contextDirectives, "buildServerRunContextDirectives").mockResolvedValue({ interviewContext: "", rebindContext: "",
-      guidedDirective: "", interviewState: undefined, interviewRebindAction: null, activeGuidedSession: activeSession, positioningScene: null });
+      guidedDirective: "", interviewState: undefined, interviewRebindAction: null, activeGuidedSession: activeSession, positioningScene: scene });
     vi.spyOn(intentEnvelope, "resolveIntentEnvelope").mockResolvedValue({ kind: "resolved", source: "fast_path",
       envelope: { primaryTask: "career_positioning_guidance", confidence: "high", referencedMaterials: [], audit: [],
         constraints: { writePolicy: "allowed", noProfileWrite: false, noResumeWrite: false, noReferenceResumeWrite: false } } });

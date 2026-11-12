@@ -4,6 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { buildCareerPositioningArtifact, buildCareerPositioningFallback, type PositioningMessage } from "@/lib/agent/career-positioning-result";
+import { stableContentHash } from "@/lib/agent/verified-action";
 
 const USER_ID = "positioning-persistence-user";
 let directory: string | undefined;
@@ -29,10 +30,14 @@ async function harness() {
   ];
   const artifact = buildCareerPositioningArtifact(messages)!;
   const presented = { role: "assistant", content: buildCareerPositioningFallback({ messages })! };
+  const sceneTurn = { role: "user" as const, itemId: "scene-start", content: "重新开始定位" };
+  const scene = { kind: "career_positioning_scene" as const, version: 1 as const,
+    startAfterTurnId: sceneTurn.itemId, startAfterContent: sceneTurn.content, startAfterContentHash: stableContentHash(sceneTurn.content) };
   const conversationId = await repositories.sessions.create({
-    title: "定位来源", messages: [...messages, presented, { role: "user", itemId: "confirm", content: "确认保存" }],
+    title: "定位来源", messages: [sceneTurn, ...messages, presented, { role: "user", itemId: "confirm", content: "确认保存" }],
+    agentState: { careerPositioningScene: scene },
   }, USER_ID);
-  return { repositories, confirmCareerPositioning, runProfileSop, messages, presented, artifact, conversationId };
+  return { repositories, confirmCareerPositioning, runProfileSop, messages, presented, artifact, conversationId, sceneTurn, scene };
 }
 
 afterEach(async () => {
@@ -83,27 +88,27 @@ describe("career positioning confirmation persistence", () => {
   });
 
   it("requires the exact persisted confirmation instead of a model-supplied approval", async () => {
-    const { repositories, messages, presented, artifact, conversationId, confirmCareerPositioning, runProfileSop } = await harness();
-    await repositories.sessions.update(conversationId, USER_ID, { messages: [...messages, presented, { role: "user", content: "不要确认" }] });
+    const { repositories, messages, presented, artifact, conversationId, confirmCareerPositioning, runProfileSop, sceneTurn } = await harness();
+    await repositories.sessions.update(conversationId, USER_ID, { messages: [sceneTurn, ...messages, presented, { role: "user", content: "不要确认" }] });
     await expect(confirmCareerPositioning({ userId: USER_ID }, { artifact, conversationId, confirmation: "确认保存" })).rejects.toThrow(/原文|确认/);
     await expect(runProfileSop({ userId: USER_ID }, { action: "complete", conversationId, answer: "确认保存" })).rejects.toThrow(/确认/);
     expect(await repositories.profiles.get(USER_ID)).toBeUndefined();
   });
 
   it("rejects confirmation when the grounded result has not been shown", async () => {
-    const { repositories, messages, artifact, conversationId, confirmCareerPositioning } = await harness();
-    await repositories.sessions.update(conversationId, USER_ID, { messages: [...messages, { role: "user", content: "确认保存" }] });
+    const { repositories, messages, artifact, conversationId, confirmCareerPositioning, sceneTurn } = await harness();
+    await repositories.sessions.update(conversationId, USER_ID, { messages: [sceneTurn, ...messages, { role: "user", content: "确认保存" }] });
     await expect(confirmCareerPositioning({ userId: USER_ID }, { artifact, conversationId, confirmation: "确认保存" })).rejects.toThrow(/展示/);
     expect(await repositories.profiles.get(USER_ID)).toBeUndefined();
   });
 
   it("keeps guide actions from writing profiles and rejects model rewrites of the user's answer", async () => {
-    const { repositories, messages, conversationId, runProfileSop } = await harness();
-    await repositories.sessions.update(conversationId, USER_ID, { messages });
+    const { repositories, messages, conversationId, runProfileSop, sceneTurn } = await harness();
+    await repositories.sessions.update(conversationId, USER_ID, { messages: [sceneTurn, ...messages] });
     await expect(runProfileSop({ userId: USER_ID }, { action: "start", conversationId })).resolves.toMatchObject({ done: false });
     await expect(runProfileSop({ userId: USER_ID }, { action: "answer", conversationId, answer: "我精通React" })).rejects.toThrow(/原文/);
     await expect(runProfileSop({ userId: USER_ID }, { action: "answer", conversationId, answer: "先给我阶段性结论" })).resolves.toMatchObject({ done: false });
-    await repositories.sessions.update(conversationId, USER_ID, { messages: [...messages, { role: "user", itemId: "reset-turn", content: "重新开始定位" }] });
+    await repositories.sessions.update(conversationId, USER_ID, { messages: [sceneTurn, ...messages, { role: "user", itemId: "reset-turn", content: "重新开始定位" }] });
     await expect(runProfileSop({ userId: USER_ID }, { action: "reset", conversationId })).resolves.toMatchObject({ reset: true });
     expect(await repositories.profiles.get(USER_ID)).toBeUndefined();
     expect(await repositories.signals.query({}, USER_ID)).toEqual([]);
@@ -130,9 +135,9 @@ describe("career positioning confirmation persistence", () => {
   });
 
   it("rejects the previous scene's artifact after reset and saves only newly presented source evidence", async () => {
-    const { repositories, messages, artifact, conversationId, runProfileSop, confirmCareerPositioning } = await harness();
+    const { repositories, messages, artifact, conversationId, runProfileSop, confirmCareerPositioning, sceneTurn } = await harness();
     const reset = { role: "user" as const, itemId: "reset-facts", content: "重新开始定位" };
-    await repositories.sessions.update(conversationId, USER_ID, { messages: [...messages, reset] });
+    await repositories.sessions.update(conversationId, USER_ID, { messages: [sceneTurn, ...messages, reset] });
     await runProfileSop({ userId: USER_ID }, { action: "reset", conversationId });
     const fresh: PositioningMessage[] = [
       { role: "user", itemId: "fresh-goal", content: "我不想做AI产品" },
@@ -140,7 +145,7 @@ describe("career positioning confirmation persistence", () => {
       { role: "user", itemId: "fresh-close", content: "先给我阶段性结论" },
     ];
     const freshArtifact = buildCareerPositioningArtifact(fresh)!;
-    await repositories.sessions.update(conversationId, USER_ID, { messages: [...messages, reset, ...fresh,
+    await repositories.sessions.update(conversationId, USER_ID, { messages: [sceneTurn, ...messages, reset, ...fresh,
       { role: "assistant", content: buildCareerPositioningFallback({ messages: fresh })! },
       { role: "user", itemId: "fresh-confirm", content: "确认保存" },
     ] });
@@ -154,10 +159,10 @@ describe("career positioning confirmation persistence", () => {
   });
 
   it("rejects an unrequested reset and refuses to recover a missing or changed scene boundary", async () => {
-    const { repositories, messages, conversationId, runProfileSop } = await harness();
+    const { repositories, messages, conversationId, runProfileSop, sceneTurn } = await harness();
     await expect(runProfileSop({ userId: USER_ID }, { action: "reset", conversationId })).rejects.toThrow(/重置|重新开始/);
     const reset = { role: "user", itemId: "reset-integrity", content: "重新开始定位" };
-    await repositories.sessions.update(conversationId, USER_ID, { messages: [...messages, reset] });
+    await repositories.sessions.update(conversationId, USER_ID, { messages: [sceneTurn, ...messages, reset] });
     await runProfileSop({ userId: USER_ID }, { action: "reset", conversationId });
     await repositories.sessions.update(conversationId, USER_ID, { messages });
     await expect(runProfileSop({ userId: USER_ID }, { action: "stage_prompt", conversationId })).rejects.toThrow(/边界|场次/);
@@ -168,8 +173,8 @@ describe("career positioning confirmation persistence", () => {
   });
 
   it("refuses to report a reset whose scene boundary is lost on independent readback", async () => {
-    const { repositories, messages, conversationId, runProfileSop } = await harness();
-    await repositories.sessions.update(conversationId, USER_ID, { messages: [...messages, { role: "user", itemId: "reset-fault", content: "重新开始定位" }] });
+    const { repositories, messages, conversationId, runProfileSop, sceneTurn } = await harness();
+    await repositories.sessions.update(conversationId, USER_ID, { messages: [sceneTurn, ...messages, { role: "user", itemId: "reset-fault", content: "重新开始定位" }] });
     await database!.database.query(`CREATE FUNCTION positioning_reset_fault() RETURNS trigger LANGUAGE plpgsql AS $$
       BEGIN NEW.agent_state_json = '{}'::jsonb; RETURN NEW; END; $$;
       CREATE TRIGGER positioning_reset_fault BEFORE UPDATE OF agent_state_json ON sessions FOR EACH ROW EXECUTE FUNCTION positioning_reset_fault();`);
@@ -179,9 +184,9 @@ describe("career positioning confirmation persistence", () => {
   });
 
   it("refuses missing or reverted scene metadata after a persisted successful reset receipt", async () => {
-    const { repositories, messages, conversationId, runProfileSop } = await harness();
+    const { repositories, messages, conversationId, runProfileSop, sceneTurn } = await harness();
     const firstReset = { role: "user", itemId: "reset-receipt-first", content: "重新开始定位" };
-    await repositories.sessions.update(conversationId, USER_ID, { messages: [...messages, firstReset] });
+    await repositories.sessions.update(conversationId, USER_ID, { messages: [sceneTurn, ...messages, firstReset] });
     const firstResult = await runProfileSop({ userId: USER_ID }, { action: "reset", conversationId });
     const firstState = JSON.parse((await repositories.sessions.get(conversationId, USER_ID))!.agent_state_json as string);
     const firstReceipt = { role: "tool", toolName: "mine_profile", content: "", toolResult: { status: "success", readBackVerified: true, careerPositioningReset: firstState.careerPositioningScene } };
@@ -203,15 +208,92 @@ describe("career positioning confirmation persistence", () => {
   });
 
   it("does not silently change scenes from a user's reset request without a successful reset", async () => {
-    const { repositories, messages, conversationId, runProfileSop } = await harness();
+    const { repositories, messages, conversationId, runProfileSop, sceneTurn, scene } = await harness();
     const previous = await runProfileSop({ userId: USER_ID }, { action: "stage_prompt", conversationId });
-    await repositories.sessions.update(conversationId, USER_ID, { messages: [...messages,
+    await repositories.sessions.update(conversationId, USER_ID, { messages: [sceneTurn, ...messages,
       { role: "user", itemId: "unexecuted-reset", content: "重新开始定位" },
       { role: "user", itemId: "after-unexecuted-reset", content: "C，我是应届生" },
     ] });
     expect(await runProfileSop({ userId: USER_ID }, { action: "stage_prompt", conversationId })).toMatchObject({
       stage: previous.stage, branch: previous.branch, collected: previous.collected,
     });
-    expect(JSON.parse((await repositories.sessions.get(conversationId, USER_ID))!.agent_state_json as string)).not.toHaveProperty("careerPositioningScene");
+    expect(JSON.parse((await repositories.sessions.get(conversationId, USER_ID))!.agent_state_json as string).careerPositioningScene).toEqual(scene);
+  });
+});
+
+describe("career positioning scene auto-establishment (ticket 22 F24)", () => {
+  async function freshConversation(messages: PositioningMessage[]) {
+    vi.resetModules();
+    directory = fs.mkdtempSync(path.join(os.tmpdir(), "positioning-auto-"));
+    vi.stubEnv("DATA_DIR", directory);
+    vi.stubEnv("DB_DRIVER", "postgres");
+    database = await createPostgresFixture();
+    await database.database.query("INSERT INTO users (id, username, password_hash, display_name, role, status) VALUES ($1, $2, $3, $4, 'member', 'active')", [USER_ID, USER_ID, "fixture-hash", "Positioning User"]);
+    const repositoryModule = await import("@/lib/data-repositories");
+    const repositories = repositoryModule.getDataRepositories();
+    vi.spyOn(repositoryModule, "getDataRepositories").mockReturnValue(repositories);
+    const { runProfileSop } = await import("@/lib/server/profile-sop-service");
+    const conversationId = await repositories.sessions.create({ title: "无场次定位", messages }, USER_ID);
+    return { repositories, runProfileSop, conversationId };
+  }
+
+  it("answer and complete fail closed without a scene, prompting start first", async () => {
+    const { runProfileSop, conversationId } = await freshConversation([
+      { role: "user", itemId: "request", content: "帮我做自我定位" },
+    ]);
+    await expect(runProfileSop({ userId: USER_ID }, { action: "answer", conversationId, answer: "帮我做自我定位" })).rejects.toThrow(/场次未建立|start/);
+    await expect(runProfileSop({ userId: USER_ID }, { action: "complete", conversationId })).rejects.toThrow(/场次未建立|start/);
+  });
+
+  it("start establishes a boundary at the latest user turn, then answer verifies against the scoped original text", async () => {
+    const { repositories, runProfileSop, conversationId } = await freshConversation([
+      { role: "user", itemId: "request", content: "帮我做自我定位" },
+    ]);
+    expect(await runProfileSop({ userId: USER_ID }, { action: "start", conversationId })).toMatchObject({ done: false, stage: 0 });
+    const state = JSON.parse((await repositories.sessions.get(conversationId, USER_ID))!.agent_state_json as string);
+    expect(state.careerPositioningScene).toMatchObject({ startAfterTurnId: "request", startAfterContent: "帮我做自我定位" });
+    await repositories.sessions.update(conversationId, USER_ID, { messages: [
+      { role: "user", itemId: "request", content: "帮我做自我定位" },
+      { role: "assistant", content: "这次定位你最希望得到什么？" },
+      { role: "user", itemId: "answer-1", content: "我想做AI产品" },
+    ] });
+    expect(await runProfileSop({ userId: USER_ID }, { action: "answer", conversationId, answer: "我想做AI产品" })).toMatchObject({ done: false });
+    await expect(runProfileSop({ userId: USER_ID }, { action: "answer", conversationId, answer: "我精通React" })).rejects.toThrow(/原文/);
+    expect(await repositories.profiles.get(USER_ID)).toBeUndefined();
+  });
+
+  it("start does not move an already-established boundary", async () => {
+    const { repositories, runProfileSop, conversationId } = await freshConversation([
+      { role: "user", itemId: "request", content: "帮我做自我定位" },
+    ]);
+    await runProfileSop({ userId: USER_ID }, { action: "start", conversationId });
+    const first = JSON.parse((await repositories.sessions.get(conversationId, USER_ID))!.agent_state_json as string).careerPositioningScene;
+    await repositories.sessions.update(conversationId, USER_ID, { messages: [
+      { role: "user", itemId: "request", content: "帮我做自我定位" },
+      { role: "user", itemId: "later", content: "我想做AI产品" },
+    ] });
+    await runProfileSop({ userId: USER_ID }, { action: "start", conversationId });
+    const second = JSON.parse((await repositories.sessions.get(conversationId, USER_ID))!.agent_state_json as string).careerPositioningScene;
+    expect(second).toEqual(first);
+    expect(second.startAfterTurnId).toBe("request");
+  });
+
+  it("excludes prior interview corpus from guidance progress once start establishes the boundary (F24)", async () => {
+    const { repositories, runProfileSop, conversationId } = await freshConversation([
+      { role: "user", itemId: "interview", content: "我把800条商家FAQ结构化。" },
+      { role: "assistant", content: "面试追问：怎么定的检索策略？" },
+      { role: "user", itemId: "request", content: "帮我做自我定位" },
+    ]);
+    await runProfileSop({ userId: USER_ID }, { action: "start", conversationId });
+    await repositories.sessions.update(conversationId, USER_ID, { messages: [
+      { role: "user", itemId: "interview", content: "我把800条商家FAQ结构化。" },
+      { role: "assistant", content: "面试追问：怎么定的检索策略？" },
+      { role: "user", itemId: "request", content: "帮我做自我定位" },
+      { role: "assistant", content: "这次定位你最希望得到什么？" },
+      { role: "user", itemId: "goal", content: "我想做AI产品" },
+    ] });
+    const progress = await runProfileSop({ userId: USER_ID }, { action: "stage_prompt", conversationId });
+    expect(JSON.stringify(progress.collected)).not.toContain("800条商家FAQ");
+    expect(progress.collected).toMatchObject({ stage_0: "我想做AI产品" });
   });
 });

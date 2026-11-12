@@ -30,9 +30,31 @@ export async function runProfileSop(
     message.role === "user" || message.role === "assistant" || message.role === "tool"
       ? [{ role: message.role, content: message.content, itemId: message.itemId || message.id, toolName: message.toolName, toolResult: message.toolResult }] : []);
   const agentState = parseState(conversation.agent_state_json ?? conversation.agentState);
-  const scene = parseCareerPositioningScene(agentState.careerPositioningScene);
-  const messages = scopeCareerPositioningMessages(allMessages, scene);
+  let scene = parseCareerPositioningScene(agentState.careerPositioningScene);
   const action = input.action || "start";
+  if (action === "start" && !scene) {
+    const startTurn = allMessages.findLast((message) => message.role === "user");
+    if (startTurn?.itemId) {
+      const nextScene: CareerPositioningScene = {
+        kind: "career_positioning_scene", version: 1,
+        startAfterTurnId: startTurn.itemId, startAfterContent: startTurn.content,
+        startAfterContentHash: stableContentHash(startTurn.content),
+      };
+      const nextState = { ...agentState, careerPositioningScene: nextScene };
+      const interviewState = parseState(conversation.interview_state_json ?? conversation.interviewState);
+      const updated = await repositories.sessions.update(conversationId!, principal.userId, {
+        agentState: nextState,
+        expectedInterviewCheckpointVersion: Number(interviewState.checkpointVersion) || 0,
+      });
+      if (!updated) throw new Error("定位场次建立写入冲突，请刷新后重试");
+      const readBack = await repositories.sessions.get(conversationId!, principal.userId);
+      if (!readBack || canonical(parseState(readBack.agent_state_json ?? readBack.agentState)) !== canonical(nextState)) {
+        throw new Error("定位场次建立读回校验失败");
+      }
+      scene = nextScene;
+    }
+  }
+  const messages = scopeCareerPositioningMessages(allMessages, scene);
   if (action === "reset") {
     const resetTurn = allMessages.findLast((message) => message.role === "user");
     if (!resetTurn?.itemId || !isCareerPositioningReset(resetTurn.content)) {
@@ -58,6 +80,9 @@ export async function runProfileSop(
     }
     scopeCareerPositioningMessages(await loadExecutionConversation(principal, conversationId!), nextScene);
     return { stage: 0, reset: true, done: false, prompt: getStagePrompt(0), collected: {}, readBackVerified: true, careerPositioningScene: nextScene };
+  }
+  if (!scene && (action === "answer" || action === "complete")) {
+    throw new Error("定位场次未建立，请先调用 start 开始定位引导");
   }
   const lastUserIndex = messages.findLastIndex((message) => message.role === "user");
   const latest = messages[lastUserIndex]?.content.trim() || "";

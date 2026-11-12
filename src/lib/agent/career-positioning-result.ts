@@ -21,7 +21,7 @@ export function parseCareerPositioningScene(value: unknown): CareerPositioningSc
   const scene = value as Record<string, unknown>;
   if (scene.kind !== "career_positioning_scene" || scene.version !== 1
     || typeof scene.startAfterTurnId !== "string" || !scene.startAfterTurnId.trim()
-    || typeof scene.startAfterContent !== "string" || !isCareerPositioningReset(scene.startAfterContent)
+    || typeof scene.startAfterContent !== "string" || !scene.startAfterContent.trim()
     || scene.startAfterContentHash !== stableContentHash(scene.startAfterContent)) {
     throw new Error("定位场次边界损坏，请复核来源会话");
   }
@@ -57,7 +57,7 @@ export function scopeCareerPositioningMessages<Message extends { role: string; c
       throw new Error("已完成重置的定位场次边界丢失或回退，请复核来源会话");
     }
   }
-  return scene ? messages.slice(activeIndex + 1) : messages;
+  return scene ? messages.slice(activeIndex + 1) : [];
 }
 
 export type CareerPositioningEvidence = {

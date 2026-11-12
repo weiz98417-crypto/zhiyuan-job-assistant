@@ -6,6 +6,7 @@ import type { ExecutionConversationMessage } from "@/lib/agent/runtime/execution
 import * as intent from "@/lib/agent/intent-envelope";
 import * as directives from "@/lib/agent/runtime/server-run-context-directives";
 import * as modes from "@/lib/server/agent-mode-service";
+import { stableContentHash } from "@/lib/agent/verified-action";
 
 vi.mock("@/lib/server/positioning-guided-session", () => ({ savePositioningGuidedSession: vi.fn(async () => true) }));
 vi.mock("@/lib/agent/positioning-grounding", async (importOriginal) => ({ ...await importOriginal<typeof import("@/lib/agent/positioning-grounding")>(), verifyPositioningGrounding: vi.fn(async () => ({ status: "grounded" })) }));
@@ -15,6 +16,10 @@ afterEach(() => vi.restoreAllMocks());
 async function execute(reply: string | string[], prior: ExecutionConversationMessage[], exhausted = false, contentOverride?: string) {
   const runtime = new DurableAgentRunService(new InMemoryAgentRunStore());
   const principal = { userId: "lifecycle-delivery-owner" };
+  const sceneTurn: ExecutionConversationMessage = { role: "user", itemId: "delivery-scene", content: "重新开始定位" };
+  const scene = { kind: "career_positioning_scene" as const, version: 1 as const,
+    startAfterTurnId: "delivery-scene", startAfterContent: "重新开始定位", startAfterContentHash: stableContentHash("重新开始定位") };
+  prior = [sceneTurn, ...prior];
   const content = contentOverride || "只在当前会话继续定位，不要保存画像和记忆。";
   const created = await runtime.createRun(principal, { requestId: "delivery", conversationId: 680,
     taskType: "career_positioning_guidance", agentId: "profile", input: { content },
@@ -24,7 +29,7 @@ async function execute(reply: string | string[], prior: ExecutionConversationMes
     envelope: { primaryTask: "career_positioning_guidance", confidence: "high", referencedMaterials: [], audit: [],
       constraints: { writePolicy: "forbidden", noProfileWrite: true, noResumeWrite: true, noReferenceResumeWrite: true } } });
   vi.spyOn(directives, "buildServerRunContextDirectives").mockResolvedValue({ interviewContext: "", rebindContext: "",
-    guidedDirective: "", interviewState: undefined, interviewRebindAction: null, activeGuidedSession: null, positioningScene: null });
+    guidedDirective: "", interviewState: undefined, interviewRebindAction: null, activeGuidedSession: null, positioningScene: scene });
   vi.spyOn(modes, "loadAgentMode").mockReturnValue("FRAMEWORK_FROM_SERVER: explore before choosing a role");
   let saved: ExecutionConversationMessage[] = prior;
   let prompt = "";

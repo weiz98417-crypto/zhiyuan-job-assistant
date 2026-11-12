@@ -5,6 +5,7 @@ import { buildContractForTask } from "@/lib/agent/run-admission";
 import * as intent from "@/lib/agent/intent-envelope";
 import * as directives from "@/lib/agent/runtime/server-run-context-directives";
 import * as modes from "@/lib/server/agent-mode-service";
+import { stableContentHash } from "@/lib/agent/verified-action";
 
 const grounding = vi.hoisted(() => vi.fn());
 const repair = vi.hoisted(() => vi.fn());
@@ -92,14 +93,16 @@ describe("positioning response grounding", () => {
     vi.spyOn(intent, "resolveIntentEnvelope").mockResolvedValue({ kind: "resolved", source: "fast_path",
       envelope: { primaryTask: "career_positioning_guidance", confidence: "high", referencedMaterials: [], audit: [],
         constraints: { writePolicy: "forbidden", noProfileWrite: true, noResumeWrite: true, noReferenceResumeWrite: true } } });
+    const scene = { kind: "career_positioning_scene" as const, version: 1 as const,
+      startAfterTurnId: "repair-scene", startAfterContent: "重新开始定位", startAfterContentHash: stableContentHash("重新开始定位") };
     vi.spyOn(directives, "buildServerRunContextDirectives").mockResolvedValue({ interviewContext: "", rebindContext: "",
-      guidedDirective: "", interviewState: undefined, interviewRebindAction: null, activeGuidedSession: null, positioningScene: null });
+      guidedDirective: "", interviewState: undefined, interviewRebindAction: null, activeGuidedSession: null, positioningScene: scene });
     vi.spyOn(modes, "loadAgentMode").mockReturnValue("Explore without inventing user facts.");
     grounding.mockResolvedValue({ status: "unsupported", claims: ["你不在乎成果被使用"] });
     const corrected = "你喜欢访谈、梳理流程、用数据验证。就这三类事情而言，哪一类最愿意投入更多时间？";
     repair.mockResolvedValue(corrected);
     let saved: Array<{ role: string; content: string }> = [];
-    const engine = new DurableOrchestratorExecutionEngine({ runtime, loadConversation: async () => [],
+    const engine = new DurableOrchestratorExecutionEngine({ runtime, loadConversation: async () => [{ role: "user", itemId: "repair-scene", content: "重新开始定位" }],
       saveConversation: async (_principal, _conversationId, messages) => { saved = messages; },
       orchestrate: async function* () { yield { type: "text", content: "你不在乎成果被使用。" }; } });
     const result = await engine.execute({ run, checkpoint: null, signal: new AbortController().signal });

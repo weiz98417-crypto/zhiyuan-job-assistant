@@ -4,6 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { buildCareerPositioningArtifact, buildCareerPositioningFallback, type PositioningMessage } from "@/lib/agent/career-positioning-result";
+import { stableContentHash } from "@/lib/agent/verified-action";
 
 const USER_ID = "positioning-source-user";
 let directory: string | undefined;
@@ -23,10 +24,13 @@ async function harness() {
     { role: "user", itemId: "learn", content: "我还在学React，不会Python" },
     { role: "user", itemId: "conclusion", content: "先给我阶段性结论" },
   ];
-  const conversationId = await repositories.sessions.create({ title: "定位来源", messages: [...messages,
+  const conversationId = await repositories.sessions.create({ title: "定位来源", messages: [
+    { role: "user", itemId: "scene-start", content: "重新开始定位" },
+    ...messages,
     { role: "assistant", content: buildCareerPositioningFallback({ messages }) },
     { role: "user", itemId: "confirm", content: "确认保存" },
-  ] }, USER_ID);
+  ], agentState: { careerPositioningScene: { kind: "career_positioning_scene", version: 1,
+    startAfterTurnId: "scene-start", startAfterContent: "重新开始定位", startAfterContentHash: stableContentHash("重新开始定位") } } }, USER_ID);
   const { confirmCareerPositioning } = await import("@/lib/server/career-positioning-service");
   return { repositories, messages, conversationId, confirmCareerPositioning };
 }

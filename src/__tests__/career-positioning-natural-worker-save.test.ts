@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { createPostgresFixture, type PostgresFixture } from "./helpers/postgres-fixture";
 import type { GovernedToolAttemptExecutor } from "@/lib/agent/runtime/governed-tool-attempt";
 import type { DurableAgentRunService } from "@/lib/agent/runtime/durable-agent-run";
+import { stableContentHash } from "@/lib/agent/verified-action";
 
 vi.mock("@/lib/agent/positioning-grounding", async (importOriginal) => ({ ...await importOriginal<typeof import("@/lib/agent/positioning-grounding")>(), verifyPositioningGrounding: vi.fn(async () => ({ status: "grounded" })) }));
 
@@ -35,10 +36,12 @@ describe("natural positioning summary to approved persistence", () => {
     const { getDataRepositories } = await import("@/lib/data-repositories");
     const repositories = getDataRepositories();
     const conversationId = await repositories.sessions.create({ title: "自然定位总结保存", messages: [
+      { role: "user", itemId: "scene-start", content: "重新开始定位" },
       { role: "user", itemId: "personal-work", content: "我本科毕业，做了四年运营支持。我负责周报口径核对，开发同事负责正式上线。" },
       { role: "user", itemId: "personal-project", content: "我把80条历史工单整理成FAQ分类。我负责的周报从5小时降到2小时，不是团队效率提高60%。" },
       { role: "user", itemId: "chosen-role", content: "我选择业务分析作为主方向。我希望杭州优先，税前月薪底线18K、目标22K，正式全职。" },
-    ] }, userId);
+    ], agentState: { careerPositioningScene: { kind: "career_positioning_scene", version: 1,
+      startAfterTurnId: "scene-start", startAfterContent: "重新开始定位", startAfterContentHash: stableContentHash("重新开始定位") } } }, userId);
     const runtime = new DurableAgentRunService(new InMemoryAgentRunStore());
     harness.runtime = runtime;
     const registry = (await import("@/lib/agent/tools")).default;

@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { Pool } from "pg";
 import { randomUUID } from "node:crypto";
 import { buildCareerPositioningArtifact, buildCareerPositioningFallback, type PositioningMessage } from "@/lib/agent/career-positioning-result";
+import { stableContentHash } from "@/lib/agent/verified-action";
 
 const fixtureUrl = process.env.POSITIONING_POSTGRES_TEST_URL;
 const userId = `spec40-positioning-${randomUUID()}`;
@@ -50,7 +51,10 @@ describe.skipIf(!fixtureUrl)("positioning source confirmation on isolated Postgr
     ];
     const artifact = buildCareerPositioningArtifact(messages)!;
     const conversationId = await repositories.sessions.create({ title: "Synthetic positioning source fixture" }, userId);
-    await saveExecutionConversation(principal, conversationId, messages.map((message) => ({ ...message, id: message.itemId })));
+    const sceneTurn = { role: "user" as const, itemId: "scene-start", content: "重新开始定位" };
+    await repositories.sessions.update(conversationId, userId, { agentState: { careerPositioningScene: {
+      kind: "career_positioning_scene", version: 1, startAfterTurnId: "scene-start", startAfterContent: "重新开始定位", startAfterContentHash: stableContentHash("重新开始定位") } } });
+    await saveExecutionConversation(principal, conversationId, [sceneTurn, ...messages].map((message) => ({ ...message, id: message.itemId })));
     await runProfileSop(principal, { action: "answer", conversationId, answer: "先给我阶段性结论" });
     expect((await independent!.query("SELECT count(*)::int AS count FROM profiles WHERE user_id=$1", [userId])).rows[0].count).toBe(0);
 

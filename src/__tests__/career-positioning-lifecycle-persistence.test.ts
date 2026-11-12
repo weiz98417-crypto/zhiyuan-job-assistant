@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createPostgresFixture, type PostgresFixture } from "./helpers/postgres-fixture";
 import { buildCareerPositioningArtifact, type PositioningMessage } from "@/lib/agent/career-positioning-result";
+import { stableContentHash } from "@/lib/agent/verified-action";
 
 let database: PostgresFixture | undefined;
 
@@ -32,8 +33,10 @@ describe("lifecycle career positioning confirmation", () => {
     const presented = { role: "assistant", content: [artifact.positioningSummary,
       ...artifact.sourceEvidence.map((source) => `${source.evidenceId} ${source.claim}`)].join("\n") };
     const conversationId = await repositories.sessions.create({ title: "林澄定位确认", messages: [
+      { role: "user", itemId: "scene-start", content: "重新开始定位" },
       ...messages, presented, { role: "user", itemId: "explicit-confirmation", content: "确认保存" },
-    ] }, userId);
+    ], agentState: { careerPositioningScene: { kind: "career_positioning_scene", version: 1,
+      startAfterTurnId: "scene-start", startAfterContent: "重新开始定位", startAfterContentHash: stableContentHash("重新开始定位") } } }, userId);
 
     await expect(confirmCareerPositioning({ userId }, { artifact: { ...artifact,
       targetRoles: [{ role: "高级架构师", level: "高级" }] }, conversationId, confirmation: "确认保存" }))

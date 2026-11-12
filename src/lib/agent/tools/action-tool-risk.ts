@@ -164,8 +164,8 @@ export const ACTION_TOOL_RISK_AUDIT: ActionToolRiskRecord[] = [
   {
     toolName: "mine_profile",
     risk: "high-risk-write",
-    targets: ["profile", "memory"],
-    summary: "Writes profile goals/signals based on user answers.",
+    targets: ["profile", "memory", "session"],
+    summary: "Writes profile goals/signals based on user answers; start/reset also persist the positioning scene boundary in session agent state.",
     requiresVerifiedWrite: true,
   },
   {

@@ -5,7 +5,10 @@ import {
   isCareerPositioningConfirmation,
   isGenericCareerPositioningCompletion,
   parseCareerPositioningArtifact,
+  parseCareerPositioningScene,
+  scopeCareerPositioningMessages,
 } from "@/lib/agent/career-positioning-result";
+import { stableContentHash } from "@/lib/agent/verified-action";
 
 describe("career positioning result fallback", () => {
   it("retains a known degree when a later answer denies a different degree and rejects leading questions", () => {
@@ -303,5 +306,72 @@ describe("career positioning result fallback", () => {
     ]));
     expect(artifact?.sourceEvidence.find((item) => item.topic === "contribution:team")).toBeUndefined();
     expect(artifact?.sourceEvidence.find((item) => item.topic === "contribution:personal")).toBeDefined();
+  });
+});
+
+describe("career positioning scene scoping (ticket 22 F24 fail-closed)", () => {
+  const sceneFor = (turn: { itemId: string; content: string }) => ({
+    kind: "career_positioning_scene" as const, version: 1 as const,
+    startAfterTurnId: turn.itemId, startAfterContent: turn.content, startAfterContentHash: stableContentHash(turn.content),
+  });
+
+  it("returns empty when no scene is established instead of replaying the whole cross-task corpus", () => {
+    const messages = [
+      { role: "user", itemId: "interview-1", content: "当时智能客服转接率太高，我负责把 FAQ 结构化。" },
+      { role: "assistant", content: "请继续讲讲你的例子。" },
+      { role: "user", itemId: "interview-2", content: "我用真实咨询日志标了 200 条黄金集。" },
+    ];
+    expect(scopeCareerPositioningMessages(messages, null)).toEqual([]);
+  });
+
+  it("still scopes to messages after a valid boundary (control: scoping not over-broadened)", () => {
+    const boundary = { role: "user", itemId: "scene-start", content: "重新开始定位" };
+    const messages = [
+      { role: "user", itemId: "interview-1", content: "面试语料不应计入定位。" },
+      boundary,
+      { role: "user", itemId: "goal", content: "我想做AI产品" },
+      { role: "user", itemId: "learn", content: "我还在学React" },
+    ];
+    expect(scopeCareerPositioningMessages(messages, sceneFor(boundary))).toEqual([
+      { role: "user", itemId: "goal", content: "我想做AI产品" },
+      { role: "user", itemId: "learn", content: "我还在学React" },
+    ]);
+  });
+
+  it("excludes interview corpus that precedes the positioning boundary (F24 regression)", () => {
+    const boundary = { role: "user", itemId: "scene-start", content: "重新开始定位" };
+    const messages = [
+      { role: "user", itemId: "interview-answer", content: "我把800条商家FAQ结构化，转接率下降。" },
+      { role: "assistant", itemId: "interview-question", content: "面试追问：检索策略怎么定的？" },
+      boundary,
+      { role: "user", itemId: "positioning-answer", content: "我税前月薪底线18K，排除外包。" },
+    ];
+    const scoped = scopeCareerPositioningMessages(messages, sceneFor(boundary));
+    expect(scoped.map((message) => message.itemId)).toEqual(["positioning-answer"]);
+    expect(JSON.stringify(scoped)).not.toContain("面试");
+    expect(JSON.stringify(scoped)).not.toContain("800条商家FAQ");
+  });
+
+  it("still refuses a persisted reset receipt when the scene is lost (control: receipt guard intact)", () => {
+    const boundary = { role: "user", itemId: "scene-start", content: "重新开始定位" };
+    const messages = [
+      boundary,
+      { role: "tool", toolName: "mine_profile", content: "", toolResult: { status: "success", readBackVerified: true, careerPositioningReset: sceneFor(boundary) } },
+      { role: "user", itemId: "after", content: "我想做AI产品" },
+    ];
+    expect(() => scopeCareerPositioningMessages(messages, null)).toThrow(/场次|边界/);
+  });
+
+  it("accepts a start-established boundary whose content is not a reset phrase (ticket 22 path B)", () => {
+    const content = "帮我做自我定位";
+    expect(parseCareerPositioningScene({ kind: "career_positioning_scene", version: 1,
+      startAfterTurnId: "request", startAfterContent: content, startAfterContentHash: stableContentHash(content) }))
+      .toMatchObject({ startAfterTurnId: "request", startAfterContent: content });
+  });
+
+  it("still rejects a boundary whose content hash was tampered (control: integrity intact)", () => {
+    expect(() => parseCareerPositioningScene({ kind: "career_positioning_scene", version: 1,
+      startAfterTurnId: "request", startAfterContent: "帮我做自我定位", startAfterContentHash: stableContentHash("伪造内容") }))
+      .toThrow(/损坏|边界/);
   });
 });
