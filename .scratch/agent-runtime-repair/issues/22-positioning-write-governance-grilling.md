@@ -1,8 +1,10 @@
 # 定位任务写入治理归位（F6 / F2 / F22 / F24 / F25）
 
 Type: grilling
-Status: in_progress
-Blocked by: F6 治理事实子代理（已解除，8 项事实见下）
+Status: in_progress（后端完成，UI 待票24）
+Blocked by: F6 治理事实子代理（已解除）；UI 收尾见 [票24](24-positioning-ui-surfaces.md)（浏览器 MCP 断开）
+
+> **状态（2026-11-12）**：步骤 1–9 的**后端逻辑/服务/API/测试均已落地并提交**（见文末「实施进展」）。**仅剩纯 UI 与浏览器验收**：步骤4 定位卡「保存画像」按钮、步骤9 前端触发按钮、会话1 浏览器验收 —— 全部因浏览器 MCP 断开未做实测，已拆出 [票24](24-positioning-ui-surfaces.md)。后端能力均可被现有服务/API 调用。
 
 ## Question
 
