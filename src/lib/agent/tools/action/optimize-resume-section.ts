@@ -192,7 +192,7 @@ async function handler(
       draftIds: draftData.variants.map((draft: { id: string }) => draft.id),
       readBackVerified: true,
     },
-    llmSummary: `已为 ${sectionId} 生成并持久化 ${draftData.variants.length} 个简历草稿。artifactId=${draftData.artifactId}。可选草稿：${draftData.variants.map((draft: { id: string; label?: string }) => `${draft.label || "方案"}:${draft.id}`).join("；")}。${completionHint}`,
+    llmSummary: `已为 ${sectionId} 生成并持久化 ${draftData.variants.length} 个简历草稿。创建提案时请用 draftId（不是 artifactId）：${draftData.variants.map((draft: { id: string; label?: string }) => `${draft.label || "方案"} → draftId=${draft.id}`).join("；")}。artifactId=${draftData.artifactId}（仅用于归组，不可当 draftId 传）。${completionHint}`,
     uiPayload: {
       type: "resume_draft",
       artifactId: draftData.artifactId,
