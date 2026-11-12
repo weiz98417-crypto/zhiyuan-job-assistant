@@ -7,7 +7,8 @@
  * (resume/pause/cancel/rollback 是 durable Run 语义,不下沉)。
  */
 
-import { Play, Pause, RotateCcw, XCircle, X } from "lucide-react";
+import { Play, Pause, RotateCcw, XCircle, X, Save, History } from "lucide-react";
+import { useState } from "react";
 import type { AgentArtifactRef } from "@/lib/agent/task-journey";
 
 const RESUME_SECTION_LABELS: Record<string, string> = {
@@ -216,6 +217,93 @@ export function RollbackProposalBanner({ sectionId, updatedAt, rollingBack, disa
           <X size={13} />
         </button>
       )}
+    </div>
+  );
+}
+
+export interface PositioningSaveBannerProps {
+  summary?: string;
+  saving: boolean;
+  disabled: boolean;
+  onSave: () => void;
+  onDismiss?: () => void;
+}
+
+/** 票22 步骤4（Q24/Q27/Q29）：定位审阅给出确定性「保存画像」按钮，点击即授权并走确认→交接写入。 */
+export function PositioningSaveBanner({ summary, saving, disabled, onSave, onDismiss }: PositioningSaveBannerProps) {
+  return (
+    <div className="mt-2 flex flex-shrink-0 flex-wrap items-center gap-2 rounded-[var(--radius-sm)] border border-[var(--color-divider)] bg-[var(--color-surface-soft)] px-3 py-2 text-xs text-[var(--color-text)]">
+      <div className="min-w-0 flex-1">
+        <span className="font-medium">定位结果待保存</span>
+        {summary && <span className="ml-2 text-[var(--color-muted)] line-clamp-1">{summary}</span>}
+      </div>
+      <button
+        type="button"
+        onClick={onSave}
+        disabled={disabled}
+        title="把这次定位结果保存到求职画像（写入并通过读回核对后生效）"
+        className="inline-flex h-7 items-center gap-1 rounded-[var(--radius-sm)] border border-[var(--color-border)] bg-[var(--color-surface)] px-2 transition-colors hover:bg-[var(--color-bg)] disabled:cursor-not-allowed disabled:opacity-50"
+      >
+        <Save size={13} />
+        {saving ? "保存中" : "保存画像"}
+      </button>
+      {onDismiss && (
+        <button
+          type="button"
+          onClick={onDismiss}
+          disabled={disabled}
+          title="关闭提示（本会话不再显示）"
+          aria-label="关闭保存提示"
+          className="inline-flex h-7 w-7 items-center justify-center rounded-[var(--radius-sm)] text-[var(--color-muted)] transition-colors hover:bg-[var(--color-bg)] disabled:cursor-not-allowed disabled:opacity-50"
+        >
+          <X size={13} />
+        </button>
+      )}
+    </div>
+  );
+}
+
+export interface PositioningRecoverButtonProps {
+  conversationId: number;
+  disabled?: boolean;
+  onRecovered?: (data: { alreadyEstablished: boolean; scopedMessageCount: number }) => void;
+}
+
+/** 票22 步骤9（Q28）：用户显式触发历史定位会话的一次性补救（建立场次边界并重放）。 */
+export function PositioningRecoverButton({ conversationId, disabled, onRecovered }: PositioningRecoverButtonProps) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const recover = async () => {
+    if (busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      const res = await fetch("/api/profile/positioning/recover", {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ conversationId }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (res.ok && json?.success && json.data) onRecovered?.(json.data);
+      else setError(typeof json?.error === "string" ? json.error : "恢复历史定位失败");
+    } catch {
+      setError("恢复历史定位失败");
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="flex flex-wrap items-center gap-2 text-xs">
+      <button
+        type="button"
+        onClick={recover}
+        disabled={disabled || busy}
+        title="为历史定位会话建立场次边界并重放定位消息（不带入面试语料）"
+        className="inline-flex h-7 items-center gap-1 rounded-[var(--radius-sm)] border border-[var(--color-border)] bg-[var(--color-surface)] px-2 text-[var(--color-text)] transition-colors hover:bg-[var(--color-bg)] disabled:cursor-not-allowed disabled:opacity-50"
+      >
+        <History size={13} />
+        {busy ? "恢复中" : "恢复历史定位"}
+      </button>
+      {error && <span role="alert" className="text-red-700 dark:text-red-300">{error}</span>}
     </div>
   );
 }

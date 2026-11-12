@@ -10,7 +10,7 @@ import { render, screen, fireEvent, cleanup, waitFor } from "@testing-library/re
 import { createElement } from "react";
 import { AnalystCanvas } from "@/components/agent/AnalystCanvas";
 import { ReportSummaryCard, ResumeEditProposalCard } from "@/components/agent/AgentDomainCards";
-import { AgentRunToolbar, RollbackProposalBanner } from "@/components/agent/AgentRunToolbar";
+import { AgentRunToolbar, RollbackProposalBanner, PositioningSaveBanner, PositioningRecoverButton } from "@/components/agent/AgentRunToolbar";
 import LandingCelebration from "@/components/tracker/LandingCelebration";
 
 beforeAll(() => {
@@ -189,5 +189,36 @@ describe("LandingCelebration 上岸时刻(任务 5.1)", () => {
     render(createElement(LandingCelebration, { company: "A", role: "B", onClose }));
     fireEvent.click(screen.getByRole("button", { name: /收下这份喜悦/ }));
     expect(onClose).toHaveBeenCalled();
+  });
+});
+
+describe("票22 定位保存/历史补救 UI 组件", () => {
+  it("定位保存横幅：点击「保存画像」触发 onSave", () => {
+    const onSave = vi.fn();
+    render(createElement(PositioningSaveBanner, { summary: "AI 产品经理", saving: false, disabled: false, onSave }));
+    fireEvent.click(screen.getByRole("button", { name: /保存画像/ }));
+    expect(onSave).toHaveBeenCalled();
+  });
+
+  it("定位保存横幅：保存中禁用", () => {
+    render(createElement(PositioningSaveBanner, { saving: true, disabled: true, onSave: () => {} }));
+    expect((screen.getByRole("button", { name: /保存中/ }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("恢复历史定位：成功调用 API 并回调 onRecovered", async () => {
+    const onRecovered = vi.fn();
+    const fetchMock = vi.fn(async () => ({ ok: true, json: async () => ({ success: true, data: { alreadyEstablished: false, scopedMessageCount: 3 } }) }));
+    vi.stubGlobal("fetch", fetchMock);
+    render(createElement(PositioningRecoverButton, { conversationId: 7, onRecovered }));
+    fireEvent.click(screen.getByRole("button", { name: /恢复历史定位/ }));
+    await waitFor(() => expect(onRecovered).toHaveBeenCalledWith({ alreadyEstablished: false, scopedMessageCount: 3 }));
+    expect(String(fetchMock.mock.calls[0]?.[0])).toContain("/api/profile/positioning/recover");
+  });
+
+  it("恢复历史定位：失败显示错误", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => ({ ok: false, json: async () => ({ success: false, error: "找不到可建立场次边界的用户原文" }) })));
+    render(createElement(PositioningRecoverButton, { conversationId: 7 }));
+    fireEvent.click(screen.getByRole("button", { name: /恢复历史定位/ }));
+    await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("找不到"));
   });
 });

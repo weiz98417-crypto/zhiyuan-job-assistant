@@ -9,7 +9,7 @@ import AgentChat from "@/components/agent/AgentChat";
 import { DEFAULT_SUGGESTIONS } from "@/components/agent/SuggestionChips";
 import type { SuggestionChip } from "@/components/agent/SuggestionChips";
 import AgentPhaseTrack from "@/components/agent/assistant-ui/AgentPhaseTrack";
-import { AgentChannelHealthStrip, AgentRunToolbar, RollbackProposalBanner } from "@/components/agent/AgentRunToolbar";
+import { AgentChannelHealthStrip, AgentRunToolbar, RollbackProposalBanner, PositioningSaveBanner, PositioningRecoverButton } from "@/components/agent/AgentRunToolbar";
 import { AnalystCanvas } from "@/components/agent/AnalystCanvas";
 import { Group as ResizeGroup, Panel as ResizePanel, Separator as ResizeSeparator } from "react-resizable-panels";
 import SessionList from "@/components/agent/SessionList";
@@ -124,6 +124,17 @@ function AgentPageInner() {
   } = useAgentConversation();
   const { closeMobileRail } = useWorkbenchRailControls();
   const [rollbackDismissedForSession, setRollbackDismissedForSession] = useState<number | null>(null);
+  const [positioningSaveDismissed, setPositioningSaveDismissed] = useState<string | null>(null);
+  const positioningReview = (() => {
+    for (let index = displayMessages.length - 1; index >= 0; index -= 1) {
+      const message = displayMessages[index];
+      const review = message.role === "assistant" && message.toolResult && typeof message.toolResult === "object"
+        ? (message.toolResult as { careerPositioningReview?: { reviewId?: string; artifact?: { positioningSummary?: string } } }).careerPositioningReview
+        : undefined;
+      if (review?.reviewId) return review;
+    }
+    return null;
+  })();
   const journeyRailNode = (
     <SessionList
       sessions={sessions}
@@ -252,6 +263,27 @@ function AgentPageInner() {
             disabled={streaming || rollbackAction !== null}
             onRollback={handleRollbackLatestProposal}
             onDismiss={() => setRollbackDismissedForSession(currentSessionId)}
+          />
+        )}
+
+        {positioningReview && positioningSaveDismissed !== positioningReview.reviewId && (
+          <PositioningSaveBanner
+            summary={positioningReview.artifact?.positioningSummary}
+            saving={streaming}
+            disabled={streaming}
+            onSave={() => {
+              setPositioningSaveDismissed(positioningReview.reviewId ?? null);
+              void sendMessage("确认保存");
+            }}
+            onDismiss={() => setPositioningSaveDismissed(positioningReview.reviewId ?? null)}
+          />
+        )}
+
+        {currentSessionId !== null && currentSession && /定位|转型/.test(currentSession.title || "") && (
+          <PositioningRecoverButton
+            conversationId={currentSessionId}
+            disabled={streaming}
+            onRecovered={() => window.location.reload()}
           />
         )}
 
