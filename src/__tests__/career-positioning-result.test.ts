@@ -375,3 +375,15 @@ describe("career positioning scene scoping (ticket 22 F24 fail-closed)", () => {
       .toThrow(/损坏|边界/);
   });
 });
+
+describe("票22 Q27：确认识别兜底（短语扩充 + 去全句锚定，带否定/疑问守卫）", () => {
+  it.each(["确认保存", "就按这个", "保存吧", "可以保存", "就这样"])("接受精确确认短语：%s", (text) => {
+    expect(isCareerPositioningConfirmation(text)).toBe(true);
+  });
+  it.each(["那就按这个保存吧", "好的，那就保存吧", "行，就这样"])("接受短句内的确认短语（去全句锚定兜底）：%s", (text) => {
+    expect(isCareerPositioningConfirmation(text)).toBe(true);
+  });
+  it.each(["先别保存", "不要保存", "再改一下目标场景", "要保存吗？", "我同意做运营", "我想调整一下目标场景"])("拒绝否定/疑问/无关：%s", (text) => {
+    expect(isCareerPositioningConfirmation(text)).toBe(false);
+  });
+});

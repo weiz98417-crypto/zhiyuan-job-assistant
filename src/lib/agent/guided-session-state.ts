@@ -424,7 +424,7 @@ function defaultExpectedInput(taskType: AgentTaskType): string {
 }
 
 function defaultExitConditions(taskType: AgentTaskType): string[] {
-  if (taskType === "career_positioning_guidance") return ["用户确认定位卡并写入画像", "用户明确取消", "用户确认切换任务"];
+  if (taskType === "career_positioning_guidance") return ["用户确认定位卡并交接画像更新", "用户明确取消", "用户确认切换任务"];
   if (taskType === "interview_coaching") return ["用户要求结束面试", "面试复盘完成", "用户确认切换任务"];
   if (taskType === "reference_resume_save") return ["优秀简历保存并读回校验完成", "用户取消保存", "用户确认切换任务"];
   if (taskType === "resume_edit") return ["修改提案应用并读回校验完成", "用户取消修改", "用户确认切换任务"];

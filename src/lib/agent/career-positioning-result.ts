@@ -158,7 +158,11 @@ export function renderCareerPositioningReview(review: CareerPositioningReview): 
 }
 
 const GENERIC_COMPLETION_RE = /^(操作完成|完成|已完成|done|success)[。.!！]*$/i;
-const CONFIRM_RE = /^(确认|可以|好的|好|就这个|按这个|保存|确认保存|没问题|对|是的|yes|ok|okay|confirm)[。.!！\s]*$/i;
+const CONFIRM_RE = /^(?:确认|可以|好的|好|就这个|就按这个|按这个|保存|保存吧|确认保存|可以保存|没问题|对|是的|yes|ok|okay|confirm|就这样|这么定)[。.!！\s]*$/i;
+// Q27 fallback for the deterministic save button: allow a confirmation phrase inside a short
+// closing sentence ("那就按这个保存吧"), but never when negated ("先别保存") or asked as a question.
+const CONFIRM_NEGATION_RE = /(?:先别|别|不要|不用|不想|暂不|暂时不|先不|取消|不保|不改|纠正|修改|改一下|改改|不对|不是|重来|重新|等等|再说)/;
+const CONFIRM_FALLBACK_RE = /(?:确认保存|按这个保存|就按这个|保存这个|保存吧|就这样|这么定|可以保存)/;
 
 function compact(text: string): string {
   return text.replace(/\s+/g, " ").trim();
@@ -267,7 +271,10 @@ export function isGenericCareerPositioningCompletion(text: string): boolean {
 }
 
 export function isCareerPositioningConfirmation(text: string): boolean {
-  return CONFIRM_RE.test(compact(text));
+  const normalized = compact(text);
+  if (CONFIRM_RE.test(normalized)) return true;
+  if (!normalized || normalized.length > 24 || CONFIRM_NEGATION_RE.test(normalized) || /[?？]\s*$/.test(normalized)) return false;
+  return CONFIRM_FALLBACK_RE.test(normalized);
 }
 
 export function parseCareerPositioningArtifact(value?: string): CareerPositioningArtifact | null {
