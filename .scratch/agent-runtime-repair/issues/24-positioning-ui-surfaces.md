@@ -1,8 +1,10 @@
 # 定位 UI 收尾：步骤4「保存画像」按钮 + 步骤9 触发入口 + 会话1浏览器验收
 
 Type: task
-Status: open
-Blocked by: 浏览器 MCP 断开（本轮无法做 UI 实测）
+Status: in_progress（UI 组件与接线完成 + 组件测试；仅剩浏览器实测/会话1验收，MCP 断开）
+Blocked by: 浏览器 MCP 断开（组件测试已过，缺浏览器实测）
+
+> **更新（2026-11-12）**：两处 UI 已实现并接入 agent 页，组件测试通过（17 例）；**唯一剩余是浏览器实测 + 会话1 验收**，因浏览器 MCP 断开无法执行。tsc 仅 2 既有错误、eslint 0 error。
 
 ## 背景
 
@@ -10,16 +12,13 @@ Blocked by: 浏览器 MCP 断开（本轮无法做 UI 实测）
 
 ## 待办 1：步骤4 定位卡「保存画像」按钮（Q24 / Q27 / Q29）
 
-- 现状：确认只走文本（`isCareerPositioningConfirmation`，步骤6 已放宽）；定位审阅存于 assistant 消息的 `toolResult.careerPositioningReview`，前端无卡片渲染。
-- 目标：在 agent 消息渲染层，为带 `careerPositioningReview` 的 assistant 消息渲染「保存画像」按钮，点击即发确认（如 `onSend("确认保存")`），走既有确认→profile_update 交接→写入+读回。**不开第二道审批门**（Q29）。
-- 落点：`assistant-ui/AgentToolCards.tsx` 分发器 + 一个新卡片组件；或 `AgentThreadMessages` 对 assistant 消息 toolResult 做条件渲染。需处理「已保存后不再显示」。
-- 验收：浏览器实测——定位产出审阅卡→点「保存画像」→画像写入并读回展示；`forbidden`/`noProfileWrite` 下按钮不写。
+- 现状：**已实现** `PositioningSaveBanner`（`AgentRunToolbar.tsx`），agent 页在最新 assistant 消息带 `toolResult.careerPositioningReview` 时显示「定位结果待保存 [保存画像]」，点击发「确认保存」走既有确认→交接；可关闭（`positioningSaveDismissed`）。组件测试 2 例。
+- 剩余：浏览器实测（保存路径、forbidden 不写）。
 
 ## 待办 2：步骤9 前端触发入口 + 会话1浏览器验收（Q28）
 
-- 现状：`POST /api/profile/positioning/recover`（body `{conversationId, boundaryTurnId?}`）已就绪并有 HTTP 测试；`establishHistoricalPositioningScene` 已实现（建立场次边界+重放，受边界约束、幂等）。
-- 目标：在 /profile 或 agent 加一个「恢复历史定位」按钮调用该 API；随后正常确认→交接写入。
-- **会话1 验收**：本库会话1（title「帮我做自我定位」，当前无 `careerPositioningScene`、含历史定位消息）→ 点恢复 → 建立边界 → 重放定位消息 → 确认 → 交接写入画像 → 读回。重放不得带入面试语料。
+- 现状：**已实现** `PositioningRecoverButton`（fetch `POST /api/profile/positioning/recover`），agent 页在定位/转型标题会话下渲染「恢复历史定位」；成功 reload 载入新场次。组件测试 2 例（成功回调/失败报错）。
+- 剩余：**会话1 浏览器验收**（点恢复→建立边界→重放→确认→交接写入→读回）。
 
 ## 环境
 
