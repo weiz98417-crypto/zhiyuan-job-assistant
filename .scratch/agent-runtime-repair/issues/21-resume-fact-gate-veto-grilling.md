@@ -183,11 +183,25 @@ faithfulness/unsupported（**item 全为空，只有 reason**）：
 
 **门禁**：tsc 仅 2 既有错误、eslint 0 问题、23+59 测试通过；F32/F33/F34 三组新回归均 red→green 带对照组。
 
-### 新发现 F35（P1，未修，待 Q37 裁定）
+### F35 已修 + Agent 全链路闭环验证（含回滚）
 
-「已应用」卡显示 `当前内容：无`/`建议修改：无`，「回滚」按钮 `disabled=true` 且无原因说明 → **回滚链路无法从 UI 触达**。
-根因（DB+代码双证）：applied 卡 uiPayload 只有 `type/baseHash/sectionId/baseVersion/readBackVerified`；`ResumeEditProposalApplyResult` 实际返回的 `proposal/previousContent/appliedContent/appliedHash/appliedVersion/cvData` **在 `SAFE_NESTED_FIELDS` 中命中数全为 0**，全被投影层剥掉 → 卡片 `id=""` → `disabled={!id}` 恒真。**结构性保证，非偶发**。
-建议补 7 个键（`cvData` 不补：整份简历、卡片不需要、体积大），属前台/后台边界改动待用户确认。
+**症状**：「已应用」卡显示 `当前内容：无`/`建议修改：无`，「回滚」按钮 `disabled=true` 且无原因说明 → 回滚链路无法从 UI 触达。
+
+**根因（DB+代码双证）**：applied 卡 uiPayload 只有 `type/baseHash/sectionId/baseVersion/readBackVerified`；`ResumeEditProposalApplyResult` 返回的 `proposal/previousContent/appliedContent/…` 被投影层剥掉 → 卡片 `id=""` → `disabled={!id}` 恒真。**结构性保证，非偶发**。
+
+**修法比原建议更精准**：真正的拦截点是**按 type 的字段白名单**（`surface-projection.ts:143/145`），不是 `SAFE_NESTED_FIELDS`。实测先改嵌套白名单 → 测试仍红；改 per-type 清单 → 绿；**再撤掉嵌套白名单改动仍全绿** → 证明那处多余，已撤。最终只改两行 per-type 清单（applied 补 `proposal/previousContent/appliedContent/appliedHash/appliedVersion`；rolled_back 补 `proposal/restoredContent/rollbackHash`）。**`cvData` 有意不补**（整份简历、卡片不需要、体积大），回归断言其缺席。三个按钮加 `title` 说明禁用原因。
+
+**F36 顺带修**：回滚审批门按钮文案原为「批准并应用」，改为按 `request.toolName` 区分「批准并回滚」/「批准并废弃」/「批准并应用」。
+
+**全链路闭环实测**：新提案 `rep_8ac4…`（base v2）→ 申请应用 → gate pending → 批准 → applied、CV v3 → 点回滚 → gate pending → 批准 → 提案 `rolled_back`、CV **v4**，且 **v4 技能节内容与 v2（应用前）逐字相等**，run `succeeded`。新 applied 卡 payload 含全部预期字段，UI 显示「提案 ID」+ 完整「当前内容」，回滚按钮 `disabled=false`。
+
+**过程中两个服务端守卫正确生效**：点已 applied 的旧卡 → 「提案不是待审批状态」；CV 变更后点旧提案 → 「简历已经发生变化，旧提案不能应用」（baseHash 失配）。
+
+**门禁**：tsc 仅 2 既有错误、eslint 0 error（10 warning 全在未触碰行）、98 测试通过（8 文件）；新增 3 例投影回归 red→green 已验证。
+
+### F37 已单独开票（见票23）
+
+历史提案卡不随状态更新、失效操作仍可点击。服务端守卫正确，属前端状态回填缺失；`ResumeEditProposalCard` 只接 `payload/success/onSend`，无最新状态通道，需新增数据流 → 不在本票范围。
 
 ### 剩余步骤
 
