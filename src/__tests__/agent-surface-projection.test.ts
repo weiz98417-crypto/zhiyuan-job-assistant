@@ -287,3 +287,53 @@ describe("票21 F35：apply/rollback 结果字段须透传，否则回滚按钮�
     expect(JSON.stringify(view)).not.toContain("activeVersion");
   });
 });
+
+describe("票22 F22：引导提问投影为 assistant 纯文本", () => {
+  const timestamp = "2026-01-01T00:00:01.000Z";
+  const guidanceTool = (prompt: string): AgentMessage => ({
+    role: "tool", toolName: "mine_profile", content: "", itemId: "run:1:tool:mine_profile",
+    toolResult: { success: true, data: { done: false, stage: 1, branch: "C", collected: { stage_0: "PRIVATE_ANSWER" }, prompt } },
+    timestamp,
+  });
+
+  it("模型无文本时把引导提问投影成 assistant 纯文本，且不泄漏 stage/branch/collected", () => {
+    const projected = projectAgentMessages([
+      { role: "user", content: "帮我做自我定位", timestamp },
+      guidanceTool("你现在更接近哪种情况？A 找工作 B 没方向 C 应届 D 纠结"),
+    ]);
+    const assistant = projected.find((message) => message.role === "assistant");
+    expect(assistant?.content).toBe("你现在更接近哪种情况？A 找工作 B 没方向 C 应届 D 纠结");
+    const json = JSON.stringify(projected);
+    expect(json).not.toContain("PRIVATE_ANSWER");
+    expect(json).not.toContain("branch");
+    expect(json).not.toContain("stage");
+  });
+
+  it("模型已输出实质文本时不重复投影引导提问", () => {
+    const projected = projectAgentMessages([
+      { role: "user", content: "帮我做自我定位", timestamp },
+      { role: "assistant", content: "好，我们从第一阶段开始。", timestamp },
+      guidanceTool("你现在更接近哪种情况？"),
+    ]);
+    expect(projected.filter((message) => message.role === "assistant").map((message) => message.content))
+      .toEqual(["好，我们从第一阶段开始。"]);
+  });
+
+  it("generic completion 视为非实质：丢弃噪声并投影引导提问", () => {
+    const projected = projectAgentMessages([
+      { role: "user", content: "帮我做自我定位", timestamp },
+      { role: "assistant", content: "操作完成", timestamp },
+      guidanceTool("你现在更接近哪种情况？"),
+    ]);
+    expect(projected.filter((message) => message.role === "assistant").map((message) => message.content))
+      .toEqual(["你现在更接近哪种情况？"]);
+  });
+
+  it("done=true 的完成结果不投影为指导提问（保持 silent，控制组）", () => {
+    const projected = projectAgentMessages([
+      { role: "user", content: "确认保存", timestamp },
+      { role: "tool", toolName: "mine_profile", content: "", toolResult: { success: true, data: { done: true, readBackVerified: true } }, timestamp },
+    ]);
+    expect(projected.some((message) => message.role === "assistant")).toBe(false);
+  });
+});

@@ -3,6 +3,7 @@ import { stableValue } from "@/lib/agent/transcript-merge";
 import { safeAssistantText } from "@/lib/agent/assistant-text-projection";
 import { buildInterviewFeedback, projectInterviewReview } from "@/lib/agent/interview-feedback";
 import { isInternalFailureNotice } from "@/lib/agent/run-recovery-message";
+import { isGenericCareerPositioningCompletion } from "@/lib/agent/career-positioning-result";
 
 export type SurfaceAudience =
   | "model_context"
@@ -270,17 +271,44 @@ export function adaptLegacyAgentMessage(message: AgentMessage): AgentMessage | n
   };
 }
 
+function mineProfileGuidancePrompt(raw: Record<string, unknown>): string | null {
+  const data = isRecord(raw.data) ? raw.data : null;
+  if (!data || data.done === true) return null;
+  const prompt = typeof data.prompt === "string" ? data.prompt.trim() : "";
+  if (!prompt) return null;
+  if (SENSITIVE_TEXT.test(prompt) || SENSITIVE_VALUE.test(prompt)) return null;
+  const safe = safeAssistantText(prompt).trim();
+  return safe || null;
+}
+
 export function projectAgentMessages(messages: AgentMessage[]): AgentMessage[] {
-  const projected = messages.flatMap((message) => {
+  const projected: AgentMessage[] = [];
+  let turnHasSubstantiveAssistant = false;
+  for (const message of messages) {
+    if (message.role === "user") {
+      turnHasSubstantiveAssistant = false;
+      projected.push(message);
+      continue;
+    }
     if (message.role === "assistant") {
       const content = safeAssistantText(message.content);
-      if (message.itemId?.startsWith("run-terminal:") || message.toolName === "agent_run_status" || isInternalFailureNotice(content)) return [];
-      if (!content.trim()) return [];
-      return [{ ...message, content }];
+      if (message.itemId?.startsWith("run-terminal:") || message.toolName === "agent_run_status" || isInternalFailureNotice(content)) continue;
+      if (!content.trim() || isGenericCareerPositioningCompletion(content)) continue;
+      turnHasSubstantiveAssistant = true;
+      projected.push({ ...message, content });
+      continue;
+    }
+    const raw = isRecord(message.toolResult) ? message.toolResult : {};
+    const guidancePrompt = message.toolName === "mine_profile" ? mineProfileGuidancePrompt(raw) : null;
+    if (guidancePrompt && !turnHasSubstantiveAssistant) {
+      projected.push({ ...message, role: "assistant", content: guidancePrompt, toolName: undefined, toolResult: undefined,
+        itemId: `${message.itemId || "mine_profile"}:guidance-question` });
+      turnHasSubstantiveAssistant = true;
+      continue;
     }
     const adapted = adaptLegacyAgentMessage(message);
-    return adapted ? [adapted] : [];
-  });
+    if (adapted) projected.push(adapted);
+  }
   const latestProposalIndex = new Map<string, number>();
   projected.forEach((message, index) => {
     const key = resumeProposalProjectionKey(message);
