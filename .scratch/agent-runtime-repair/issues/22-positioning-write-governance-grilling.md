@@ -85,6 +85,17 @@ Blocked by: F6 治理事实子代理（已解除，8 项事实见下）
 
 **门禁**：tsc 仅 2 既有错误；eslint 0 error；投影 4 新回归（无文本→投影 / 有文本→不重复 / generic→投影并丢噪声 / done=true→silent 对照组）+ 综合 15 文件 169 例全绿。**未做浏览器 e2e**（浏览器 MCP 断开；F22 特定 charCount=0 场景难以在实时 e2e 强制复现，由投影单测覆盖；此前会话5 已观测引导问题可见且单次）。
 
+### 步骤 3 已落地（F25 原文校验失败改可恢复）
+
+**根因**：`profile-sop-service.ts` answer 校验要求 `answer` 与 `latest` **全等**（转述即失败）；失败消息为「请提供当前用户原文」，而 `mine-profile.ts` 对所有错误返回 `recoverable:false` → 引擎 `terminalToolFailure`（durable-orchestrator-engine.ts:1055）→ **整条 run failed**。
+
+**改动**：
+- `profile-sop-service.ts` answer：允许**逐字子串**（`normalize(latest).includes(normalize(answer))`，空白归一），仍禁改写归纳；失败消息加「（可逐字引用其中片段）……请用原文重试」。
+- `mine-profile.ts`：answer 原文错误与场次缺失（`当前用户原文|场次未建立`）→ `recoverable:true`（模型可自纠）；complete 的「请明确确认」与来源证据失败仍 `recoverable:false`（须用户，不作 transient 重试，保住既有契约）。
+- 引擎侧无需改：`recoverable:true` 的 tool_error 走 `pendingRecoverableFailure`（durable-orchestrator-engine.ts:1053）而非 terminal；且后续有成功即清除（durable-orchestrator-engine.test.ts:387 已证实 recoverable→succeeded）。
+
+**门禁**：tsc 仅 2 既有错误；eslint 0 error；新回归 2 例 red→green 带对照（短路两处修复→子串例与 recoverable 例红，complete→false、改写→拒绝对照组绿）；综合 13 文件 136 例全绿。
+
 ## 连带缺陷清单（本票范围内）
 
 | 编号 | 缺陷 | 状态 |
@@ -93,7 +104,7 @@ Blocked by: F6 治理事实子代理（已解除，8 项事实见下）
 | F2 | 助手谎报「已保存」但无写入调用/落库（P1） | 已定 Q20=(c) |
 | F22 | 引导提问被投影层判 silent 整个丢弃，run 永久 waiting_user（P0） | 已定 Q21=(a) |
 | F24 | 画像挖掘续跑串用面试语料（P1） | **已修（步骤1：fail-closed + start 自动建 scene + session 写域声明）** |
-| F25 | 模型转述用户原话即 `need_user_input` + `recoverable=false` → run failed（P1） | 已定 Q22=(c) |
+| F25 | 模型转述用户原话即 `need_user_input` + `recoverable=false` → run failed（P1） | **已修（步骤3：逐字子串 + recoverable）** |
 | F23 | 显式「请记住」无落地路径，`memory_*` 七表全 0 行而三闸均 open（P1） | **未 grill**，与本票共用 mine_profile 入口，需在收口时一并判定是否同因 |
 
 ## 与票 21 的关系
