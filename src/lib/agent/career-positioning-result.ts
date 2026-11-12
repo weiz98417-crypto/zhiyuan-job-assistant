@@ -277,6 +277,19 @@ export function isCareerPositioningConfirmation(text: string): boolean {
   return CONFIRM_FALLBACK_RE.test(normalized);
 }
 
+// Q20 deterministic honesty rule (ticket 22 F2): detect a sentence that asserts the profile was
+// already saved/updated. The engine only accepts it when a mine_profile complete verifiably wrote
+// and read back; otherwise the claim is a lie and must be replaced.
+const SAVE_CLAIM_RE = /(?:已(?:经)?(?:成功)?(?:保存|写入|更新|记录|纳入|记入)|保存(?:好|成功|完成)了?|写入(?:成功|完成|好了?)|更新(?:成功|完成|好了?)|(?:按|根据|依)你的确认(?:已)?保存|我已经(?:帮你|为你)?(?:保存|更新|写入)|(?:把|将).{0,20}?(?:写入|保存|更新)|(?:写入|保存|更新)(?:到|进|至)?(?:长期)?(?:画像|资料))/;
+const SAVE_CLAIM_EXCLUSION_RE = /(?:尚未|还未|未曾|没有|无法|不能|不可|不允许|不会|不要|别|仅|只|需要.{0,6}确认|保存前|待确认|待验证|未经)/;
+export function claimsProfileSave(text: string): boolean {
+  return text.split(/[。！!；;\n]/).some((sentence) => {
+    if (!/(?:画像|定位|资料|求职)/.test(sentence)) return false;
+    if (SAVE_CLAIM_EXCLUSION_RE.test(sentence)) return false;
+    return SAVE_CLAIM_RE.test(sentence);
+  });
+}
+
 export function parseCareerPositioningArtifact(value?: string): CareerPositioningArtifact | null {
   if (!value) return null;
   try {

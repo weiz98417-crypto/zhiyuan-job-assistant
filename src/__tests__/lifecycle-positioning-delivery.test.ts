@@ -120,4 +120,17 @@ describe("lifecycle positioning delivery", () => {
     expect(result.result?.outcome).toBe("succeeded");
     expect(result.saved.findLast((message) => message.role === "assistant")?.content).toBe(reply);
   });
+
+  it("replaces a false 'saved' claim with an honest correction when no verified write happened (F2)", async () => {
+    const result = await execute("现在这张画像我按你的确认保存。", [{ role: "user", content: "我负责周报口径整理。" }]);
+    const saved = result.saved.findLast((message) => message.role === "assistant")?.content || "";
+    expect(saved).not.toContain("按你的确认保存");
+    expect(saved).toContain("还没有把结果写入");
+  });
+
+  it("keeps a response that does not claim a save (F2 control)", async () => {
+    const reply = "你负责周报口径整理，这可以作为待验证方向。你想先核验哪个目标岗位？";
+    const result = await execute(reply, [{ role: "user", content: "我负责周报口径整理。" }]);
+    expect(result.saved.findLast((message) => message.role === "assistant")?.content).toBe(reply);
+  });
 });

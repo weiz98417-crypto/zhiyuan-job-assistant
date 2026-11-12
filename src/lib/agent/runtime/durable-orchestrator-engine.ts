@@ -32,7 +32,7 @@ import {
   resolveTaskContractRunOutcome,
   type AgentTaskContract,
 } from "@/lib/agent/task-contract";
-import { buildCareerPositioningArtifact, buildCareerPositioningFallback, buildCareerPositioningReview, renderCareerPositioningReview, requestsCareerPositioningReview, parseCareerPositioningReview, verifyCareerPositioningReview, hasUnsupportedPositioningClaims, isCareerPositioningConfirmation, isGenericCareerPositioningCompletion, isUsableCareerPositioningResponse, parseCareerPositioningScene, scopeCareerPositioningMessages, type PositioningMessage } from "@/lib/agent/career-positioning-result";
+import { buildCareerPositioningArtifact, buildCareerPositioningFallback, buildCareerPositioningReview, renderCareerPositioningReview, requestsCareerPositioningReview, parseCareerPositioningReview, verifyCareerPositioningReview, hasUnsupportedPositioningClaims, claimsProfileSave, isCareerPositioningConfirmation, isGenericCareerPositioningCompletion, isUsableCareerPositioningResponse, parseCareerPositioningScene, scopeCareerPositioningMessages, type PositioningMessage } from "@/lib/agent/career-positioning-result";
 import { loadAgentMode } from "@/lib/server/agent-mode-service";
 import { loadCareerPositioningScene } from "@/lib/server/career-positioning-service";
 import { completeGroundingPrefix, repairPositioningResponse, verifyPositioningGrounding } from "@/lib/agent/positioning-grounding";
@@ -1157,6 +1157,16 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
         payload: interruptedEvidencePayload(assistantText, interruptedCheckpoint.id),
       });
       throw new Error(pendingRecoverableFailure);
+    }
+    // Ticket 22 F2: a claim that the profile was saved is only honest when a mine_profile complete
+    // actually wrote and read back. Otherwise replace the lie with an honest correction.
+    const verifiedProfileSave = latestSuccessfulToolResult?.name === "mine_profile"
+      && asRecord(latestSuccessfulToolResult.data).done === true
+      && asRecord(latestSuccessfulToolResult.data).readBackVerified === true;
+    if (!verifiedProfileSave
+      && (contract?.taskType === "career_positioning_guidance" || contract?.taskType === "profile_update")
+      && claimsProfileSave(assistantText)) {
+      assistantText = "这次还没有把结果写入求职画像；只有完成写入并通过读回核对后才会显示已保存。你可以确认后再让我保存。";
     }
     const assistantProjection = projectAssistantText(assistantText);
     assistantText = assistantProjection.blockedSensitiveValue ? "" : assistantProjection.text;

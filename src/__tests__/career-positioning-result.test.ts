@@ -7,6 +7,7 @@ import {
   parseCareerPositioningArtifact,
   parseCareerPositioningScene,
   scopeCareerPositioningMessages,
+  claimsProfileSave,
 } from "@/lib/agent/career-positioning-result";
 import { stableContentHash } from "@/lib/agent/verified-action";
 
@@ -385,5 +386,23 @@ describe("票22 Q27：确认识别兜底（短语扩充 + 去全句锚定，带�
   });
   it.each(["先别保存", "不要保存", "再改一下目标场景", "要保存吗？", "我同意做运营", "我想调整一下目标场景"])("拒绝否定/疑问/无关：%s", (text) => {
     expect(isCareerPositioningConfirmation(text)).toBe(false);
+  });
+});
+
+describe("票22 F2：谎报已保存的确定性检测", () => {
+  it.each([
+    "现在这张画像我按你的确认保存。",
+    "画像已保存，可在 /profile 查看。",
+    "我已经把定位结果写入画像了。",
+  ])("识别已保存谎报：%s", (text) => {
+    expect(claimsProfileSave(text)).toBe(true);
+  });
+  it.each([
+    "保存前来源审阅：以下是本次待保存对象；当前尚未保存。",
+    "仅在你明确确认并且当前允许画像写入后才会保存上述定位目标。",
+    "这次还没有把结果写入求职画像。",
+    "你希望先明确哪个方向？",
+  ])("不误判保存前/未保存/无关文本：%s", (text) => {
+    expect(claimsProfileSave(text)).toBe(false);
   });
 });
