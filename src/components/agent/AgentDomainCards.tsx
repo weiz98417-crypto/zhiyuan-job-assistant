@@ -490,6 +490,7 @@ export function ResumeDraftCard({ payload, onSend }: { payload: Record<string, u
           <span className="text-xs font-medium text-[var(--color-text)]">简历优化草稿</span>
           <span className="text-[11px] text-[var(--color-muted)]">{textValue(payload.sectionId)}</span>
           {payload.readBackVerified === true && <span className="ml-auto inline-flex items-center gap-1 text-[11px] text-emerald-600"><CheckCircle size={12} />已持久化并回读</span>}
+          <a href="/cv" className={`${payload.readBackVerified === true ? "" : "ml-auto "}inline-flex items-center gap-1 text-[11px] text-[var(--color-primary)] hover:underline`}>逐条核对 <ExternalLink size={11} /></a>
         </div>
         <div className="space-y-3 p-3">
           {loading && <div className="flex items-center gap-2 py-4 text-xs text-[var(--color-muted)]"><Loader2 size={14} className="animate-spin" />加载完整草稿…</div>}
@@ -503,6 +504,9 @@ export function ResumeDraftCard({ payload, onSend }: { payload: Record<string, u
               <section key={draftId || index} className="overflow-hidden rounded-[var(--radius-sm)] border border-[var(--color-divider)]">
                 <div className="flex items-center gap-2 bg-[var(--color-bg)] px-3 py-2">
                   <span className="text-xs font-semibold text-[var(--color-text)]">{textValue(draft.label || draft.title) || `方案 ${index + 1}`}</span>
+                  {draft.advisory === true && (
+                    <span className="rounded-full bg-amber-100 px-1.5 py-0.5 text-[10px] font-medium text-amber-700">仅供参考</span>
+                  )}
                   {textValue(draft.approach) && <span className="text-[11px] text-[var(--color-muted)]">{textValue(draft.approach)}</span>}
                   <button type="button" disabled={!draftId || Boolean(submitting)} onClick={() => selectDraft(draftId)} className="ml-auto inline-flex items-center gap-1.5 rounded-[var(--radius-sm)] bg-[var(--color-primary)] px-3 py-1.5 text-xs font-medium text-white disabled:opacity-50">
                     {submitting === draftId ? <Loader2 size={12} className="animate-spin" /> : <Check size={12} />}选择此方案
@@ -518,6 +522,32 @@ export function ResumeDraftCard({ payload, onSend }: { payload: Record<string, u
                     <div className="whitespace-pre-wrap break-words text-xs leading-5 text-[var(--color-text)]">{content || "无"}</div>
                   </div>
                 </div>
+                {draft.advisory === true && (() => {
+                  const factuality = (draft.factuality && typeof draft.factuality === "object" ? draft.factuality : {}) as Record<string, unknown>;
+                  const flagged = Array.isArray(factuality.flagged) ? factuality.flagged as Array<Record<string, unknown>> : [];
+                  return (
+                    <details className="border-t border-amber-200 bg-amber-50/50 px-3 py-2">
+                      <summary className="cursor-pointer text-[11px] font-medium text-amber-800">
+                        {flagged.length > 0
+                          ? `判官指出 ${flagged.length} 处无材料依据 — 选用前请展开核对`
+                          : "此方案被判「仅供参考」— 展开查看原因"}
+                      </summary>
+                      <ul className="mt-1.5 max-h-48 space-y-1 overflow-y-auto">
+                        {flagged.map((item, itemIndex) => (
+                          <li key={itemIndex} className="text-[11px] leading-relaxed text-[var(--color-text)]">
+                            <span className="font-medium">{textValue(item.item) || textValue(item.reason)}</span>
+                            {textValue(item.item) && textValue(item.reason) && (
+                              <span className="text-[var(--color-muted)]"> — {textValue(item.reason)}</span>
+                            )}
+                          </li>
+                        ))}
+                        {flagged.length === 0 && (
+                          <li className="text-[11px] text-[var(--color-muted)]">{textValue(factuality.advisoryReason) || "未取到判定条目，请谨慎选用。"}</li>
+                        )}
+                      </ul>
+                    </details>
+                  );
+                })()}
               </section>
             );
           })}

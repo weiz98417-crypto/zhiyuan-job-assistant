@@ -103,4 +103,38 @@ describe("票21 Q15/Q33：advisory 方案应用守卫", () => {
     await waitFor(() => expect(onSelect).toHaveBeenCalledWith(CLEAN_VARIANT.content));
     expect(screen.queryByRole("alertdialog")).toBeNull();
   });
+
+  it("票21 步骤7：advisory 方案卡常驻标注判定条目，无需先点选用", async () => {
+    mockFetch([ADVISORY_VARIANT]);
+    renderPanel();
+    fireEvent.click(screen.getByRole("button", { name: /生成方案/ }));
+    await screen.findByRole("button", { name: /选用此方案/ });
+
+    // 未点选用、未弹确认框，判定条目已可见
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(screen.getByText(/判官指出 2 处无材料依据/)).toBeTruthy();
+    expect(screen.getByText("熟悉 RAG 检索增强生成链路")).toBeTruthy();
+    expect(screen.getByText(/SOURCE 未明确可独立完成数据提取/)).toBeTruthy();
+  });
+
+  it("票21 步骤7：非 advisory 方案不显示判定标注", async () => {
+    mockFetch([CLEAN_VARIANT]);
+    renderPanel();
+    fireEvent.click(screen.getByRole("button", { name: /生成方案/ }));
+    await screen.findByRole("button", { name: /选用此方案/ });
+    expect(screen.queryByText(/判官指出/)).toBeNull();
+  });
+
+  it("票21 步骤7：advisory 但无判定条目时不说「0 处无材料依据」，改给原因", async () => {
+    mockFetch([{
+      ...CLEAN_VARIANT,
+      advisory: true,
+      factuality: { advisoryReason: "忠实度评分 0.6 低于阈值", flagged: [] },
+    }]);
+    renderPanel();
+    fireEvent.click(screen.getByRole("button", { name: /生成方案/ }));
+    await screen.findByRole("button", { name: /选用此方案/ });
+    expect(screen.queryByText(/判官指出 0 处/)).toBeNull();
+    expect(screen.getByText(/此方案被判「仅供参考」/)).toBeTruthy();
+  });
 });

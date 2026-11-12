@@ -138,6 +138,9 @@ function draftToDTO(draft: ResumeDraftRecord) {
     label: content.label || draft.title,
     content: content.content || patches[0]?.proposedContent || "",
     approach: content.approach || "",
+    // 票21 步骤7：advisory 与判定条目须暴露给草稿卡，否则聊天里选方案时看不到「仅供参考」与可疑项。
+    advisory: content.advisory === true,
+    factuality: content.factuality || null,
     patches,
     integrity: parseJson(draft.integrity_json),
     createdAt: draft.created_at,

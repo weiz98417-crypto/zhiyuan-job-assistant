@@ -48,6 +48,29 @@ const VARIANT_COLORS: Record<string, string> = {
   "通用": "border-l-gray-400 bg-gray-50/50 dark:bg-gray-950/10",
 };
 
+/** 票21 Q31：hallucination 有 item 给「片段 — reason」，faithfulness 无 item 只给 reason。 */
+function FlaggedItemList({ items, fallbackReason }: {
+  items: NonNullable<OptimizeVariant["factuality"]>["flagged"];
+  fallbackReason?: string;
+}) {
+  const list = items || [];
+  if (list.length === 0) {
+    return <p className="text-[11px] text-[var(--color-muted)]">{fallbackReason || "未取到判定条目，请谨慎应用。"}</p>;
+  }
+  return (
+    <ul className="space-y-1 max-h-48 overflow-y-auto">
+      {list.map((item, index) => (
+        <li key={`${item.scorer}-${item.kind}-${index}`} className="text-[11px] leading-relaxed text-[var(--color-text)]">
+          <span className="font-medium">{item.item || item.reason}</span>
+          {item.item && item.reason && (
+            <span className="text-[var(--color-muted)]"> — {item.reason}</span>
+          )}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 export default function OptimizePanel({
   sectionContent,
   sectionId,
@@ -566,6 +589,18 @@ export default function OptimizePanel({
                     <p className="text-sm text-[var(--color-text)] whitespace-pre-wrap leading-relaxed mb-2">
                       {v.content}
                     </p>
+                    {v.advisory === true && (
+                      <details className="mb-2 rounded-[var(--radius-sm)] border border-amber-200 dark:border-amber-800 bg-amber-50/50 dark:bg-amber-950/10 px-2.5 py-1.5">
+                        <summary className="cursor-pointer text-[11px] font-medium text-amber-800 dark:text-amber-300">
+                          {(v.factuality?.flagged || []).length > 0
+                            ? `判官指出 ${(v.factuality?.flagged || []).length} 处无材料依据 — 展开逐条核对`
+                            : `此方案被判「仅供参考」— 展开查看原因`}
+                        </summary>
+                        <div className="mt-1.5">
+                          <FlaggedItemList items={v.factuality?.flagged} fallbackReason={v.factuality?.advisoryReason} />
+                        </div>
+                      </details>
+                    )}
                     <WarmButton
                       variant="primary"
                       size="sm"
@@ -592,21 +627,9 @@ export default function OptimizePanel({
                           此方案被判「仅供参考」：判官指出 {(pendingAdvisory.factuality?.flagged || []).length} 处无材料依据的内容。
                           应用后这些表述会进入你的简历，请逐条核对是否属实。
                         </p>
-                        <ul className="space-y-1 mb-2 max-h-48 overflow-y-auto">
-                          {(pendingAdvisory.factuality?.flagged || []).map((item, index) => (
-                            <li key={`${item.scorer}-${item.kind}-${index}`} className="text-[11px] leading-relaxed text-[var(--color-text)]">
-                              <span className="font-medium">{item.item || item.reason}</span>
-                              {item.item && item.reason && (
-                                <span className="text-[var(--color-muted)]"> — {item.reason}</span>
-                              )}
-                            </li>
-                          ))}
-                          {(pendingAdvisory.factuality?.flagged || []).length === 0 && (
-                            <li className="text-[11px] text-[var(--color-muted)]">
-                              {pendingAdvisory.factuality?.advisoryReason || "未取到判定条目，请谨慎应用。"}
-                            </li>
-                          )}
-                        </ul>
+                        <div className="mb-2">
+                          <FlaggedItemList items={pendingAdvisory.factuality?.flagged} fallbackReason={pendingAdvisory.factuality?.advisoryReason} />
+                        </div>
                         <div className="flex items-center gap-2">
                           <WarmButton
                             variant="primary"
