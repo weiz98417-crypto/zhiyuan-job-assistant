@@ -1,8 +1,8 @@
 # 定位任务写入治理归位（F6 / F2 / F22 / F24 / F25）
 
 Type: grilling
-Status: open
-Blocked by: F6 治理事实子代理（effect 解析 / 合法写画像路径 / 拒绝与开 gate 先后 / agent 说明书 / ADR 背书 / state 存储位置）
+Status: in_progress
+Blocked by: F6 治理事实子代理（已解除，8 项事实见下）
 
 ## Question
 
@@ -59,6 +59,24 @@ Blocked by: F6 治理事实子代理（effect 解析 / 合法写画像路径 / �
 8. **F23 显式「请记住」→ 记忆候选**（Q25）：不启动 mine_profile 挖掘；候选→/memory 确认→生效；结构化底线确认后同步进画像字段
 9. **历史会话补救能力**（Q28）：一次性重放/补写，用户显式触发；重放严格受 Q23 场次边界约束。**用本库会话1做验收**
 
+## 实施进展（2026-11-12）
+
+### 步骤 1 已落地并双证（F24 fail-closed + 新会话 scene 建立）
+
+**计划缺口与裁定**：Q23 只定「scene 为 null 返回空」，未定新会话如何获得 scene。查实 `careerPositioningScene` 仅由 `reset` 建立，而 reset effect=high_risk_write 被 guidance 策略拒（`resolveToolEffectForCall` 仅 start/stage_prompt/answer 返 guide），真实调用序列从无 reset（fixture 三会话均无 scene）。**字面 fail-closed 会让 answer 永抛、start 永停 stage 0，引导整体死掉**。用户裁定 **路径 B**：start 无 scene 时以当前最新用户 turn 自动建边界 + 放宽 scene 校验。
+
+**改动**：
+- `career-positioning-result.ts:60` `scopeCareerPositioningMessages`：scene 为 null 返回 `[]`（原返回全部消息）。receipt 守卫（已完成重置但 scene 丢失→throw）保留。
+- `career-positioning-result.ts:24` `parseCareerPositioningScene`：去掉「边界内容必须命中 isCareerPositioningReset」语义校验，改非空校验；完整性仍由 kind/version + contentHash + boundaryIndex（唯一真实 user turn、内容/hash 匹配）守住。重置短语校验对服务端写入的 scene 非必需（用户裁定 B）。
+- `profile-sop-service.ts`：action=start 且无 scene → 以最新 user turn 建 nextScene，写 agent_state（带 expectedInterviewCheckpointVersion 乐观并发）+ 独立读回校验；answer/complete 无 scene → 抛「定位场次未建立，请先调用 start」（need_user_input）。start 已有 scene 不覆盖。
+- `action-tool-risk.ts` mine_profile targets 补 **「session」**（原仅 profile/memory）。**e2e 挖出的治理根因**：start 自动建 scene 写 sessions.agent_state，被 `assertAgentWriteAllowed`「工具风险声明遗漏实际写入：session」拒（effect_state=not_executed）。mine_profile 确实写 session（reset 一直如此，生产从未触发因测试直调 service 绕过治理）→ 补全声明属修根因，非绕过。正常定位 writePolicy=allowed 通过；noProfileWrite 只拦 profile 域不拦 session。
+
+**门禁**：tsc 仅 2 既有错误；eslint 0 error；定位相关 14 文件 150 例 + 治理 23 例全绿。新增回归 red→green 带对照组（短路 fail-closed → 1 红 3 对照绿）。旧契约测试（无 scene 即 fail-open）适配为先建 scene：persistence/source-confirmation/lifecycle-persistence/natural-worker-save/worker-confirmation/delivery/grounding-regression 及 postgres 孪生。
+
+**e2e 实证**（fixture 库，worker 重建重启后）：新会话5 发「帮我做自我定位」→ mine_profile start **succeeded**，`sessions[5].agent_state_json.careerPositioningScene` 落库（startAfterContent=「帮我做自我定位」，startAfterTurnId=run:…:input:54），引导问题正常返回。对照：修复前会话4 start failed（session 写域遗漏）。
+
+**已知边界**：writePolicy=forbidden（「仅本会话讨论」）会拦 session 写→scene 不建立→引导 fail-closed；该场景模型通常不调 start，待步骤4 交接设计一并考量。grounding/可用性守卫（isUsableCareerPositioningResponse、hasUnsupportedPositioningClaims）依赖 scoped 消息含当前用户原文，scene 建立后正常。
+
 ## 连带缺陷清单（本票范围内）
 
 | 编号 | 缺陷 | 状态 |
@@ -66,7 +84,7 @@ Blocked by: F6 治理事实子代理（effect 解析 / 合法写画像路径 / �
 | F6 | guidance 策略硬拒收尾写入，不开审批门（P0） | 方向已定 Q19=(c)，落地待事实 |
 | F2 | 助手谎报「已保存」但无写入调用/落库（P1） | 已定 Q20=(c) |
 | F22 | 引导提问被投影层判 silent 整个丢弃，run 永久 waiting_user（P0） | 已定 Q21=(a) |
-| F24 | 画像挖掘续跑串用面试语料（P1） | 待事实 |
+| F24 | 画像挖掘续跑串用面试语料（P1） | **已修（步骤1：fail-closed + start 自动建 scene + session 写域声明）** |
 | F25 | 模型转述用户原话即 `need_user_input` + `recoverable=false` → run failed（P1） | 已定 Q22=(c) |
 | F23 | 显式「请记住」无落地路径，`memory_*` 七表全 0 行而三闸均 open（P1） | **未 grill**，与本票共用 mine_profile 入口，需在收口时一并判定是否同因 |
 
