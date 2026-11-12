@@ -50,4 +50,11 @@ describe("server profile SOP tool", () => {
     boundaries.runProfileSop.mockRejectedValue(new Error("请明确确认已展示的定位结果后再保存"));
     expect(await mineProfile.handler({ action: "complete" }, context)).toMatchObject({ success: false, errorCategory: "need_user_input", recoverable: false });
   });
+
+  it("marks a non-verbatim answer as recoverable so the run is not killed (F25)", async () => {
+    boundaries.runProfileSop.mockRejectedValue(new Error("请提供当前用户原文（可逐字引用其中片段），不能改写或归纳；请用原文重试"));
+    expect(await mineProfile.handler({ action: "answer", answer: "转述后的回答" }, context)).toMatchObject({
+      success: false, errorCategory: "need_user_input", recoverable: true,
+    });
+  });
 });

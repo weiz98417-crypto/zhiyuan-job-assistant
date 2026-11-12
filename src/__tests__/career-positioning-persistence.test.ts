@@ -207,6 +207,16 @@ describe("career positioning confirmation persistence", () => {
     expect(await repositories.profiles.get(USER_ID)).toBeUndefined();
   });
 
+  it("accepts a verbatim quoted substring of the latest user turn but rejects a paraphrase (F25)", async () => {
+    const { repositories, messages, conversationId, runProfileSop, sceneTurn } = await harness();
+    await repositories.sessions.update(conversationId, USER_ID, { messages: [sceneTurn, ...messages] });
+    // latest scoped user turn is "先给我阶段性结论"; a verbatim substring (quote) is accepted,
+    await expect(runProfileSop({ userId: USER_ID }, { action: "answer", conversationId, answer: "阶段性结论" }))
+      .resolves.toMatchObject({ done: false });
+    // a paraphrase/rewrite is rejected with a retry hint (recoverable, not a hard match requirement)
+    await expect(runProfileSop({ userId: USER_ID }, { action: "answer", conversationId, answer: "阶段性总结" })).rejects.toThrow(/原文/);
+  });
+
   it("does not silently change scenes from a user's reset request without a successful reset", async () => {
     const { repositories, messages, conversationId, runProfileSop, sceneTurn, scene } = await harness();
     const previous = await runProfileSop({ userId: USER_ID }, { action: "stage_prompt", conversationId });

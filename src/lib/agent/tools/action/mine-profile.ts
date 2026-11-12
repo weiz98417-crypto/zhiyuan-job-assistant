@@ -20,10 +20,14 @@ async function handler(
     const message = error instanceof Error ? error.message : "画像 SOP 执行失败";
     const needsInput = /请提供|请明确|请先|来源证据|当前用户原文|Unknown action/.test(message);
     const denied = /不属于|来源不一致|来源会话不存在/.test(message);
+    // F25: an answer that does not quote the user verbatim, or a missing scene the model can
+    // re-establish by calling start, is model-correctable — recover the run instead of failing it.
+    // Explicit confirmation/content failures still require the user, so they stay non-recoverable.
+    const recoverable = /当前用户原文|场次未建立/.test(message);
     return {
       success: false, data: null, error: message,
       errorCategory: needsInput ? "need_user_input" : denied ? "policy_denied" : "permanent",
-      recoverable: false,
+      recoverable,
     };
   }
 }

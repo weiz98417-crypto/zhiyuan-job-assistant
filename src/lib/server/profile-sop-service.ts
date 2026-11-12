@@ -89,8 +89,12 @@ export async function runProfileSop(
     const saved = await confirmCareerPositioning(principal, { conversationId: conversationId!, artifact, confirmation: latest });
     return { ...saved, stage: 5, done: true, summary: `定位假设已保存：${saved.role}。原始来源已独立读回，可在 /profile 页面查看。` };
   }
-  if (action === "answer" && (!latest || input.answer?.trim() !== latest)) {
-    throw new Error("请提供当前用户原文，不能改写回答或补造确认");
+  if (action === "answer") {
+    const normalize = (value: string) => value.replace(/\s+/g, " ").trim();
+    const answerText = normalize(input.answer || "");
+    if (!latest || !answerText || !normalize(latest).includes(answerText)) {
+      throw new Error("请提供当前用户原文（可逐字引用其中片段），不能改写或归纳；请用原文重试");
+    }
   }
   if (!["start", "stage_prompt", "answer"].includes(action)) throw new Error(`Unknown action: ${action}`);
 
