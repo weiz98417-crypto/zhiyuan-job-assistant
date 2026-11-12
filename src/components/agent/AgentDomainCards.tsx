@@ -367,7 +367,10 @@ export function RunGateCard({
           {status === "pending" ? (
             <>
               <button type="button" disabled={!onDecision || submitting !== null} onClick={() => void decide("approved")} className="inline-flex items-center gap-1.5 rounded-[10px] bg-[var(--zhusha)] px-[18px] py-2 text-xs font-medium text-white transition-colors hover:bg-[var(--zhusha-deep)] disabled:opacity-50">
-                {submitting === "approved" ? <Loader2 size={13} className="animate-spin" /> : <Check size={13} />}批准并应用
+                {submitting === "approved" ? <Loader2 size={13} className="animate-spin" /> : <Check size={13} />}
+                {textValue(request.toolName) === "rollback_resume_edit_proposal" ? "批准并回滚"
+                  : textValue(request.toolName) === "discard_resume_edit_proposal" ? "批准并废弃"
+                  : "批准并应用"}
               </button>
               <button type="button" disabled={!onDecision || submitting !== null} onClick={() => void decide("denied")} className="inline-flex items-center gap-1.5 rounded-[10px] border border-[var(--hairline)] bg-[var(--color-surface)] px-[18px] py-2 text-xs font-medium text-[var(--body)] transition-colors hover:bg-[var(--surface-soft)] disabled:opacity-50">
                 {submitting === "denied" ? <Loader2 size={13} className="animate-spin" /> : <X size={13} />}拒绝
@@ -623,6 +626,7 @@ export function ResumeEditProposalCard({
                 <button
                   type="button"
                   disabled={!id || submitting !== null}
+                  title={!id ? "缺少提案编号，无法申请应用" : submitting !== null ? "正在处理其他操作，请稍候" : "提交应用申请，需你批准后才会写入简历"}
                   onClick={() => sendAction("apply")}
                   className="inline-flex items-center gap-1.5 rounded-[var(--radius-sm)] bg-[var(--color-primary)] px-3 py-1.5 text-xs font-medium text-white transition-opacity hover:opacity-90 disabled:opacity-50"
                 >
@@ -632,6 +636,7 @@ export function ResumeEditProposalCard({
                 <button
                   type="button"
                   disabled={!id || submitting !== null}
+                  title={!id ? "缺少提案编号，无法废弃" : submitting !== null ? "正在处理其他操作，请稍候" : "废弃此提案，不写入简历"}
                   onClick={() => sendAction("discard")}
                   className="inline-flex items-center gap-1.5 rounded-[var(--radius-sm)] border border-[var(--color-divider)] px-3 py-1.5 text-xs font-medium text-[var(--color-text)] transition-colors hover:bg-[var(--color-bg)] disabled:opacity-50"
                 >
@@ -644,6 +649,7 @@ export function ResumeEditProposalCard({
               <button
                 type="button"
                 disabled={!id || submitting !== null}
+                title={!id ? "缺少提案编号，无法回滚" : submitting !== null ? "正在处理其他操作，请稍候" : "回滚到应用前的简历版本"}
                 onClick={() => sendAction("rollback")}
                 className="inline-flex items-center gap-1.5 rounded-[var(--radius-sm)] border border-[var(--color-divider)] px-3 py-1.5 text-xs font-medium text-[var(--color-text)] transition-colors hover:bg-[var(--color-bg)] disabled:opacity-50"
               >

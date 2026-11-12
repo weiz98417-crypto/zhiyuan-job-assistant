@@ -244,3 +244,46 @@ describe("agent user-safe surface projection", () => {
     expect(JSON.stringify(view)).not.toContain("FIX16_TOOL_PRIVATE");
   });
 });
+
+describe("票21 F35：apply/rollback 结果字段须透传，否则回滚按钮永久禁用", () => {
+  const appliedPayload = {
+    type: "resume_edit_proposal_applied",
+    proposal: { id: "rep_abc", status: "applied", sectionId: "skills", proposedContent: "## 技能\n\n- SQL（熟练）" },
+    sectionId: "skills",
+    baseVersion: "v1",
+    baseHash: "fnv1a32:aaaa",
+    appliedHash: "fnv1a32:bbbb",
+    appliedVersion: "v2",
+    previousContent: "## 技能\n\n- SQL",
+    appliedContent: "## 技能\n\n- SQL（熟练）",
+    readBackVerified: true,
+    cvData: { activeVersion: "v2", versions: { v1: {}, v2: {} } },
+  };
+
+  it("保留 proposal.id 与内容字段——卡片据此启用回滚并显示正文", () => {
+    const view = projectToolResultForUser({ toolName: "apply_resume_edit_proposal", success: true, uiPayload: appliedPayload });
+    const payload = view.uiPayload as Record<string, unknown>;
+    expect((payload.proposal as Record<string, unknown>).id).toBe("rep_abc");
+    expect(payload.appliedContent).toBe("## 技能\n\n- SQL（熟练）");
+    expect(payload.previousContent).toBe("## 技能\n\n- SQL");
+    expect(payload.appliedVersion).toBe("v2");
+    expect(payload.appliedHash).toBe("fnv1a32:bbbb");
+  });
+
+  it("rollback 的 restoredContent/rollbackHash 同样透传", () => {
+    const view = projectToolResultForUser({
+      toolName: "rollback_resume_edit_proposal", success: true,
+      uiPayload: { type: "resume_edit_proposal_rolled_back", proposal: { id: "rep_abc", status: "rolled_back" }, restoredContent: "## 技能\n\n- SQL", rollbackHash: "fnv1a32:cccc" },
+    });
+    const payload = view.uiPayload as Record<string, unknown>;
+    expect(payload.restoredContent).toBe("## 技能\n\n- SQL");
+    expect(payload.rollbackHash).toBe("fnv1a32:cccc");
+    expect((payload.proposal as Record<string, unknown>).id).toBe("rep_abc");
+  });
+
+  it("cvData 有意不透传——整份简历卡片不需要且体积大", () => {
+    const view = projectToolResultForUser({ toolName: "apply_resume_edit_proposal", success: true, uiPayload: appliedPayload });
+    expect(JSON.stringify(view)).not.toContain("cvData");
+    expect(JSON.stringify(view)).not.toContain("activeVersion");
+  });
+});
