@@ -1,6 +1,6 @@
 import type { AgentTaskType, ResumeEditMode } from "@/lib/agent/task-contract";
 import type { IntentConstraints } from "@/lib/agent/intent-constraints";
-import { requestsPendingRejectionCandidate } from "@/lib/agent/pending-memory-intent";
+import { requestsPendingRejectionCandidate, requestsExplicitMemoryRemember } from "@/lib/agent/pending-memory-intent";
 import type { ImageIntakeResult } from "@/lib/agent/image-intake";
 import { routeImageIntake } from "@/lib/agent/image-intake-router";
 
@@ -41,6 +41,9 @@ export function resolveTaskOperation(
 ): TaskOperationPlan {
   text = text.split(/(?:\bJD|\bOffer|岗位描述|简历原文|拒信原文)\s*[：:]/i)[0];
   if (requestsPendingRejectionCandidate(text) && constraints.writePolicy !== "forbidden") return { operation: "request", phase: "await_approval", writeScope: ["memory_candidate"] };
+  // Ticket 22 F23: an explicit "请记住 X" routes to the memory-candidate channel (remember_fact),
+  // not mine_profile mining; grant only memory_candidate scope.
+  if (requestsExplicitMemoryRemember(text) && constraints.writePolicy !== "forbidden") return { operation: "request", phase: "await_approval", writeScope: ["memory_candidate"] };
   if (constraints.writePolicy === "allowed" && !/不要|不更新|只解释|如何|怎么/.test(text)
     && /(?:投递|申请).{0,20}(?:状态更新|更新为|改为|加入追踪)|(?:加入|添加).{0,12}(?:投递|追踪)/.test(text)) {
     return { operation: "execute", phase: "execute", writeScope: ["application"] };

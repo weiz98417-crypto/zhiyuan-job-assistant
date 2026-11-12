@@ -52,6 +52,7 @@ import { updateApplicationStatusTool } from "./action/update-application-status"
 import { transferToAgent } from "./action/transfer-to-agent";
 import { delegateResearch } from "./action/delegate-research";
 import { logRejectionNotice } from "./action/log-rejection-notice";
+import { rememberFact } from "./action/remember-fact";
 
 // Interview tools
 import { generateInterviewQuestions, scoreInterviewAnswer } from "./interview-tools";
@@ -118,6 +119,7 @@ registry.register(updateReportMetadata);
 registry.register(trackApplicationTool);
 registry.register(updateApplicationStatusTool);
 registry.register(logRejectionNotice);
+registry.register(rememberFact);
 registry.register(transferToAgent);
 registry.register(delegateResearch);
 

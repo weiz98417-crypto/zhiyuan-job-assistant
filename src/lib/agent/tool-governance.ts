@@ -653,6 +653,19 @@ export const TOOL_GOVERNANCE_REGISTRY: Record<string, ToolGovernance> = {
     successContract: "Parse a pasted rejection notice into a closed label set with an evidence quote and return the candidate memory id; activation waits for user confirmation in memory governance.",
     userVisibleNameZh: "记录拒信原因",
   }),
+  remember_fact: meta({
+    writeDomain: "memory_candidate",
+    name: "remember_fact",
+    effect: "write",
+    allowedTaskTypes: ["profile_update", "general_chat", "interview_coaching", "job_search", "offer_evaluation"],
+    agentAllowlist: ["general", "profile", "interview", "evaluate", "offer"],
+    documentTypes: ["profile"],
+    // 候选态写入、等用户确认——不是 verified write，不套读回门
+    requiresUserConfirmation: false,
+    requiresReadBack: false,
+    successContract: "Write explicit user 'please remember' facts as pending memory admission candidates with an evidence quote; activation waits for user confirmation in memory governance.",
+    userVisibleNameZh: "记住这件事",
+  }),
   transfer_to_agent: meta({
     name: "transfer_to_agent",
     effect: "read",

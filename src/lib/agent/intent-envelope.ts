@@ -26,7 +26,7 @@ import {
 } from "@/lib/agent/guided-session-state";
 
 import { deriveIntentConstraints, type IntentConstraints } from "@/lib/agent/intent-constraints";
-import { requestsPendingRejectionCandidate } from "@/lib/agent/pending-memory-intent";
+import { requestsPendingRejectionCandidate, requestsExplicitMemoryRemember } from "@/lib/agent/pending-memory-intent";
 import { isTaskContinuation } from "@/lib/agent/task-operation";
 import { readApplicationOfferFollowup } from "@/lib/agent/offer-handoff";
 export type { IntentConstraints, IntentWritePolicy } from "@/lib/agent/intent-constraints";
@@ -364,7 +364,7 @@ function fallbackIntent(
     if (/\b(pdf|download|export|markdown|md|导出|下载)\b/i.test(content)) return "file_export";
     return hasResumeWriteIntent(content) ? "resume_edit" : "resume_query";
   }
-  if (input.agentId === "profile") return hasProfileWriteIntent(content) ? "profile_update" : "general_chat";
+  if (input.agentId === "profile") return hasProfileWriteIntent(content) || requestsExplicitMemoryRemember(content) ? "profile_update" : "general_chat";
   return "general_chat";
 }
 

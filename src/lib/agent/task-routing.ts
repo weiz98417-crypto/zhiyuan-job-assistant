@@ -17,7 +17,7 @@ import {
   type GuidedSessionState,
 } from "@/lib/agent/guided-session-state";
 import { isLegalTaskTransition } from "@/lib/agent/task-journey";
-import { requestsPendingRejectionCandidate } from "@/lib/agent/pending-memory-intent";
+import { requestsPendingRejectionCandidate, requestsExplicitMemoryRemember } from "@/lib/agent/pending-memory-intent";
 import { readApplicationOfferFollowup } from "@/lib/agent/offer-handoff";
 import {
   detectNegatedWriteIntent,
@@ -375,9 +375,11 @@ export function routeAgentTask(input: {
   if (agentId === "interview") return buildRouteDecision({ taskType: "interview_coaching", auditSummary: "agent:interview" });
   if (isReferenceResumeSaveIntent(content)) return buildRouteDecision({ taskType: "reference_resume_save", auditSummary: "intent:reference_resume_save" });
   if (agentId === "profile") {
+    const profileWrite = isProfileWriteIntent(content);
+    const rememberRequest = requestsExplicitMemoryRemember(content);
     return buildRouteDecision({
-      taskType: isProfileWriteIntent(content) ? "profile_update" : null,
-      auditSummary: isProfileWriteIntent(content) ? "intent:profile_write" : "agent:profile:chat",
+      taskType: profileWrite || rememberRequest ? "profile_update" : null,
+      auditSummary: profileWrite ? "intent:profile_write" : rememberRequest ? "intent:remember_request" : "agent:profile:chat",
     });
   }
   if (agentId === "resume" || documentType === "resume") {

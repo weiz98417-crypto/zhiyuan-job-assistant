@@ -246,6 +246,13 @@ export const ACTION_TOOL_RISK_AUDIT: ActionToolRiskRecord[] = [
     requiresVerifiedWrite: false,
   },
   {
+    toolName: "remember_fact",
+    risk: "low-risk-write",
+    targets: ["memory"],
+    summary: "Writes explicit user 'please remember' facts as pending memory admission candidates; activation requires user confirmation.",
+    requiresVerifiedWrite: false,
+  },
+  {
     toolName: "update_application_status",
     risk: "high-risk-write",
     targets: ["application"],

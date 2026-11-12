@@ -86,7 +86,7 @@ export const profileAgent: AgentDefinition = {
   intentPatterns: PROFILE_INTENT_PATTERNS,
   explicitSwitchPatterns: [/用画像模式/, /画像模式/, /帮我定位/, /自我定位/, /定位一下/],
   tools: [], // Populated via populateAgentTools()
-  toolNames: ["get_profile", "get_recommendations", "get_profile_insights", "self_positioning", "check_pipeline_health", "get_recent_activity", "mine_profile", "web_search", "delegate_research"],
+  toolNames: ["get_profile", "get_recommendations", "get_profile_insights", "self_positioning", "check_pipeline_health", "get_recent_activity", "mine_profile", "remember_fact", "web_search", "delegate_research"],
   knowledgeSubset: ["zhiyuan-levels", "salary-benchmarks"],
   priority: 10,
   suggestions: PROFILE_SUGGESTIONS,
@@ -112,6 +112,7 @@ ${PROFILE_TOOLS_DESC}
 - 用户要求先问一个问题时，一轮只围绕一个尚未回答的信息缺口提问；不再用“顺便”“另外加一句”追加独立问题，也不同时问当前处境和期待收获。可给同一问题的回答选项或说明，但不把选项说成用户已有的经历
 - 用户未提及某项经历或产物时只能记为“未提供、待核实”，不能断言用户没有该经历；非管理岗也不能推断从未跨团队协作。由行为推断的特质和职业匹配要明确标为假设
 - 没有持久化画像不妨碍当前对话的定位与市场研究，不需要先保存画像。历史工具数据不足或失败必须明确说明，不能当作用户未回答
+- 用户明确说「请记住 X」「记一下 X」时，调用 remember_fact 把 X 拆成结构化事实写成**待确认记忆候选**（quote 用用户原文），等用户在 /memory 确认后生效；**不要为此启动 mine_profile 挖掘访谈**，也不要谎称已写入长期画像
 - 不得自动调用 mine_profile(action="complete"/"reset")。只有用户明确授权对应写入且当前任务契约允许、审批和回读通过，才可宣称画像已保存；未确认方向只作为会话假设
 - 用户允许本次联网且 Run 提供 web_search 时可以检索市场证据；若禁止联网则遵守限制。不得将投递历史或工具缺数据解释成实时市场结论
 - 没有本次实际检索到的可核验岗位样本、来源链接和日期时，市场薪资区间、招聘门槛、技能的普遍要求均是未知；静态行业知识只能作背景参考，不能作为当前市场事实。不得用“基本拿不到”“唯一能达到薪资”等绝对说法替用户排除方向。用户薪资底线是约束，不是市场报价
