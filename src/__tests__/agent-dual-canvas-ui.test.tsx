@@ -154,6 +154,25 @@ describe("AgentRunToolbar 状态语义", () => {
     const button = screen.getByRole("button", { name: /撤销中/ }) as HTMLButtonElement;
     expect(button.disabled).toBe(true);
   });
+
+  it("撤销横幅显示中文段落名与相对时间，不直显原始字段", () => {
+    render(createElement(RollbackProposalBanner, {
+      sectionId: "skills", updatedAt: new Date(Date.now() - 2 * 3600000).toISOString(), rollingBack: false, disabled: false, onRollback: noop,
+    }));
+    expect(screen.getByText(/技能/)).toBeTruthy();
+    expect(screen.getByText(/2 小时前/)).toBeTruthy();
+    expect(screen.queryByText(/section:/)).toBeNull();
+    expect(screen.queryByText(/updated:/)).toBeNull();
+  });
+
+  it("撤销横幅关闭按钮触发 onDismiss", () => {
+    const onDismiss = vi.fn();
+    render(createElement(RollbackProposalBanner, {
+      sectionId: "skills", updatedAt: new Date().toISOString(), rollingBack: false, disabled: false, onRollback: noop, onDismiss,
+    }));
+    fireEvent.click(screen.getByRole("button", { name: "关闭撤销提示" }));
+    expect(onDismiss).toHaveBeenCalled();
+  });
 });
 
 describe("LandingCelebration 上岸时刻(任务 5.1)", () => {

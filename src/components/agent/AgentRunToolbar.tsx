@@ -7,8 +7,28 @@
  * (resume/pause/cancel/rollback 是 durable Run 语义,不下沉)。
  */
 
-import { Play, Pause, RotateCcw, XCircle } from "lucide-react";
+import { Play, Pause, RotateCcw, XCircle, X } from "lucide-react";
 import type { AgentArtifactRef } from "@/lib/agent/task-journey";
+
+const RESUME_SECTION_LABELS: Record<string, string> = {
+  summary: "个人简介",
+  experience: "工作经历",
+  projects: "项目经历",
+  education: "教育经历",
+  skills: "技能",
+};
+
+function proposalRelativeTime(updatedAt?: string): string {
+  if (!updatedAt) return "";
+  const date = new Date(updatedAt);
+  if (Number.isNaN(date.getTime())) return "";
+  const diffMins = Math.floor((Date.now() - date.getTime()) / 60000);
+  const diffHours = Math.floor(diffMins / 60);
+  if (diffMins < 1) return "刚刚";
+  if (diffMins < 60) return `${diffMins} 分钟前`;
+  if (diffHours < 24) return `${diffHours} 小时前`;
+  return date.toLocaleDateString("zh-CN", { month: "short", day: "numeric" });
+}
 
 function runStatusLabel(status: string): string {
   const labels: Record<string, string> = {
@@ -161,15 +181,18 @@ export interface RollbackProposalBannerProps {
   rollingBack: boolean;
   disabled: boolean;
   onRollback: () => void;
+  onDismiss?: () => void;
 }
 
-export function RollbackProposalBanner({ sectionId, updatedAt, rollingBack, disabled, onRollback }: RollbackProposalBannerProps) {
+export function RollbackProposalBanner({ sectionId, updatedAt, rollingBack, disabled, onRollback, onDismiss }: RollbackProposalBannerProps) {
+  const sectionLabel = sectionId ? RESUME_SECTION_LABELS[sectionId] || sectionId : "";
+  const timeLabel = proposalRelativeTime(updatedAt);
   return (
     <div className="mt-2 flex flex-shrink-0 flex-wrap items-center gap-2 rounded-[var(--radius-sm)] border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/30 dark:text-amber-200">
       <div className="min-w-0 flex-1">
         <span className="font-medium">最近简历修改可撤销</span>
-        {sectionId && <span className="ml-2">section: {sectionId}</span>}
-        {updatedAt && <span className="ml-2">updated: {updatedAt}</span>}
+        {sectionLabel && <span className="ml-2">「{sectionLabel}」段落</span>}
+        {timeLabel && <span className="ml-2">{timeLabel}</span>}
       </div>
       <button
         type="button"
@@ -181,6 +204,18 @@ export function RollbackProposalBanner({ sectionId, updatedAt, rollingBack, disa
         <RotateCcw size={13} />
         {rollingBack ? "撤销中" : "撤销"}
       </button>
+      {onDismiss && (
+        <button
+          type="button"
+          onClick={onDismiss}
+          disabled={disabled}
+          title="关闭提示（本会话不再显示）"
+          aria-label="关闭撤销提示"
+          className="inline-flex h-7 w-7 items-center justify-center rounded-[var(--radius-sm)] text-amber-900 transition-colors hover:bg-amber-100 disabled:cursor-not-allowed disabled:opacity-50 dark:text-amber-100 dark:hover:bg-amber-900/40"
+        >
+          <X size={13} />
+        </button>
+      )}
     </div>
   );
 }

@@ -1,6 +1,6 @@
 "use client";
 
-import { Suspense } from "react";
+import { Suspense, useState } from "react";
 import Link from "next/link";
 import { User, Bot } from "lucide-react";
 import { HandwritingTitle, WarmButton } from "@/components/design";
@@ -18,6 +18,14 @@ import { useAgentConversation } from "@/components/agent/use-agent-conversation"
 
 export type { CompletionInfo, EvalBlockProgress } from "@/components/agent/AgentDomainCards";
 export type { AgentPhase } from "@/components/agent/assistant-chat";
+
+const ROLLBACK_BANNER_WINDOW_MS = 24 * 60 * 60 * 1000;
+
+function isRecentRollbackProposal(updatedAt?: string): boolean {
+  if (!updatedAt) return false;
+  const time = Date.parse(updatedAt);
+  return Number.isFinite(time) && Date.now() - time <= ROLLBACK_BANNER_WINDOW_MS;
+}
 
 function AgentPageInner() {
   const {
@@ -115,6 +123,7 @@ function AgentPageInner() {
     displayMessages,
   } = useAgentConversation();
   const { closeMobileRail } = useWorkbenchRailControls();
+  const [rollbackDismissedForSession, setRollbackDismissedForSession] = useState<number | null>(null);
   const journeyRailNode = (
     <SessionList
       sessions={sessions}
@@ -235,13 +244,14 @@ function AgentPageInner() {
           />
         )}
 
-        {latestRollbackProposal && (
+        {latestRollbackProposal && isRecentRollbackProposal(latestRollbackProposal.updatedAt) && rollbackDismissedForSession !== currentSessionId && (
           <RollbackProposalBanner
             sectionId={latestRollbackProposal.sectionId}
             updatedAt={latestRollbackProposal.updatedAt}
             rollingBack={rollbackAction === "rollback"}
             disabled={streaming || rollbackAction !== null}
             onRollback={handleRollbackLatestProposal}
+            onDismiss={() => setRollbackDismissedForSession(currentSessionId)}
           />
         )}
 
