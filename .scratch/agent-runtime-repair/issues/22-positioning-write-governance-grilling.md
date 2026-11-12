@@ -140,7 +140,9 @@ Blocked by: F6 治理事实子代理（已解除，8 项事实见下）
 
 **门禁**：tsc 仅 2 既有错误、eslint 0；PG 集成 2 例——① 历史定位会话建立边界于首个 turn、重放可构建 artifact、重复调用幂等；② 混合会话显式 boundaryTurnId 只重放边界后 3 条、排除之前面试语料。定位批次 4 文件 43 例全绿。
 
-**剩余（浏览器阻塞）**：①「用户显式触发」的 UI/API 入口（按钮或路由调用该函数）——浏览器 MCP 断开无法做 UI 实测；② 票据要求的**会话1 浏览器验收**（会话1 现无 scene、含历史定位消息，本可用此函数建立边界并交接写入）待浏览器恢复后执行。后端能力与边界约束已由真实 PG 集成测试覆盖。
+**触发入口**：新增 `POST /api/profile/positioning/recover`（`app/api/profile/positioning/recover/route.ts`），鉴权后调用 `establishHistoricalPositioningScene`，body `{ conversationId, boundaryTurnId? }`；HTTP 测试 3 例（建立+重放+幂等、显式边界排除面试、缺参 400）绿。用户/前端可显式触发。
+
+**剩余（浏览器阻塞）**：① 前端可点击入口（按钮）——浏览器 MCP 断开无法做 UI 实测；② 票据要求的**会话1 浏览器验收**（会话1 现无 scene、含历史定位消息，可用该 API/按钮建立边界并交接写入）待浏览器恢复后执行。后端能力、边界约束与 HTTP 入口均已由真实 PG 集成测试覆盖。
 
 ## 连带缺陷清单（本票范围内）
 
