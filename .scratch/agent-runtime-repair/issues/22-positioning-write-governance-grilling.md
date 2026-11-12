@@ -96,6 +96,20 @@ Blocked by: F6 治理事实子代理（已解除，8 项事实见下）
 
 **门禁**：tsc 仅 2 既有错误；eslint 0 error；新回归 2 例 red→green 带对照（短路两处修复→子串例与 recoverable 例红，complete→false、改写→拒绝对照组绿）；综合 13 文件 136 例全绿。
 
+### 步骤 5 已落地（验收标准改「确认定位卡并交接画像更新」）
+
+`guided-session-state.ts:defaultExitConditions` career_positioning_guidance 退出条件由「用户确认定位卡**并写入画像**」改为「用户确认定位卡**并交接画像更新**」（Q26：把成功标准划在定位能控制的边界，下游写入成败由 profile_update 自己的契约负责，避免定位 run 因下游写失败而失败）。
+
+### 步骤 6 已落地（确认识别兜底：短语扩充 + 去全句锚定，带守卫）
+
+`career-positioning-result.ts` `isCareerPositioningConfirmation`：精确短语表扩充（就按这个/保存吧/可以保存/就这样/这么定）；新增**去全句锚定兜底**——短句（≤24 字）内含确认短语且**无否定、非疑问**时判为确认（如「那就按这个保存吧」）。**否定守卫**（先别/不要/不用/暂不/取消/改一下/纠正/重来…）拦住「先别保存」类误判（Q27 明确点名）；疑问结尾（？）不计；泛词「同意」不入兜底表（防「我同意做运营」误判）。**门禁**：tsc 仅 2 既有错误、eslint 0；Q27 回归 3 兜底 red→green + 精确/拒绝 11 对照绿；定位+意图+策略综合 12 文件 152 例全绿。
+
+### 步骤 4 现状（后端已具备并验证；UI 按钮待浏览器恢复后补）
+
+- **后端交接已存在且符合 Q19/Q29**：engine `positioningConfirmation` 成立时 `buildContractForTask("profile_update", latestInput, undefined, contract?.routing?.intentConstraints)`（durable-orchestrator-engine.ts:629-632）——换成 profile_update 契约但**原样携带 intentConstraints**（不扩写策略/白名单），即「传授权事实、不扩权」；mine_profile `requiresUserConfirmation:false`，complete 不再开第二道审批门（Q29 一次确认）。
+- **写入 + 读回**：`career-positioning-natural-worker-save.test.ts` 已端到端证明「自然总结→冻结来源审阅→确认→写入画像→读回摘要」；`career-positioning-service.persistCareerPositioning` 带独立读回校验。
+- **剩余**：定位卡「保存画像」**按钮 UI**（Q24/Q27 主路径）。当前确认只走文本；按钮需在 agent 消息渲染层挂卡片（assistant 消息 toolResult.careerPositioningReview → 卡片 + onSend("确认保存")）。**浏览器 MCP 断开、无法浏览器验证**，故本轮不落地未验证 UI；待浏览器恢复后按既有 `AgentToolCards` 分发器模式补卡片 + 组件测试 + 浏览器实测。文本兜底（步骤6）已可用。
+
 ## 连带缺陷清单（本票范围内）
 
 | 编号 | 缺陷 | 状态 |
