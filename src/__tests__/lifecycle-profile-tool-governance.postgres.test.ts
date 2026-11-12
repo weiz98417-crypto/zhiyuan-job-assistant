@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createPostgresFixture, type PostgresFixture } from "./helpers/postgres-fixture";
 import type { DurableAgentRunService } from "@/lib/agent/runtime/durable-agent-run";
+import { stableContentHash } from "@/lib/agent/verified-action";
 
 const harness = vi.hoisted(() => ({ runtime: null as DurableAgentRunService | null }));
 vi.mock("@/lib/agent/runtime/runtime-factory", () => ({
@@ -35,6 +36,16 @@ describe("LF001 production mine_profile handler with PostgreSQL and forbidden wr
       { role: "user", itemId: "lf001-original-answer", content: answer },
     ] : [])];
     const conversationId = await repositories.sessions.create({ title: "LF001真实工具禁写回归", messages }, userId);
+    if (action === "answer") {
+      // answer always follows a prior start in real flow; pre-establish the guidance scene
+      // (session guidance state) so the answer action itself stays read-only under forbidden writes.
+      const { saveCareerPositioningScene } = await import("@/lib/server/career-positioning-service");
+      await saveCareerPositioningScene(principal, conversationId, {
+        kind: "career_positioning_scene", version: 1,
+        startAfterTurnId: "lf001-original-opening", startAfterContent: opening,
+        startAfterContentHash: stableContentHash(opening),
+      });
+    }
     const { DurableAgentRunService } = await import("@/lib/agent/runtime/durable-agent-run");
     const { PostgresAgentRunStore } = await import("@/lib/agent/runtime/postgres-agent-run-store");
     const { PostgresToolAttemptStore } = await import("@/lib/agent/runtime/postgres-tool-attempt-store");
@@ -77,14 +88,14 @@ describe("LF001 production mine_profile handler with PostgreSQL and forbidden wr
     expect(realSop).toHaveBeenCalledExactlyOnceWith(principal, { action, answer: action === "answer" ? answer : undefined, conversationId });
     expect(outcome.attempt.status).toBe("succeeded");
     expect(outcome.attempt.result).toMatchObject({ success: true, errorCategory: "ok", data: {
-      done: false, sourceAuthority: "persistent_conversation", stage: action === "start" ? 1 : 2,
+      done: false, sourceAuthority: "persistent_conversation", stage: action === "start" ? 0 : 1,
     } });
     const result = outcome.attempt.result!;
     const data = result.data as { prompt: string; collected: Record<string, string> };
     expect(data.prompt.length).toBeGreaterThan(15);
     expect(data.prompt).toMatch(/[？?]/);
     expect(data.prompt).not.toMatch(/操作完成|没有完成|暂不可用|继续回答刚才/);
-    if (action === "answer") expect(data.collected.stage_1).toBe(answer);
+    if (action === "answer") expect(data.collected.stage_0).toBe(answer);
     expect(data).not.toHaveProperty("readBackVerified");
     expect(result).not.toHaveProperty("verifiedAction");
     expect(result.uiPayload?.gatedByReadBack).not.toBe(true);
@@ -92,7 +103,19 @@ describe("LF001 production mine_profile handler with PostgreSQL and forbidden wr
     expect(outcome.attempt.effectState).toBe("not_executed");
     expect(outcome.runDirective).toBe("continue");
     expect(await readCounts()).toEqual(before);
-    expect(await repositories.sessions.get(conversationId, userId)).toEqual(sessionBefore);
+    const sessionAfter = await repositories.sessions.get(conversationId, userId);
+    if (action === "start") {
+      // start establishes the guidance scene (session guidance state) even under forbidden writes;
+      // every other session field and all user-data tables stay untouched.
+      const beforeState = JSON.parse((sessionBefore!.agent_state_json as string) || "{}");
+      const afterState = JSON.parse((sessionAfter!.agent_state_json as string) || "{}");
+      const { careerPositioningScene: sceneAfter, ...afterRest } = afterState;
+      expect(afterRest).toEqual(beforeState);
+      expect(sceneAfter).toMatchObject({ startAfterTurnId: "lf001-original-opening" });
+      expect(sessionAfter!.messages_json).toEqual(sessionBefore!.messages_json);
+    } else {
+      expect(sessionAfter).toEqual(sessionBefore);
+    }
     const storedAttempt = (await database.database.query("SELECT status,effect_state,result_json FROM agent_tool_attempts WHERE id=$1", [outcome.attempt.id])).rows[0];
     expect(storedAttempt).toMatchObject({ status: "succeeded", effect_state: "not_executed" });
     expect(JSON.parse(storedAttempt.result_json)).toMatchObject({ success: true, data: { prompt: data.prompt } });

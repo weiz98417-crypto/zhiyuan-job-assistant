@@ -5,12 +5,30 @@ import { isCareerPositioningConfirmation, parseCareerPositioningScene, parseCare
 import { createHash } from "node:crypto";
 import { permitsProfileSignalCapture } from "@/lib/agent/profile-signal-capture-policy";
 import { acquireProfileCaptureScope } from "@/lib/server/profile-capture-lifecycle";
+import { withPostgresClient } from "@/lib/postgres";
 
 export async function loadCareerPositioningScene(principal: ExecutionPrincipal, conversationId: number | null): Promise<CareerPositioningScene | null> {
   if (conversationId === null) return null;
   const conversation = await getDataRepositories().sessions.get(conversationId, principal.userId);
   if (!conversation) throw new Error("定位来源会话不存在或不属于当前账号");
   return parseCareerPositioningScene(parseObject(conversation.agent_state_json ?? conversation.agentState).careerPositioningScene);
+}
+
+// Ticket 22 step 1: the positioning scene boundary is guidance session state (same class as
+// serverGuidedSession), not user long-term data, so it is persisted through its own channel that
+// bypasses the user-data write guard. It therefore still establishes under writePolicy=forbidden,
+// where mine_profile start/answer must otherwise stay read-only. Establish-once: the first boundary wins.
+export async function saveCareerPositioningScene(principal: ExecutionPrincipal, conversationId: number, scene: CareerPositioningScene): Promise<void> {
+  if (!Number.isSafeInteger(conversationId) || conversationId <= 0 || !principal.userId) throw new Error("无效的定位来源会话");
+  await withPostgresClient(async (client) => {
+    await client.query(`
+      UPDATE sessions
+      SET agent_state_json = jsonb_set(agent_state_json, '{careerPositioningScene}', $3::jsonb, true), updated_at = now()
+      WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL
+        AND jsonb_typeof(agent_state_json) = 'object'
+        AND (agent_state_json -> 'careerPositioningScene') IS NULL
+    `, [conversationId, principal.userId, JSON.stringify(scene)]);
+  });
 }
 
 export async function confirmCareerPositioning(principal: ExecutionPrincipal, input: {

@@ -3,7 +3,7 @@ import { loadExecutionConversation } from "@/lib/agent/runtime/execution-session
 import { buildCareerPositioningArtifact, isCareerPositioningConfirmation, isCareerPositioningReset, parseCareerPositioningScene, parseCareerPositioningReview, verifyCareerPositioningReview, scopeCareerPositioningMessages, type CareerPositioningScene, type PositioningMessage } from "@/lib/agent/career-positioning-result";
 import { getStagePrompt, type SOPState } from "@/lib/agent/profile-sop";
 import { getDataRepositories } from "@/lib/data-repositories";
-import { confirmCareerPositioning } from "@/lib/server/career-positioning-service";
+import { confirmCareerPositioning, saveCareerPositioningScene } from "@/lib/server/career-positioning-service";
 import { stableContentHash } from "@/lib/agent/verified-action";
 
 export interface ProfileSopInput {
@@ -35,23 +35,14 @@ export async function runProfileSop(
   if (action === "start" && !scene) {
     const startTurn = allMessages.findLast((message) => message.role === "user");
     if (startTurn?.itemId) {
-      const nextScene: CareerPositioningScene = {
+      await saveCareerPositioningScene(principal, conversationId!, {
         kind: "career_positioning_scene", version: 1,
         startAfterTurnId: startTurn.itemId, startAfterContent: startTurn.content,
         startAfterContentHash: stableContentHash(startTurn.content),
-      };
-      const nextState = { ...agentState, careerPositioningScene: nextScene };
-      const interviewState = parseState(conversation.interview_state_json ?? conversation.interviewState);
-      const updated = await repositories.sessions.update(conversationId!, principal.userId, {
-        agentState: nextState,
-        expectedInterviewCheckpointVersion: Number(interviewState.checkpointVersion) || 0,
       });
-      if (!updated) throw new Error("定位场次建立写入冲突，请刷新后重试");
       const readBack = await repositories.sessions.get(conversationId!, principal.userId);
-      if (!readBack || canonical(parseState(readBack.agent_state_json ?? readBack.agentState)) !== canonical(nextState)) {
-        throw new Error("定位场次建立读回校验失败");
-      }
-      scene = nextScene;
+      if (!readBack) throw new Error("定位场次建立读回校验失败");
+      scene = parseCareerPositioningScene(parseState(readBack.agent_state_json ?? readBack.agentState).careerPositioningScene);
     }
   }
   const messages = scopeCareerPositioningMessages(allMessages, scene);
