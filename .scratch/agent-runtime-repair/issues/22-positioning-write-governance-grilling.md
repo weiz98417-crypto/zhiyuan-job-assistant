@@ -110,12 +110,22 @@ Blocked by: F6 治理事实子代理（已解除，8 项事实见下）
 - **写入 + 读回**：`career-positioning-natural-worker-save.test.ts` 已端到端证明「自然总结→冻结来源审阅→确认→写入画像→读回摘要」；`career-positioning-service.persistCareerPositioning` 带独立读回校验。
 - **剩余**：定位卡「保存画像」**按钮 UI**（Q24/Q27 主路径）。当前确认只走文本；按钮需在 agent 消息渲染层挂卡片（assistant 消息 toolResult.careerPositioningReview → 卡片 + onSend("确认保存")）。**浏览器 MCP 断开、无法浏览器验证**，故本轮不落地未验证 UI；待浏览器恢复后按既有 `AgentToolCards` 分发器模式补卡片 + 组件测试 + 浏览器实测。文本兜底（步骤6）已可用。
 
+### 步骤 7 已落地（F2 谎报「已保存」治理：prompt 已有约束 + 确定性校验）
+
+**根因**：F2 定位收尾助手输出「现在这张画像我按你的确认保存」，但无写入调用/落库。
+
+**改动**（Q20=(c) prompt 约束 + 确定性校验双管；prompt 侧 profile-agent.ts:115 既有「审批和回读通过才可宣称已保存」约束保留）：
+- `career-positioning-result.ts` 新增纯检测器 `claimsProfileSave(text)`：逐句判定是否断言画像已保存/写入/更新（覆盖「已保存/把…写入画像/按你的确认保存/我已经…写入」等），并以**排除表**（尚未/没有/仅/只/需要确认/保存前/待验证/未经…）防止误判「保存前来源审阅」「当前尚未保存」等合法文本。
+- `durable-orchestrator-engine.ts`：发布前计算 `verifiedProfileSave`（`latestSuccessfulToolResult` 为 mine_profile 且 `data.done===true && data.readBackVerified===true`）；当 task 为 career_positioning_guidance/profile_update 且**无已校验写入却有保存断言**时，把文本替换为诚实更正「这次还没有把结果写入求职画像…」，堵住谎报。合法保存走 server-runner 早返回且 contract 已切 profile_update，`verifiedProfileSave=true` 不误伤。
+
+**门禁**：tsc 仅 2 既有错误、eslint 0 error（engine 2 个 unused warning 系 HEAD 既有）；纯检测器 7 例 + 引擎 F2 2 例（假保存 red→green + 无断言对照绿）；定位批次 8 文件 115 例全绿（含 natural-worker-save 合法保存未被误校正）。
+
 ## 连带缺陷清单（本票范围内）
 
 | 编号 | 缺陷 | 状态 |
 | --- | --- | --- |
 | F6 | guidance 策略硬拒收尾写入，不开审批门（P0） | 方向已定 Q19=(c)，落地待事实 |
-| F2 | 助手谎报「已保存」但无写入调用/落库（P1） | 已定 Q20=(c) |
+| F2 | 助手谎报「已保存」但无写入调用/落库（P1） | **已修（步骤7：prompt 既有约束 + claimsProfileSave 确定性校验）** |
 | F22 | 引导提问被投影层判 silent 整个丢弃，run 永久 waiting_user（P0） | 已定 Q21=(a) |
 | F24 | 画像挖掘续跑串用面试语料（P1） | **已修（步骤1：fail-closed + start 自动建 scene + session 写域声明）** |
 | F25 | 模型转述用户原话即 `need_user_input` + `recoverable=false` → run failed（P1） | **已修（步骤3：逐字子串 + recoverable）** |
