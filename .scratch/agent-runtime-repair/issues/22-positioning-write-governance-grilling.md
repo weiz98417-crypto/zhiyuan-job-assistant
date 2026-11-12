@@ -75,7 +75,15 @@ Blocked by: F6 治理事实子代理（已解除，8 项事实见下）
 
 **e2e 实证**（fixture 库，worker 重建重启后）：新会话5 发「帮我做自我定位」→ mine_profile start **succeeded**，`sessions[5].agent_state_json.careerPositioningScene` 落库（startAfterContent=「帮我做自我定位」，startAfterTurnId=run:…:input:54），引导问题正常返回。对照：修复前会话4 start failed（session 写域遗漏）。
 
-**已知边界**：writePolicy=forbidden（「仅本会话讨论」）会拦 session 写→scene 不建立→引导 fail-closed；该场景模型通常不调 start，待步骤4 交接设计一并考量。grounding/可用性守卫（isUsableCareerPositioningResponse、hasUnsupportedPositioningClaims）依赖 scoped 消息含当前用户原文，scene 建立后正常。
+**已知边界（已由步骤1 修订解决）**：初版 start 自动建立 scene 经 `repositories.sessions.update` 写，命中「写入授权」的用户数据守卫，`writePolicy=forbidden`（LF001）下被拒。用户裁定 **scene 属引导会话状态（同类 serverGuidedSession），forbidden 下也可写**：新增 `saveCareerPositioningScene`（`career-positioning-service.ts`，raw SQL `jsonb_set` 仅写 `careerPositioningScene`、建立一次即固定，绕过用户数据写守卫），start 改用它 + 独立读回。画像/记忆/用户数据仍严格禁写。LF001 更新：start 用例放宽 session 断言仅允许 `careerPositioningScene` 键（其余字段与所有用户数据表 0 变更）；answer 用例预置 scene（真实流程 answer 必在 start 之后），answer 本身仍完全只读。旧 stage 期望随边界语义更新（首 start 的 opening 为边界 → stage 0，answer → stage 1、collected.stage_0）。
+
+### 步骤 2 已落地（F22 引导提问投影）
+
+**根因**：F22 run 路由 `profile_update`（非 career_positioning_guidance，engine fallback 不覆盖），模型 charCount=0；`mine_profile` 无 TOOL_LABELS、无 safe uiPayload → `surface-projection.ts` 判 `silent` 丢弃，`data.prompt` 被 HIDDEN_KEY 隐藏 → 聊天列无问题、无从回答。
+
+**改动** `surface-projection.ts`：`projectAgentMessages` 改为有序循环，跟踪「本轮（最近 user 之后）是否已有实质 assistant 文本」；遇到 `mine_profile` 且 `data.done!==true`、`data.prompt` 非空（经 SENSITIVE 过滤 + safeAssistantText）时，若本轮无实质 assistant 文本，则把 prompt 投影成 **assistant 纯文本**（stage/branch/collected 不入投影）；模型已输出实质文本则不重复投影（防重复）；generic completion（操作完成/完成等）视为非实质并丢弃（噪声）。`done=true` 的完成结果保持 silent。
+
+**门禁**：tsc 仅 2 既有错误；eslint 0 error；投影 4 新回归（无文本→投影 / 有文本→不重复 / generic→投影并丢噪声 / done=true→silent 对照组）+ 综合 15 文件 169 例全绿。**未做浏览器 e2e**（浏览器 MCP 断开；F22 特定 charCount=0 场景难以在实时 e2e 强制复现，由投影单测覆盖；此前会话5 已观测引导问题可见且单次）。
 
 ## 连带缺陷清单（本票范围内）
 
