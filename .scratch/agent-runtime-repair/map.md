@@ -53,7 +53,7 @@
 - E2E 内容质量的验收阈值和自动裁判 rubric（等 ticket 18）。
 - 测试契约滞后项如何更新（handoff 白名单扩/收等票 15；lifecycle/manifest/evaluate_jd 断言等票 16）；未提交源码已由票 02 全量保留为主题提交。
 - 旧 loop 兼容壳最终是删除还是保留 410（等 ticket 17）。
-- **定位任务写入治理归位**（[票 22](issues/22-positioning-write-governance-grilling.md)，**决议已定 Q19–Q29，代码未动**）：**定位本体只读、收尾交接 profile_update**（Spec 03:21 与 architecture:510 背书，脚手架已备好；原推荐的「guidance + 收尾开 gate」经查**现码走不通**——两层拒绝都在 gate 之前）。定位卡按钮一次确认、传授权事实不扩权；F24 fail-closed 止住跨任务语料污染；F22 引导提问投影为 assistant 纯文本；F25 失败改可恢复；F23「请记住」直写记忆候选。9 步实施顺序见票内。
+- **定位任务写入治理归位**（[票 22](issues/22-positioning-write-governance-grilling.md)，**步骤1–9 后端逻辑/服务/API 均已落地并提交；剩余 UI 见 [票24](issues/24-positioning-ui-surfaces.md)**）：**定位本体只读、收尾交接 profile_update**（Spec 03:21 与 architecture:510 背书）。已落地：F24 fail-closed + start 自动建 scene（路径B，放宽校验仅保 contentHash/真实 turn）+ scene 经引导会话状态通道写（forbidden 下可建）；F22 引导提问投影 assistant 纯文本（去重复）；F25 逐字子串 + recoverable；验收标准改「确认并交接画像更新」；确认识别短语扩充+去全句锚定带否定/疑问守卫；F2 谎报「已保存」确定性校验；F23「请记住」→remember_fact 记忆候选（工具+治理+路由）；历史补救 establishHistoricalPositioningScene + `POST /api/profile/positioning/recover`。**待浏览器**：步骤4「保存画像」按钮、步骤9 前端触发按钮、会话1浏览器验收。
 - **提案卡状态回填**（[票 23](issues/23-proposal-card-status-backfill.md)，open，方向待裁定）：F37 历史 pending 卡与新 applied 卡并存、失效按钮仍可点。**服务端守卫正确**（状态检查 + baseHash 失配双证），属纯前端状态回填缺失。`ResumeEditProposalCard` 只接 payload/success/onSend，无最新状态通道；候选 (a) 父层查询下发 / (b) 卡片自取 / (c) 检测非最新事件即禁用，代理倾向 (a)。
 - 两票共用原则：**写入用户长期资料默认不生效、须用户显式确认、确认界面展示可疑项；确定性硬门零容忍不放松，LLM 软门只降级不销毁。**
 
