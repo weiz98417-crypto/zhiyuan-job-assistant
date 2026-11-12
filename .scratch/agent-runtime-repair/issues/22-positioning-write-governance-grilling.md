@@ -120,6 +120,20 @@ Blocked by: F6 治理事实子代理（已解除，8 项事实见下）
 
 **门禁**：tsc 仅 2 既有错误、eslint 0 error（engine 2 个 unused warning 系 HEAD 既有）；纯检测器 7 例 + 引擎 F2 2 例（假保存 red→green + 无断言对照绿）；定位批次 8 文件 115 例全绿（含 natural-worker-save 合法保存未被误校正）。
 
+### 步骤 8 已落地（F23 显式「请记住」→ 记忆候选）
+
+**根因**：`memory_admission_candidates` 表与 `admitMemory(kind:"remember_request")`、`/api/memory/candidates`（POST remember / PATCH confirm）、`/memory` 确认链路都已存在且被既有测试覆盖，唯独聊天里「请记住 X」没有被接到这条链路——而是落入画像/挖掘，导致 `memory_*` 七表长期 0 行。
+
+**改动**：
+- 新增工具 `remember_fact`（`tools/action/remember-fact.ts`）：参数 `facts[]`（subject/predicate/canonicalText/object）+ `quote`（用户原文），逐条调用 `admitMemory(kind:"remember_request", sourceType:"user_explicit_memory")` 写**待确认候选**；默认不生效、待 /memory 确认（Q25，不启动 mine_profile 挖掘）。
+- 治理：`tool-governance.ts` meta（effect `write`、writeDomain `memory_candidate`、allowedTaskTypes 含 `profile_update`、agentAllowlist 含 `profile`）；`action-tool-risk.ts`（low-risk-write、targets `memory`）；`tools/index.ts` 注册；profile agent toolNames + 提示词（「请记住」→remember_fact，不启动挖掘、不谎称已写入画像）。
+- 路由/写域：`pending-memory-intent.ts` 新增 `requestsExplicitMemoryRemember`（排否定/疑问）；`task-operation.ts` 给显式记住授予 `writeScope:["memory_candidate"]`（同拒信候选先例）；`task-routing.ts` profile 分支显式记住 → `profile_update`（否则 read_only 会拒 write）；`intent-envelope.ts` 同规则。
+- **治理链已闭**：profile_update policy=high_risk_verified_write 放行 write（二刀）；writeScope=["memory_candidate"] 放行（一刀）；`withAgentPersonalWrite` 校验 targets(memory)+采集策略。
+
+**门禁**：tsc 仅 2 既有错误、eslint 0；`remember_fact` 6 例（候选写入/多事实/缺参/无上下文拒绝/注册与治理齐全/profile_update 放行/路由 profile_update）；综合 12 文件 207 例全绿。
+
+**已知边界**：仅在「profile 对话」确定性路由到 profile_update；复杂含否定/约束文本在生产依赖 LLM intent envelope（F23 实测即 profile_update）。general/其他 agent 的「请记住」未纳入本轮（read_only 下 write 被二刀拒），后续可评估统一路由。`/memory` 端的候选确认 UI 为既有链路，本轮未改、未做浏览器 e2e。
+
 ## 连带缺陷清单（本票范围内）
 
 | 编号 | 缺陷 | 状态 |
@@ -129,7 +143,7 @@ Blocked by: F6 治理事实子代理（已解除，8 项事实见下）
 | F22 | 引导提问被投影层判 silent 整个丢弃，run 永久 waiting_user（P0） | 已定 Q21=(a) |
 | F24 | 画像挖掘续跑串用面试语料（P1） | **已修（步骤1：fail-closed + start 自动建 scene + session 写域声明）** |
 | F25 | 模型转述用户原话即 `need_user_input` + `recoverable=false` → run failed（P1） | **已修（步骤3：逐字子串 + recoverable）** |
-| F23 | 显式「请记住」无落地路径，`memory_*` 七表全 0 行而三闸均 open（P1） | **未 grill**，与本票共用 mine_profile 入口，需在收口时一并判定是否同因 |
+| F23 | 显式「请记住」无落地路径，`memory_*` 七表全 0 行而三闸均 open（P1） | **已修（步骤8：remember_fact 工具 + 候选态 + 路由/写域/治理）** |
 
 ## 与票 21 的关系
 
