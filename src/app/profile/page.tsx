@@ -97,7 +97,12 @@ export default function ProfilePage() {
       const res = await fetch("/api/data/profile", { cache: "no-store" });
       if (!res.ok) throw new Error("server load failed");
       const json = await res.json();
-      if (!json.success || !json.data) throw new Error("server response failed");
+      if (!json.success) throw new Error("server response failed");
+      // 票35 F1：无画像时接口返回 data:null，这是空态而不是加载失败。
+      if (!json.data) {
+        setProfile(null);
+        return;
+      }
       await syncProfileToCache(json.data);
       const local = await loadProfile();
       if (local) setProfile(local);
