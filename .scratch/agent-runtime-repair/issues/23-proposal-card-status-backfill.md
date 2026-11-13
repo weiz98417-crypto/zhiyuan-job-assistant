@@ -1,8 +1,15 @@
 # 提案卡状态回填：历史卡失效操作仍可点击（F37）
 
 Type: task
-Status: open
-Blocked by: 无（方向待用户裁定，见下）
+Status: resolved
+Blocked by: 无（方向 (a) 已实现）
+
+## Answer（2026-11-13，方向 (a) 父层查询下发）
+
+- **数据源**：`AgentChat`（会话层）一次 `GET /api/cv/edit-proposals?status=all&limit=100` 拉全量提案，构造 `proposalId → status` 映射，经 `AgentShellActionsContext` 下发给所有卡片；在 `currentSessionId` 与 `streaming` 变化时刷新。**不新增每卡请求**。新增路由 `status=all` + repo `listAll`（additive，未改动既有 pending/applied 行为）。
+- **卡片**：`ResumeEditProposalCard` 新增 `latestProposalStatuses`；若 `latestProposalStatuses[id]` 与卡片自身 `status` 不一致 → 判为旧卡，禁用「申请应用/废弃/回滚」并按最新状态标注「此提案已应用/已废弃/已回滚，这张是历史卡，操作已失效」。
+- **未动服务端守卫**（前端回填仅体验层）。
+- **门禁**：tsc 仅 2 既有错误、eslint 0 error；卡片 4 例（pending→applied / pending→discarded / applied→rolled_back / 对照可用）red→green 带对照；路由 `status=all` 1 例；相关批次 6 文件 74 例全绿。
 
 ## Question
 

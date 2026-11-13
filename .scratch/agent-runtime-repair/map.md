@@ -45,6 +45,7 @@
 - [简历事实门 veto 口径归位](issues/21-resume-fact-gate-veto-grilling.md)：**veto→advisory 降级而非淘汰**（[ADR-0048](../../docs/adr/0048-production-soft-gate-vetoes-demote-not-discard.md) 归位 ADR-0041:18 原文语义，判官检测不改、硬门零容忍不动）；埋点重跑证明判官判得对、生成端在编造 → 连带修 F30 证据边界、F31/F34 标题禁令全调用点、F33 artifactId 当 draftId（含第二路径）、F35 投影 per-type 白名单、F36 回滚门文案，共 9 缺陷+1 文案。**双入口全链路实测通过**：optimize→草稿→提案→审批门→应用→回滚（回滚后与前一版本逐字相等）；编造条目 21/14→4、通用方案 0 条；步骤7 判定常驻标注+草稿卡 advisory 徽章/核对入口落地。F37 拆出票23。
 - [定位任务写入治理归位](issues/22-positioning-write-governance-grilling.md)：**步骤1–9 全部落地并验证（后端+UI+浏览器实测），resolved**。定位本体只读、start 建场次边界（路径B：放宽 scene 校验仅保 contentHash/真实 turn）、收尾确认交接 profile_update 写入（不扩权、一次确认无二道门）；F24 fail-closed+scene 经引导会话状态通道写（forbidden 可建）、F22 引导提问投影 assistant 纯文本、F25 逐字子串+recoverable、F2 谎报「已保存」确定性校验、F23「请记住」→remember_fact 候选、验收改「确认并交接」、确认兜底带守卫、历史补救 establishHistoricalPositioningScene+API。**浏览器实测**：保存画像按钮→确认→写入（history 1→2 + positioningConfirmationHash + dingwei 信号）读回；会话1 恢复按钮→场次边界建立。
 - [定位 UI 收尾](issues/24-positioning-ui-surfaces.md)：保存画像按钮 + 恢复历史定位按钮，浏览器实测通过（resolved）。
+- [提案卡状态回填](issues/23-proposal-card-status-backfill.md)：F37。方向 (a) 父层下发——会话层一次 `status=all` 拉提案状态表，经 context 下发；旧卡（状态与最新不一致）禁用操作并标注「此提案已应用/废弃/回滚，历史卡失效」。不新增每卡请求、不动服务端守卫；卡片 4 例 red→green + 路由 1 例，相关批次 74 例绿。resolved。
 
 ## Not yet specified
 
@@ -56,7 +57,7 @@
 - 测试契约滞后项如何更新（handoff 白名单扩/收等票 15；lifecycle/manifest/evaluate_jd 断言等票 16）；未提交源码已由票 02 全量保留为主题提交。
 - 旧 loop 兼容壳最终是删除还是保留 410（等 ticket 17）。
 - ~~定位任务写入治理归位~~：**票22 已 resolved，记录移至 Decisions so far（步骤1–9 + UI + 浏览器实测）。**
-- **提案卡状态回填**（[票 23](issues/23-proposal-card-status-backfill.md)，open，方向待裁定）：F37 历史 pending 卡与新 applied 卡并存、失效按钮仍可点。**服务端守卫正确**（状态检查 + baseHash 失配双证），属纯前端状态回填缺失。`ResumeEditProposalCard` 只接 payload/success/onSend，无最新状态通道；候选 (a) 父层查询下发 / (b) 卡片自取 / (c) 检测非最新事件即禁用，代理倾向 (a)。
+- ~~提案卡状态回填~~：**票23 已 resolved（方向 a 父层下发），记录移至 Decisions so far。**
 - 两票共用原则：**写入用户长期资料默认不生效、须用户显式确认、确认界面展示可疑项；确定性硬门零容忍不放松，LLM 软门只降级不销毁。**
 
 ## Out of scope
