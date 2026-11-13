@@ -1,4 +1,4 @@
-import type { ToolDefinition, ToolExecutionContext, ToolResult } from "../types";
+import type { ToolDefinition, ToolExecutionContext, ToolReconciliationOutcome, ToolResult } from "../types";
 import type { ImageIntakeResult } from "@/lib/agent/image-intake";
 import { formatFivePointScore } from "@/lib/score-scale";
 import { fetchAgentMemoryContext } from "../memory-helpers";
@@ -6,6 +6,8 @@ import {
   DurableJDEvaluationInputError,
   runDurableJDEvaluation,
 } from "@/lib/server/durable-jd-evaluation";
+import { jdSourceHash } from "@/lib/server/jd-evaluation-persistence";
+import { getDataRepositories } from "@/lib/data-repositories";
 import { markScanJobsEvaluatedForJdForUser } from "@/lib/scan-data";
 
 interface EvalJDFullParams {
@@ -253,8 +255,74 @@ async function handler(
   }
 }
 
-function formatResult(result: ToolResult): string {
-  if (!result.success) return `评估失败: ${result.error}`;
+function parseJson<T>(value: string | undefined, fallback: T): T {
+  try { return value ? JSON.parse(value) as T : fallback; } catch { return fallback; }
+}
+
+/**
+ * 票36 F9：中断后按 reports.source_hash 读回核对，恢复而非直接失败。
+ * 只有能从 params.jd_text 重建同一份 JD 时才可对账；截图/链接路径无法确定性重建，保持 unknown。
+ */
+async function reconcile(
+  params: Record<string, unknown>,
+  context: ToolExecutionContext,
+): Promise<ToolReconciliationOutcome> {
+  const jdText = String(params.jd_text || "").replace(/\s+/g, " ").trim();
+  const sourceHash = jdSourceHash(jdText);
+  if (!sourceHash) {
+    return { state: "unknown", summary: "缺少可重建的 JD 文本，无法按 source_hash 读回核对" };
+  }
+  try {
+    const repositories = getDataRepositories();
+    const reports = (await repositories.reports.list(context.principal.userId))
+      .filter((report) => (report.source_hash || "") === sourceHash)
+      .sort((left, right) => String(right.created_at || "").localeCompare(String(left.created_at || "")));
+    const report = reports[0];
+    if (!report) {
+      return { state: "not_executed", summary: "未找到该 JD 的评估报告，写入尚未发生，可安全重跑" };
+    }
+    const jds = await repositories.jds.list(context.principal.userId);
+    const jd = jds.find((row) => Number(row.report_id) === Number(report.report_num));
+    const blocks = parseJson<Record<string, { content?: string; score?: number }>>(report.blocks_json, {});
+    if (!jd || jdSourceHash(jd.body) !== sourceHash) {
+      return { state: "unknown", summary: `报告 #${report.report_num} 已存在，但缺少可核对的 JD 记录` };
+    }
+    if (!Object.values(blocks).some((block) => typeof block?.content === "string" && block.content.trim())) {
+      return { state: "unknown", summary: `报告 #${report.report_num} 已存在，但评分板块不可读回` };
+    }
+    const data = {
+      reportNum: Number(report.report_num),
+      jdId: Number(jd.id) || null,
+      company: report.company,
+      role: report.role,
+      overallScore: Number(report.overall_score),
+      date: report.date,
+      archetype: report.archetype,
+      legitimacy: report.legitimacy,
+      blocks,
+      keywords: parseJson<unknown[]>(report.keywords_json, []),
+      jdText: jd.body.trim(),
+      reportReadBackVerified: true,
+      jdReadBackVerified: true,
+      reconciled: true,
+    };
+    return {
+      state: "verified",
+      summary: `JD 评估报告 #${report.report_num} 已落库并读回一致`,
+      result: {
+        success: true,
+        data,
+        errorCategory: "ok",
+        llmSummary: `JD 评估报告 #${report.report_num}（${report.company} · ${report.role}，${formatFivePointScore(Number(report.overall_score))}）已落库，读回核对一致。`,
+        rawData: { dispatchState: "unknown", reconciled: true, reportNum: data.reportNum },
+      },
+    };
+  } catch (error) {
+    return { state: "unknown", summary: `读回核对失败：${error instanceof Error ? error.message : "数据库暂不可用"}` };
+  }
+}
+
+function formatResult(result: ToolResult): string {  if (!result.success) return `评估失败: ${result.error}`;
   const d = result.data as Record<string, unknown>;
   const risks = (d.risks as Array<{ signal: string; excerpt?: string; severity: string }>) || [];
   const riskSummary = risks.length > 0
@@ -302,6 +370,7 @@ export const evaluateJDFull: ToolDefinition = {
   },
   category: "action",
   handler,
+  reconcile,
   formatResult,
   toolCtxCap: 900,
 };

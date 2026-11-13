@@ -84,7 +84,7 @@ export async function persistJDEvaluation(
     keywordsJson: canonicalJson(input.keywords, []),
     salaryDataSource: input.salaryDataSource,
     jdText: input.jdText,
-    sourceHash: hashSource(input.jdText),
+    sourceHash: jdSourceHash(input.jdText),
     forceReportNum: input.forceReportNum,
   };
   const result = await (getDatabaseDriver() === "postgres"
@@ -400,7 +400,8 @@ function assertJdReadBack(
   }
 }
 
-function hashSource(text?: string): string {
+/** 报告 source_hash 的单一算法：空白折叠后 sha256；短于 50 字不落 hash。 */
+export function jdSourceHash(text?: string): string {
   const normalized = (text || "").replace(/\s+/g, " ").trim();
   return normalized.length >= 50
     ? createHash("sha256").update(normalized).digest("hex")
