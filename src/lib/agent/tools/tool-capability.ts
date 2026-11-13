@@ -35,6 +35,8 @@ const SERVER_EXECUTION_TOOLS = new Set([
   "score_interview_answer",
   "start_interview_session",
   "mine_profile",
+  // 票22 F23：remember_fact 以候选态写记忆，handler 需要 principal（服务端执行）。
+  "remember_fact",
   "save_resume_section",
   "optimize_resume_section",
   "import_resume",
