@@ -39,6 +39,7 @@
   ],
   "exclude": [
     "node_modules",
-    "tmp-open-source"
+    "tmp-open-source",
+    "e2e.lifecycle-repair.config.ts"
   ]
 }
