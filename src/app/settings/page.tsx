@@ -36,6 +36,7 @@ export default function SettingsPage() {
   const [clearing, setClearing] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
   const profileSyncTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const profileTouchedRef = useRef(false);
   const owner = useMemo(() => requireBrowserOwner(), []);
   const browserStorage = useMemo(() => ownerLocalStorage(owner), [owner]);
   const db = useMemo(() => captureOwnerDatabase(owner), [owner]);
@@ -53,12 +54,13 @@ export default function SettingsPage() {
       setMounted(true);
       return;
     }
-    // 票30 F27：本地无画像时从服务端画像预填（薪资/城市等），避免初始全空且与 Agent 读到的数据脱节。
+    // 本地无画像时先渲染表单，再从服务端预填（票30 F27）；网络慢不能阻塞整页。
+    setMounted(true);
     let cancelled = false;
     void fetch("/api/data/profile").then((res) => res.json()).then((json) => {
-      if (cancelled) return;
+      if (cancelled || profileTouchedRef.current) return;
       setProfile((prev) => mergeServerProfile(prev, json?.data?.data));
-    }).catch(() => undefined).finally(() => { if (!cancelled) setMounted(true); });
+    }).catch(() => undefined);
     return () => { cancelled = true; };
   }, [browserStorage]);
 
@@ -118,6 +120,7 @@ export default function SettingsPage() {
 
   const saveProfile = (p: UserProfile) => {
     if (!ownerIsCurrent()) return;
+    profileTouchedRef.current = true;
     setProfile(p);
     if (!Number.isFinite(p.salaryMinK) || !Number.isFinite(p.salaryMaxK) || p.salaryMinK < 0 || p.salaryMaxK < 0 || p.salaryMinK > p.salaryMaxK) {
       setProfileError("薪资区间须为非负数，且最低薪资不能高于最高薪资；无效值未保存。");
