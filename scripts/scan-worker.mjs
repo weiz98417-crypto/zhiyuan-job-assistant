@@ -124,6 +124,7 @@ export async function executeScan(scanId, { store, companyFilter = null,
     for (const company of companies) {
       if (!await active()) return;
       const page = await context.newPage();
+      const startedAt = new Date().toISOString();
       try {
         const jobs = await bounded(() => scanCompany(company, page, saveHtml), companyTimeoutMs, () => page.close().catch(() => {}));
         if (!await active()) return;
@@ -133,7 +134,7 @@ export async function executeScan(scanId, { store, companyFilter = null,
           source_url: company.careers_url,
           source_metadata: { ...(job.source_metadata || {}), source_company: company.name, company_scope_hash: config.company_scope_hash } }));
         const stats = await insertJobs(matched);
-        await store.recordSourceRun(scanId, token, config.user_id, { sourceName: company.name,
+        await store.recordSourceRun(scanId, token, config.user_id, { sourceName: company.name, startedAt,
           sourceType: company.ats_type === 'custom' ? 'company_portal' : `ats_${company.ats_type}`,
           status: matched.length ? 'done' : 'empty', parsed: jobs.length, matched: matched.length, ...stats });
         successfulSources++;
@@ -141,7 +142,7 @@ export async function executeScan(scanId, { store, companyFilter = null,
         if (!await active()) return;
         const message = error instanceof Error ? error.message : String(error);
         progress.errorLog.push({ company: company.name, error: message, level: 'ERROR' });
-        await store.recordSourceRun(scanId, token, config.user_id, { sourceName: company.name,
+        await store.recordSourceRun(scanId, token, config.user_id, { sourceName: company.name, startedAt,
           sourceType: 'company_portal', status: isBlocked(message) ? 'blocked' : 'failed', error: message,
           blockedReason: isBlocked(message) ? message : '' });
       } finally { await page.close().catch(() => {}); }
@@ -158,10 +159,11 @@ export async function executeScan(scanId, { store, companyFilter = null,
     }
 
     if (await active() && progress.jobsNew < minResultsBeforeFallback && progress.jobsNew < scanScope.maxResults) {
-      const fallbackContext = await browserContext(browser);
+      const browserContextForFallback = await browserContext(browser);
+      const fallbackStartedAt = new Date().toISOString();
       try {
-        const fallback = await bounded(() => scanJobBoards(fallbackContext, titleFilter, {
-          ...scanScope, companies, shouldContinue: active }), fallbackTimeoutMs, () => fallbackContext.close().catch(() => {}));
+        const fallback = await bounded(() => scanJobBoards(browserContextForFallback, titleFilter, {
+          ...scanScope, companies, shouldContinue: active }), fallbackTimeoutMs, () => browserContextForFallback.close().catch(() => {}));
         if (!await active()) return;
         const authorized = fallback.jobs.flatMap((job) => {
           const company = resolveCompany(companies, job.company);
@@ -172,7 +174,7 @@ export async function executeScan(scanId, { store, companyFilter = null,
         for (const run of fallback.sourceRuns) {
           const jobs = matched.filter((job) => job.source_name === run.sourceName);
           const stats = await insertJobs(jobs);
-          await store.recordSourceRun(scanId, token, config.user_id, { ...run, matched: jobs.length, ...stats });
+          await store.recordSourceRun(scanId, token, config.user_id, { ...run, startedAt: run.startedAt || fallbackStartedAt, matched: jobs.length, ...stats });
           if (['done', 'empty'].includes(run.status)) successfulSources++;
         }
         progress.errorLog.push(...fallback.errors);
@@ -180,8 +182,8 @@ export async function executeScan(scanId, { store, companyFilter = null,
         if (!await active()) return;
         const message = error instanceof Error ? error.message : String(error);
         progress.errorLog.push({ company: '招聘平台', error: message, level: 'ERROR' });
-        await store.recordSourceRun(scanId, token, config.user_id, { sourceName: '招聘平台', sourceType: 'job_board', status: 'failed', error: message });
-      } finally { await fallbackContext.close().catch(() => {}); }
+        await store.recordSourceRun(scanId, token, config.user_id, { sourceName: '招聘平台', sourceType: 'job_board', status: 'failed', error: message, startedAt: fallbackStartedAt });
+      } finally { await browserContextForFallback.close().catch(() => {}); }
     }
     if (progress.jobsNew === 0) progress.errorLog.push({ company: 'zero_result_strategy', level: 'INFO',
       error: '本次授权公司和已记录来源没有交付新岗位；请查看各来源状态，核对条件后重试。' });
