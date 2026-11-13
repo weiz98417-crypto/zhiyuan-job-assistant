@@ -1457,8 +1457,9 @@ function formatSessionBinding(session: DurableInterviewSession): string {
   ].filter(Boolean).join("\n");
 }
 
-function buildInterviewSummary(session: DurableInterviewSession): string {
+export function buildInterviewSummary(session: DurableInterviewSession): string {
   const scored = session.answers.flatMap((answer) => answer.rubric && Number.isFinite(answer.rubric.overallBand) ? [answer.rubric.overallBand] : []);
+  const unscored = session.answers.length - scored.length;
   const average = scored.length
     ? (scored.reduce((total, band) => total + band, 0) / scored.length).toFixed(1)
     : "暂缺";
@@ -1466,6 +1467,8 @@ function buildInterviewSummary(session: DurableInterviewSession): string {
   return [
     `模拟面试完成，共记录 ${session.answers.length} 道回答。`,
     `可用评分平均分：${average}${average === "暂缺" ? "" : "/4"}。`,
+    // 票26 F19：中途结束会记录未答完的题但不评分——显式披露，避免平均分被误读为覆盖全部回答。
+    ...(unscored > 0 ? [`其中 ${unscored} 道未评分（中途结束或评分服务不可用），未计入平均分。`] : []),
     suggestions.length ? `重点改进：${suggestions.join("；")}` : "评分服务暂不可用，回答均已保存，可稍后复盘。",
   ].join("\n");
 }
