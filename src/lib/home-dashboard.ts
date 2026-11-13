@@ -38,5 +38,11 @@ export function getHomeSnapshot(applications: Application[], reportCount: number
   const scored = applications.filter((application) => Number.isFinite(application.score) && application.score > 0);
   const today = calendarDay(now);
   const weeklyNew = applications.filter((application) => { const date = validDate(application.date); if (!date) return false; const days = today - calendarDay(date); return days >= 0 && days < 7; }).length;
-  return { evaluated: Math.max(reportCount, countStatus("evaluated")), applied: statuses.filter((status) => ["applied", "responded", "interview", "offer"].includes(status)).length, interviewing: countStatus("interview"), offers: offerCount > 0 ? offerCount : countStatus("offer"), avgScore: scored.length ? scored.reduce((total, application) => total + application.score, 0) / scored.length : null, weeklyNew, active: statuses.filter((status) => !["rejected", "discarded", "skip"].includes(status)).length, isEmpty: applications.length === 0 && reportCount === 0 && offerCount === 0 };
+  const offerStage = countStatus("offer");
+  // 票31 F26：Offer 计数含独立 Offer 记录；与 /analytics 的投递阶段口径不同，需要显式说明。
+  const offers = offerCount > 0 ? offerCount : offerStage;
+  const offerScopeNote = offerCount > 0 && offerStage < offerCount
+    ? `Offer 记录含 ${offerCount - offerStage} 条未把投递推进到「已获 Offer」的记录；数据分析页的「收到 Offer」只统计投递阶段。`
+    : "";
+  return { evaluated: Math.max(reportCount, countStatus("evaluated")), applied: statuses.filter((status) => ["applied", "responded", "interview", "offer"].includes(status)).length, interviewing: countStatus("interview"), offers, offerStage, offerRecords: offerCount, offerScopeNote, avgScore: scored.length ? scored.reduce((total, application) => total + application.score, 0) / scored.length : null, weeklyNew, active: statuses.filter((status) => !["rejected", "discarded", "skip"].includes(status)).length, isEmpty: applications.length === 0 && reportCount === 0 && offerCount === 0 };
 }

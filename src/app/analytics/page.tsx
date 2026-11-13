@@ -359,7 +359,7 @@ export default function AnalyticsPage() {
               当前阶段分布
             </h2>
             <p className="text-xs text-[var(--color-muted)] mb-3">
-              每条投递只计入当前一个阶段，占比分母为所选追踪记录日期范围内的 {snapshot.totalApplications} 条记录。
+              每条投递只计入当前一个阶段，占比分母为所选追踪记录日期范围内的 {snapshot.totalApplications} 条记录。独立的 Offer 记录若不把投递推进到「已获 Offer」，不会计入本表（首页「Offer 记录」会包含这类记录）。
             </p>
             <div className="overflow-x-auto">
               <table className="w-full text-sm" aria-label="当前阶段分布">

@@ -8,9 +8,11 @@ interface FunnelStage {
 
 interface PipelineFunnelProps {
   stages: FunnelStage[];
+  /** 票31 F26：Offer 计数口径说明（含未推进阶段的独立 Offer 记录）。 */
+  note?: string;
 }
 
-export default function PipelineFunnel({ stages }: PipelineFunnelProps) {
+export default function PipelineFunnel({ stages, note }: PipelineFunnelProps) {
   return (
     <section className="relative h-full overflow-hidden rounded-[var(--radius-xl)] border border-[var(--color-border)] bg-[linear-gradient(145deg,var(--color-surface-raised),var(--color-surface-soft))] p-5 shadow-[var(--shadow-card)] sm:p-6" aria-labelledby="pipeline-title">
       <div className="mb-7 flex items-start justify-between gap-4">
@@ -46,6 +48,7 @@ export default function PipelineFunnel({ stages }: PipelineFunnelProps) {
       </div>
       <p className="mt-8 border-t border-[var(--color-divider)] pt-4 text-xs leading-5 text-[var(--color-muted)]">
         已投递包含已回复、面试中和 Offer 阶段；这里展示的是阶段数量，不把同一机会重复算进多个状态。
+        {note ? <><br />{note}</> : null}
       </p>
     </section>
   );

@@ -53,4 +53,18 @@ describe("home dashboard derivations", () => {
     const snapshot = getHomeSnapshot([application({ score: 0 })], 0, 0, now);
     expect(snapshot.avgScore).toBeNull();
   });
+
+  it("票31 F26：Offer 记录与投递阶段不同源时给出差异说明", () => {
+    const snapshot = getHomeSnapshot([application({ status: "applied" })], 1, 1, now);
+    expect(snapshot.offers).toBe(1);
+    expect(snapshot.offerRecords).toBe(1);
+    expect(snapshot.offerStage).toBe(0);
+    expect(snapshot.offerScopeNote).toContain("1 条未把投递推进到「已获 Offer」");
+  });
+
+  it("对照：没有独立 Offer 记录时不出现口径说明", () => {
+    const snapshot = getHomeSnapshot([application({ status: "offer" })], 1, 0, now);
+    expect(snapshot.offers).toBe(1);
+    expect(snapshot.offerScopeNote).toBe("");
+  });
 });

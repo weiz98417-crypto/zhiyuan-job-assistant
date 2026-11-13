@@ -119,7 +119,7 @@ export default function HomePage() {
           <>
             <div className="grid gap-4 lg:grid-cols-[minmax(0,1.65fr)_minmax(260px,.8fr)]">
               <TodayFocus action={actions[0]} totalActions={actions.length} isEmpty={snapshot.isEmpty} />
-              <ProgressSnapshot evaluated={snapshot.evaluated} applied={snapshot.applied} interviewing={snapshot.interviewing} offers={snapshot.offers} avgScore={snapshot.avgScore ?? 0} weeklyNew={snapshot.weeklyNew} isEmpty={snapshot.isEmpty} />
+              <ProgressSnapshot evaluated={snapshot.evaluated} applied={snapshot.applied} interviewing={snapshot.interviewing} offers={snapshot.offers} avgScore={snapshot.avgScore ?? 0} weeklyNew={snapshot.weeklyNew} isEmpty={snapshot.isEmpty} offerNote={snapshot.offerScopeNote} />
             </div>
             <div className="grid gap-5 lg:grid-cols-[minmax(0,1.7fr)_minmax(260px,.9fr)]">
               <ActionQueue actions={actions} />
@@ -127,8 +127,8 @@ export default function HomePage() {
                 { label: "已评估", count: snapshot.evaluated },
                 { label: "已投递", count: snapshot.applied },
                 { label: "面试中", count: snapshot.interviewing },
-                { label: "Offer", count: snapshot.offers },
-              ]} />
+                { label: "Offer 记录", count: snapshot.offers },
+              ]} note={snapshot.offerScopeNote} />
             </div>
             {interviewUnavailable && <p className="text-xs text-[var(--color-muted)]">面试草稿暂不可用，以上行动仅基于已同步的求职记录。</p>}
           </>

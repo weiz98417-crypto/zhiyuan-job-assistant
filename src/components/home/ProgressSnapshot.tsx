@@ -12,14 +12,16 @@ interface ProgressSnapshotProps {
   avgScore: number;
   weeklyNew: number;
   isEmpty: boolean;
+  /** 票31 F26：Offer 记录与投递阶段口径不同时的说明。 */
+  offerNote?: string;
 }
 
-export default function ProgressSnapshot({ evaluated, applied, interviewing, offers, avgScore, weeklyNew, isEmpty }: ProgressSnapshotProps) {
+export default function ProgressSnapshot({ evaluated, applied, interviewing, offers, avgScore, weeklyNew, isEmpty, offerNote }: ProgressSnapshotProps) {
   const metrics = [
     { label: "已评估", value: evaluated, icon: CircleDot },
     { label: "已投递", value: applied, icon: BriefcaseBusiness },
     { label: "面试中", value: interviewing, icon: Gauge },
-    { label: "Offer", value: offers, icon: Trophy },
+    { label: "Offer 记录", value: offers, icon: Trophy },
   ];
 
   return (
@@ -47,6 +49,7 @@ export default function ProgressSnapshot({ evaluated, applied, interviewing, off
       <div className="mt-4 border-t border-[var(--color-divider)] pt-3 text-xs text-[var(--color-muted)]">
         {isEmpty ? "完成第一份评估后，这里会记录你的求职节奏。" : <><span className="font-semibold text-[var(--color-text-soft)]">本周新增 {weeklyNew}</span> 项记录 · 平均匹配分 {avgScore > 0 ? avgScore.toFixed(1) : "—"}</>}
       </div>
+      {!isEmpty && offerNote ? <p className="mt-2 text-[11px] leading-5 text-[var(--color-muted)]">{offerNote}</p> : null}
     </section>
   );
 }
