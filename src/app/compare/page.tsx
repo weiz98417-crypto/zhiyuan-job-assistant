@@ -9,6 +9,7 @@ import { createSession } from "@/lib/agent/sessions";
 import { formatFivePointScore } from "@/lib/score-scale";
 import { calculateOfferCash, calculateOfferMonthlyCashK, formatOfferComparison } from "@/lib/offer-evaluation";
 import { formatOfferBonus, normalizeOfferBonusUnit, nullableOfferBoolean, nullableOfferNumber } from "@/lib/offer-conditions";
+import { offerBonusGuaranteeLabel, offerEmploymentFormLabel, offerOvertimePolicyLabel } from "@/lib/offer-labels";
 import type { Offer, OfferEvaluationModule, OfferEvaluationReport, OfferVerdict } from "@/types";
 
 type OfferReportRow = {
@@ -727,11 +728,11 @@ function ComparePageInner() {
                       <div>社保：{selectedOffer.hasSocialInsurance === null ? "未明确" : selectedOffer.hasSocialInsurance ? "有" : "无"}</div>
                       <div>公积金：{selectedOffer.housingFundRate === null ? "未明确" : `${selectedOffer.housingFundRate}%`}</div>
                       <div>试用期：{selectedOffer.probationMonths === null ? "未明确" : `${selectedOffer.probationMonths} 个月`}</div>
-                      <div>聘用形式：{selectedOffer.employmentForm || "unknown"}</div>
+                      <div>聘用形式：{offerEmploymentFormLabel(selectedOffer.employmentForm)}</div>
                       <div>用工主体：{selectedOffer.employerName || "未录入"}</div>
                       <div>合同月数：{selectedOffer.contractMonths || "未录入"}</div>
-                      <div>加班情况：{selectedOffer.overtimePolicy || "unknown"}</div>
-                      <div>保底：{selectedOffer.bonusGuarantee || "unknown"}</div>
+                      <div>加班情况：{offerOvertimePolicyLabel(selectedOffer.overtimePolicy)}</div>
+                      <div>保底：{offerBonusGuaranteeLabel(selectedOffer.bonusGuarantee)}</div>
                       <div>期权：{selectedOffer.equityType === "none" ? "明确无股权" : selectedOffer.options || "未明确"}</div>
                       <div>其他福利：{selectedOffer.otherBenefits || "未录入"}</div>
                     </div>
