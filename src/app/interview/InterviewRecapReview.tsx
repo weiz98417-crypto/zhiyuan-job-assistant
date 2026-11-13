@@ -46,6 +46,14 @@ function formatTraceDate(value?: string): string {
   });
 }
 
+/** 票28 F21：回看区会收进行中会话，必须显式标注状态，不能当成已完成复盘。 */
+function recapStatusLabel(state?: InterviewSessionState): string {
+  if (state?.status === "completed") return "已完成";
+  if (state?.status === "paused") return "已暂停";
+  if (state?.status === "abandoned") return "已中止";
+  return "进行中";
+}
+
 function recapSourceTurnIds(recap: InterviewRecap): Set<string> {
   const ids = new Set<string>();
   (recap.sourceTurnIds || []).forEach((id) => ids.add(id));
@@ -222,7 +230,7 @@ export default function InterviewRecapReview({
         {reviewSessions.length === 0 ? (
           <EmptyState
             icon={<FileText size={28} className="mx-auto text-[var(--color-muted)]" />}
-            title="完成一次 Agent 模拟面试并请求复盘后，这里会展示结构化总结和转录入口。"
+            title="完成一次 Agent 模拟面试并请求复盘后，这里会展示结构化总结和转录入口；未完成的会话会标注「进行中 · 暂无复盘」。"
           />
         ) : (
           <div className="grid gap-3 md:grid-cols-2">
@@ -236,6 +244,7 @@ export default function InterviewRecapReview({
                 ...(state?.questionGraph || []).map((item) => item.score?.overall),
               ]);
               const recap = state?.recap;
+              const completed = state?.status === "completed";
               const date = sessionDate(session);
               return (
                 <article
@@ -261,6 +270,9 @@ export default function InterviewRecapReview({
                   </div>
 
                   <div className="flex items-center gap-3 text-xs text-[var(--color-muted)] flex-wrap">
+                    <span className={`inline-flex items-center rounded-full px-2 py-0.5 ${completed ? "bg-emerald-50 text-emerald-700" : "bg-amber-50 text-amber-700"}`}>
+                      {recapStatusLabel(state)}
+                    </span>
                     <span className="inline-flex items-center gap-1">
                       <Clock size={11} />
                       {date.toLocaleString("zh-CN", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" })}
@@ -269,7 +281,7 @@ export default function InterviewRecapReview({
                       <MessageSquare size={11} />
                       {state?.transcript?.length || 0} 条转录
                     </span>
-                    {score != null && (
+                    {completed && score != null && (
                       <span className="inline-flex items-center gap-1 text-[var(--color-primary)]">
                         <Star size={11} />
                         {scoreBadge(score)}
@@ -277,12 +289,12 @@ export default function InterviewRecapReview({
                     )}
                   </div>
 
-                  {recap ? (
+                  {recap && completed ? (
                     <StructuredRecap recap={recap} state={state} />
                   ) : (
                     <div className="text-sm text-[var(--color-text)]">
                       <p className="text-xs font-medium text-[var(--color-primary)] mb-1">
-                        最近转录
+                        {completed ? "暂无结构化复盘" : `${recapStatusLabel(state)} · 暂无复盘`}
                       </p>
                       <p className="line-clamp-4">
                         {lastTranscriptText(session)}
