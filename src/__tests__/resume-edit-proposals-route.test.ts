@@ -106,6 +106,18 @@ describe("resume edit proposals route", () => {
     expect(listByStatus).not.toHaveBeenCalled();
   });
 
+  it("lists all proposal statuses for the parent status map (ticket 23)", async () => {
+    vi.doMock("@/lib/auth", () => ({ getCurrentUser: async () => TEST_USER }));
+    const listAll = vi.fn(async () => [proposal({ id: "rep-a", status: "applied" }), proposal({ id: "rep-b", status: "rolled_back" })]);
+    vi.doMock("@/lib/data-repositories", () => ({ getDataRepositories: () => ({ resumeEditProposals: { listAll } }) }));
+    const route = await import("@/app/api/cv/edit-proposals/route");
+    const response = await route.GET(new Request("http://localhost/api/cv/edit-proposals?status=all&limit=100"));
+    const json = await response.json();
+    expect(response.status).toBe(200);
+    expect(json.data.map((d: { id: string; status: string }) => [d.id, d.status])).toEqual([["rep-a", "applied"], ["rep-b", "rolled_back"]]);
+    expect(listAll).toHaveBeenCalledWith(TEST_USER.userId, 100);
+  });
+
   it("creates a proposal from the persisted draft instead of chat-supplied content", async () => {
     const active = {
       sections: [

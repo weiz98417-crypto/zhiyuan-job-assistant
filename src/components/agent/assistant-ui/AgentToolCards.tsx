@@ -49,11 +49,14 @@ export interface AgentShellActions {
   currentSessionId: number | null;
   onSend: (content: string, images?: string[]) => Promise<void>;
   onGateDecision?: (gateId: string, decision: "approved" | "denied") => Promise<void>;
+  /** 票23 (a)：父层（会话层）一次性拉取的提案最新状态表，按 proposalId 下发给卡片。 */
+  proposalStatuses?: Record<string, string>;
 }
 
 export const AgentShellActionsContext = createContext<AgentShellActions>({
   currentSessionId: null,
   onSend: async () => {},
+  proposalStatuses: {},
 });
 
 export function useAgentShellActions(): AgentShellActions {
@@ -100,7 +103,7 @@ const DATA_QUERY_TOOLS: Record<string, string> = {
  * tools.Override:全部 tool-call part 由此分发(与旧 MessageBubble 工具分支一致)。
  */
 export function AgentToolCardOverride({ toolName, result }: ToolCallMessagePartProps) {
-  const { currentSessionId, onSend, onGateDecision } = useAgentShellActions();
+  const { currentSessionId, onSend, onGateDecision, proposalStatuses } = useAgentShellActions();
   const { payload, success, summary } = normalizeToolResult(result);
 
   if (payload?.type === "resume_document") return <ResumeDocumentCard payload={payload} />;
@@ -160,7 +163,7 @@ export function AgentToolCardOverride({ toolName, result }: ToolCallMessagePartP
     || payload?.type === "resume_edit_proposal_discarded"
     || payload?.type === "resume_edit_proposal_rolled_back"
   ) {
-    return <ResumeEditProposalCard payload={payload} success={success} onSend={onSend} />;
+    return <ResumeEditProposalCard payload={payload} success={success} onSend={onSend} latestProposalStatuses={proposalStatuses} />;
   }
   if (payload?.type === "job_discovery_confirmation") return <JobDiscoveryConfirmationCard payload={payload} onSend={onSend} />;
   if (payload?.type === "job_discovery_run") return <JobDiscoveryRunCard payload={payload} onSend={onSend} />;

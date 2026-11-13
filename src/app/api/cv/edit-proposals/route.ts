@@ -30,15 +30,18 @@ export async function GET(request: Request) {
     const user = await getCurrentUser();
     const url = new URL(request.url);
     const rawStatus = url.searchParams.get("status");
+    const isAll = rawStatus === "all";
     const status = (rawStatus || "pending") as ResumeEditProposalStatus;
-    if (!PROPOSAL_STATUSES.has(status)) {
+    if (!isAll && !PROPOSAL_STATUSES.has(status)) {
       return NextResponse.json({ success: false, error: "Invalid proposal status" }, { status: 400 });
     }
     const rawLimit = Number(url.searchParams.get("limit") || 20);
     const limit = Number.isFinite(rawLimit) ? rawLimit : 20;
-    const rows = status === "pending" && !rawStatus
-      ? await getDataRepositories().resumeEditProposals.listPending(user.userId)
-      : await getDataRepositories().resumeEditProposals.listByStatus(user.userId, status, limit);
+    const rows = isAll
+      ? await getDataRepositories().resumeEditProposals.listAll(user.userId, limit)
+      : status === "pending" && !rawStatus
+        ? await getDataRepositories().resumeEditProposals.listPending(user.userId)
+        : await getDataRepositories().resumeEditProposals.listByStatus(user.userId, status, limit);
     return NextResponse.json({ success: true, data: rows.map(resumeEditProposalToDTO) });
   } catch (err) {
     if (err instanceof Error && err.message === "Not authenticated") {

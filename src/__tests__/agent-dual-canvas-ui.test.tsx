@@ -207,7 +207,7 @@ describe("票22 定位保存/历史补救 UI 组件", () => {
 
   it("恢复历史定位：成功调用 API 并回调 onRecovered", async () => {
     const onRecovered = vi.fn();
-    const fetchMock = vi.fn(async () => ({ ok: true, json: async () => ({ success: true, data: { alreadyEstablished: false, scopedMessageCount: 3 } }) }));
+    const fetchMock = vi.fn(async (_url?: unknown) => ({ ok: true, json: async () => ({ success: true, data: { alreadyEstablished: false, scopedMessageCount: 3 } }) }));
     vi.stubGlobal("fetch", fetchMock);
     render(createElement(PositioningRecoverButton, { conversationId: 7, onRecovered }));
     fireEvent.click(screen.getByRole("button", { name: /恢复历史定位/ }));
@@ -220,5 +220,30 @@ describe("票22 定位保存/历史补救 UI 组件", () => {
     render(createElement(PositioningRecoverButton, { conversationId: 7 }));
     fireEvent.click(screen.getByRole("button", { name: /恢复历史定位/ }));
     await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("找不到"));
+  });
+});
+
+describe("票23 提案卡状态回填（父层下发）", () => {
+  const noop = async () => {};
+  const pending = (id: string) => ({ type: "resume_edit_proposal", id, sectionId: "skills", status: "pending", originalContent: "旧", proposedContent: "新" });
+  it("pending→applied：旧 pending 卡禁用并标注原因", () => {
+    render(createElement(ResumeEditProposalCard, { payload: pending("rep_1"), success: true, onSend: noop, latestProposalStatuses: { rep_1: "applied" } }));
+    expect(screen.getByText(/此提案已应用，这张是历史卡，操作已失效/)).toBeTruthy();
+    expect((screen.getByRole("button", { name: /申请应用/ }) as HTMLButtonElement).disabled).toBe(true);
+  });
+  it("pending→discarded：旧 pending 卡禁用并标注原因", () => {
+    render(createElement(ResumeEditProposalCard, { payload: pending("rep_2"), success: true, onSend: noop, latestProposalStatuses: { rep_2: "discarded" } }));
+    expect(screen.getByText(/此提案已废弃，这张是历史卡，操作已失效/)).toBeTruthy();
+    expect((screen.getByRole("button", { name: /申请应用/ }) as HTMLButtonElement).disabled).toBe(true);
+  });
+  it("applied→rolled_back：旧 applied 卡回滚禁用并标注原因", () => {
+    render(createElement(ResumeEditProposalCard, { payload: { type: "resume_edit_proposal_applied", id: "rep_3", sectionId: "skills", status: "applied", previousContent: "旧", appliedContent: "新" }, success: true, onSend: noop, latestProposalStatuses: { rep_3: "rolled_back" } }));
+    expect(screen.getByText(/此提案已回滚，这张是历史卡，操作已失效/)).toBeTruthy();
+    expect((screen.getByRole("button", { name: /回滚/ }) as HTMLButtonElement).disabled).toBe(true);
+  });
+  it("对照：最新状态与卡片一致时按钮可用", () => {
+    render(createElement(ResumeEditProposalCard, { payload: pending("rep_4"), success: true, onSend: noop, latestProposalStatuses: { rep_4: "pending" } }));
+    expect(screen.queryByText(/这张是历史卡/)).toBeNull();
+    expect((screen.getByRole("button", { name: /申请应用/ }) as HTMLButtonElement).disabled).toBe(false);
   });
 });

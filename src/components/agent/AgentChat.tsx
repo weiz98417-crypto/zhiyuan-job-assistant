@@ -268,9 +268,33 @@ function AgentChatSession({
     });
   }, [draftLoaded, draftKey, runtime, updateDraft]);
 
+  // 票23 (a)：父层（会话层）一次拉取提案最新状态表，按 proposalId 下发，供历史卡回填禁用。
+  // 在会话切换与运行结束后刷新；每张卡只读 map、不再各自请求。
+  const [proposalStatuses, setProposalStatuses] = useState<Record<string, string>>({});
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      try {
+        const res = await fetch("/api/cv/edit-proposals?status=all&limit=100", { cache: "no-store" });
+        const json = await res.json().catch(() => ({}));
+        const rows = Array.isArray(json?.data) ? json.data as Array<{ id?: unknown; status?: unknown }> : [];
+        if (cancelled) return;
+        const map: Record<string, string> = {};
+        for (const row of rows) {
+          const id = typeof row.id === "string" ? row.id : typeof row.id === "number" ? String(row.id) : "";
+          if (id && typeof row.status === "string") map[id] = row.status;
+        }
+        setProposalStatuses(map);
+      } catch {
+        if (!cancelled) setProposalStatuses({});
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [currentSessionId, streaming]);
+
   const actions = useMemo(
-    () => ({ currentSessionId, onSend, onGateDecision }),
-    [currentSessionId, onSend, onGateDecision],
+    () => ({ currentSessionId, onSend, onGateDecision, proposalStatuses }),
+    [currentSessionId, onSend, onGateDecision, proposalStatuses],
   );
 
   const handleChipSelect = (prompt: string, label: string) => {

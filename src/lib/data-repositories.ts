@@ -326,6 +326,7 @@ export interface DataRepositories {
     get(id: string, userId: string): Promise<ResumeEditProposalRecord | undefined>;
     listPending(userId: string): Promise<ResumeEditProposalRecord[]>;
     listByStatus(userId: string, status: ResumeEditProposalStatus, limit?: number): Promise<ResumeEditProposalRecord[]>;
+    listAll(userId: string, limit?: number): Promise<ResumeEditProposalRecord[]>;
     apply(id: string, userId: string, expected?: ResumeEditProposalSnapshot): Promise<ResumeEditProposalApplyResult>;
     discard(id: string, userId: string): Promise<ResumeEditProposalRecord>;
     rollback(id: string, userId: string): Promise<ResumeEditProposalRollbackResult>;
@@ -1292,6 +1293,15 @@ function createPostgresResumeEditProposalRepository(): DataRepositories["resumeE
         ORDER BY updated_at DESC
         LIMIT $3
       `, [userId, status, safeLimit])).rows));
+    },
+    async listAll(userId, limit = 50) {
+      const safeLimit = Math.max(1, Math.min(200, Math.floor(limit)));
+      return withPostgresClient(async (client) => rows<ResumeEditProposalRecord>((await client.query(`
+        SELECT * FROM resume_edit_proposals
+        WHERE user_id = $1
+        ORDER BY updated_at DESC
+        LIMIT $2
+      `, [userId, safeLimit])).rows));
     },
     async apply(id, userId, expected) {
       return withPostgresClient(async (client) => {

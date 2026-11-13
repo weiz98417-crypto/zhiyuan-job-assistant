@@ -561,10 +561,12 @@ export function ResumeEditProposalCard({
   payload,
   success,
   onSend,
+  latestProposalStatuses,
 }: {
   payload: Record<string, unknown>;
   success: boolean;
   onSend: (content: string) => Promise<void>;
+  latestProposalStatuses?: Record<string, string>;
 }) {
   const [submitting, setSubmitting] = useState<string | null>(null);
   const proposal = typeof payload.proposal === "object" && payload.proposal !== null
@@ -585,6 +587,11 @@ export function ResumeEditProposalCard({
   const isRolledBack = status === "rolled_back" || type === "resume_edit_proposal_rolled_back";
   const title = isRolledBack ? "简历修改已回滚" : isDiscarded ? "简历修改提案已废弃" : isApplied ? "简历修改已应用" : "简历修改提案";
   const statusLabel = isRolledBack ? "已回滚" : isDiscarded ? "已废弃" : isApplied ? "已应用" : success ? "待确认" : "失败";
+  // 票23 (a)：父层下发的最新状态。若与这张历史卡自身状态不一致，说明它是旧卡，操作已失效。
+  const latestStatus = id ? latestProposalStatuses?.[id] || "" : "";
+  const stale = Boolean(latestStatus) && latestStatus !== status;
+  const latestStatusLabel = latestStatus === "applied" ? "已应用" : latestStatus === "discarded" ? "已废弃"
+    : latestStatus === "rolled_back" ? "已回滚" : latestStatus === "stale" ? "已失效" : latestStatus === "pending" ? "待确认" : latestStatus;
 
   const sendAction = async (action: "apply" | "discard" | "rollback") => {
     if (!id || submitting) return;
@@ -651,12 +658,17 @@ export function ResumeEditProposalCard({
 
           <div className="flex flex-wrap items-center gap-2">
             {readBackVerified && <span className="inline-flex items-center gap-1 text-[11px] text-emerald-600"><CheckCircle size={12} />已回读校验</span>}
+            {stale && (
+              <span role="status" className="w-full rounded-[var(--radius-sm)] border border-amber-200 bg-amber-50 px-2 py-1 text-[11px] text-amber-800 dark:border-amber-900/60 dark:bg-amber-950/30 dark:text-amber-200">
+                此提案{latestStatusLabel}，这张是历史卡，操作已失效。
+              </span>
+            )}
             {isPending && (
               <>
                 <button
                   type="button"
-                  disabled={!id || submitting !== null}
-                  title={!id ? "缺少提案编号，无法申请应用" : submitting !== null ? "正在处理其他操作，请稍候" : "提交应用申请，需你批准后才会写入简历"}
+                  disabled={!id || submitting !== null || stale}
+                  title={stale ? `此提案${latestStatusLabel}，操作已失效` : !id ? "缺少提案编号，无法申请应用" : submitting !== null ? "正在处理其他操作，请稍候" : "提交应用申请，需你批准后才会写入简历"}
                   onClick={() => sendAction("apply")}
                   className="inline-flex items-center gap-1.5 rounded-[var(--radius-sm)] bg-[var(--color-primary)] px-3 py-1.5 text-xs font-medium text-white transition-opacity hover:opacity-90 disabled:opacity-50"
                 >
@@ -665,8 +677,8 @@ export function ResumeEditProposalCard({
                 </button>
                 <button
                   type="button"
-                  disabled={!id || submitting !== null}
-                  title={!id ? "缺少提案编号，无法废弃" : submitting !== null ? "正在处理其他操作，请稍候" : "废弃此提案，不写入简历"}
+                  disabled={!id || submitting !== null || stale}
+                  title={stale ? `此提案${latestStatusLabel}，操作已失效` : !id ? "缺少提案编号，无法废弃" : submitting !== null ? "正在处理其他操作，请稍候" : "废弃此提案，不写入简历"}
                   onClick={() => sendAction("discard")}
                   className="inline-flex items-center gap-1.5 rounded-[var(--radius-sm)] border border-[var(--color-divider)] px-3 py-1.5 text-xs font-medium text-[var(--color-text)] transition-colors hover:bg-[var(--color-bg)] disabled:opacity-50"
                 >
@@ -678,8 +690,8 @@ export function ResumeEditProposalCard({
             {isApplied && (
               <button
                 type="button"
-                disabled={!id || submitting !== null}
-                title={!id ? "缺少提案编号，无法回滚" : submitting !== null ? "正在处理其他操作，请稍候" : "回滚到应用前的简历版本"}
+                disabled={!id || submitting !== null || stale}
+                title={stale ? `此提案${latestStatusLabel}，操作已失效` : !id ? "缺少提案编号，无法回滚" : submitting !== null ? "正在处理其他操作，请稍候" : "回滚到应用前的简历版本"}
                 onClick={() => sendAction("rollback")}
                 className="inline-flex items-center gap-1.5 rounded-[var(--radius-sm)] border border-[var(--color-divider)] px-3 py-1.5 text-xs font-medium text-[var(--color-text)] transition-colors hover:bg-[var(--color-bg)] disabled:opacity-50"
               >
