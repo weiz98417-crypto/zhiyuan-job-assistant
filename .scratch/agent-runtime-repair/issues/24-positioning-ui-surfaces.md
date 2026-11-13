@@ -1,10 +1,12 @@
 # 定位 UI 收尾：步骤4「保存画像」按钮 + 步骤9 触发入口 + 会话1浏览器验收
 
 Type: task
-Status: in_progress（UI 组件与接线完成 + 组件测试；仅剩浏览器实测/会话1验收，MCP 断开）
-Blocked by: 浏览器 MCP 断开（组件测试已过，缺浏览器实测）
+Status: resolved
+Blocked by: 无（已浏览器实测）
 
-> **更新（2026-11-12）**：两处 UI 已实现并接入 agent 页，组件测试通过（17 例）；**唯一剩余是浏览器实测 + 会话1 验收**，因浏览器 MCP 断开无法执行。tsc 仅 2 既有错误、eslint 0 error。
+> **更新（2026-11-13）**：两处 UI 已在浏览器实测通过（MCP 重连后）。
+> - 步骤4：新会话跑定位→请求「保存前来源审阅」→**「保存画像」按钮出现**→点击→页面显示「定位假设已保存…原始来源已独立读回」；DB 核实 `profiles` history 1→2、新增 `positioningConfirmationHash`、`positioningSourceEvidence` 数组、`profile_signals(dingwei)` 1 条。
+> - 步骤9：会话1（历史定位、无 scene）→**「恢复历史定位」按钮出现**→点击→DB 核实 `sessions[1].agent_state_json.careerPositioningScene` 建立于首个用户 turn（`startAfterContent=帮我做自我定位`）。handoff 写入由上面步骤4 的同一机制验证。
 
 ## 背景
 

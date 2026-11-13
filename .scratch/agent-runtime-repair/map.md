@@ -43,6 +43,8 @@
 - [E2E 业务与内容质量清零](issues/18-e2e-business-quality.md)：14 条 E2E 逐条结论——fixed：002 标题/徽标拆分、004 CV 业务投影白名单、005 面试 turn 契约（waiting_user 合法）、012/013 grounding+确定性硬规则（无来源薪资/市场、未提供断言不存在）、014 确定性硬失败先于 LLM judge；fixed-by-prior：006 构建/007 Chromium/010 key/011 退出码；accepted-risk：003 fixture 污染/008 用户名/009 字体；out-of-scope：001 外部 ASR。定义内容质量 rubric（4 条确定性硬失败）。8 新回归+83 定位测试绿，tsc/双 build/0 lint error。详见 [research/e2e-business-quality-assessment.md](research/e2e-business-quality-assessment.md)。
 - [F9 围栏硬化：waiting_user workerId 校验与旁路写入收编](issues/20-f9-fence-hardening.md)：票07 A 块延后项落地。last_worker_id 列（transitionRun/openGate 释放 owner 时记录）+ 共享围栏谓词（waiting_user 分支绑 workerId+epoch）；assertWriteFence 双 store+facade，engine conversation/guided-session 6 处旁路先断言后写，trace 穿引 epoch 经 runtime-factory 围栏。12 新回归（含 4 真实 PG）+ gate-resume 合法路径绿；全量 2946 通过/333 跳过/1 既有负载 flake（单跑绿）。先断言后写微秒窗口由 C 块守卫+drain 兜底（有意接受）。
 - [简历事实门 veto 口径归位](issues/21-resume-fact-gate-veto-grilling.md)：**veto→advisory 降级而非淘汰**（[ADR-0048](../../docs/adr/0048-production-soft-gate-vetoes-demote-not-discard.md) 归位 ADR-0041:18 原文语义，判官检测不改、硬门零容忍不动）；埋点重跑证明判官判得对、生成端在编造 → 连带修 F30 证据边界、F31/F34 标题禁令全调用点、F33 artifactId 当 draftId（含第二路径）、F35 投影 per-type 白名单、F36 回滚门文案，共 9 缺陷+1 文案。**双入口全链路实测通过**：optimize→草稿→提案→审批门→应用→回滚（回滚后与前一版本逐字相等）；编造条目 21/14→4、通用方案 0 条；步骤7 判定常驻标注+草稿卡 advisory 徽章/核对入口落地。F37 拆出票23。
+- [定位任务写入治理归位](issues/22-positioning-write-governance-grilling.md)：**步骤1–9 全部落地并验证（后端+UI+浏览器实测），resolved**。定位本体只读、start 建场次边界（路径B：放宽 scene 校验仅保 contentHash/真实 turn）、收尾确认交接 profile_update 写入（不扩权、一次确认无二道门）；F24 fail-closed+scene 经引导会话状态通道写（forbidden 可建）、F22 引导提问投影 assistant 纯文本、F25 逐字子串+recoverable、F2 谎报「已保存」确定性校验、F23「请记住」→remember_fact 候选、验收改「确认并交接」、确认兜底带守卫、历史补救 establishHistoricalPositioningScene+API。**浏览器实测**：保存画像按钮→确认→写入（history 1→2 + positioningConfirmationHash + dingwei 信号）读回；会话1 恢复按钮→场次边界建立。
+- [定位 UI 收尾](issues/24-positioning-ui-surfaces.md)：保存画像按钮 + 恢复历史定位按钮，浏览器实测通过（resolved）。
 
 ## Not yet specified
 
@@ -53,7 +55,7 @@
 - E2E 内容质量的验收阈值和自动裁判 rubric（等 ticket 18）。
 - 测试契约滞后项如何更新（handoff 白名单扩/收等票 15；lifecycle/manifest/evaluate_jd 断言等票 16）；未提交源码已由票 02 全量保留为主题提交。
 - 旧 loop 兼容壳最终是删除还是保留 410（等 ticket 17）。
-- **定位任务写入治理归位**（[票 22](issues/22-positioning-write-governance-grilling.md)，**步骤1–9 后端逻辑/服务/API 均已落地并提交；剩余 UI 见 [票24](issues/24-positioning-ui-surfaces.md)**）：**定位本体只读、收尾交接 profile_update**（Spec 03:21 与 architecture:510 背书）。已落地：F24 fail-closed + start 自动建 scene（路径B，放宽校验仅保 contentHash/真实 turn）+ scene 经引导会话状态通道写（forbidden 下可建）；F22 引导提问投影 assistant 纯文本（去重复）；F25 逐字子串 + recoverable；验收标准改「确认并交接画像更新」；确认识别短语扩充+去全句锚定带否定/疑问守卫；F2 谎报「已保存」确定性校验；F23「请记住」→remember_fact 记忆候选（工具+治理+路由）；历史补救 establishHistoricalPositioningScene + `POST /api/profile/positioning/recover`。**待浏览器**：步骤4「保存画像」按钮、步骤9 前端触发按钮、会话1浏览器验收。
+- ~~定位任务写入治理归位~~：**票22 已 resolved，记录移至 Decisions so far（步骤1–9 + UI + 浏览器实测）。**
 - **提案卡状态回填**（[票 23](issues/23-proposal-card-status-backfill.md)，open，方向待裁定）：F37 历史 pending 卡与新 applied 卡并存、失效按钮仍可点。**服务端守卫正确**（状态检查 + baseHash 失配双证），属纯前端状态回填缺失。`ResumeEditProposalCard` 只接 payload/success/onSend，无最新状态通道；候选 (a) 父层查询下发 / (b) 卡片自取 / (c) 检测非最新事件即禁用，代理倾向 (a)。
 - 两票共用原则：**写入用户长期资料默认不生效、须用户显式确认、确认界面展示可疑项；确定性硬门零容忍不放松，LLM 软门只降级不销毁。**
 

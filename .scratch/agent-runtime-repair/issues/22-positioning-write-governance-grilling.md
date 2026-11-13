@@ -1,10 +1,10 @@
 # 定位任务写入治理归位（F6 / F2 / F22 / F24 / F25）
 
 Type: grilling
-Status: in_progress（后端完成，UI 待票24）
-Blocked by: F6 治理事实子代理（已解除）；UI 收尾见 [票24](24-positioning-ui-surfaces.md)（浏览器 MCP 断开）
+Status: resolved
+Blocked by: 无（步骤 1–9 全部落地并经单元/组件/PG/HTTP 测试 + 浏览器实测）
 
-> **状态（2026-11-12）**：步骤 1–9 的**后端逻辑/服务/API + 前端 UI 组件与接线均已落地并提交**，并有单元/组件/PG/HTTP 测试。**唯一剩余**：浏览器实测 + 会话1 验收（步骤4 保存按钮写入路径、步骤9 恢复按钮→会话1 交接写入）——因浏览器 MCP 断开无法执行，跟踪于 [票24](24-positioning-ui-surfaces.md)。
+> **状态（2026-11-13）**：步骤 1–9 全部落地：后端逻辑/服务/API + 前端 UI（保存画像按钮、恢复历史定位按钮）+ 浏览器实测。见文末「实施进展」与 [票24](24-positioning-ui-surfaces.md)。核心：定位本体只读、start 建场次边界、收尾确认交接 profile_update 写入（不扩权、一次确认无二道门）、F24/F22/F25/F2/F23 全修、历史补救可重放。
 
 ## Question
 
