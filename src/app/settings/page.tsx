@@ -12,6 +12,7 @@ import { assertBrowserOwner, ownerLocalStorage, ownerStoragePrefix, requireBrows
 import { exportApplicationsMD, downloadAsFile } from "@/lib/exporters";
 import { importApplicationsMarkdown } from "@/lib/application-import";
 import { mapCliProfile } from "@/lib/settings-cli-import";
+import { mergeServerProfile, syncSettingsProfileToServer } from "@/lib/settings-profile-sync";
 import { recognizedApplicationStatus } from "@/lib/application-status";
 import { parseReportMD } from "@/lib/parsers";
 import { STATUS_LABELS, type ApplicationStatus } from "@/types";
@@ -34,6 +35,7 @@ export default function SettingsPage() {
   const [profileError, setProfileError] = useState("");
   const [clearing, setClearing] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
+  const profileSyncTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const owner = useMemo(() => requireBrowserOwner(), []);
   const browserStorage = useMemo(() => ownerLocalStorage(owner), [owner]);
   const db = useMemo(() => captureOwnerDatabase(owner), [owner]);
@@ -46,8 +48,18 @@ export default function SettingsPage() {
 
   useEffect(() => {
     const stored = browserStorage.getItem("zhiyuan-profile");
-    if (stored) { try { setProfile(JSON.parse(stored)); } catch { /* ignore */ } }
-    setMounted(true);
+    if (stored) {
+      try { setProfile(JSON.parse(stored)); } catch { /* ignore */ }
+      setMounted(true);
+      return;
+    }
+    // 票30 F27：本地无画像时从服务端画像预填（薪资/城市等），避免初始全空且与 Agent 读到的数据脱节。
+    let cancelled = false;
+    void fetch("/api/data/profile").then((res) => res.json()).then((json) => {
+      if (cancelled) return;
+      setProfile((prev) => mergeServerProfile(prev, json?.data?.data));
+    }).catch(() => undefined).finally(() => { if (!cancelled) setMounted(true); });
+    return () => { cancelled = true; };
   }, [browserStorage]);
 
   /* ── News Settings ── */
@@ -113,6 +125,13 @@ export default function SettingsPage() {
     }
     setProfileError("");
     browserStorage.setItem("zhiyuan-profile", JSON.stringify(p));
+    // 票30 F27：同步服务端画像（去抖，避免每次按键都请求）并读回校验，使薪资/城市对 Agent 生效。
+    if (profileSyncTimer.current) clearTimeout(profileSyncTimer.current);
+    profileSyncTimer.current = setTimeout(() => {
+      void syncSettingsProfileToServer(p).then((result) => {
+        if (ownerIsCurrent() && !result.ok && result.error) setProfileError(result.error);
+      });
+    }, 800);
   };
 
   const exportAllData = async () => {
