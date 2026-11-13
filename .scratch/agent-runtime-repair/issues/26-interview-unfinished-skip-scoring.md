@@ -1,8 +1,10 @@
 # 追问中途结束：当前题及追问全部不评分，复盘均分失真（F19）
 
 Type: task
-Status: open
+Status: resolved
 Blocked by: 无
+
+> 已实现（2026-11-13）：`buildInterviewSummary` 计算 `unscored = answers - scored`，未评分题 >0 时显式披露「其中 N 道未评分（中途结束或评分服务不可用），未计入平均分」。回归 2 例（中途结束披露 / 全评分对照）red→green。
 
 ## Question
 

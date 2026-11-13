@@ -1,8 +1,10 @@
 # 设置页基本信息/薪资只写浏览器本地，不写服务端（F27）
 
 Type: task
-Status: open
+Status: resolved
 Blocked by: 无
+
+> 已实现（2026-11-13）：新增 `lib/settings-profile-sync.ts`（payload 映射 + PUT `/api/data/profile` + GET 读回校验 + `mergeServerProfile`）；设置页 `saveProfile` 在写 localStorage 后**去抖 800ms 同步服务端**并读回校验（失败提示），本地无画像时从服务端预填。回归 5 例（payload/PUT+读回 ok/PUT 失败/读回不一致/预填合并）。
 
 ## Question
 

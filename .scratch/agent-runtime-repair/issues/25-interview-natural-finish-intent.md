@@ -1,8 +1,10 @@
 # 面试自然语言「结束并复盘」不被识别，且被当作答案记入（F18）
 
 Type: task
-Status: open
+Status: resolved
 Blocked by: 无
+
+> 已实现（2026-11-13）：`requestsInterviewFinish` 按分句识别「结束/复盘」指令（同分句否定排除），接入 `classifyInterviewControl`（锚定短语之后、返回 undefined 之前）。回归 4 例：自然语言结束识别 / 锚定保留 / 否定不误判 / 答案内容里出现「复盘/结束」不误判（对照），red→green 带对照。
 
 ## Question
 

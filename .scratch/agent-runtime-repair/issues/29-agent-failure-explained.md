@@ -1,8 +1,10 @@
 # Agent 失败在聊天列零解释（F17）
 
 Type: task
-Status: open
+Status: resolved
 Blocked by: 无
+
+> 已实现（2026-11-13）：`permanentToolObservation` 区分四类并给可读原因 + 重试能力——写入可能已生效(applied/unknown)→`never`+「先核对避免重复写入」；治理拒绝→`replan`+「安全策略拦截」；缺输入→`wait_user`+「补充信息」；系统失败→`retry`+「稍后重试」。回归 4 例（denied/need_input/system/effect-risk）全绿；现有引擎测试同步更新（permanent→retry）。前端失败重试按钮如未按 retryability 渲染，可作为后续 UI 小项。
 
 ## Question
 
