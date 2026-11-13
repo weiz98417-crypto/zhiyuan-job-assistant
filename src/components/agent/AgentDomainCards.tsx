@@ -9,7 +9,7 @@
 
 import { useEffect, useState } from "react";
 import { motion } from "framer-motion";
-import { ArrowLeftRight, BookOpen, Ban, Check, CheckCircle, Download, ExternalLink, Image as ImageIcon, X, ChevronDown, ChevronUp, FileText, Loader2, MapPin, Maximize2, RefreshCw, ShieldCheck, Sparkles, Target, Briefcase, Trash2, User } from "lucide-react";
+import { ArrowLeftRight, BookOpen, Ban, Check, CheckCircle, Download, ExternalLink, Image as ImageIcon, X, ChevronDown, ChevronUp, FileText, Loader2, MapPin, Maximize2, RefreshCw, ShieldCheck, Sparkles, Target, Briefcase, Trash2, User, AlertTriangle } from "lucide-react";
 import { WarmButton, ScoreBadge } from "@/components/design";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/overlay";
 import MarkdownRenderer from "@/components/MarkdownRenderer";
@@ -311,9 +311,11 @@ export function textValue(value: unknown): string {
 export function RunGateCard({
   payload,
   onDecision,
+  onRetry,
 }: {
   payload: Record<string, unknown>;
   onDecision?: (gateId: string, decision: "approved" | "denied") => Promise<void>;
+  onRetry?: () => void;
 }) {
   const [submitting, setSubmitting] = useState<"approved" | "denied" | null>(null);
   const gateId = textValue(payload.gateId);
@@ -322,6 +324,10 @@ export function RunGateCard({
     : {};
   const status = textValue(payload.status) || "pending";
   const title = textValue(request.userVisibleName) || "确认继续执行";
+  // 票37 F10：批准后 Run 失败时，把失败摘要投影到这张卡上，并提供安全的重试入口。
+  const failureSummary = status === "approved" ? textValue(payload.failureSummary) : "";
+  const retryability = textValue(payload.retryability);
+  const retryAllowed = Boolean(failureSummary) && retryability !== "never" && retryability !== "wait_user";
 
   const decide = async (decision: "approved" | "denied") => {
     if (!gateId || !onDecision || submitting || status !== "pending") return;
@@ -336,30 +342,32 @@ export function RunGateCard({
   return (
     <div className={COMPACT_AGENT_CARD_CLASS}>
       {/* Spec 17 三态审批卡:pending=白瓷卡+朱砂描边+双按钮;approved=翠色徽记;denied=朱红徽记 */}
-      <div className={`rounded-[14px] border-[1.5px] bg-[var(--color-surface)] px-4 py-4 ${status === "pending" ? "border-[var(--zhusha)]" : status === "approved" ? "border-emerald-300" : "border-red-300"}`}>
+      <div className={`rounded-[14px] border-[1.5px] bg-[var(--color-surface)] px-4 py-4 ${status === "pending" ? "border-[var(--zhusha)]" : failureSummary ? "border-amber-300" : status === "approved" ? "border-emerald-300" : "border-red-300"}`}>
         <div className="mb-2 flex items-center gap-2">
           {status === "approved" ? (
-            <ShieldCheck size={16} className="text-emerald-600" />
+            failureSummary ? <AlertTriangle size={16} className="text-amber-600" /> : <ShieldCheck size={16} className="text-emerald-600" />
           ) : status === "denied" ? (
             <Ban size={16} className="text-red-500" />
           ) : (
             <ShieldCheck size={16} className="text-[var(--zhusha)]" />
           )}
           <span className="text-sm font-medium text-[var(--ink)]">
-            {status === "approved" ? `已批准 · ${title}` : status === "denied" ? `已拒绝 · ${title}` : `需要你的批准 · ${title}`}
+            {status === "approved" ? `${failureSummary ? "已批准 · 执行失败" : "已批准"} · ${title}` : status === "denied" ? `已拒绝 · ${title}` : `需要你的批准 · ${title}`}
           </span>
           {status !== "pending" && (
-            <span className={`ml-auto rounded-full px-2 py-0.5 text-[11px] font-medium ${status === "approved" ? "bg-emerald-50 text-emerald-700" : "bg-red-50 text-red-600"}`}>
-              {status === "approved" ? "已批准" : "已拒绝"}
+            <span className={`ml-auto rounded-full px-2 py-0.5 text-[11px] font-medium ${failureSummary ? "bg-amber-50 text-amber-700" : status === "approved" ? "bg-emerald-50 text-emerald-700" : "bg-red-50 text-red-600"}`}>
+              {failureSummary ? "执行失败" : status === "approved" ? "已批准" : "已拒绝"}
             </span>
           )}
         </div>
         <p className="mb-3 text-xs leading-5 text-[var(--muted)]">
           {status === "pending"
             ? "此操作会修改已保存的数据，批准后才会继续"
-            : status === "approved"
-              ? "已按你的批准继续执行该动作"
-              : "已按你的决定拒绝该动作，任务会继续寻找安全路径"}
+            : failureSummary
+              ? failureSummary
+              : status === "approved"
+                ? "已按你的批准继续执行该动作"
+                : "已按你的决定拒绝该动作，任务会继续寻找安全路径"}
           {textValue(request.toolName) ? ` · 工具 ${textValue(request.toolName)}` : ""}
           {status === "pending" ? " · 可回滚" : ""}
         </p>
@@ -375,6 +383,17 @@ export function RunGateCard({
               <button type="button" disabled={!onDecision || submitting !== null} onClick={() => void decide("denied")} className="inline-flex items-center gap-1.5 rounded-[10px] border border-[var(--hairline)] bg-[var(--color-surface)] px-[18px] py-2 text-xs font-medium text-[var(--body)] transition-colors hover:bg-[var(--surface-soft)] disabled:opacity-50">
                 {submitting === "denied" ? <Loader2 size={13} className="animate-spin" /> : <X size={13} />}拒绝
               </button>
+            </>
+          ) : failureSummary ? (
+            <>
+              <span className="text-xs text-[var(--muted)]">
+                {retryAllowed ? "未检测到已生效的写入，可重新提交原请求重试。" : "请先核对当前结果；这次操作不会自动重试，避免重复写入。"}
+              </span>
+              {retryAllowed && onRetry ? (
+                <button type="button" onClick={onRetry} className="ml-auto inline-flex items-center gap-1.5 rounded-[10px] border border-[var(--hairline)] bg-[var(--color-surface)] px-3 py-1.5 text-xs font-medium text-[var(--body)] transition-colors hover:bg-[var(--surface-soft)]">
+                  <RefreshCw size={12} /> 重试
+                </button>
+              ) : null}
             </>
           ) : (
             <span className="text-xs text-[var(--muted)]">{status === "approved" ? "正在继续" : "已结束该分支"}</span>

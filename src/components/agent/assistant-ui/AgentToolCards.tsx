@@ -51,6 +51,8 @@ export interface AgentShellActions {
   onGateDecision?: (gateId: string, decision: "approved" | "denied") => Promise<void>;
   /** 票23 (a)：父层（会话层）一次性拉取的提案最新状态表，按 proposalId 下发给卡片。 */
   proposalStatuses?: Record<string, string>;
+  /** 票37 F10：最近一条用户输入，供失败审批卡「重试」原样重提。 */
+  lastUserMessage?: string;
 }
 
 export const AgentShellActionsContext = createContext<AgentShellActions>({
@@ -103,7 +105,7 @@ const DATA_QUERY_TOOLS: Record<string, string> = {
  * tools.Override:全部 tool-call part 由此分发(与旧 MessageBubble 工具分支一致)。
  */
 export function AgentToolCardOverride({ toolName, result }: ToolCallMessagePartProps) {
-  const { currentSessionId, onSend, onGateDecision, proposalStatuses } = useAgentShellActions();
+  const { currentSessionId, onSend, onGateDecision, proposalStatuses, lastUserMessage } = useAgentShellActions();
   const { payload, success, summary } = normalizeToolResult(result);
 
   if (payload?.type === "resume_document") return <ResumeDocumentCard payload={payload} />;
@@ -129,7 +131,8 @@ export function AgentToolCardOverride({ toolName, result }: ToolCallMessagePartP
   }
   if (payload?.type === "run_gate") {
     // ApprovalCard 形态:批准/拒绝回调仍走 handleGateDecision,状态修正仍由 reconcileRunGateMessages 负责。
-    return <RunGateCard payload={payload} onDecision={onGateDecision} />;
+    return <RunGateCard payload={payload} onDecision={onGateDecision}
+      onRetry={lastUserMessage ? () => { void onSend(lastUserMessage); } : undefined} />;
   }
   if (DATA_QUERY_TOOLS[toolName || ""]) {
     const label = DATA_QUERY_TOOLS[toolName!];

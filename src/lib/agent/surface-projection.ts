@@ -144,7 +144,7 @@ const SAFE_PAYLOAD_FIELDS: Record<string, readonly string[]> = {
   resume_edit_proposal_applied: ["id", "artifactId", "section", "sectionId", "sectionTitle", "originalContent", "proposedContent", "reason", "riskFlags", "baseVersion", "baseHash", "proposedHash", "status", "stale", "readBackVerified", "readBackError", "version", "hash", "proposal", "previousContent", "appliedContent", "appliedHash", "appliedVersion"],
   resume_edit_proposal_discarded: ["id", "artifactId", "section", "sectionId", "sectionTitle", "reason", "status", "stale", "readBackVerified", "readBackError", "version", "hash"],
   resume_edit_proposal_rolled_back: ["id", "artifactId", "section", "sectionId", "sectionTitle", "originalContent", "proposedContent", "reason", "status", "stale", "readBackVerified", "readBackError", "version", "hash", "proposal", "restoredContent", "rollbackHash"],
-  run_gate: ["gateId", "runId", "toolName", "risk", "scopeHash", "status", "request", "resolvedAt"],
+  run_gate: ["gateId", "runId", "toolName", "risk", "scopeHash", "status", "request", "resolvedAt", "failureSummary", "retryability"],
   role_preference: ["role", "reason", "evidence", "confidence", "status", "readBackVerified"],
   export_artifact: ["artifactId", "downloadUrl", "filename", "size", "sha256", "readBackVerified", "version", "hash"],
   download: ["artifactId", "downloadUrl", "filename", "size", "sha256", "readBackVerified", "version", "hash"],

@@ -619,6 +619,14 @@ export function useAgentConversation() {
         for (const runEvent of events) {
           if (runEvent.type === "run.status_changed") {
             const status = String(runEvent.payload.status || "");
+            // 票37 F10：失败终态把自己可读的失败摘要带进审批卡回执。
+            const rawFailure = status === "failed" && runEvent.payload.failure && typeof runEvent.payload.failure === "object"
+              ? runEvent.payload.failure as Record<string, unknown>
+              : null;
+            const runFailure = rawFailure
+              ? { summary: typeof rawFailure.summary === "string" ? rawFailure.summary : "",
+                  retryability: typeof rawFailure.retryability === "string" ? rawFailure.retryability : undefined }
+              : undefined;
             if (status) {
               setActiveRunNotice((current) => current?.id === runId ? { ...current, status } : current);
             }
@@ -637,6 +645,7 @@ export function useAgentConversation() {
                     current,
                     { id: runId, status, createdAt: notice.createdAt, updatedAt: runEvent.createdAt },
                     runEvent.createdAt,
+                    runFailure,
                   ));
                 }
               }
@@ -652,6 +661,7 @@ export function useAgentConversation() {
                             mergeServerTranscript(current as MergeableMessage[], session.messages as MergeableMessage[]) as AgentMessage[],
                             { id: runId, status, createdAt: notice.createdAt, updatedAt: runEvent.createdAt },
                             runEvent.createdAt,
+                            runFailure,
                           )
                         : current);
                       if (turnGenerationRef.current === terminalTurnGeneration) {

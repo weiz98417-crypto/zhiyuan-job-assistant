@@ -1460,6 +1460,11 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
       return projected.text.trim() && !projected.blockedSensitiveValue && !isInternalFailureNotice(projected.text)
         ? [{ ...message, content: projected.text }] : [];
     });
+    // 票37 F10：批准后失败要把失败回执写进对应审批卡，否则卡片会一直停在「已批准 · 正在继续」。
+    const failureObservation = completion.failure ? permanentToolObservation(completion.failure) : null;
+    if (failureObservation) {
+      conversationMessages = annotateRunGateFailure(conversationMessages, input.run.id, failureObservation);
+    }
     // Completion-scoped idempotency checks only need events written after this
     // delivery phase started (ticket 12 Q3), so the scan starts at the input cursor.
     const events = await this.listRunEventSummaries(principal, input.run.id, eventFloorCursor);
@@ -1727,6 +1732,35 @@ function readStoredToolFailure(value: unknown): StoredToolFailure | undefined {
     recoverable: false,
     ...(record.effectState === "applied" || record.effectState === "unknown" ? { effectState: record.effectState } : {}),
   };
+}
+
+/** 票37 F10：把失败回执写进本次 Run 的审批卡，结束「已批准 · 正在继续」的假象。 */
+function annotateRunGateFailure(
+  messages: ExecutionConversationMessage[],
+  runId: string,
+  observation: ReturnType<typeof permanentToolObservation>,
+): ExecutionConversationMessage[] {
+  return messages.map((message) => {
+    if (message.role !== "tool" || !message.toolResult || typeof message.toolResult !== "object" || Array.isArray(message.toolResult)) {
+      return message;
+    }
+    const result = message.toolResult as Record<string, unknown>;
+    const payload = result.uiPayload && typeof result.uiPayload === "object" && !Array.isArray(result.uiPayload)
+      ? result.uiPayload as Record<string, unknown>
+      : null;
+    if (payload?.type !== "run_gate" || String(payload.runId || "") !== runId) return message;
+    return {
+      ...message,
+      toolResult: {
+        ...result,
+        uiPayload: {
+          ...payload,
+          failureSummary: observation.userSafeSummary,
+          retryability: observation.retryability,
+        },
+      },
+    };
+  });
 }
 
 export function permanentToolObservation(failure: StoredToolFailure) {

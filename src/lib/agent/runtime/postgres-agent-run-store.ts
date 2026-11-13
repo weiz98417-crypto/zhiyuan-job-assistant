@@ -326,7 +326,13 @@ export class PostgresAgentRunStore implements AgentRunStore {
           userId: run.userId,
           sequence: run.eventCursor,
           type: "run.status_changed",
-          payload: { status: run.status },
+          // 票37 F10：失败终态随事件带上用户可读摘要与重试能力，客户端据此给回执。
+          payload: {
+            status: run.status,
+            ...(run.status === "failed" && run.error && typeof run.error.summary === "string" && run.error.summary
+              ? { failure: { summary: run.error.summary, retryability: run.error.retryability, category: run.error.category } }
+              : {}),
+          },
         });
         await client.query("COMMIT");
         return run;

@@ -88,13 +88,43 @@ export function upsertRunRecoveryStatusMessage(
   return replaced ? next : [...messages, nextMessage];
 }
 
+export interface TerminalRunFailure {
+  summary?: string;
+  retryability?: string;
+}
+
 export function ensureTerminalRunFeedback(
   messages: AgentMessage[],
   run: { id: string; status: string; createdAt?: string; updatedAt?: string },
   _timestamp: string,
+  failure?: TerminalRunFailure,
 ): AgentMessage[] {
   if (run.status !== "failed" && run.status !== "succeeded") return messages;
   const itemId = `run-terminal:${run.id}`;
-  return messages.filter((message) => message.itemId !== itemId
+  const cleaned = messages.filter((message) => message.itemId !== itemId
     && !(message.role === "assistant" && isInternalFailureNotice(message.content)));
+  // 票37 F10：失败终态给对应审批卡补失败回执，避免一直显示「已批准 · 正在继续」。
+  const summary = run.status === "failed" ? (failure?.summary || "").trim() : "";
+  if (!summary) return cleaned;
+  return cleaned.map((message) => {
+    if (message.role !== "tool" || !message.toolResult || typeof message.toolResult !== "object" || Array.isArray(message.toolResult)) {
+      return message;
+    }
+    const result = message.toolResult as Record<string, unknown>;
+    const payload = result.uiPayload && typeof result.uiPayload === "object" && !Array.isArray(result.uiPayload)
+      ? result.uiPayload as Record<string, unknown>
+      : null;
+    if (payload?.type !== "run_gate" || String(payload.runId || "") !== run.id) return message;
+    return {
+      ...message,
+      toolResult: {
+        ...result,
+        uiPayload: {
+          ...payload,
+          failureSummary: summary,
+          retryability: failure?.retryability || "replan",
+        },
+      },
+    };
+  });
 }

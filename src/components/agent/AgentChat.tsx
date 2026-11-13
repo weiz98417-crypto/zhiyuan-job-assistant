@@ -126,6 +126,14 @@ function AgentChatSession({
     }
     return "";
   }, [messages]);
+  // 票37 F10：失败审批卡「重试」原样重提最近一条用户输入。
+  const lastUserMessage = useMemo(() => {
+    for (let i = messages.length - 1; i >= 0; i--) {
+      const message = messages[i];
+      if (message.role === "user" && typeof message.content === "string" && message.content.trim()) return message.content;
+    }
+    return "";
+  }, [messages]);
 
   const updateDraft = useCallback((_key: string, update: (current: ChatDraft) => ChatDraft) => {
     if (!activeRef.current) return;
@@ -294,8 +302,8 @@ function AgentChatSession({
   }, [currentSessionId, streaming]);
 
   const actions = useMemo(
-    () => ({ currentSessionId, onSend, onGateDecision, proposalStatuses }),
-    [currentSessionId, onSend, onGateDecision, proposalStatuses],
+    () => ({ currentSessionId, onSend, onGateDecision, proposalStatuses, lastUserMessage }),
+    [currentSessionId, onSend, onGateDecision, proposalStatuses, lastUserMessage],
   );
 
   const handleChipSelect = (prompt: string, label: string) => {
