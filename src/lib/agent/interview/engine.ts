@@ -9,6 +9,19 @@
 export type InterviewPhase = "intro" | "tech" | "behavioral" | "reverse" | "summary" | "done";
 export type InterviewControl = "pause" | "resume" | "skip" | "finish" | "cancel" | "help" | "format" | "meta" | "text_mode";
 
+// 票25 F18：自然语言「结束并复盘」此前只被全串锚定短语识别，带上下文的句子会被当成普通答案。
+// 这里按分句识别强结束/复盘指令，并在同一分句内排除否定（先别/不要/继续问…）。
+const FINISH_NEGATION_CLAUSE = /(?:别|不要|不用|先不|暂不|不想|继续问|再问|还没|先别)/;
+const FINISH_SHORT_CLAUSE = /^(?:请|帮我|那就|那就直接|直接|现在|这就|干脆)?(?:结束(?:一下)?|复盘(?:一下)?|总结(?:一下)?|结束并复盘|复盘并结束|停止|finish|recap|summary)(?:吧|了)?$/;
+const FINISH_LONG_CLAUSE = /(?:结束(?:本场|这场|这轮|当前|面试|模拟|本场模拟|模拟面试|吧)|停止(?:面试|提问|出题)|(?:给|帮|请)(?:我)?(?:做|出|来)?(?:一|个|一次|一份)?(?:完整|全面|整体)?(?:的)?复盘|(?:完整|全面|整体)(?:的)?复盘|复盘(?:一下|一下吧|这场|本场|这轮))/;
+export function requestsInterviewFinish(content: string): boolean {
+  return content.split(/[，,。；;！!？?\n、…]|\.{2,}/)
+    .map((clause) => clause.replace(/[\s：:]/g, ""))
+    .filter(Boolean)
+    .some((clause) => !FINISH_NEGATION_CLAUSE.test(clause)
+      && (FINISH_SHORT_CLAUSE.test(clause) || (clause.length <= 24 && FINISH_LONG_CLAUSE.test(clause))));
+}
+
 export function classifyInterviewControl(content: string): InterviewControl | undefined {
   const text = content.trim().toLowerCase().replace(/[\s，,。.!！?？：:]+/g, "");
   if (/^(?:请|帮我|先)?(?:暂停|暂停一下|暂停面试|暂停模拟面试|停止出题|pause)(?:先到这里|稍后继续|不要继续出题)?$/.test(text)) return "pause";
@@ -23,6 +36,7 @@ export function classifyInterviewControl(content: string): InterviewControl | un
   if (/^(?:(?:麦克风|语音)(?:权限)?(?:被拒绝了?|拒绝|不可用|用不了|不能用|没权限)(?:了)?(?:我想|请|帮我)?)?(?:改用|切换到|换成|用|使用)(?:文字|文本|打字)(?:回答|作答|输入|模式)?(?:吧|可以吗)?$/.test(text)) return "text_mode";
   if (/^(?:请)?(?:以后|接下来|后面)?(?:只问问题|只问一题|只出一道题|格式短一点|格式简短一点|不要解释|不要这些格式|问题简短一点)(?:不要解释|不要点评|不要示范|不要这些格式)?$/.test(text)) return "format";
   if (/^(?:请)?(?:以后|接下来|后面)?(?:每次|每轮)?只(?:问|出)(?:一|1)道?题(?:不用|不要|别)(?:给)?(?:解释|点评|示范答案|示例|格式)$/.test(text)) return "format";
+  if (requestsInterviewFinish(content)) return "finish";
   return undefined;
 }
 
