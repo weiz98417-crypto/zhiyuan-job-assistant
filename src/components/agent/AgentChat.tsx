@@ -20,6 +20,7 @@ import type { AgentMessage, InterviewSessionState } from "@/types";
 import type { AgentArtifactRef } from "@/lib/agent/task-journey";
 import { isRunActive, appendMessageToSubmission, convertTranscript, type AgentPhase } from "./assistant-chat";
 import { EvalCompletionNotice, InterviewBindingBar } from "./AgentDomainCards";
+import InterviewRecapSummaryCard from "./InterviewRecapSummaryCard";
 import type { CompletionInfo, EvalBlockProgress } from "./AgentDomainCards";
 import AgentActivityTrack from "./AgentActivityTrack";
 import SuggestionChips from "./SuggestionChips";
@@ -314,6 +315,7 @@ function AgentChatSession({
 
           {/* 运行轨道/完成提示/空态:随消息流滚动,与旧壳位置一致 */}
           <div className="px-0">
+            {!streaming && <InterviewRecapSummaryCard state={interviewState} />}
             {(streaming || (runStatus && ACTIVITY_RUN_STATUSES.has(runStatus))) && (
               <div className="pb-2">
                 <AgentActivityTrack

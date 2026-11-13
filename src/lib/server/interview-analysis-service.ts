@@ -21,6 +21,7 @@ import { canonicalResumeSectionsJson, stableResumeHash } from "@/lib/resume/docu
 import { COACH_MODES, type AnswerScore, type CoachMode, type InterviewQuestion } from "@/types";
 import { classifyInterviewMaterialReference, type InterviewRebindAction, type InterviewRebindResolution } from "@/lib/agent/interview-rebind-policy";
 import { buildInterviewFeedback } from "@/lib/agent/interview-feedback";
+import { clipGapItem, compactReviewFromRubrics } from "@/lib/agent/interview-recap-compact";
 
 /** Spec 26：评分器/题库的测试注入点（与生产默认实现同形）。 */
 export interface InterviewServiceOverrides {
@@ -1463,14 +1464,26 @@ export function buildInterviewSummary(session: DurableInterviewSession): string 
   const average = scored.length
     ? (scored.reduce((total, band) => total + band, 0) / scored.length).toFixed(1)
     : "暂缺";
-  const suggestions = session.answers.map((answer) => answer.feedback).filter(Boolean).slice(-3);
+  // 票27 F20：卡片只给三态判定 + 主要缺口前 2 条；rubric 四段全文留给「查看完整复盘」展开。
+  const rubrics = session.answers.map((answer) => answer.rubric).filter((rubric): rubric is NonNullable<typeof rubric> => Boolean(rubric));
+  const compact = compactReviewFromRubrics(rubrics);
+  const topGaps = compact.gapItems.slice(0, 2);
+  const legacySuggestions = compact.gapItems.length
+    ? []
+    : session.answers.map((answer) => answer.feedback).filter((feedback): feedback is string => Boolean(feedback)).slice(-3).map((feedback) => clipGapItem(feedback, 120));
   return [
     `模拟面试完成，共记录 ${session.answers.length} 道回答。`,
     `可用评分平均分：${average}${average === "暂缺" ? "" : "/4"}。`,
     // 票26 F19：中途结束会记录未答完的题但不评分——显式披露，避免平均分被误读为覆盖全部回答。
     ...(unscored > 0 ? [`其中 ${unscored} 道未评分（中途结束或评分服务不可用），未计入平均分。`] : []),
-    suggestions.length ? `重点改进：${suggestions.join("；")}` : "评分服务暂不可用，回答均已保存，可稍后复盘。",
-  ].join("\n");
+    compact.stateLines.length ? `三态判定：${compact.stateLines.join("；")}。` : "",
+    topGaps.length
+      ? `主要缺口（前 ${topGaps.length} 条${compact.gapItems.length > topGaps.length ? `，共 ${compact.gapItems.length} 条` : ""}）：\n${topGaps.map((gap, index) => `${index + 1}. ${clipGapItem(gap)}`).join("\n")}`
+      : legacySuggestions.length
+        ? `重点改进：${legacySuggestions.join("；")}`
+        : "评分服务暂不可用，回答均已保存，可稍后复盘。",
+    compact.hasFullReview ? "完整复盘（每题证据、表现判定与更好的回答结构）见「查看完整复盘」。" : "",
+  ].filter(Boolean).join("\n");
 }
 
 function normalizeQuestion(value: unknown): InterviewQuestion[] {

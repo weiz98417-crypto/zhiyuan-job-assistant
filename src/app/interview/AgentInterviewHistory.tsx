@@ -7,6 +7,7 @@ import { PaperCard } from "@/components/design";
 import { SearchInput, EmptyState } from "@/components/ui/workbench-primitives";
 import type { ChatSession, InterviewSessionState } from "@/types";
 import { isInterviewSession } from "@/lib/agent/interview-session-state";
+import InterviewRecapSummaryCard from "@/components/agent/InterviewRecapSummaryCard";
 
 interface AgentInterviewHistoryProps {
   sessions: ChatSession[];
@@ -197,12 +198,16 @@ export default function AgentInterviewHistory({
                         className="overflow-hidden"
                       >
                         <div className="px-3 pb-3 border-t border-[var(--color-divider)] pt-3 space-y-2">
-                          {state?.recap && (
+                          {state?.status === "completed" ? (
+                            <div className="text-[var(--color-text)]">
+                              <InterviewRecapSummaryCard state={state} />
+                            </div>
+                          ) : state?.recap ? (
                             <div className="rounded-[var(--radius-sm)] bg-[var(--color-primary-muted)] px-3 py-2 text-sm text-[var(--color-text)]">
                               <p className="text-xs font-medium text-[var(--color-primary)] mb-1">结构化复盘</p>
                               <p className="line-clamp-3">{state.recap.overallVerdict}</p>
                             </div>
-                          )}
+                          ) : null}
                           {(session.messages || [])
                             .filter((m) => m.role !== "tool" && m.content?.trim())
                             .slice(-6)
