@@ -133,16 +133,21 @@ describe("resume-generation-service 软门(faithfulness,spec 31)", () => {
     expect(result.drafts[0].label).toBe("经验定制版");
     const contentJson = parseContentJson(storedDrafts[0]);
     expect(contentJson.advisory).toBe(false);
-    expect(contentJson.factuality).toEqual({});
+    expect(contentJson.factuality).toEqual({ flagged: [] });
   });
 
-  it("判官 veto(编造判定)→ 该 section 淘汰;全灭 → 报错不出稿", async () => {
+  // ADR-0048：生产软门 veto 只降级「仅供参考」，不淘汰 section、不抛错（eval 层仍维持 zero-tolerance）。
+  it("判官 veto(编造判定)→ 降级为「仅供参考」草稿并记录判定，不淘汰不出错", async () => {
     llmRetryMock.mockResolvedValue(sectionsPayload([{ id: "experience", label: "经验定制版", content: CLEAN_EXPERIENCE }]));
     scoreAgentOutputMock.mockResolvedValue({ score: 0.95, hardVetoes: ["fabrication:500万"] });
 
-    await expect(
-      generateResumeDraftForAgent(PRINCIPAL, { jdText: JD, requestKey: "rk_veto_all" }),
-    ).rejects.toThrow(/产物未通过忠实度校验/);
-    expect(storedDrafts).toHaveLength(0);
+    const result = await generateResumeDraftForAgent(PRINCIPAL, { jdText: JD, requestKey: "rk_veto_demote" });
+
+    expect(result.drafts).toHaveLength(1);
+    expect(result.drafts[0].label).toBe("仅供参考：经验定制版");
+    expect(storedDrafts).toHaveLength(1);
+    const contentJson = parseContentJson(storedDrafts[0]);
+    expect(contentJson.advisory).toBe(true);
+    expect(String((contentJson.factuality as Record<string, unknown>).advisoryReason)).toMatch(/编造判定：fabrication:500万/);
   });
 });
