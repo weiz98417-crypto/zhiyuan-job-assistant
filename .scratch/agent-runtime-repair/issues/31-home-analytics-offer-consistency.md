@@ -1,8 +1,10 @@
 # 首页与数据分析 Offer 口径不一致（F26）
 
 Type: task
-Status: open
+Status: resolved
 Blocked by: 无
+
+> 已实现（2026-11-13）：首页指标/THE JOURNEY 改为「Offer 记录」，当记录数包含未推进到「已获 Offer」的投递时，两处都给出差异说明；/analytics 当前阶段分布注明独立 Offer 记录不计入本表。回归 2 例；fixture（offers=1、applications 无 offer 阶段）浏览器实测两页口径说明可见。
 
 ## Question
 

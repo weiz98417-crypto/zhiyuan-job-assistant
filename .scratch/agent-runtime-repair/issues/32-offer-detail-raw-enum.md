@@ -1,8 +1,10 @@
 # Offer 详情把原始枚举直显给用户（F13）
 
 Type: task
-Status: open
+Status: resolved
 Blocked by: 无
+
+> 已实现（2026-11-13）：新增 `offer-labels.ts` 统一映射聘用形式/加班情况/保底枚举，compare 详情页不再直显 `unknown`。回归 2 例；浏览器实测三项均为「未明确」，无原始枚举泄露。
 
 ## Question
 

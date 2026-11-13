@@ -50,6 +50,11 @@
 - [/profile 空态归位](issues/35-profile-empty-state.md)：F1。API 无画像返回 `data:null` 时进入引导空态（不再误报加载失败）。1 例回归 + 删/还原 fixture 画像行的浏览器双态实测。resolved。
 - [evaluate_jd_full 读回适配器](issues/36-evaluate-jd-full-readback-adapter.md)：F9。按 `reports.source_hash` 读回报告 + JD 记录，校验正文 hash/板块后 verified 并通过绑定；无报告 not_executed 可重跑；截图/链接不可重建保持 unknown。4 例回归 + 真实 fixture DB 读回/绑定实测。resolved。
 - [审批后失败回执](issues/37-post-approval-failure-receipt.md)：F10。失败摘要/retryability 写进 `run_gate` 卡（引擎落库 + 状态事件 + 客户端终态对账），显示「已批准 · 执行失败」；retry/replan 给原请求重试，never/wait_user 只提示核对。4 例回归 + 两种 retryability 浏览器实测。resolved。
+- [回看区状态标注](issues/28-interview-review-copy-state.md)：F21。回看区卡片显式标注已完成/进行中/已暂停/已中止；未完成会话显示「进行中 · 暂无复盘」且不显示评分。2 例回归 + 浏览器实测。resolved。
+- [首页/分析页 Offer 口径](issues/31-home-analytics-offer-consistency.md)：F26。首页指标改为「Offer 记录」，含未推进阶段记录时两处给差异说明；分析页注明独立 Offer 记录不计入阶段分布。2 例回归 + fixture 双页浏览器实测。resolved。
+- [Offer 详情枚举中文化](issues/32-offer-detail-raw-enum.md)：F13。`offer-labels.ts` 统一映射聘用形式/加班/保底，缺值「未明确」。2 例回归 + 浏览器实测无原始枚举。resolved。
+- [扫描来源耗时审计](issues/33-scan-source-run-timestamps.md)：F11。来源尝试开始即记录 startedAt，落库真实 started_at + metrics.durationMs（skipped 保持零耗时）。3 例回归 + 真实 fixture DB 验证。resolved。
+- [扫描进度公司名省略](issues/34-scan-progress-company-truncate.md)：F12。`ScanCompanyChip` 用 CSS 省略号 + title 保留全名，不再硬截 3 字。1 例回归 + 浏览器实测。resolved。
 
 ## Not yet specified
 
@@ -62,7 +67,7 @@
 - 旧 loop 兼容壳最终是删除还是保留 410（等 ticket 17）。
 - ~~定位任务写入治理归位~~：**票22 已 resolved，记录移至 Decisions so far（步骤1–9 + UI + 浏览器实测）。**
 - ~~提案卡状态回填~~：**票23 已 resolved（方向 a 父层下发），记录移至 Decisions so far。**
-- **剩余实测缺陷：P2（25/26/29/30）与 27/35/36/37 已全部 resolved**；P3 待做：[F21 回看文案](issues/28-interview-review-copy-state.md)（28）、[F26 Offer 口径](issues/31-home-analytics-offer-consistency.md)（31）、[F13 枚举直显](issues/32-offer-detail-raw-enum.md)（32）、[F11 扫描时间戳](issues/33-scan-source-run-timestamps.md)（33）、[F12 进度截断](issues/34-scan-progress-company-truncate.md)（34）。
+- **实测缺陷票 25–37 已全部 resolved（P1/P2/P3 清零）**；无剩余 open 票。
 - 两票共用原则：**写入用户长期资料默认不生效、须用户显式确认、确认界面展示可疑项；确定性硬门零容忍不放松，LLM 软门只降级不销毁。**
 
 ## Out of scope

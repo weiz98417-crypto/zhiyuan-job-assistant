@@ -1,8 +1,10 @@
 # 扫描来源运行 started_at == finished_at，超时耗时不可审计（F11）
 
 Type: task
-Status: open
+Status: resolved
 Blocked by: 无
+
+> 已实现（2026-11-13）：scan worker 在每次来源尝试开始时记录 `startedAt`，`recordSourceRun` 写入真实 `started_at`（LEAST 防倒挂）并在 metrics 落 `durationMs`；job_board 回退按来源各自计时。回归 3 例 + 真实 fixture DB 验证（超时来源 20.02s/`durationMs=20000`，skipped 保持零耗时）。
 
 ## Question
 
