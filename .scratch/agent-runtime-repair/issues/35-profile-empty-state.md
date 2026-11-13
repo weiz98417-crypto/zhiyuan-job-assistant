@@ -1,8 +1,10 @@
 # /profile 空态渲染缺陷（F1）
 
 Type: task
-Status: open
+Status: resolved
 Blocked by: 无
+
+> 已实现（2026-11-13）：`fetchProfile` 把 `success && data:null` 识别为无画像并进入引导空态，不再抛「server response failed」。回归 1 例；浏览器实测：删 fixture 画像行后显示空态+「去纸鸢 Agent 开始自我定位」，恢复数据后正常渲染（原行已备份还原）。
 
 ## Question
 

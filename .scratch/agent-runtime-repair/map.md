@@ -46,6 +46,10 @@
 - [定位任务写入治理归位](issues/22-positioning-write-governance-grilling.md)：**步骤1–9 全部落地并验证（后端+UI+浏览器实测），resolved**。定位本体只读、start 建场次边界（路径B：放宽 scene 校验仅保 contentHash/真实 turn）、收尾确认交接 profile_update 写入（不扩权、一次确认无二道门）；F24 fail-closed+scene 经引导会话状态通道写（forbidden 可建）、F22 引导提问投影 assistant 纯文本、F25 逐字子串+recoverable、F2 谎报「已保存」确定性校验、F23「请记住」→remember_fact 候选、验收改「确认并交接」、确认兜底带守卫、历史补救 establishHistoricalPositioningScene+API。**浏览器实测**：保存画像按钮→确认→写入（history 1→2 + positioningConfirmationHash + dingwei 信号）读回；会话1 恢复按钮→场次边界建立。
 - [定位 UI 收尾](issues/24-positioning-ui-surfaces.md)：保存画像按钮 + 恢复历史定位按钮，浏览器实测通过（resolved）。
 - [提案卡状态回填](issues/23-proposal-card-status-backfill.md)：F37。方向 (a) 父层下发——会话层一次 `status=all` 拉提案状态表，经 context 下发；旧卡（状态与最新不一致）禁用操作并标注「此提案已应用/废弃/回滚，历史卡失效」。不新增每卡请求、不动服务端守卫；卡片 4 例 red→green + 路由 1 例，相关批次 74 例绿。resolved。
+- [复盘长文卡片化](issues/27-interview-summary-card-long-text.md)：F20。摘要只给三态判定 + 主要缺口前 2 条（`mainGaps` 按「第N，」拆分），rubric 四段全文移出摘要；`/interview` 历史卡与聊天列共用紧凑复盘卡，「查看完整复盘」展开全文（420px 内滚动）。5 例回归 + 两处入口浏览器实测。resolved。
+- [/profile 空态归位](issues/35-profile-empty-state.md)：F1。API 无画像返回 `data:null` 时进入引导空态（不再误报加载失败）。1 例回归 + 删/还原 fixture 画像行的浏览器双态实测。resolved。
+- [evaluate_jd_full 读回适配器](issues/36-evaluate-jd-full-readback-adapter.md)：F9。按 `reports.source_hash` 读回报告 + JD 记录，校验正文 hash/板块后 verified 并通过绑定；无报告 not_executed 可重跑；截图/链接不可重建保持 unknown。4 例回归 + 真实 fixture DB 读回/绑定实测。resolved。
+- [审批后失败回执](issues/37-post-approval-failure-receipt.md)：F10。失败摘要/retryability 写进 `run_gate` 卡（引擎落库 + 状态事件 + 客户端终态对账），显示「已批准 · 执行失败」；retry/replan 给原请求重试，never/wait_user 只提示核对。4 例回归 + 两种 retryability 浏览器实测。resolved。
 
 ## Not yet specified
 
@@ -58,7 +62,7 @@
 - 旧 loop 兼容壳最终是删除还是保留 410（等 ticket 17）。
 - ~~定位任务写入治理归位~~：**票22 已 resolved，记录移至 Decisions so far（步骤1–9 + UI + 浏览器实测）。**
 - ~~提案卡状态回填~~：**票23 已 resolved（方向 a 父层下发），记录移至 Decisions so far。**
-- **剩余实测缺陷（已逐条开票，见 issues/25–37；票25/26/29/30 已 resolved）**：[F18 面试自然语言结束](issues/25-interview-natural-finish-intent.md)（票25）、[F19 中途结束漏评分](issues/26-interview-unfinished-skip-scoring.md)（26）、[F20 复盘长文](issues/27-interview-summary-card-long-text.md)（27）、[F21 回看文案](issues/28-interview-review-copy-state.md)（28）、[F17 失败零解释](issues/29-agent-failure-explained.md)（29）、[F27 设置画像只写本地](issues/30-settings-profile-local-only.md)（30）、[F26 Offer 口径](issues/31-home-analytics-offer-consistency.md)（31）、[F13 枚举直显](issues/32-offer-detail-raw-enum.md)（32）、[F11 扫描时间戳](issues/33-scan-source-run-timestamps.md)（33）、[F12 进度截断](issues/34-scan-progress-company-truncate.md)（34）、[F1 profile 空态](issues/35-profile-empty-state.md)（35）、[F9 evaluate_jd_full 读回](issues/36-evaluate-jd-full-readback-adapter.md)（36）、[F10 批准后失败回执](issues/37-post-approval-failure-receipt.md)（37）。
+- **剩余实测缺陷：P2（25/26/29/30）与 27/35/36/37 已全部 resolved**；P3 待做：[F21 回看文案](issues/28-interview-review-copy-state.md)（28）、[F26 Offer 口径](issues/31-home-analytics-offer-consistency.md)（31）、[F13 枚举直显](issues/32-offer-detail-raw-enum.md)（32）、[F11 扫描时间戳](issues/33-scan-source-run-timestamps.md)（33）、[F12 进度截断](issues/34-scan-progress-company-truncate.md)（34）。
 - 两票共用原则：**写入用户长期资料默认不生效、须用户显式确认、确认界面展示可疑项；确定性硬门零容忍不放松，LLM 软门只降级不销毁。**
 
 ## Out of scope

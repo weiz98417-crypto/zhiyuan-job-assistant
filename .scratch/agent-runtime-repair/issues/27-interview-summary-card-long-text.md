@@ -1,8 +1,10 @@
 # 复盘「重点改进」倾倒整段反馈，卡片不可读（F20）
 
 Type: task
-Status: open
+Status: resolved
 Blocked by: 无
+
+> 已实现（2026-11-13）：`buildInterviewSummary` 只输出三态判定 + 主要缺口前 2 条（`mainGaps` 按「第N，」拆分），rubric 四段全文不再进摘要；新增紧凑复盘卡（/interview 历史卡 + Agent 聊天列），「查看完整复盘」展开全文且容器 420px 内滚动。新增回归 5 例；浏览器实测两处入口（紧凑卡、展开 419px/1096px 可滚动、有数据对照）。
 
 ## Question
 

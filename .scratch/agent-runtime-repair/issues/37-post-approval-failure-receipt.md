@@ -1,8 +1,10 @@
 # 批准后失败无用户可见回执（F10）
 
 Type: task
-Status: open
+Status: resolved
 Blocked by: 无
+
+> 已实现（2026-11-13）：失败终态把用户可读摘要与 retryability 写进 `run_gate` 卡（引擎 finalize 落库 + `run.status_changed` 事件携带 + 客户端终态对账），卡片显示「已批准 · 执行失败」；`retry`/`replan` 给「重试」（原样重提最近用户输入），`never`/`wait_user` 只提示先核对。回归 4 例 + 浏览器实测两种状态（never 无按钮 / retry 有按钮，无「正在继续」残留）。
 
 ## Question
 
