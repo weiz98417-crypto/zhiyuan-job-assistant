@@ -1729,17 +1729,31 @@ function readStoredToolFailure(value: unknown): StoredToolFailure | undefined {
   };
 }
 
-function permanentToolObservation(failure: StoredToolFailure) {
+export function permanentToolObservation(failure: StoredToolFailure) {
   const normalized = failure.message.toLowerCase().replace(/\d+/g, "#").slice(0, 120);
+  // 票29 F17：区分「写入可能已生效 / 治理拒绝 / 缺输入 / 系统失败」，给出可读原因与重试能力。
+  // 写入可能已生效（applied/unknown）时绝不重试，避免重复写入。
+  const effectAtRisk = failure.effectState === "applied" || failure.effectState === "unknown";
+  const denied = failure.category === "policy_denied"
+    || /未授权|无权限|禁止|不允许|不属于|治理|forbidden|denied|not\s+allowed|policy/i.test(failure.message);
+  const needsInput = !denied && (failure.category === "need_user_input"
+    || /请提供|请明确|请先|缺少|来源证据|当前用户原文|原文/.test(failure.message));
+  const userSafeSummary = effectAtRisk
+    ? "这次操作可能已部分生效，请先核对当前结果再重试，避免重复写入。"
+    : denied
+      ? "这次操作被安全策略拦截，没有执行。你可以调整请求或补充授权后重试。"
+      : needsInput
+        ? "这次操作还缺必要的信息，未能完成。请补充后重试。"
+        : "这次处理没有完成。你可以稍后重试；若反复失败，请反馈让我核查。";
   return {
     category: "tool_permanent" as const,
     stage: "tool_execution",
-    retryability: "never" as const,
+    retryability: (effectAtRisk ? "never" : denied ? "replan" : needsInput ? "wait_user" : "retry") as "never" | "replan" | "wait_user" | "retry",
     effectState: failure.effectState || "not_executed" as const,
     fingerprint: `tool_permanent:${failure.toolName}:${normalized}`,
-    userSafeSummary: "这次操作未能完成。",
+    userSafeSummary,
     diagnosticRef: failure.toolName,
-    recoveryCapabilities: [],
+    recoveryCapabilities: effectAtRisk ? [] : denied ? ["adjust_request"] : needsInput ? ["provide_input"] : ["retry"],
   };
 }
 

@@ -1260,8 +1260,8 @@ describe("Durable Orchestrator execution engine", () => {
       outcome: "failed",
       failure: {
         category: "tool_permanent",
-        retryability: "never",
-        userSafeSummary: "这次操作未能完成。",
+        retryability: "retry",
+        userSafeSummary: "这次处理没有完成。你可以稍后重试；若反复失败，请反馈让我核查。",
       },
     });
     const principal = { userId: "user-permanent-tool-failure" };
@@ -1320,7 +1320,7 @@ describe("Durable Orchestrator execution engine", () => {
       outcome: "failed",
       failure: {
         category: "tool_permanent",
-        retryability: "never",
+        retryability: "retry",
       },
     });
   });
