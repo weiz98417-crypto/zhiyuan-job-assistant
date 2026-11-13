@@ -15,6 +15,7 @@ import {
 } from "@/components/design";
 import { PageHeading, EmptyState } from "@/components/ui/workbench-primitives";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/overlay";
+import ScanCompanyChip from "@/components/discover/ScanCompanyChip";
 import {
   DISCOVERY_VISIBLE_STATUSES,
   fetchDiscoveryJobDetail,
@@ -537,14 +538,7 @@ export default function DiscoverPage() {
               {scanStatus.companies?.length > 0 && (
                 <div className="flex gap-1.5 mt-2 flex-wrap">
                   {scanStatus.companies.slice(0, 12).map(c => (
-                    <span key={c.name}
-                      className={`text-xs px-1.5 py-0.5 rounded-full ${
-                        c.status === "error" ? "bg-red-50 text-red-600"
-                        : c.jobsFound > 0 ? "bg-green-50 text-green-700"
-                        : "bg-[var(--color-divider)] text-[var(--color-muted)]"
-                      }`}>
-                      {c.name.slice(0, 3)} {c.jobsFound || ""}
-                    </span>
+                    <ScanCompanyChip key={c.name} name={c.name} jobsFound={c.jobsFound} status={c.status} />
                   ))}
                 </div>
               )}
