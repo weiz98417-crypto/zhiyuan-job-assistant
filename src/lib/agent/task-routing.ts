@@ -23,6 +23,7 @@ import {
   detectNegatedWriteIntent,
   hasProfileWriteIntent,
   hasReferenceResumeSaveIntent,
+  hasResumeSectionWorkIntent,
   hasResumeWriteIntent,
   independentRequestText,
 } from "@/lib/agent/write-intent";
@@ -53,7 +54,8 @@ export function isProfileWriteIntent(content: string): boolean {
 }
 
 export function isResumeEditIntent(content: string): boolean {
-  return hasResumeWriteIntent(content);
+  return hasResumeWriteIntent(content)
+    || (detectNegatedWriteIntent(content) !== "resume" && hasResumeSectionWorkIntent(content));
 }
 
 export function isResumeReadOnlyIntent(content: string): boolean {
@@ -242,6 +244,15 @@ export function routeAgentTask(input: {
         auditSummary: `guided:${activeTask.taskType}:switch_confirmation:${switchDecision.requestedTaskType}`,
       });
     }
+    // An explicit stop/exit word belongs to the active task: the worker must run its finish
+    // path (e.g. interview recap) instead of falling back to general_chat and 409ing the input.
+    if (isExplicitGuidedTaskCancel(content) && !switchDecision.requestedTaskType) {
+      return buildRouteDecision({
+        taskType: activeTask.taskType,
+        imageDecision,
+        auditSummary: `guided:${activeTask.taskType}:cancel_requested`,
+      });
+    }
     if (switchDecision.requestedTaskType && switchDecision.requestedTaskType !== activeTask.taskType) {
       if (isConfirmedGuidedTaskSwitch(content) && !isLegalTaskTransition(activeTask.taskType, switchDecision.requestedTaskType)) {
         return buildRouteDecision({
@@ -261,7 +272,7 @@ export function routeAgentTask(input: {
     }
     if (
       !isExplicitGuidedTaskCancel(content) &&
-      (isAmbiguousGuidedFollowUp(content) || !requestedTaskType || requestedTaskType === activeTask.taskType)
+      (isAmbiguousGuidedFollowUp(content) || !switchDecision.requestedTaskType || switchDecision.requestedTaskType === activeTask.taskType)
     ) {
       return buildRouteDecision({
         taskType: activeTask.taskType,

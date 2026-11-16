@@ -1,8 +1,10 @@
 import type { AgentTaskType } from "@/lib/agent/task-contract";
 import { inferJDResumeMatchingDirective } from "@/lib/agent/jd-resume-scope-intent";
+import { isCareerPositioningConfirmation, isCareerPositioningReset } from "@/lib/agent/career-positioning-result";
 import {
   hasProfileWriteIntent,
   hasReferenceResumeSaveIntent,
+  hasResumeSectionWorkIntent,
   hasResumeWriteIntent,
 } from "@/lib/agent/write-intent";
 
@@ -337,6 +339,7 @@ export function inferRequestedTaskFromText(content: string): AgentTaskType | nul
   if (hasProfileWriteIntent(text)) {
     return "profile_update";
   }
+  if (hasResumeSectionWorkIntent(text)) return "resume_edit";
   if (hasResumeQueryIntent(text)) return "resume_query";
   if (hasResumeWriteIntent(text)) return "resume_edit";
   if (/(自我定位|职业方向|方向探索|找方向|迷茫)/.test(text)) return "career_positioning_guidance";
@@ -372,6 +375,28 @@ export function inferTaskFromImageClarificationReply(
   return null;
 }
 
+const GUIDED_SWITCH_REQUEST_PATTERNS: Partial<Record<AgentTaskType, RegExp>> = {
+  job_search: /(?:帮我|请|想要|我想|我要|开始|先|直接|给我|改为|改成).{0,10}(?:找|搜|搜索|扫描|推荐|发现|换一批|再来一批).{0,12}(?:岗位|职位|工作|JD|jd|招聘)|^(?:找|搜|搜索|扫描|推荐|发现|换一批|再来一批).{0,12}(?:岗位|职位|JD|jd|招聘)/i,
+  jd_evaluation: /(?:帮我|请|想要|我想|我要|现在|先|直接|改为|改成).{0,10}(?:评估|分析|看看|看下|评价|打分|审阅).{0,12}(?:JD|jd|职位|岗位|招聘|job description)|^(?:评估|分析|看看|看下|评价|打分|审阅).{0,12}(?:JD|jd|职位|岗位|招聘|job description)/i,
+  offer_evaluation: /(?:帮我|请|想要|我想|我要|现在|先|直接|改为|改成).{0,10}(?:评估|分析|看看|看下|比较|评价|判断).{0,12}(?:offer|录用|薪资|合同|待遇)|\boffer\b.{0,10}(?:评估|分析|比较|看看)/i,
+  resume_diagnosis: /(?:帮我|请|想要|我想|我要|现在|先|直接|改为|改成).{0,10}(?:评估|分析|诊断|评价|测评|检查|审阅).{0,12}(?:简历|履历|resume|cv)|(?:简历|履历|resume|cv).{0,10}(?:评估|诊断|分析|打分|检查)/i,
+  resume_query: /(?:读取|读一下|打开|展示|看一下|看看|查看|查询|给我看).{0,12}(?:简历|履历|resume|cv)|(?:简历|履历|resume|cv).{0,12}(?:是什么|写了什么|长什么样|有哪些|在哪里|如何查看|怎么查看)/i,
+  resume_edit: /(?:帮我|请|想要|我想|我要|现在|先|直接|改为|改成).{0,10}(?:优化|修改|改写|润色|重写|生成|创建|做).{0,16}(?:简历|履历|工作经历|项目经验|技能|个人概述|教育背景|提案|草稿)|^(?:优化|修改|改写|润色|重写|生成|创建|做).{0,16}(?:简历|履历|工作经历|项目经验|技能|个人概述|教育背景|提案|草稿)/i,
+  profile_update: /(?:帮我|请|想要|我想|我要|现在|先|直接|改为|改成).{0,10}(?:更新|保存|写入|记录|提取|完善).{0,12}(?:画像|profile)/i,
+  interview_coaching: /(?:开始|继续|进入|进行|帮我|请|改为|改成).{0,10}(?:模拟面试|模拟|面试练习|练习面试)|(?:模拟|练习|准备).{0,8}(?:面试)/i,
+  career_positioning_guidance: /(?:开始|继续|进行|做|帮我|请|改为|改成).{0,10}(?:自我定位|职业定位|定位引导|方向探索|职业方向)/i,
+  file_export: /(?:帮我|请|现在|先|直接|改为|改成).{0,8}(?:导出|下载|生成).{0,16}(?:报告|PDF|文件|简历|履历)|^(?:导出|下载).{0,16}(?:报告|PDF|文件|简历|履历)/i,
+  reference_resume_save: /(?:保存|沉淀|加入|存到).{0,16}(?:参考|优秀|标杆|样例|范例).{0,8}(?:简历|履历)/i,
+};
+
+/** A keyword mention inside an answer is not a switch request; require imperative task phrasing. */
+export function isGuidedTaskSwitchRequest(content: string, requestedTaskType: AgentTaskType | null): boolean {
+  if (!requestedTaskType) return false;
+  if (isConfirmedGuidedTaskSwitch(content)) return true;
+  const pattern = GUIDED_SWITCH_REQUEST_PATTERNS[requestedTaskType];
+  return pattern ? pattern.test(content.trim()) : false;
+}
+
 export function getGuidedSwitchDecision(input: {
   content: string;
   activeTask?: GuidedSessionState | null;
@@ -390,8 +415,17 @@ export function getGuidedSwitchDecision(input: {
   if (!requestedTaskType || requestedTaskType === activeTask.taskType || isAmbiguousGuidedFollowUp(input.content)) {
     return { shouldAskConfirmation: false, requestedTaskType };
   }
+  // The documented positioning acceptance phrase contains 「画像更新」 but confirms the current
+  // artifact — it must never be read as a switch request to profile_update.
+  if (activeTask.taskType === "career_positioning_guidance"
+    && (isCareerPositioningConfirmation(input.content) || isCareerPositioningReset(input.content))) {
+    return { shouldAskConfirmation: false, requestedTaskType: null };
+  }
   if (isConfirmedGuidedTaskSwitch(input.content)) {
     return { shouldAskConfirmation: false, requestedTaskType };
+  }
+  if (!isGuidedTaskSwitchRequest(input.content, requestedTaskType)) {
+    return { shouldAskConfirmation: false, requestedTaskType: null };
   }
   return {
     shouldAskConfirmation: true,

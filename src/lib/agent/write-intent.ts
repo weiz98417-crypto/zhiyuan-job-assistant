@@ -60,6 +60,16 @@ export function hasProfileWriteIntent(content: string): boolean {
   return /(更新|保存|写入|记录|沉淀|提取|同步|刷新|完善|加入|修改|生成|建立|做).{0,16}(求职画像|职业画像|个人画像|画像|profile)|(求职画像|职业画像|个人画像|画像|profile).{0,16}(更新|保存|写入|记录|沉淀|提取|同步|刷新|完善|加入|修改|生成|建立)/i.test(content);
 }
 
+/** Users often say 「优化工作经历」 without the word 简历; treat resume section vocabulary as resume work. */
+export function hasResumeSectionWorkIntent(content: string): boolean {
+  if (/(?:不要|禁止|不允许|不得|请勿|别|不用|无需).{0,10}(?:优化|修改|改写|润色|重写|量化|扩写|精简|调整|生成|创建|做).{0,16}(?:工作经历|项目经验|项目经历|教育背景|个人概述|技能|工作履历)/.test(content)
+    || /(?:工作经历|项目经验|项目经历|教育背景|个人概述|技能|工作履历).{0,10}(?:不要|别|不用|无需).{0,8}(?:改|修改|动)/.test(content)) {
+    return false;
+  }
+  return /(工作经历|项目经验|项目经历|教育背景|个人概述|技能|工作履历)/.test(content)
+    && /(优化|修改|改写|润色|重写|量化|扩写|精简|调整|生成|创建|做)/.test(content);
+}
+
 export function hasReferenceResumeSaveIntent(content: string): boolean {
   if (detectNegatedWriteIntent(content) === "reference_resume") return false;
   return /(保存|存|沉淀|加入|放到).{0,20}(优秀|参考|标杆|样例|范例).{0,20}(简历|履历|resume|cv)|(优秀|参考|标杆|样例|范例).{0,20}(简历|履历|resume|cv).{0,20}(保存|存|沉淀|加入|放到)/i.test(content);

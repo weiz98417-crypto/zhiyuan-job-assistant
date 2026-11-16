@@ -162,7 +162,7 @@ const CONFIRM_RE = /^(?:确认|可以|好的|好|就这个|就按这个|按这�
 // Q27 fallback for the deterministic save button: allow a confirmation phrase inside a short
 // closing sentence ("那就按这个保存吧"), but never when negated ("先别保存") or asked as a question.
 const CONFIRM_NEGATION_RE = /(?:先别|别|不要|不用|不想|暂不|暂时不|先不|取消|不保|不改|纠正|修改|改一下|改改|不对|不是|重来|重新|等等|再说)/;
-const CONFIRM_FALLBACK_RE = /(?:确认保存|按这个保存|就按这个|保存这个|保存吧|就这样|这么定|可以保存)/;
+const CONFIRM_FALLBACK_RE = /(?:确认保存|按这个保存|就按这个|保存这个|保存吧|就这样|这么定|可以保存|保存画像|写入画像|写进画像|确认并交接(?:画像|定位)?(?:更新)?|交接(?:画像|定位)更新)/;
 
 function compact(text: string): string {
   return text.replace(/\s+/g, " ").trim();
@@ -319,12 +319,23 @@ export function isCareerPositioningArtifact(value: unknown): value is CareerPosi
   return isRecord(value.historyEntry) && isText(value.historyEntry.timestamp) && isText(value.historyEntry.event) && isTextList(value.historyEntry.changes);
 }
 
+function canonicalJson(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
+  if (value && typeof value === "object") {
+    return `{${Object.entries(value as Record<string, unknown>)
+      .sort(([left], [right]) => left.localeCompare(right))
+      .map(([key, item]) => `${JSON.stringify(key)}:${canonicalJson(item)}`)
+      .join(",")}}`;
+  }
+  return JSON.stringify(value) ?? "null";
+}
+
 export function verifyCareerPositioningSources(value: unknown, messages: PositioningMessage[]): CareerPositioningArtifact {
   if (!isCareerPositioningArtifact(value)) throw new Error("定位结果缺少有效来源证据");
   const expected = buildCareerPositioningArtifact(messages);
   if (!expected || !expected.sourceEvidence.length) throw new Error("定位结果没有可验证的用户来源");
   const fields = ["targetRoles", "positioningSummary", "evidence", "sourceEvidence", "targetScenario", "mvp", "nextActions", "roleSignal"] as const;
-  if (fields.some((field) => JSON.stringify(value[field]) !== JSON.stringify(expected[field]))) {
+  if (fields.some((field) => canonicalJson(value[field]) !== canonicalJson(expected[field]))) {
     throw new Error("定位结果与服务端用户来源不一致，请根据当前原文重新生成");
   }
   return expected;

@@ -29,14 +29,51 @@ const AUTHORIZATION_DOMAIN_PATTERNS: Array<[TaskWriteDomain, RegExp]> = [
   ["reference_resume", /(?:现在|之后|接下来|本轮|本次|我明确).{0,8}(?:可以|允许|同意|确认|批准).{0,12}(?:保存|写入|加入|沉淀).{0,16}(?:参考|优秀|标杆|样例|范例).{0,8}(?:简历|履历|resume|cv)/i],
   ["report", /(?:现在|之后|接下来|本轮|本次|我明确).{0,8}(?:可以|允许|同意|确认|批准).{0,12}(?:保存|写入|生成|更新).{0,16}(?:报告|Offer|录用)/i],
 ];
+/** A deferred write is released by a later explicit confirmation, not only by a time-word grant. */
+const AUTHORIZATION_START = /^\s*(?:好的?|那|行|嗯)?[，,]?\s*(?:确认|同意|批准|允许|可以|就按|按这个|保存吧|写入吧|应用吧|写进|存到|导入)/;
+const AUTHORIZATION_BLOCKER = /(?:吗|呢|？|\?|怎么|如何|哪里|在哪|是否|能不能|可不可以|要不要|不要|禁止|不允许|不得|请勿|无需|不用|没有|还没|让我|等我|待我|先别|先不要)/;
+const CONFIRMATION_DOMAIN_PATTERNS: Array<[TaskWriteDomain, RegExp]> = [
+  ["profile", /(?:保存|写入|写进|存到|更新|交接|记录|提取|确认).{0,16}(?:求职画像|职业画像|个人画像|画像|profile)/i],
+  ["memory_candidate", /(?:保存|写入|记录|提取|记住|确认).{0,16}(?:长期记忆|记忆|memory)/i],
+  ["resume", /(?:保存|写入|更新|导入|覆盖|应用|确认).{0,16}(?:简历|履历|resume|cv)/i],
+  ["reference_resume", /(?:保存|写入|加入|沉淀|确认).{0,16}(?:参考|优秀|标杆|样例|范例).{0,8}(?:简历|履历|resume|cv)/i],
+  ["report", /(?:保存|写入|生成|更新|确认).{0,16}(?:报告|Offer|录用)/i],
+];
+const CONFIRM_ALL_WRITES = /(?:确认|同意|批准|允许|可以|保存|写入|记录|更新).{0,12}(?:所有|全部|任何|一切)/i;
+const BARE_CONFIRMATION = /^(?:(?:确认|同意|批准|允许)(?:并|且|然后)?(?:保存|写入|应用|记录|更新|交接)|保存吧|写入吧|应用吧|就按这个(?:来|保存)?|就这样(?:保存|定)?)[。.!！\s]*$/;
 const ALL_WRITE_DOMAINS: TaskWriteDomain[] = ["resume", "resume_proposal", "profile", "reference_resume", "report", "file", "job_search", "interview_session", "memory_candidate", "application"];
 
-export function explicitlyAuthorizedWriteDomains(content: string): { all: boolean; domains: TaskWriteDomain[] } {
+export interface ExplicitWriteAuthorization {
+  all: boolean;
+  domains: TaskWriteDomain[];
+  /** A confirmation without a named domain — may release a deferred write, never a hard ban. */
+  bareConfirmation: boolean;
+}
+
+export function explicitlyAuthorizedWriteDomains(content: string): ExplicitWriteAuthorization {
   content = content.replace(/```[\s\S]*?```|“[^”]*”|「[^」]*」|『[^』]*』|"[^"\n]*"|`[^`]*`/g, "");
-  const clauses = content.split(/[，,。；;\n]|(?:但是|但|同时|并且)/).filter((clause) => !/(?:不要|禁止|不允许|不得|请勿|不保存|不写入)/.test(clause));
-  const instructions = clauses.filter((clause) => /^\s*(?:现在|之后|接下来|本轮|本次|我明确)/.test(clause));
-  const domains = AUTHORIZATION_DOMAIN_PATTERNS.filter(([, pattern]) => instructions.some((clause) => pattern.test(clause))).map(([domain]) => domain);
-  return { all: instructions.some((clause) => AUTHORIZATION_ALL_WRITES.test(clause)), domains: [...new Set(domains)] };
+  const clauses = content.split(/[，,。；;\n]|(?:但是|但|同时|并且)/).filter(Boolean);
+  const instructions = clauses.filter((clause) => (
+    /^\s*(?:现在|之后|接下来|本轮|本次|我明确)/.test(clause)
+    && !/(?:不要|禁止|不允许|不得|请勿|不保存|不写入)/.test(clause)
+  ));
+  const confirmations = clauses
+    .map((clause) => clause.trim())
+    .filter((clause) => AUTHORIZATION_START.test(clause) && !AUTHORIZATION_BLOCKER.test(clause));
+  const domains = new Set<TaskWriteDomain>();
+  for (const [domain, pattern] of AUTHORIZATION_DOMAIN_PATTERNS) {
+    if (instructions.some((clause) => pattern.test(clause))) domains.add(domain);
+  }
+  for (const [domain, pattern] of CONFIRMATION_DOMAIN_PATTERNS) {
+    if (confirmations.some((clause) => pattern.test(clause))) domains.add(domain);
+  }
+  const all = instructions.some((clause) => AUTHORIZATION_ALL_WRITES.test(clause))
+    || confirmations.some((clause) => CONFIRM_ALL_WRITES.test(clause));
+  const bareConfirmation = confirmations.some((clause) => (
+    BARE_CONFIRMATION.test(clause)
+    && !CONFIRMATION_DOMAIN_PATTERNS.some(([, pattern]) => pattern.test(clause))
+  ));
+  return { all, domains: [...new Set(domains)], bareConfirmation };
 }
 
 export function mergeIntentConstraints(
@@ -47,6 +84,7 @@ export function mergeIntentConstraints(
   if (!previous) return current;
   const authorization = explicitlyAuthorizedWriteDomains(intentText);
   const authorized = new Set(authorization.domains);
+  const confirmed = authorization.all || authorization.domains.length > 0 || authorization.bareConfirmation;
   const noProfileWrite = (previous.noProfileWrite && !authorization.all && !authorized.has("profile")) || current.noProfileWrite;
   const noResumeWrite = (previous.noResumeWrite && !authorization.all && !authorized.has("resume")) || current.noResumeWrite;
   const noReferenceResumeWrite = (previous.noReferenceResumeWrite && !authorization.all && !authorized.has("reference_resume")) || current.noReferenceResumeWrite;
@@ -57,9 +95,10 @@ export function mergeIntentConstraints(
   ])].filter((domain) => !authorized.has(domain) || current.forbiddenWriteDomains?.includes(domain));
   const forbiddenAllWrites = (previous.forbiddenAllWrites && !authorization.all && authorization.domains.length === 0) || current.forbiddenAllWrites;
   const inheritedForbidden = previous.writePolicy === "forbidden" && !authorization.all && authorization.domains.length === 0;
+  const deferred = previous.writePolicy === "proposal_only" || current.writePolicy === "proposal_only";
   const writePolicy: IntentWritePolicy = forbiddenAllWrites || inheritedForbidden || current.writePolicy === "forbidden"
     ? "forbidden"
-    : previous.writePolicy === "proposal_only" || current.writePolicy === "proposal_only"
+    : deferred && !confirmed
       ? "proposal_only"
       : "allowed";
   return {
@@ -79,6 +118,10 @@ export function resolveConversationIntentConstraints(userContent: readonly strin
   return userContent.reduce<IntentConstraints | undefined>((previous, text) =>
     mergeIntentConstraints(previous, deriveIntentConstraints(text), text), undefined) || deriveIntentConstraints("");
 }
+
+const DEFERRED_CLAUSE = /(?:直接|先|暂时|暂不|暂缓|别急|马上|立即)/;
+const DEFERRED_MESSAGE = /(?:等我?|直到我?|经我?|待我?).{0,10}(?:确认|批准|审批|同意)|(?:确认|批准|审批|同意).{0,6}后再|之后再说|回头再(?:说|保存|写)/;
+const ALL_SCOPE_FORBIDDEN = /(?:不要|禁止|不允许|不得|请勿).{0,12}(?:任何|全部|所有|一切).{0,12}(?:保存|写入|记录|更新|记住|入库)/;
 
 export function deriveIntentConstraints(content: string): IntentConstraints {
   content = content.replace(/```[\s\S]*?```|“[^”]*”|「[^」]*」|『[^』]*』|"[^"\n]*"|`[^`]*`/g, "");
@@ -101,33 +144,50 @@ export function deriveIntentConstraints(content: string): IntentConstraints {
       ? "proposal_only"
       : "forbidden";
   }
-  if (/(?:只|仅)(?:需|需要)?(?:做|帮我|给我)?(?:整理|解释|查看|阅读|分析|讨论|咨询).{0,30}(?:事实|信息|内容|条件|材料)|(?:不要|禁止|不允许).{0,8}(?:入库|任何写入)/i.test(content)) {
-    constraints.writePolicy = "forbidden";
-  }
-  if (hasSessionOnlyIntent(content) || /不保存任何数据/.test(content)) constraints.writePolicy = "forbidden";
-  if (hasSessionOnlyIntent(content) || /(?:不要|禁止|不允许|不得|请勿).{0,12}(?:任何|全部|所有).{0,12}(?:保存|写入|记录|更新|记住)/i.test(content)) {
-    constraints.forbiddenAllWrites = true;
-  }
-  const forbiddenClauses = content.split(/[，,。；;\n]/).filter((clause) => (
+  const analyzeOnly = /(?:只|仅)(?:需|需要)?(?:做|帮我|给我)?(?:整理|解释|查看|阅读|分析|讨论|咨询).{0,30}(?:事实|信息|内容|条件|材料)|(?:不要|禁止|不允许).{0,8}(?:入库|任何写入)/i.test(content);
+  const sessionOnly = hasSessionOnlyIntent(content) || /不保存任何数据/.test(content);
+  if (analyzeOnly || sessionOnly) constraints.writePolicy = "forbidden";
+  if (sessionOnly) constraints.forbiddenAllWrites = true;
+  if (ALL_SCOPE_FORBIDDEN.test(content)) constraints.forbiddenAllWrites = true;
+  const clauses = content.split(/[，,。；;\n]/);
+  const isForbiddenClause = (clause: string) => (
     /(?:不要|禁止|不允许|不得|请勿|不用|无需|别|不再).{0,10}(?:保存|生成|写入|修改|更新|导入|导出|下载|记录)/.test(clause)
     && !/(?:之前|前|直到|确认后|批准后|审批后)/.test(clause)
+  );
+  // Three tiers: explicit all-scope or domain-less hard prohibitions stay permanent; a deferral
+  // marker (“直接/先/等我确认”) means “not yet” and keeps writes as proposal-only until released.
+  const isDeferredAt = (index: number) => (
+    DEFERRED_CLAUSE.test(clauses[index] || "")
+    || DEFERRED_MESSAGE.test(clauses[index - 1] || "")
+    || DEFERRED_MESSAGE.test(clauses[index + 1] || "")
+  );
+  const forbiddenIndexes = clauses.flatMap((clause, index) => (isForbiddenClause(clause) ? [index] : []));
+  const hardForbiddenClauses = forbiddenIndexes.filter((index) => !isDeferredAt(index)).map((index) => clauses[index]);
+  const deferredForbiddenClauses = forbiddenIndexes.filter(isDeferredAt).map((index) => clauses[index]);
+  const hardDomains = writeDomainsInText(hardForbiddenClauses.flatMap(extractForbiddenSegments).join("\n"));
+  if (hardDomains.length) constraints.forbiddenWriteDomains = hardDomains;
+  const hardDomainless = hardForbiddenClauses.some((clause) => (
+    writeDomainsInText(extractForbiddenSegments(clause).join("\n")).length === 0
   ));
-  const forbiddenDomains = writeDomainsInText(forbiddenClauses.flatMap(extractForbiddenSegments).join("\n"));
-  if (forbiddenDomains.length) constraints.forbiddenWriteDomains = forbiddenDomains;
-  if (forbiddenClauses.length && forbiddenDomains.length === 0 || content.split(/[，,。；;\n]/).some((clause) =>
-    /(?:不保存|不写入|不要保存|禁止写入)(?:任何|所有|全部)?(?:内容|数据|信息)?(?:[、\s]|$)/.test(clause) && writeDomainsInText(clause).length === 0)) {
+  if (hardDomainless || ALL_SCOPE_FORBIDDEN.test(content)) {
     constraints.writePolicy = "forbidden";
     constraints.forbiddenAllWrites = true;
+  } else if (deferredForbiddenClauses.length && !analyzeOnly && !sessionOnly) {
+    constraints.writePolicy = "proposal_only";
   }
-  const approvalClauses = content.split(/[。；;\n]/).filter((clause) => (
-    !/(?:不需要|无需|不用|不要|不必).{0,6}(?:审批|批准|确认)/.test(clause)
-    && /(?:先|之前|前|等待|等我|经我).{0,24}(?:审批|批准|确认|预览)|(?:审批|批准|确认).{0,12}(?:之后|后再|才|再保存|再写入)|先.{0,12}预览/.test(clause)
-  ));
-  if (approvalClauses.length) {
-    const domains = writeDomainsInText(approvalClauses.join("\n"));
-    if (/(?:所有|全部|任何)(?:操作|写入|保存|修改|数据)/.test(approvalClauses.join("\n"))) constraints.approvalAllWrites = true;
-    else if (domains.length) constraints.approvalWriteDomains = domains;
-    else constraints.approvalAllWrites = true;
+  // A deferred write already keeps direct writes behind the proposal/confirmation path; adding an
+  // approval gate on top would demand write credentials for proposal-side derived writes.
+  if (deferredForbiddenClauses.length === 0) {
+    const approvalClauses = content.split(/[。；;\n]/).filter((clause) => (
+      !/(?:不需要|无需|不用|不要|不必).{0,6}(?:审批|批准|确认)/.test(clause)
+      && /(?:先|之前|前|等待|等我|经我).{0,24}(?:审批|批准|确认|预览)|(?:审批|批准|确认).{0,12}(?:之后|后再|才|再保存|再写入)|先.{0,12}预览/.test(clause)
+    ));
+    if (approvalClauses.length) {
+      const domains = writeDomainsInText(approvalClauses.join("\n"));
+      if (/(?:所有|全部|任何)(?:操作|写入|保存|修改|数据)/.test(approvalClauses.join("\n"))) constraints.approvalAllWrites = true;
+      else if (domains.length) constraints.approvalWriteDomains = domains;
+      else constraints.approvalAllWrites = true;
+    }
   }
   return constraints;
 }
