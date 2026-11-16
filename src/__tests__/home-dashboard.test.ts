@@ -49,6 +49,12 @@ describe("home dashboard derivations", () => {
     expect(snapshot.interviewing).toBe(1);
   });
 
+  it("uses the report count for the evaluated report metric", () => {
+    const snapshot = getHomeSnapshot([application({ status: "applied" })], 3, 0, now);
+    expect(snapshot.evaluated).toBe(3);
+    expect(snapshot.applied).toBe(1);
+  });
+
   it("does not manufacture a score when no scored application exists", () => {
     const snapshot = getHomeSnapshot([application({ score: 0 })], 0, 0, now);
     expect(snapshot.avgScore).toBeNull();

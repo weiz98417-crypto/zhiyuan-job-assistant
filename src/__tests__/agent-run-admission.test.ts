@@ -65,8 +65,26 @@ describe("Agent Run Admission", () => {
     expect(evaluateToolGovernance({ toolName: "save_resume_section", taskContract: decision.contract }).allowed).toBe(false);
   });
 
-  it("allows an explicitly requested pending rejection candidate while keeping CV writes forbidden", () => {
+  it("grants application writes for an explicit tracking status and reminder request", () => {
     const decision = admitAgentRun({
+      conversationId: 687,
+      input: { content: "把云脉岗位标记为已投递，并加 2 天后跟进提醒" },
+    });
+    expect(decision.taskType).toBe("general_chat");
+    expect(decision.contract?.writeScope).toContain("application");
+    expect(decision.contract?.routing?.allowedTools).toContain("track_application");
+    expect(decision.contract?.routing?.allowedTools).toContain("update_application_status");
+  });
+
+  it("keeps application writes out of a read-only status question", () => {
+    const decision = admitAgentRun({
+      conversationId: 688,
+      input: { content: "怎么更新投递状态？" },
+    });
+    expect(decision.contract?.writeScope || []).not.toContain("application");
+  });
+
+  it("allows an explicitly requested pending rejection candidate while keeping CV writes forbidden", () => {    const decision = admitAgentRun({
       conversationId: 589,
       input: { content: "不要修改我的简历。请把拒信记录为pending候选，等我确认后再生效。拒信原文：感谢申请，岗位经验不符。" },
     });

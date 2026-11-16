@@ -18,7 +18,7 @@ interface ProgressSnapshotProps {
 
 export default function ProgressSnapshot({ evaluated, applied, interviewing, offers, avgScore, weeklyNew, isEmpty, offerNote }: ProgressSnapshotProps) {
   const metrics = [
-    { label: "已评估", value: evaluated, icon: CircleDot },
+    { label: "已评估报告", value: evaluated, icon: CircleDot },
     { label: "已投递", value: applied, icon: BriefcaseBusiness },
     { label: "面试中", value: interviewing, icon: Gauge },
     { label: "Offer 记录", value: offers, icon: Trophy },

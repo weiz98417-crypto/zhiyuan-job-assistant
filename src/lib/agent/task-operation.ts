@@ -45,7 +45,12 @@ export function resolveTaskOperation(
   // not mine_profile mining; grant only memory_candidate scope.
   if (requestsExplicitMemoryRemember(text) && constraints.writePolicy !== "forbidden") return { operation: "request", phase: "await_approval", writeScope: ["memory_candidate"] };
   if (constraints.writePolicy === "allowed" && !/不要|不更新|只解释|如何|怎么/.test(text)
-    && /(?:投递|申请).{0,20}(?:状态更新|更新为|改为|加入追踪)|(?:加入|添加).{0,12}(?:投递|追踪)/.test(text)) {
+    && (
+      /(?:投递|申请).{0,20}(?:状态更新|更新为|改为|标记为|设为|记为|改成|加入追踪)/.test(text)
+      || /(?:加入|添加).{0,12}(?:投递|追踪)/.test(text)
+      || /(?:标记|设|记|改).{0,8}(?:为|成).{0,8}(?:已投递|已回复|面试|offer|已拒绝|放弃)/i.test(text)
+      || /(?:加|设置|创建|添加).{0,12}(?:跟进提醒|提醒)/.test(text)
+    )) {
     return { operation: "execute", phase: "execute", writeScope: ["application"] };
   }
   if (/^(?:确认|批准|同意).{0,12}(?:应用|写入|执行)/.test(text) && constraints.writePolicy === "allowed") {

@@ -376,7 +376,8 @@ function sanitizePayload(payload: Record<string, unknown>): Record<string, unkno
 }
 
 function sanitizeValue(value: unknown, key = "", depth = 0, topLevel = false): unknown {
-  if (depth > 4 || HIDDEN_KEY.test(key) || HIDDEN_KEY_FRAGMENT.test(key)) return undefined;
+  // Top-level keys are already gated by SAFE_PAYLOAD_FIELDS; the hidden-key rules apply to nesting.
+  if (depth > 4 || (!topLevel && HIDDEN_KEY.test(key)) || HIDDEN_KEY_FRAGMENT.test(key)) return undefined;
   if (!topLevel && !SAFE_NESTED_FIELDS.has(key)) return undefined;
   if (typeof value === "string") {
     if (SENSITIVE_TEXT.test(value) || SENSITIVE_VALUE.test(value)) return "已隐藏内部内容";

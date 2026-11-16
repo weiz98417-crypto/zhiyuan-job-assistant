@@ -124,11 +124,11 @@ export default function HomePage() {
             <div className="grid gap-5 lg:grid-cols-[minmax(0,1.7fr)_minmax(260px,.9fr)]">
               <ActionQueue actions={actions} />
               <PipelineFunnel stages={[
-                { label: "已评估", count: snapshot.evaluated },
+                { label: "已评估报告", count: snapshot.evaluated },
                 { label: "已投递", count: snapshot.applied },
                 { label: "面试中", count: snapshot.interviewing },
                 { label: "Offer 记录", count: snapshot.offers },
-              ]} note={snapshot.offerScopeNote} />
+              ]} note={[snapshot.offerScopeNote, "「已评估报告」按评估报告数统计；投递当前阶段分布见数据分析页。"].filter(Boolean).join(" ")} />
             </div>
             {interviewUnavailable && <p className="text-xs text-[var(--color-muted)]">面试草稿暂不可用，以上行动仅基于已同步的求职记录。</p>}
           </>

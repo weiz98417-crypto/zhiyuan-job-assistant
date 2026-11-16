@@ -180,6 +180,7 @@ function RangeSelector({ value, onChange }: { value: TimeRange; onChange: (range
 
 export default function AnalyticsPage() {
   const [snapshot, setSnapshot] = useState<AnalyticsSnapshot | null>(null);
+  const [reportCount, setReportCount] = useState<number | null>(null);
   const [loadState, setLoadState] = useState<"loading" | "ready" | "error">("loading");
   const [loadError, setLoadError] = useState("");
   const [timeRange, setTimeRange] = useState<TimeRange>("8w");
@@ -224,6 +225,14 @@ export default function AnalyticsPage() {
           setSnapshot(json.data);
           setLoadState("ready");
         }
+        // The cumulative report count is a secondary note; never gate the analytics view on it.
+        try {
+          const reportsResponse = await fetch("/api/data/reports", { cache: "no-store", signal: controller.signal });
+          const reportsJson = reportsResponse.ok ? await reportsResponse.json().catch(() => null) : null;
+          if (!controller.signal.aborted) {
+            setReportCount(Array.isArray(reportsJson?.data) ? reportsJson.data.length : null);
+          }
+        } catch { /* optional note */ }
       } catch (error) {
         if (!controller.signal.aborted) {
           setLoadError(
@@ -339,6 +348,7 @@ export default function AnalyticsPage() {
             至 {formatInstant(snapshot.period.end)}（北京时间）。 当前阶段按追踪记录日期筛选，共{" "}
             {snapshot.totalApplications} 条；账号共有 {snapshot.ownedApplications} 条。日期不足 {snapshot.unknownDates}{" "}
             条，状态未知 {snapshot.unknownStatuses} 条。
+            {reportCount !== null ? ` 账号累计评估报告 ${reportCount} 份（按报告数统计，独立于投递当前阶段）。` : ""}
           </p>
           {snapshot.ownedApplications === 0 && (
             <div className="py-8 text-center space-y-3">
@@ -359,7 +369,7 @@ export default function AnalyticsPage() {
               当前阶段分布
             </h2>
             <p className="text-xs text-[var(--color-muted)] mb-3">
-              每条投递只计入当前一个阶段，占比分母为所选追踪记录日期范围内的 {snapshot.totalApplications} 条记录。独立的 Offer 记录若不把投递推进到「已获 Offer」，不会计入本表（首页「Offer 记录」会包含这类记录）。
+              每条投递只计入当前一个阶段，占比分母为所选追踪记录日期范围内的 {snapshot.totalApplications} 条记录。本表「已评估」指投递当前状态；已生成报告但投递已推进或未进入追踪的记录不计入本表（首页「已评估报告」按报告数统计）。独立的 Offer 记录若不把投递推进到「已获 Offer」，不会计入本表（首页「Offer 记录」会包含这类记录）。
             </p>
             <div className="overflow-x-auto">
               <table className="w-full text-sm" aria-label="当前阶段分布">

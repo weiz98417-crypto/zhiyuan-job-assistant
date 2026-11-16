@@ -14,8 +14,32 @@ describe("agent user-safe surface projection", () => {
       uiPayload: { type: "interview_score", scoringStatus: "unscored", suggestions: ["请补充你的实际行动"] } });
     expect(view.uiPayload).toMatchObject({ scoringStatus: "unscored", suggestions: ["请补充你的实际行动"] });
   });
-  it("keeps advisory flagged items on the approval gate card", () => {
+  it("keeps the application row for an updated pipeline status card", () => {
     const view = projectToolResultForUser({
+      toolName: "update_application_status",
+      success: true,
+      uiPayload: {
+        type: "application_status_updated",
+        readBackVerified: true,
+        data: {
+          id: 1,
+          company: "云脉科技",
+          role: "AI 产品经理",
+          status: "responded",
+          user_id: "owner-secret",
+          report_path: "/evaluate/reports?report=1",
+        },
+        event: { id: 2, from_status: "applied", to_status: "responded" },
+      },
+    });
+    expect(view.uiPayload).toMatchObject({
+      type: "application_status_updated",
+      data: { id: 1, company: "云脉科技", role: "AI 产品经理", status: "responded" },
+    });
+    expect(JSON.stringify(view.uiPayload)).not.toContain("owner-secret");
+  });
+
+  it("keeps advisory flagged items on the approval gate card", () => {    const view = projectToolResultForUser({
       toolName: "apply_resume_edit_proposal",
       success: false,
       uiPayload: {

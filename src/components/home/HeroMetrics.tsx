@@ -67,7 +67,7 @@ export default function HeroMetrics({
   const isEmpty = evaluated === 0 && applied === 0 && interviewing === 0 && offers === 0;
 
   const metrics: MetricItem[] = [
-    { label: "已评估", value: isEmpty ? "—" : String(evaluated), trend: calcTrend(evaluated, prevEvaluated) },
+    { label: "已评估报告", value: isEmpty ? "—" : String(evaluated), trend: calcTrend(evaluated, prevEvaluated) },
     { label: "已投递", value: isEmpty ? "—" : String(applied), trend: calcTrend(applied, prevApplied) },
     { label: "面试中", value: isEmpty ? "—" : String(interviewing), trend: calcTrend(interviewing, prevInterviewing) },
     { label: "Offer", value: isEmpty ? "—" : String(offers), trend: calcTrend(offers, prevOffers) },
