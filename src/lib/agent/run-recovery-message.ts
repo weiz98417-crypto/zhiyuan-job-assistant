@@ -93,6 +93,33 @@ export interface TerminalRunFailure {
   retryability?: string;
 }
 
+/** EXEC-004: user-visible fallback that is not in the internal-failure prefix list. */
+export const DEFAULT_RUN_FAILURE_SUMMARY = "本轮未能完成，你的输入已保留。";
+
+export function runFailureRetryHint(retryability?: string): string {
+  return retryability === "never"
+    ? "请先核对已完成的结果，避免重复写入。"
+    : retryability === "wait_user"
+      ? "请补充所需信息后重试。"
+      : "原始输入已保留，可直接重试。";
+}
+
+/** EXEC-004: turn an empty/internal failure into a visible, safe terminal receipt. */
+export function visibleTerminalFailure(failure?: TerminalRunFailure): TerminalRunFailure {
+  if (!failure) return { summary: DEFAULT_RUN_FAILURE_SUMMARY, retryability: "retry" };
+  if (failure.summary && !isInternalFailureNotice(failure.summary)) return failure;
+  return { summary: DEFAULT_RUN_FAILURE_SUMMARY, retryability: failure.retryability };
+}
+
+/** Only an assistant reply after the current user turn suppresses a failure receipt. */
+export function hasAssistantReplySinceLastUser(messages: AgentMessage[]): boolean {
+  const lastUserIndex = messages.findLastIndex((message) => message.role === "user");
+  return messages.some((message, index) => index > lastUserIndex
+    && message.role === "assistant"
+    && !message.itemId?.startsWith("run-terminal:")
+    && Boolean(message.content.trim()));
+}
+
 export function ensureTerminalRunFeedback(
   messages: AgentMessage[],
   run: { id: string; status: string; createdAt?: string; updatedAt?: string },
@@ -148,16 +175,13 @@ export function ensureTerminalRunFeedback(
     return result.success === false || /fail|error/i.test(String(result.status || result.kind || ""));
   });
   if (hasVisibleFailure || isInternalFailureNotice(summary)) return cleaned;
-  const retryHint = failure?.retryability === "never"
-    ? "请先核对已完成的结果，避免重复写入。"
-    : failure?.retryability === "wait_user"
-      ? "请补充所需信息后重试。"
-      : "原始输入已保留，可直接重试。";
+  const retryHint = runFailureRetryHint(failure?.retryability);
   const annotated = annotateGate("approved", summary);
   return [...annotated, {
     itemId,
     role: "assistant",
     content: `${summary}\n\n${retryHint}`,
     timestamp,
+    toolResult: { type: "run_terminal_failure", runId: run.id, retryability: failure?.retryability || "retry" },
   }];
 }

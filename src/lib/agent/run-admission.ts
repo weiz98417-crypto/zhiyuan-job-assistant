@@ -4,6 +4,7 @@ import {
   type AgentTaskType,
 } from "@/lib/agent/task-contract";
 import {
+  isGuidedSessionActive,
   taskAgentId,
   taskLabelZh,
   type GuidedSessionState,
@@ -58,6 +59,8 @@ export interface AgentRunAdmissionInput {
   /** M2: resolved IntentEnvelope (structured LLM routing) for this turn. */
   envelope?: IntentEnvelopeResolution;
   inheritedIntentConstraints?: IntentConstraints;
+  /** Persisted server guided session for this conversation; authoritative over client hints. */
+  activeGuidedSession?: GuidedSessionState | null;
 }
 
 export interface AgentRunAdmissionDecision {
@@ -140,6 +143,9 @@ export function admitAgentRun(input: AgentRunAdmissionInput): AgentRunAdmissionD
   }
 
   const evidence = admissionEvidence(input.entryHints);
+  if (isGuidedSessionActive(input.activeGuidedSession)) {
+    evidence.push(`server.active_guided_session:${input.activeGuidedSession.taskType}`);
+  }
   // M2: envelope clarification wins before any routing — ask one precise
   // question, never guess the task from regex.
   if (input.envelope?.kind === "clarify") {
@@ -163,7 +169,7 @@ export function admitAgentRun(input: AgentRunAdmissionInput): AgentRunAdmissionD
     agentId: normalizedHintAgentId(input.entryHints?.agentId, evidence),
     content,
     hasImages: Boolean(input.input.images?.length),
-    activeTask: guidedSessionForActiveRun(input.activeRun),
+    activeTask: guidedSessionForActiveRun(input.activeRun) ?? input.activeGuidedSession ?? undefined,
     preferredDocumentType: input.entryHints?.imageDocumentType,
     envelopeTask,
     envelopeAudit,

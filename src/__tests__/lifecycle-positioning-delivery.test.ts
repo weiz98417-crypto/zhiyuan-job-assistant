@@ -2,6 +2,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { DurableAgentRunService, InMemoryAgentRunStore } from "@/lib/agent/runtime/durable-agent-run";
 import { DurableOrchestratorExecutionEngine } from "@/lib/agent/runtime/durable-orchestrator-engine";
 import { buildContractForTask } from "@/lib/agent/run-admission";
+import type { AgentTaskType } from "@/lib/agent/task-contract";
+import type { GuidedSessionState } from "@/lib/agent/guided-session-state";
 import type { ExecutionConversationMessage } from "@/lib/agent/runtime/execution-session-service";
 import * as intent from "@/lib/agent/intent-envelope";
 import * as directives from "@/lib/agent/runtime/server-run-context-directives";
@@ -13,7 +15,13 @@ vi.mock("@/lib/agent/positioning-grounding", async (importOriginal) => ({ ...awa
 
 afterEach(() => vi.restoreAllMocks());
 
-async function execute(reply: string | string[], prior: ExecutionConversationMessage[], exhausted = false, contentOverride?: string) {
+async function execute(
+  reply: string | string[],
+  prior: ExecutionConversationMessage[],
+  exhausted = false,
+  contentOverride?: string,
+  options: { envelopeTask?: AgentTaskType; activeGuidedSession?: GuidedSessionState | null } = {},
+) {
   const runtime = new DurableAgentRunService(new InMemoryAgentRunStore());
   const principal = { userId: "lifecycle-delivery-owner" };
   const sceneTurn: ExecutionConversationMessage = { role: "user", itemId: "delivery-scene", content: "重新开始定位" };
@@ -26,10 +34,11 @@ async function execute(reply: string | string[], prior: ExecutionConversationMes
     contract: buildContractForTask("career_positioning_guidance", content) });
   const run = (await runtime.claimNextRun({ workerId: "delivery-worker" }))!;
   vi.spyOn(intent, "resolveIntentEnvelope").mockResolvedValue({ kind: "resolved", source: "fast_path",
-    envelope: { primaryTask: "career_positioning_guidance", confidence: "high", referencedMaterials: [], audit: [],
+    envelope: { primaryTask: options.envelopeTask ?? "career_positioning_guidance", confidence: "high", referencedMaterials: [], audit: [],
       constraints: { writePolicy: "forbidden", noProfileWrite: true, noResumeWrite: true, noReferenceResumeWrite: true } } });
   vi.spyOn(directives, "buildServerRunContextDirectives").mockResolvedValue({ interviewContext: "", rebindContext: "",
-    guidedDirective: "", interviewState: undefined, interviewRebindAction: null, activeGuidedSession: null, positioningScene: scene });
+    guidedDirective: "", interviewState: undefined, interviewRebindAction: null,
+    activeGuidedSession: options.activeGuidedSession ?? null, positioningScene: scene });
   vi.spyOn(modes, "loadAgentMode").mockReturnValue("FRAMEWORK_FROM_SERVER: explore before choosing a role");
   let saved: ExecutionConversationMessage[] = prior;
   let prompt = "";
@@ -131,6 +140,47 @@ describe("lifecycle positioning delivery", () => {
   it("keeps a response that does not claim a save (F2 control)", async () => {
     const reply = "你负责周报口径整理，这可以作为待验证方向。你想先核验哪个目标岗位？";
     const result = await execute(reply, [{ role: "user", content: "我负责周报口径整理。" }]);
+    expect(result.saved.findLast((message) => message.role === "assistant")?.content).toBe(reply);
+  });
+
+  it("does not replace a substantive positioning question that says it will not save (EXEC-001)", async () => {
+    const reply = "好，目标很清楚——今天不追求“定岗”，而是带走三个东西：**几个值得试的方向、每个方向背后的理由、以及一周内能做的验证动作**。不保存资料，聊完你就带走。\n\n在开始之前，我想先确认一件事，因为它会决定我们从哪儿切入：\n\n你现在更接近哪种情况？\n\n**A.** 已经在投简历找工作了，但投得有点乱，想先校准方向\n**B.** 还没开始找，想先搞清楚自己适合什么\n**C.** 应届生或在校生\n\n选一个最接近的就行，不用纠结。";
+    const result = await execute(reply, [{ role: "user", content: "今天我想带走一个更清晰的方向感，不用保存资料。" }]);
+    const saved = result.saved.findLast((message) => message.role === "assistant")?.content || "";
+    expect(saved).toBe(reply);
+    expect(saved).not.toContain("这次还没有把结果写入求职画像");
+    const textEvents = result.events.filter((event) => event.type === "run.ui_event" && (event.payload.event as { type?: string })?.type === "text");
+    expect(textEvents.at(-1)?.payload.event).toMatchObject({ content: reply });
+  });
+
+  it("keeps a substantive question and appends an honest correction when an unverified save claim is present (EXEC-001)", async () => {
+    const result = await execute("画像已保存。你更想先验证哪个方向？", [{ role: "user", content: "我负责周报口径整理。" }]);
+    const saved = result.saved.findLast((message) => message.role === "assistant")?.content || "";
+    expect(saved).toContain("你更想先验证哪个方向？");
+    expect(saved).not.toContain("画像已保存");
+    expect(saved).toContain("这次还没有把结果写入求职画像");
+  });
+
+  it("does not let a conflicting intent envelope switch an active positioning session to interview (EXEC-002/003)", async () => {
+    const activePositioning: GuidedSessionState = {
+      taskId: "positioning-694",
+      taskType: "career_positioning_guidance",
+      agentId: "profile",
+      status: "waiting_user",
+      phase: "career_direction_discovery",
+      startedAt: "2026-11-16T09:48:52.005Z",
+      lastUpdatedAt: "2026-11-16T09:48:52.006Z",
+    };
+    const reply = "你更想先验证哪个方向？";
+    const result = await execute(reply, [{ role: "user", content: "我负责周报口径整理。" }], false, undefined, {
+      envelopeTask: "interview_coaching",
+      activeGuidedSession: activePositioning,
+    });
+    const switches = result.events.filter((event) => {
+      const ui = event.type === "run.ui_event" ? event.payload.event as { type?: string; agentId?: string } : null;
+      return ui?.type === "agent_switch" && ui.agentId === "interview";
+    });
+    expect(switches).toHaveLength(0);
     expect(result.saved.findLast((message) => message.role === "assistant")?.content).toBe(reply);
   });
 });

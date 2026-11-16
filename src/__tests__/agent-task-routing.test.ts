@@ -629,3 +629,45 @@ describe("agent task routing", () => {
     expect(decision.allowedTools).toContain("generate_interview_questions");
   });
 });
+
+describe("EXEC-002/003：定位会话任务锁", () => {
+  const activePositioning = {
+    taskId: "positioning-694",
+    taskType: "career_positioning_guidance" as const,
+    agentId: "profile",
+    status: "waiting_user" as const,
+    phase: "career_direction_discovery",
+    expectedInput: "回答当前自我定位问题",
+    startedAt: "2026-11-16T09:48:52.005Z",
+    lastUpdatedAt: "2026-11-16T09:48:52.006Z",
+  };
+
+  it("keeps an experience answer in positioning even when the client hint says interview", () => {
+    const decision = routeAgentTask({
+      agentId: "interview",
+      content: "严格说，过去半年没有特别典型的新项目，主要在处理离职和调整。要说投入，是 2024 年 3 到 6 月做商家服务周报流程改进那段时间：我访谈了 3 位使用者、参与梳理需求，自己用 Excel 和 SQL 核对口径，看到大家说的口径从对不上到能对上，很有成就感。不过正式系统是开发同事上线的，我不是独立主导研发。",
+      activeTask: activePositioning,
+    });
+
+    expect(decision.taskType).toBe("career_positioning_guidance");
+  });
+
+  it("does not treat a bare next-question phrase as an interview switch outside interview", () => {
+    expect(inferRequestedTaskFromText("下一题")).not.toBe("interview_coaching");
+    const decision = routeAgentTask({
+      agentId: "interview",
+      content: "下一题",
+      activeTask: activePositioning,
+    });
+    expect(decision.taskType).toBe("career_positioning_guidance");
+  });
+
+  it("keeps an explicit cancel with a task mention in the active positioning task", () => {
+    const decision = routeAgentTask({
+      agentId: "interview",
+      content: "取消当前自我定位",
+      activeTask: activePositioning,
+    });
+    expect(decision.taskType).toBe("career_positioning_guidance");
+  });
+});

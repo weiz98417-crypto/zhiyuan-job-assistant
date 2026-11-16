@@ -124,6 +124,52 @@ describe("Agent Run Admission", () => {
     expect(decision.evidence).toContain("client.taskType_ignored");
   });
 
+  it("keeps a new turn in the persisted positioning session even when the client hint says interview (EXEC-002/003)", () => {
+    const decision = admitAgentRun({
+      conversationId: 694,
+      input: {
+        content: "严格说，过去半年没有特别典型的新项目，主要在处理离职和调整。要说投入，是 2024 年 3 到 6 月做商家服务周报流程改进那段时间：我访谈了 3 位使用者、参与梳理需求，自己用 Excel 和 SQL 核对口径，看到大家说的口径从对不上到能对上，很有成就感。不过正式系统是开发同事上线的，我不是独立主导研发。",
+      },
+      entryHints: { agentId: "interview", source: "agent_chat" },
+      activeGuidedSession: {
+        taskId: "positioning-694",
+        taskType: "career_positioning_guidance",
+        agentId: "profile",
+        status: "waiting_user",
+        phase: "career_direction_discovery",
+        expectedInput: "回答当前自我定位问题",
+        startedAt: "2026-11-16T09:48:52.005Z",
+        lastUpdatedAt: "2026-11-16T09:48:52.006Z",
+      },
+    });
+
+    expect(decision.kind).toBe("start_new_run");
+    expect(decision.taskType).toBe("career_positioning_guidance");
+    expect(decision.agentId).toBe("profile");
+    expect(decision.contract?.routing?.contractPolicy).toBe("guidance");
+  });
+
+  it("keeps an explicit cancel in the persisted positioning session instead of falling through to a client agent (EXEC-002/003)", () => {
+    const decision = admitAgentRun({
+      conversationId: 694,
+      input: { content: "取消当前自我定位" },
+      entryHints: { agentId: "interview", source: "agent_chat" },
+      activeGuidedSession: {
+        taskId: "positioning-694",
+        taskType: "career_positioning_guidance",
+        agentId: "profile",
+        status: "waiting_user",
+        phase: "career_direction_discovery",
+        expectedInput: "回答当前自我定位问题",
+        startedAt: "2026-11-16T09:48:52.005Z",
+        lastUpdatedAt: "2026-11-16T09:48:52.006Z",
+      },
+    });
+
+    expect(decision.taskType).toBe("career_positioning_guidance");
+    expect(decision.agentId).toBe("profile");
+  });
+
   it("routes a write-forbidden resume proposal to the gated resume-edit goal", () => {
     const decision = admitAgentRun({
       conversationId: 12,

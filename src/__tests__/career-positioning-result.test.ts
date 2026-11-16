@@ -8,6 +8,7 @@ import {
   parseCareerPositioningScene,
   scopeCareerPositioningMessages,
   claimsProfileSave,
+  correctUnverifiedProfileSaveClaims,
 } from "@/lib/agent/career-positioning-result";
 import { stableContentHash } from "@/lib/agent/verified-action";
 
@@ -402,7 +403,43 @@ describe("票22 F2：谎报已保存的确定性检测", () => {
     "仅在你明确确认并且当前允许画像写入后才会保存上述定位目标。",
     "这次还没有把结果写入求职画像。",
     "你希望先明确哪个方向？",
-  ])("不误判保存前/未保存/无关文本：%s", (text) => {
+    "不保存资料，聊完你就带走。",
+    "先不保存，等我确认。",
+    "这轮不写入画像。",
+    "不用保存我的资料。",
+    "暂不保存定位结果。",
+    "不需要更新求职画像。",
+  ])("不误判保存前/未保存/否定式/无关文本：%s", (text) => {
     expect(claimsProfileSave(text)).toBe(false);
+  });
+});
+
+describe("EXEC-001：不保存措辞不得触发整段状态替换", () => {
+  it("不会把带 A/B/C 问题的定位回复误判为已保存", () => {
+    const reply = "好，目标很清楚——今天不追求“定岗”，而是带走三个东西：**几个值得试的方向、每个方向背后的理由、以及一周内能做的验证动作**。不保存资料，聊完你就带走。\n\n在开始之前，我想先确认一件事，因为它会决定我们从哪儿切入：\n\n你现在更接近哪种情况？\n\n**A.** 已经在投简历找工作了，但投得有点乱，想先校准方向\n**B.** 还没开始找，想先搞清楚自己适合什么\n**C.** 应届生或在校生\n\n选一个最接近的就行，不用纠结。";
+    expect(claimsProfileSave(reply)).toBe(false);
+    expect(correctUnverifiedProfileSaveClaims(reply)).toBe(reply);
+  });
+
+  it("真正未验证的已保存声明只移除违规句，保留实质问题并追加诚实提示", () => {
+    const reply = "现在这张画像我按你的确认保存。你更想先验证哪个方向？";
+    const corrected = correctUnverifiedProfileSaveClaims(reply);
+    expect(corrected).toContain("你更想先验证哪个方向？");
+    expect(corrected).not.toContain("按你的确认保存");
+    expect(corrected).toContain("这次还没有把结果写入求职画像");
+  });
+
+  it("只有保存声明时才回退为诚实提示", () => {
+    const corrected = correctUnverifiedProfileSaveClaims("画像已保存。");
+    expect(corrected).toContain("这次还没有把结果写入求职画像");
+  });
+
+  it("同一句里的否定式不会掩盖另一分句的真实已保存声明", () => {
+    const reply = "不保存其他资料，但画像已保存。";
+    expect(claimsProfileSave(reply)).toBe(true);
+    const corrected = correctUnverifiedProfileSaveClaims(reply);
+    expect(corrected).not.toContain("画像已保存");
+    expect(corrected).toContain("不保存其他资料");
+    expect(corrected).toContain("这次还没有把结果写入求职画像");
   });
 });

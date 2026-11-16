@@ -8,6 +8,7 @@ import { admitAgentRun } from "@/lib/agent/run-admission";
 import type { AgentRunAdmissionDecision } from "@/lib/agent/run-admission";
 import { runReceipt } from "@/lib/agent/runtime/run-receipt";
 import { loadConversationIntentConstraints } from "@/lib/agent/runtime/conversation-intent-constraints";
+import { loadActiveGuidedSessionForConversation } from "@/lib/agent/runtime/server-run-context-directives";
 
 export async function POST(request: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
@@ -34,10 +35,15 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
       images: images.length > 0 ? images : undefined,
       ...(body.input?.persistInConversation === false ? { persistInConversation: false } : {}),
     };
+    const activeGuidedSession = await loadActiveGuidedSessionForConversation({
+      principal: { userId: user.userId },
+      conversationId: run.conversationId,
+    });
     const admission = admitAgentRun({
       conversationId: run.conversationId,
       input,
       activeRun: run,
+      activeGuidedSession,
       inheritedIntentConstraints: await loadConversationIntentConstraints(runtime, { userId: user.userId }, run.conversationId),
       entryHints: { source: "run_input" },
     });

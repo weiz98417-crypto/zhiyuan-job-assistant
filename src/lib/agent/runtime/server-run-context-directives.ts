@@ -191,6 +191,18 @@ async function loadInterviewState(
   }
 }
 
+/** EXEC-002/003: load the persisted guided session for admission routing. */
+export async function loadActiveGuidedSessionForConversation(input: {
+  principal: ExecutionPrincipal;
+  conversationId: number | null;
+}): Promise<GuidedSessionState | null> {
+  const [agentState, interviewState] = await Promise.all([
+    loadSessionAgentState(input.principal, input.conversationId),
+    loadInterviewState(input.principal, input.conversationId),
+  ]);
+  return resolveActiveGuidedSession({ agentState, interviewState });
+}
+
 /** Load the persisted guided-session agentState from the conversation row. */
 async function loadSessionAgentState(
   principal: ExecutionPrincipal,

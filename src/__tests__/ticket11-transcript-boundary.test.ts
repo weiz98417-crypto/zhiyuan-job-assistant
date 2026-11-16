@@ -91,13 +91,15 @@ describe("ticket 11 Q4: user receipt strips lease diagnostics", () => {
 describe("ticket 11 Q5/Q6: hook wiring contracts", () => {
   const hook = readFileSync(path.join(process.cwd(), "src/components/agent/use-agent-conversation.tsx"), "utf8");
 
-  it("surfaces run.response_failed as a generic transient toast without payload copy", () => {
+  it("queues a safe failure summary for the terminal receipt without exposing diagnostics", () => {
     const start = hook.indexOf('if (runEvent.type === "run.response_failed") {');
     expect(start).toBeGreaterThan(-1);
     const branch = hook.slice(start, hook.indexOf("continue;", start));
     expect(branch).toContain('toast?.showToast("本轮未能完成，你的输入已保留，可直接重试。", "error")');
-    expect(branch).not.toContain("runEvent.payload");
-    expect(branch).not.toContain("setMessages");
+    expect(branch).toContain("runFailureRef.current[runId]");
+    expect(branch).toContain("retryability");
+    expect(branch).not.toContain("diagnosticRef");
+    expect(branch).not.toContain("stack");
   });
 
   it("routes defer_switch receipts to toast and drops the placeholder bubble", () => {

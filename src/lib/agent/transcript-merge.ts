@@ -19,7 +19,11 @@ export interface MergeableMessage {
 }
 
 function isTransientStatusMessage(message: MergeableMessage): boolean {
-  return message.itemId?.startsWith("run-terminal:") || message.toolName === "agent_run_status";
+  if (message.toolName === "agent_run_status") return true;
+  if (!message.itemId?.startsWith("run-terminal:")) return false;
+  const result = message.toolResult;
+  return !(result && typeof result === "object" && !Array.isArray(result)
+    && (result as Record<string, unknown>).type === "run_terminal_failure");
 }
 
 function pseudoId(message: MergeableMessage): string {

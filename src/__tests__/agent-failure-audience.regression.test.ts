@@ -20,6 +20,25 @@ describe("internal failure audience boundary", () => {
     expect(ensureTerminalRunFeedback([originalMessage, reply], failedRun, failedRun.updatedAt)).toEqual([originalMessage, reply]);
   });
 
+  it("retains a marker-backed terminal failure receipt and drops legacy terminal bubbles", () => {
+    const receipt: AgentMessage = {
+      role: "assistant",
+      itemId: "run-terminal:run-1",
+      content: "本轮未能完成，你的输入已保留。\n\n原始输入已保留，可直接重试。",
+      timestamp: failedRun.updatedAt,
+      toolResult: { type: "run_terminal_failure", runId: "run-1" },
+    };
+    const legacy: AgentMessage = {
+      role: "assistant",
+      itemId: "run-terminal:run-2",
+      content: "旧运行失败提示",
+      timestamp: failedRun.updatedAt,
+    };
+    const projected = projectAgentMessages([originalMessage, receipt, legacy]);
+    expect(projected.some((message) => message.itemId === "run-terminal:run-1")).toBe(true);
+    expect(projected.some((message) => message.itemId === "run-terminal:run-2")).toBe(false);
+  });
+
   it("does not expose backend error or observation details in the user run receipt", () => {
     const diagnostics = { summary: "合成内部服务认证失败", diagnosticRef: "synthetic-provider", secret: "synthetic-private-diagnostic" };
     const run = { ...failedRun, contract: {}, error: diagnostics, lastObservation: diagnostics, budgets: {} } as unknown as AgentRunSnapshot;

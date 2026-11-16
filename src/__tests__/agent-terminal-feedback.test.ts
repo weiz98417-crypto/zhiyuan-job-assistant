@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ensureTerminalRunFeedback } from "@/lib/agent/run-recovery-message";
+import { ensureTerminalRunFeedback, hasAssistantReplySinceLastUser } from "@/lib/agent/run-recovery-message";
 import type { AgentMessage } from "@/types";
 
 const userMessage: AgentMessage = { role: "user", content: "继续梳理经历", timestamp: "2026-11-06T08:00:01Z" };
@@ -11,6 +11,20 @@ describe("terminal Agent Run transcript", () => {
     const first = ensureTerminalRunFeedback(messages, { ...run, status }, run.updatedAt);
     expect(first).toEqual(messages);
     expect(ensureTerminalRunFeedback(first, { ...run, status }, "2026-11-06T08:00:06Z")).toEqual(messages);
+  });
+
+  it("distinguishes a current-turn reply from historical assistant messages", () => {
+    const history: AgentMessage[] = [userMessage,
+      { role: "assistant", content: "历史轮回复", timestamp: "2026-11-06T08:00:02Z" },
+      { role: "user", content: "当前轮问题", timestamp: "2026-11-06T08:00:03Z" },
+    ];
+    expect(hasAssistantReplySinceLastUser(history)).toBe(false);
+    expect(hasAssistantReplySinceLastUser([...history,
+      { role: "assistant", content: "当前轮回复", timestamp: "2026-11-06T08:00:04Z" },
+    ])).toBe(true);
+    expect(hasAssistantReplySinceLastUser([...history,
+      { role: "assistant", itemId: "run-terminal:run-1", content: "本轮未能完成，你的输入已保留。", timestamp: "2026-11-06T08:00:04Z" },
+    ])).toBe(false);
   });
 
   it("preserves useful replies and later turns when a run fails", () => {
@@ -47,6 +61,7 @@ describe("terminal Agent Run transcript", () => {
     expect(first[1]).toMatchObject({
       role: "assistant",
       itemId: "run-terminal:run-1",
+      toolResult: { type: "run_terminal_failure", runId: "run-1" },
     });
     expect(first[1].content).toContain(failure.summary);
     expect(first[1].content).toContain("可直接重试");

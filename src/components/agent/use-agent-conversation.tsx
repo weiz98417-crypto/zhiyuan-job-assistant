@@ -49,8 +49,31 @@ import type { AgentRunSnapshot } from "@/lib/agent/runtime/durable-agent-run";
 import type { AgentRunStatus } from "@/lib/agent/run-ledger";
 import {
   ensureTerminalRunFeedback,
+  hasAssistantReplySinceLastUser,
+  visibleTerminalFailure,
+  type TerminalRunFailure,
 } from "@/lib/agent/run-recovery-message";
 import { useToastOptional } from "@/lib/use-toast";
+
+async function withLatestTerminalFeedback(sessionId: number, messages: AgentMessage[]): Promise<AgentMessage[]> {
+  const runs = await listRecentDurableAgentRunsClient(sessionId).catch(() => []);
+  const latest = runs.find((run) => run.conversationId === sessionId);
+  if (!latest || (latest.status !== "failed" && latest.status !== "succeeded")) return messages;
+  const error = latest.error && typeof latest.error === "object" && !Array.isArray(latest.error)
+    ? latest.error as Record<string, unknown> : null;
+  const failure = latest.status === "failed"
+    ? visibleTerminalFailure(error
+      ? { summary: typeof error.summary === "string" ? error.summary : undefined,
+          retryability: typeof error.retryability === "string" ? error.retryability : undefined }
+      : undefined)
+    : undefined;
+  return ensureTerminalRunFeedback(
+    messages,
+    latest,
+    latest.updatedAt || new Date().toISOString(),
+    latest.status === "failed" && !hasAssistantReplySinceLastUser(messages) ? failure : undefined,
+  );
+}
 import {
   buildAgentSessionUrl,
   replaceAgentSessionUrl,
@@ -207,6 +230,7 @@ export function useAgentConversation() {
   const [createdHandoffSessionId, setCreatedHandoffSessionId] = useState<number | null>(null);
   const manualSessionSwitchRef = useRef<number | null>(null);
   const durableRunCursorsRef = useRef<Record<string, number>>({});
+  const runFailureRef = useRef<Record<string, TerminalRunFailure>>({});
   const pendingRunInputRef = useRef<{
     runId: string;
     originalContent: string;
@@ -420,20 +444,24 @@ export function useAgentConversation() {
     let cancelled = false;
     sessionUrlSelectionPendingRef.current = id;
     setSessionSelectionPending(true);
-    getSession(id, { preferServer: true, requireServer: true }).then((session) => {
+    getSession(id, { preferServer: true, requireServer: true }).then(async (session) => {
       if (cancelled) return;
-      sessionUrlSelectionPendingRef.current = null;
-      setSessionSelectionPending(false);
       if (!session || session.deletedAt) {
+        sessionUrlSelectionPendingRef.current = null;
+        setSessionSelectionPending(false);
         sessionUrlSelectionErrorRef.current = true;
         setSessionLoadError("无法加载该对话，请重试或选择其他对话。");
         return;
       }
+      const messagesWithFeedback = await withLatestTerminalFeedback(id, session.messages);
+      if (cancelled || sessionUrlSelectionPendingRef.current !== id) return;
+      sessionUrlSelectionPendingRef.current = null;
+      setSessionSelectionPending(false);
       clearSessionActivity();
       setSessionLoadError(null);
       currentSessionIdRef.current = id;
       setCurrentSessionId(id);
-      setMessages(session.messages);
+      setMessages(messagesWithFeedback);
       setSessions((current) => current.some((item) => item.id === id)
         ? current.map((item) => item.id === id ? session : item)
         : [session, ...current]);
@@ -495,7 +523,7 @@ export function useAgentConversation() {
   }, [mounted, streaming, searchParams, clearSessionActivity, refreshSessions]);
 
   useEffect(() => {
-    if (!mounted || !currentSessionId) return;
+    if (!mounted || !currentSessionId || sessionSelectionPending) return;
     let cancelled = false;
     const sessionId = currentSessionId;
     const generation = sessionGenerationRef.current;
@@ -525,13 +553,22 @@ export function useAgentConversation() {
             const session = await getSession(sessionId, { preferServer: true }).catch(() => undefined);
             if (cancelled || currentSessionIdRef.current !== sessionId || sessionGenerationRef.current !== generation
               || turnGenerationRef.current !== turnGeneration) return;
-            setMessages((current) => ensureTerminalRunFeedback(
-              session
+            const latestError = latest.status === "failed" && latest.error
+              && typeof latest.error === "object" && !Array.isArray(latest.error)
+              ? latest.error as Record<string, unknown> : null;
+            const latestFailure: TerminalRunFailure | undefined = latest.status === "failed"
+              ? visibleTerminalFailure(latestError
+                ? { summary: typeof latestError.summary === "string" ? latestError.summary : undefined,
+                    retryability: typeof latestError.retryability === "string" ? latestError.retryability : undefined }
+                : undefined)
+              : undefined;
+            setMessages((current) => {
+              const merged = session
                 ? mergeServerTranscript(current as MergeableMessage[], session.messages as MergeableMessage[]) as AgentMessage[]
-                : current,
-              latest,
-              latest.updatedAt || new Date().toISOString(),
-            ));
+                : current;
+              const failure = hasAssistantReplySinceLastUser(merged) ? undefined : latestFailure;
+              return ensureTerminalRunFeedback(merged, latest, latest.updatedAt || new Date().toISOString(), failure);
+            });
             if (session) setSessions((current) => current.map((item) => item.id === sessionId ? session : item));
           }
         }
@@ -546,7 +583,7 @@ export function useAgentConversation() {
     return () => {
       cancelled = true;
     };
-  }, [mounted, currentSessionId]);
+  }, [mounted, currentSessionId, sessionSelectionPending]);
 
   // Ticket 10 Q6: key the observer on runId + coarse status bucket so artifact and
   // status-payload updates do not tear down and rebuild the EventSource.
@@ -627,6 +664,9 @@ export function useAgentConversation() {
               ? { summary: typeof rawFailure.summary === "string" ? rawFailure.summary : "",
                   retryability: typeof rawFailure.retryability === "string" ? rawFailure.retryability : undefined }
               : undefined;
+            const effectiveFailure = status === "failed"
+              ? visibleTerminalFailure(runFailure?.summary ? runFailure : runFailureRef.current[runId])
+              : undefined;
             if (status) {
               setActiveRunNotice((current) => current?.id === runId ? { ...current, status } : current);
             }
@@ -645,9 +685,10 @@ export function useAgentConversation() {
                     current,
                     { id: runId, status, createdAt: notice.createdAt, updatedAt: runEvent.createdAt },
                     runEvent.createdAt,
-                    runFailure,
+                    hasAssistantReplySinceLastUser(current) ? undefined : effectiveFailure,
                   ));
                 }
+                delete runFailureRef.current[runId];
               }
               if (sessionId) {
                 const refreshPersistedMessages = async () => {
@@ -656,14 +697,17 @@ export function useAgentConversation() {
                     const session = await getSession(sessionId, { preferServer: true }).catch(() => undefined);
                     if (!isCurrentConversation()) return;
                     if (session?.messages) {
-                      setMessages((current) => isCurrentConversation()
-                        ? ensureTerminalRunFeedback(
-                            mergeServerTranscript(current as MergeableMessage[], session.messages as MergeableMessage[]) as AgentMessage[],
-                            { id: runId, status, createdAt: notice.createdAt, updatedAt: runEvent.createdAt },
-                            runEvent.createdAt,
-                            runFailure,
-                          )
-                        : current);
+                      setMessages((current) => {
+                        if (!isCurrentConversation()) return current;
+                        const merged = mergeServerTranscript(current as MergeableMessage[], session.messages as MergeableMessage[]) as AgentMessage[];
+                        const failure = hasAssistantReplySinceLastUser(merged) ? undefined : effectiveFailure;
+                        return ensureTerminalRunFeedback(
+                          merged,
+                          { id: runId, status, createdAt: notice.createdAt, updatedAt: runEvent.createdAt },
+                          runEvent.createdAt,
+                          failure,
+                        );
+                      });
                       if (turnGenerationRef.current === terminalTurnGeneration) {
                         setSessions((current) => current.map((item) => item.id === sessionId ? session : item));
                       }
@@ -678,8 +722,15 @@ export function useAgentConversation() {
             continue;
           }
           if (runEvent.type === "run.response_failed") {
-            // Ticket 11 Q5: transient receipt only; payload diagnostics stay in
-            // admin evidence and the generic copy never enters the transcript.
+            // EXEC-004: keep only the safe user-visible summary/retryability for
+            // the terminal receipt; diagnostics stay in admin evidence.
+            const payload = runEvent.payload && typeof runEvent.payload === "object"
+              ? runEvent.payload as Record<string, unknown> : {};
+            const summary = typeof payload.message === "string"
+              ? payload.message
+              : typeof payload.summary === "string" ? payload.summary : "";
+            const retryability = typeof payload.retryability === "string" ? payload.retryability : undefined;
+            if (summary || retryability) runFailureRef.current[runId] = { summary: summary || undefined, retryability };
             toast?.showToast("本轮未能完成，你的输入已保留，可直接重试。", "error");
             continue;
           }
@@ -1876,7 +1927,9 @@ export function useAgentConversation() {
     if (!session || session.deletedAt) {
       setSessionLoadError("无法加载该对话，请重试或选择其他对话。");
     } else {
-      setMessages(session.messages);
+      const messagesWithFeedback = await withLatestTerminalFeedback(id, session.messages);
+      if (requestId !== sessionSelectionRequestRef.current || currentSessionIdRef.current !== id) return;
+      setMessages(messagesWithFeedback);
       setSessions((current) => current.map((item) => item.id === id ? session : item));
     }
     setSessionSelectionPending(false);

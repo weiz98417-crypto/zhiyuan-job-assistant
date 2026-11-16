@@ -4,7 +4,7 @@ import {
   projectAgentMessages,
 } from "@/lib/agent/surface-projection";
 import { safeAssistantText } from "@/lib/agent/assistant-text-projection";
-import { isInternalFailureNotice } from "@/lib/agent/run-recovery-message";
+import { DEFAULT_RUN_FAILURE_SUMMARY, isInternalFailureNotice } from "@/lib/agent/run-recovery-message";
 import type { AgentRunEvent, DurableAgentRunService, ExecutionPrincipal } from "@/lib/agent/runtime/durable-agent-run";
 
 export { safeAssistantText } from "@/lib/agent/assistant-text-projection";
@@ -96,7 +96,29 @@ export class UserRunEventReader {
 
 function projectLifecycleEvent(event: AgentRunEvent): Record<string, unknown> {
   const payload = event.payload;
-  if (event.type === "run.status_changed") return { status: safeIdentifier(payload.status) };
+  if (event.type === "run.status_changed") {
+    const failure = record(payload.failure);
+    return {
+      status: safeIdentifier(payload.status),
+      ...(Object.keys(failure).length > 0 ? { failure: {
+        summary: safeText(failure.summary, 300),
+        retryability: safeIdentifier(failure.retryability),
+        category: safeIdentifier(failure.category),
+      } } : {}),
+    };
+  }
+  if (event.type === "run.response_failed") {
+    // Never expose the raw tool/provider message here; status_changed carries
+    // the reviewed user-safe summary when one exists.
+    return {
+      completionId: safeIdentifier(payload.completionId),
+      toolName: safeIdentifier(payload.toolName),
+      message: DEFAULT_RUN_FAILURE_SUMMARY,
+      category: safeIdentifier(payload.category),
+      retryability: safeIdentifier(payload.retryability),
+      effectState: safeIdentifier(payload.effectState),
+    };
+  }
   if (event.type === "run.input_accepted") return { inputId: safeCount(payload.inputId) };
   if (event.type === "run.gate_opened" || event.type === "run.gate_resolved") {
     return { gateId: safeIdentifier(payload.gateId), toolName: safeIdentifier(payload.toolName),

@@ -66,6 +66,21 @@ describe("transcript merge (0.11.0-C, ADR-0036)", () => {
     expect(mergeServerTranscript(local, server)).toEqual(server);
   });
 
+  it("keeps a visible terminal failure receipt but drops legacy terminal status", () => {
+    const server = [{ itemId: "u1", role: "user", content: "问题", timestamp: "2026-11-16T10:00:00Z" }];
+    const visible = {
+      itemId: "run-terminal:run-1", role: "assistant", content: "本轮未能完成，你的输入已保留。",
+      timestamp: "2026-11-16T10:00:05Z", toolResult: { type: "run_terminal_failure", runId: "run-1" },
+    };
+    const legacy = {
+      itemId: "run-terminal:run-2", role: "assistant", content: "旧运行失败提示",
+      timestamp: "2026-11-16T10:00:06Z",
+    };
+    const merged = mergeServerTranscript([server[0], visible, legacy], server);
+    expect(merged.some((message) => message.itemId === "run-terminal:run-1")).toBe(true);
+    expect(merged.some((message) => message.itemId === "run-terminal:run-2")).toBe(false);
+  });
+
   it("server ordering forms the skeleton; locals interleave by timestamp", () => {
     const local = [{ itemId: "opt", role: "tool", content: "本地乐观工具卡", timestamp: "2026-09-25T11:00:00Z" }];
     const server = [

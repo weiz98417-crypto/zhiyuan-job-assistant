@@ -331,7 +331,7 @@ export function inferRequestedTaskFromText(content: string): AgentTaskType | nul
   const mentionsAnalysisRole = /(?:数据|运营|商业|用户|财务|业务)分析(?:岗位|方向|专员|师)/.test(text);
   if (/(评估|分析|看看|看下).{0,16}(JD|jd|职位|岗位|招聘|job description)|\bjd\b/i.test(text)
     && !mentionsAnalysisRole) return "jd_evaluation";
-  if (/(模拟|练习|准备|继续).{0,10}(面试)|下一题|追问/.test(text)) return "interview_coaching";
+  if (/(模拟|练习|准备|继续).{0,10}(面试)/.test(text)) return "interview_coaching";
   if (/(导出|下载).{0,16}(报告|PDF|文件|简历|履历|resume|cv)|(报告|PDF|文件|简历|履历|resume|cv).{0,16}(导出|下载)/i.test(text)) return "file_export";
   if (hasReferenceResumeSaveIntent(text)) {
     return "reference_resume_save";

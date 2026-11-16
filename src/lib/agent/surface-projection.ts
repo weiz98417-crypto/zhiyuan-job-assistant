@@ -294,7 +294,10 @@ export function projectAgentMessages(messages: AgentMessage[]): AgentMessage[] {
     }
     if (message.role === "assistant") {
       const content = safeAssistantText(message.content);
-      if (message.itemId?.startsWith("run-terminal:") || message.toolName === "agent_run_status" || isInternalFailureNotice(content)) continue;
+      const visibleTerminalFailure = isRecord(message.toolResult)
+        && message.toolResult.type === "run_terminal_failure";
+      if ((message.itemId?.startsWith("run-terminal:") && !visibleTerminalFailure)
+        || message.toolName === "agent_run_status" || isInternalFailureNotice(content)) continue;
       if (!content.trim() || isGenericCareerPositioningCompletion(content)) continue;
       turnHasSubstantiveAssistant = true;
       projected.push({ ...message, content });

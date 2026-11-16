@@ -282,6 +282,15 @@ export function routeAgentTask(input: {
     }
   }
 
+  // EXEC-002/003: no fallthrough from an active guided task to a client agent hint.
+  if (isGuidedSessionActive(activeTask)) {
+    return buildRouteDecision({
+      taskType: activeTask.taskType,
+      imageDecision,
+      auditSummary: `guided:${activeTask.taskType}:locked_default`,
+    });
+  }
+
   if (imageDecision?.route === "clarify_intent" || imageDecision?.route === "retry_image") {
     const imageTaskType = imageDecision.documentType === "resume"
       ? (requestedTaskType || (isResumeDiagnosisIntent(content) ? "resume_diagnosis" : "resume_query"))
@@ -383,7 +392,7 @@ export function routeAgentTask(input: {
 
   if (agentId === "evaluate" || documentType === "jd") return buildRouteDecision({ taskType: "jd_evaluation", auditSummary: "agent:evaluate" });
   if (agentId === "offer" || documentType === "offer") return buildRouteDecision({ taskType: "offer_evaluation", auditSummary: "agent:offer" });
-  if (agentId === "interview") return buildRouteDecision({ taskType: "interview_coaching", auditSummary: "agent:interview" });
+  if (!activeTask && agentId === "interview") return buildRouteDecision({ taskType: "interview_coaching", auditSummary: "agent:interview" });
   if (isReferenceResumeSaveIntent(content)) return buildRouteDecision({ taskType: "reference_resume_save", auditSummary: "intent:reference_resume_save" });
   if (agentId === "profile") {
     const profileWrite = isProfileWriteIntent(content);

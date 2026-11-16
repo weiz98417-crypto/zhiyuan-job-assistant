@@ -11,6 +11,7 @@ import type { AgentRunAdmissionDecision } from "@/lib/agent/run-admission";
 import type { AgentRunSnapshot } from "@/lib/agent/runtime/durable-agent-run";
 import { runReceipt } from "@/lib/agent/runtime/run-receipt";
 import { loadConversationIntentConstraints } from "@/lib/agent/runtime/conversation-intent-constraints";
+import { loadActiveGuidedSessionForConversation } from "@/lib/agent/runtime/server-run-context-directives";
 
 export async function GET(request: Request) {
   try {
@@ -91,6 +92,10 @@ export async function POST(request: Request) {
       return replayReceipt(existingRun);
     }
     const activeRun = activeRuns.find((candidate) => candidate.status !== "paused") || null;
+    const activeGuidedSession = await loadActiveGuidedSessionForConversation({
+      principal: { userId: user.userId },
+      conversationId: conversationId ?? null,
+    });
     const input = {
       content,
       images: images.length > 0 ? images : undefined,
@@ -104,6 +109,7 @@ export async function POST(request: Request) {
       conversationId: conversationId ?? null,
       input,
       activeRun,
+      activeGuidedSession,
       inheritedIntentConstraints,
       entryHints: {
         agentId: stringField(body.entryHints?.agentId) || stringField(body.agentId) || undefined,
