@@ -74,13 +74,15 @@ export class DurableRunRequestError extends Error {
   readonly status?: number;
   readonly code?: string;
   readonly retryable: boolean;
+  readonly safeMessage?: string;
 
-  constructor(message: string, options: { status?: number; code?: string; retryable?: boolean } = {}) {
+  constructor(message: string, options: { status?: number; code?: string; retryable?: boolean; safeMessage?: string } = {}) {
     super(message);
     this.name = "DurableRunRequestError";
     this.status = options.status;
     this.code = options.code;
     this.retryable = options.retryable ?? false;
+    this.safeMessage = options.safeMessage;
   }
 }
 
@@ -186,6 +188,9 @@ export async function submitDurableAgentRunInputClient(
       );
       if (result?.data) return result.data;
     } catch (error) {
+      // A definitive admission rejection carries a user-safe reason ("当前任务尚未结束…").
+      // Retrying or replacing it with an ownership error would hide the actionable message.
+      if (error instanceof DurableRunRequestError && error.status === 409 && error.safeMessage) throw error;
       if (error instanceof DurableRunRequestError && !error.retryable && error.status !== 409) throw error;
     }
 
@@ -489,9 +494,11 @@ async function requestJson<T>(
     const payload = await response.json().catch(() => ({})) as JsonEnvelope<T>;
     if (response.ok && payload.success) return payload;
     const code = typeof payload.error === "string" ? payload.error : `HTTP_${response.status}`;
+    const admission = (payload as { data?: { admission?: { safeMessage?: unknown } } }).data?.admission;
+    const safeMessage = typeof admission?.safeMessage === "string" ? admission.safeMessage.trim() : undefined;
     throw new DurableRunRequestError(
       payload.error || `Agent Run request failed (${response.status})`,
-      { status: response.status, code, retryable: response.status === 408 || response.status === 425 || response.status === 429 || response.status >= 500 },
+      { status: response.status, code, retryable: response.status === 408 || response.status === 425 || response.status === 429 || response.status >= 500, safeMessage },
     );
   } catch (error) {
     if (error instanceof DurableRunRequestError) throw error;

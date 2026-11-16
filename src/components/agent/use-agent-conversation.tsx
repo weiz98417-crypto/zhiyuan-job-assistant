@@ -1206,7 +1206,13 @@ export function useAgentConversation() {
           setPhase(null);
           setExecutingTool(undefined);
           setMessages((current) => current.filter((message) => message.timestamp !== userMsg.timestamp));
-          await appendAssistantStatusMessage("这条消息暂时未确认送达，请重新发送；当前对话可以继续。", "error");
+          const safeMessage = error instanceof DurableRunRequestError && error.status === 409 ? error.safeMessage : undefined;
+          await appendAssistantStatusMessage(
+            safeMessage
+              ? `${safeMessage}（可先结束当前任务，再重试本条消息。）`
+              : "这条消息暂时未确认送达，请重新发送；当前对话可以继续。",
+            "error",
+          );
           throw error;
         }
         return;

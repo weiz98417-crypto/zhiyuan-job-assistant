@@ -28,7 +28,7 @@ import { useAgentConversation } from "@/components/agent/use-agent-conversation"
 const at = "2026-11-04T10:00:00.000Z";
 const content = "补充本轮材料，仅用于当前会话，不要保存画像或记忆。";
 const conversation: { current: ReturnType<typeof useAgentConversation> } = { current: null as unknown as ReturnType<typeof useAgentConversation> };
-let mode: "conflict" | "timeout" | "accepted";
+let mode: "conflict" | "conflict-safe" | "timeout" | "accepted";
 let serverMessages: AgentMessage[];
 let run: AgentRunSnapshot;
 let posts: Array<{ requestId: string; input: { content: string; images: string[] } }>;
@@ -75,6 +75,11 @@ beforeEach(() => {
       const command = JSON.parse(String(init?.body));
       posts.push(command);
       if (mode === "conflict") return Response.json({ success: false, error: "Run not accepting continuation input in current state" }, { status: 409 });
+      if (mode === "conflict-safe") return Response.json({
+        success: false,
+        error: "当前「自我定位」尚未结束。请先完成、取消或在安全切换点暂停当前任务，再开始「JD 评估」。",
+        data: { admission: { kind: "defer_switch", safeMessage: "当前「自我定位」尚未结束。请先完成、取消或在安全切换点暂停当前任务，再开始「JD 评估」。" } },
+      }, { status: 409 });
       if (mode === "timeout") throw new DOMException("Aborted", "AbortError");
       const replayed = accepted.has(command.requestId);
       if (!replayed) {
@@ -155,5 +160,18 @@ describe("LF-003 rejected input delivery boundary", () => {
     await waitFor(() => expect(accepted.size).toBe(1));
     expect(posts[2]).toEqual(posts[0]);
     expect(conversation.current.messages.filter((message) => message.role === "user" && message.content === content)).toHaveLength(1);
+  });
+
+  it("shows the admission safeMessage when a waiting run rejects the continuation", async () => {
+    mode = "conflict-safe";
+    render(<BoundaryChat />);
+    await ready();
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: content } });
+    fireEvent.click(screen.getByRole("button", { name: "发送消息" }));
+    await waitFor(() => expect(screen.getAllByText(/当前「自我定位」尚未结束/).length).toBeGreaterThan(0));
+    expect(screen.getAllByText(/可先/).length).toBeGreaterThan(0);
+    expect(screen.queryByText("消息发送失败，内容已保留，请重试。")).toBeNull();
+    expect((screen.getByRole("textbox") as HTMLTextAreaElement).value).toBe(content);
+    expect(posts).toHaveLength(1);
   });
 });

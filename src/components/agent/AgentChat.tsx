@@ -14,6 +14,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AssistantRuntimeProvider, useExternalStoreRuntime } from "@assistant-ui/react";
 import { requireBrowserOwner, assertBrowserOwner } from "@/lib/browser-owner";
+import { DurableRunRequestError } from "@/lib/agent/runtime/durable-run-client";
 import { EMPTY_CHAT_DRAFT, loadSessionDraft, saveSessionDraft, type ChatDraft } from "@/lib/agent/session-drafts";
 import type { AppendMessage } from "@assistant-ui/react";
 import type { AgentMessage, InterviewSessionState } from "@/types";
@@ -236,7 +237,7 @@ function AgentChatSession({
       setSendErrors((current) => ({ ...current, [draftKey]: "" }));
       try {
         await onSend(content, outgoingImages.length > 0 ? outgoingImages : undefined);
-      } catch {
+      } catch (error) {
         if (!activeRef.current) return;
         try { assertBrowserOwner(owner); } catch { return; }
         // 发送失败:文本/附件回填,与旧壳一致
@@ -248,7 +249,13 @@ function AgentChatSession({
         }));
         if (activeRef.current) {
           runtime.thread.composer.setText(draftRef.current.input);
-          setSendErrors((current) => ({ ...current, [draftKey]: "消息发送失败，内容已保留，请重试。" }));
+          const safeMessage = error instanceof DurableRunRequestError && error.status === 409 ? error.safeMessage : undefined;
+          setSendErrors((current) => ({
+            ...current,
+            [draftKey]: safeMessage
+              ? `${safeMessage}（可先点上方「取消」结束当前任务，再重试本条消息。）`
+              : "消息发送失败，内容已保留，请重试。",
+          }));
         }
       } finally {
         sending.current = false;
