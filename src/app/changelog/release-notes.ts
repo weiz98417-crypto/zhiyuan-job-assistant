@@ -11,6 +11,36 @@ export type ReleaseNote = {
 
 export const releaseNotes: ReleaseNote[] = [
   {
+    version: "0.15.2",
+    stage: "production",
+    summary: "生命周期执行阻断修复：定位保存与路由稳定、失败回执可恢复，grounding 与上下文不再误判。",
+    sections: [
+      {
+        title: "定位与任务路由",
+        changes: [
+          { title: "未保存声明不再覆盖实质回复", description: "「没有保存/暂不保存」等分句被移除，保留实质问题与下一问；真实的「已保存」谎言仍会改写为诚实提示。" },
+          { title: "定位回答不再误切面试教练", description: "持久化的定位任务作为任务锁，冲突意图不会切走当前定位；未请求的「改进示范」不再出现在定位对话。" },
+          { title: "面试示范标明事实边界", description: "用户主动要示例时标注「示例（虚构，仅演示表达）」，不把示范内容写成用户经历或回答。" },
+        ],
+      },
+      {
+        title: "失败恢复与上下文",
+        changes: [
+          { title: "失败有可读回执", description: "本轮失败会显示安全原因与重试入口，刷新后仍可见；原始工具/供应商信息不外泄。" },
+          { title: "「不用保存资料」不再清空读取范围", description: "修正读范围解析把「不用」误判为「不 + 用」的问题；定位场次与已答内容正常进入上下文。" },
+          { title: "失败后下一轮保留已答原话", description: "下一轮直接基于已持久化的上一轮回答继续提问，不再要求重贴整段经历。" },
+        ],
+      },
+      {
+        title: "运行与测试",
+        changes: [
+          { description: "全量测试 3197 通过 / 333 跳过（1 个已知并行抖动单跑通过）；tsc 0，eslint 0 error。" },
+        ],
+      },
+    ],
+    caveat: "本次无新增数据库列；上线后请复核定位连续问答、失败回执与刷新恢复。",
+  },
+  {
     version: "0.15.1",
     stage: "production",
     summary: "生产 E2E 阻断修复：定位可保存、面试可结束、记忆确认可用，写入意图与审批/已评估口径收口。",
