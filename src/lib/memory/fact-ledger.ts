@@ -899,9 +899,12 @@ async function loadPartitionAccessForPrincipal(
     );
     rows = result.rows as PartitionRow[];
   } catch (error) {
-    if ((error as { code?: string })?.code === "42P01") return { readable: false, writable: false };
+    if ((error as { code?: string })?.code === "42P01") return resolvePartitionAccess(partition, agentId);
     throw error;
   }
+  // A user without explicit partition rows inherits the default MemCube policy; otherwise the
+  // first confirmed memory write would always fail with "不可写入记忆分区".
+  if (rows.length === 0) return resolvePartitionAccess(partition, agentId);
   const row = rows.find((item) => String(item.partition) === partition);
   if (!row) return { readable: false, writable: false };
   const readable = normalizeAgentList(row.readable_agents);
@@ -927,10 +930,11 @@ async function listReadablePartitionsForPrincipal(
         .filter((row) => normalizeAgentList(row.readable_agents).includes(agentId))
         .map((row) => String(row.partition));
     }
+    return listReadablePartitions(agentId);
   } catch (error) {
     if ((error as { code?: string })?.code !== "42P01") throw error;
   }
-  return [];
+  return listReadablePartitions(agentId);
 }
 
 async function assertFactReadableForPrincipal(

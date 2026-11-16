@@ -26,7 +26,7 @@ describe("lifecycle profile guidance tool governance", () => {
     expect(outcome.attempt.capability).toMatchObject({
       risk: "low", cancellation: "cooperative", reconciliation: "none", verification: "none",
     });
-    expect(outcome.attempt.effectState).toBe("not_executed");
+    expect(outcome.attempt.effectState).toBe("applied");
     expect(outcome.runDirective).toBe("continue");
   });
 

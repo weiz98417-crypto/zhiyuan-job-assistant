@@ -30,7 +30,8 @@ function errorResponse(error: unknown, reading = false) {
     return NextResponse.json({ success: false, code: "sensitive_job_use_confirmation_required", error: message }, { status: 422 });
   }
   const code = error && typeof error === "object" && "code" in error && typeof error.code === "string" && /^[A-Z0-9]{5}$/.test(error.code) ? error.code : "unknown";
-  console.error("[memory/candidates] failed:", code);
+  const detail = error instanceof Error ? error.message.slice(0, 500) : String(error).slice(0, 500);
+  console.error("[memory/candidates] failed:", code, detail);
   if (reading) return NextResponse.json({ success: false, code: "memory_read_unavailable", error: "Memory read temporarily unavailable" }, { status: 503 });
   return NextResponse.json({ success: false, code: "memory_operation_failed", error: "Memory operation failed" }, { status: 500 });
 }

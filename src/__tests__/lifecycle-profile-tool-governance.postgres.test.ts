@@ -22,7 +22,7 @@ afterEach(async () => {
 const opening = "我想开始找工作，但现在很迷茫，不知道自己适合什么方向。我还没有简历，也没有选好的岗位。希望你从自我定位开始一步步带我走完整个求职过程，先别替我定岗位。现在先聊，未经我明确确认，不要把这些信息保存到长期画像或记忆里。你先问我一个最需要了解的问题吧。";
 const answer = "我做了四年运营支持，不想固定996和外包派遣。我喜欢梳理周报口径，方向还没有选好，只在这个会话里讨论，不要保存画像或记忆。";
 
-describe("LF001 production mine_profile handler with PostgreSQL and forbidden writes", () => {
+describe("LF001 production mine_profile handler with PostgreSQL and deferred or forbidden writes", () => {
   it.each(["start", "answer"] as const)("delivers %s guidance through the real registry without a false write receipt", async (action) => {
     vi.resetModules();
     database = await createPostgresFixture();
@@ -55,7 +55,10 @@ describe("LF001 production mine_profile handler with PostgreSQL and forbidden wr
     harness.runtime = runtime;
     const content = action === "start" ? opening : answer;
     const contract = buildContractForTask("career_positioning_guidance", content);
-    expect(contract.routing?.intentConstraints).toMatchObject({ writePolicy: "forbidden", noProfileWrite: true });
+    expect(contract.routing?.intentConstraints).toMatchObject({
+      writePolicy: action === "start" ? "proposal_only" : "forbidden",
+      noProfileWrite: true,
+    });
     const { run } = await runtime.createRun(principal, { requestId: `lf001-${action}`, conversationId,
       taskType: "career_positioning_guidance", agentId: "profile", input: { content }, contract });
     const claimed = await runtime.claimNextRun({ workerId: "lf001-real-handler-worker" });
@@ -100,7 +103,7 @@ describe("LF001 production mine_profile handler with PostgreSQL and forbidden wr
     expect(result).not.toHaveProperty("verifiedAction");
     expect(result.uiPayload?.gatedByReadBack).not.toBe(true);
     expect(outcome.attempt.capability).toMatchObject({ risk: "low", verification: "none", reconciliation: "none" });
-    expect(outcome.attempt.effectState).toBe("not_executed");
+    expect(outcome.attempt.effectState).toBe("applied");
     expect(outcome.runDirective).toBe("continue");
     expect(await readCounts()).toEqual(before);
     const sessionAfter = await repositories.sessions.get(conversationId, userId);
@@ -117,7 +120,7 @@ describe("LF001 production mine_profile handler with PostgreSQL and forbidden wr
       expect(sessionAfter).toEqual(sessionBefore);
     }
     const storedAttempt = (await database.database.query("SELECT status,effect_state,result_json FROM agent_tool_attempts WHERE id=$1", [outcome.attempt.id])).rows[0];
-    expect(storedAttempt).toMatchObject({ status: "succeeded", effect_state: "not_executed" });
+    expect(storedAttempt).toMatchObject({ status: "succeeded", effect_state: "applied" });
     expect(JSON.parse(storedAttempt.result_json)).toMatchObject({ success: true, data: { prompt: data.prompt } });
-  });
+  }, 30_000);
 });

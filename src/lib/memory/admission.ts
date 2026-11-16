@@ -318,14 +318,40 @@ async function admitScopedMemory(input: MemoryAdmissionInput): Promise<MemoryAdm
   if (decision.outcome === "candidate" && decision.candidateKind) {
     const expiresAt = new Date(Date.now() + CANDIDATE_LIFETIME_MS);
     const pool = getPostgresPool();
-    const existing = await pool.query(
+    // One pending candidate per subject+predicate applies only to explicit 「请记住」 requests:
+    // rejection/session observations legitimately keep multiple roles under the same subject.
+    if (decision.candidateKind === "remember_request") {
+      const existing = await pool.query(
+        `SELECT id FROM memory_admission_candidates
+         WHERE user_id = $1 AND kind = $2 AND subject = $3 AND predicate = $4 AND status = 'pending'
+         ORDER BY created_at DESC LIMIT 1`,
+        [input.userId, decision.candidateKind, admittedFact.subject, admittedFact.predicate],
+      );
+      if (existing.rows[0]) {
+        const updated = await pool.query(
+          `UPDATE memory_admission_candidates
+           SET partition = $3, object_json = $4::jsonb, canonical_text = $5, source_type = $6, source_id = $7,
+               evidence_json = $8::jsonb, sensitivity = $9, confidence = $10, importance = $11,
+               expires_at = $12, created_at = NOW()
+           WHERE id = $1 AND user_id = $2 AND status = 'pending'
+           RETURNING *`,
+          [
+            existing.rows[0].id, input.userId, admittedFact.partition, JSON.stringify(admittedFact.object),
+            admittedFact.canonicalText, input.sourceType, input.sourceId, JSON.stringify(input.evidence),
+            sensitive ? "job_sensitive" : "none", admittedFact.confidence, admittedFact.importance, expiresAt,
+          ],
+        );
+        return { ...decision, candidate: mapCandidate(updated.rows[0]), reason: "pending_candidate_refreshed" };
+      }
+    }
+    const exact = await pool.query(
       `SELECT * FROM memory_admission_candidates
        WHERE user_id = $1 AND kind = $2 AND canonical_text = $3 AND status = 'pending'
        ORDER BY created_at DESC LIMIT 1`,
       [input.userId, decision.candidateKind, admittedFact.canonicalText],
     );
-    if (existing.rows[0]) {
-      return { ...decision, candidate: mapCandidate(existing.rows[0]) };
+    if (exact.rows[0]) {
+      return { ...decision, candidate: mapCandidate(exact.rows[0]) };
     }
     const result = await pool.query(
       `INSERT INTO memory_admission_candidates

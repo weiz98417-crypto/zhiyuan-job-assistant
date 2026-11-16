@@ -438,7 +438,7 @@ export class GovernedToolAttemptExecutor {
       fencingToken: input.fencingToken,
       status,
       effectState: result.success
-        ? running.capability?.verification === "none" ? "not_executed" : "verified"
+        ? running.capability?.verification === "none" ? "applied" : "verified"
         : "not_executed",
       result,
       observation: null,
