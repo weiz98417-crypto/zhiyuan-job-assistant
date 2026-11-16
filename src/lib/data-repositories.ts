@@ -2248,7 +2248,7 @@ function normalizeMonthlySalaryK(value: unknown): number {
   return n >= 1000 ? Math.round((n / 1000) * 10) / 10 : n;
 }
 
-function normalizeBodyForMatch(body: string): string {
+export function normalizeBodyForMatch(body: string): string {
   return body.replace(/\s+/g, " ").trim().slice(0, 500).toLowerCase();
 }
 

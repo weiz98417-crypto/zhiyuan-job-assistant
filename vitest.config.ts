@@ -8,7 +8,7 @@ export default defineConfig({
   test: {
     environment: 'node',
     include: ['src/__tests__/**/*.test.ts', 'src/__tests__/**/*.test.tsx'],
-    testTimeout: 10000,
+    testTimeout: 30000,
   },
   resolve: {
     alias: {

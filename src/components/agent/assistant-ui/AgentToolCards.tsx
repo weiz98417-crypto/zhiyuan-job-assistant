@@ -134,6 +134,17 @@ export function AgentToolCardOverride({ toolName, result }: ToolCallMessagePartP
     return <RunGateCard payload={payload} onDecision={onGateDecision}
       onRetry={lastUserMessage ? () => { void onSend(lastUserMessage); } : undefined} />;
   }
+  // P2：治理拒绝是可解释的策略拦截，不是工具故障；不要把原因吞成「工具调用失败」。
+  if (payload?.governanceBlocked === true) {
+    return (
+      <div className={COMPACT_AGENT_CARD_CLASS}>
+        <div className="flex items-center gap-2 px-3 py-2 rounded-xl text-xs" style={{ background: "var(--surface-soft)", color: "var(--muted)" }}>
+          <Ban size={13} className="shrink-0" />
+          <span>{String(payload.reason || "该操作被安全策略拦截，没有执行")}</span>
+        </div>
+      </div>
+    );
+  }
   if (DATA_QUERY_TOOLS[toolName || ""]) {
     const label = DATA_QUERY_TOOLS[toolName!];
     return (

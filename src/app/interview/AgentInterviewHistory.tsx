@@ -100,7 +100,8 @@ export default function AgentInterviewHistory({
               const date = sessionDate(session);
               const state = session.interviewState;
               const plan = state?.planSnapshot;
-              const score = averageScore(state);
+              // 进行中的面试只显示状态与轮次；评分只在复盘完成后展示，避免与回看区「暂无评分」矛盾。
+              const score = state?.status === "completed" ? averageScore(state) : null;
               const recapPreview = state?.recap?.overallVerdict?.trim();
               const hasRecap = Boolean(recapPreview);
               return (

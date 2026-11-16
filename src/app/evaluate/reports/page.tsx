@@ -89,6 +89,26 @@ function ReportsPageInner() {
   const [deleteConfirm, setDeleteConfirm] = useState<EvaluationReport | null>(null);
   const [loadError, setLoadError] = useState(false);
   const [trackerStatus, setTrackerStatus] = useState<"idle" | "saving" | "error">("idle");
+  const [trackedReportNums, setTrackedReportNums] = useState<Set<number>>(new Set());
+
+  useEffect(() => {
+    let cancelled = false;
+    void fetch("/api/data/applications", { cache: "no-store" }).then(async (response) => {
+      if (!response.ok) return;
+      const json = await response.json().catch(() => ({}));
+      if (!json.success || !Array.isArray(json.data)) return;
+      const nums = new Set<number>();
+      for (const row of json.data as Array<Record<string, unknown>>) {
+        const reportPath = String(row.report_path || row.reportPath || "");
+        const pathMatch = reportPath.match(/[?&]report=(\d+)/);
+        if (pathMatch) nums.add(Number(pathMatch[1]));
+        const noteMatch = String(row.notes || "").match(/Report\s*#(\d+)/i);
+        if (noteMatch) nums.add(Number(noteMatch[1]));
+      }
+      if (!cancelled) setTrackedReportNums(nums);
+    }).catch(() => undefined);
+    return () => { cancelled = true; };
+  }, []);
 
   const loadReports = useCallback(async () => {
     try {
@@ -246,6 +266,7 @@ function ReportsPageInner() {
       const json = await res.json().catch(() => ({}));
       if (!res.ok || !json.success || !json.data?.id) throw new Error(json.error || "server application write failed");
 
+      setTrackedReportNums((current) => new Set(current).add(report.reportNum));
       setTrackerStatus("idle");
       setSelectedReport(null);
       router.push("/tracker");
@@ -493,10 +514,12 @@ function ReportsPageInner() {
                     variant="secondary"
                     size="sm"
                     onClick={() => handleAddToTracker(selectedReport)}
-                    disabled={trackerStatus === "saving"}
+                    disabled={trackedReportNums.has(selectedReport.reportNum) || trackerStatus === "saving"}
                   >
                     <CheckCircle size={12} className="mr-1" />
-                    {trackerStatus === "saving" ? "加入中..." : "加入追踪"}
+                    {trackedReportNums.has(selectedReport.reportNum)
+                      ? "已在追踪中"
+                      : trackerStatus === "saving" ? "加入中..." : "加入追踪"}
                   </Button>
                   <Button
                     variant="secondary"

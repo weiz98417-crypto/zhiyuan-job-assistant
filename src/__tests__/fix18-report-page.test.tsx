@@ -63,4 +63,16 @@ describe("FIX-18 report deep links and recovery", () => {
     await act(async () => navigate("/evaluate/reports?report=999"));
     await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("报告不存在"));
   });
+  it("marks a report already in the tracker and disables the duplicate button", async () => {
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+      if (String(url) === "/api/data/applications") return Response.json({ success: true, data: [{ report_path: "/evaluate/reports?report=21" }] });
+      if (String(url) === "/api/data/reports") return Response.json({ success: true, data: [row(21)] });
+      return Response.json({ success: true, data: row(21) });
+    }));
+    render(<ReportsPage />);
+    await waitFor(() => expect(screen.getByText("EXACT_BODY_21")).toBeTruthy());
+    const button = await screen.findByRole("button", { name: /已在追踪中/ });
+    expect((button as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.queryByRole("button", { name: /^加入追踪$/ })).toBeNull();
+  });
 });

@@ -24,6 +24,7 @@ describe("Interview Prep UI surfaces", () => {
 
     expect(history).toContain("statusLabel");
     expect(history).toContain("averageScore");
+    expect(history).toContain('state?.status === "completed" ? averageScore(state) : null');
     expect(history).toContain("有复盘");
     expect(history).toContain("recapPreview");
     expect(history).toContain("复盘：");

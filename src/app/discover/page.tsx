@@ -77,8 +77,10 @@ interface ScanStatus {
 
 interface ScanHistoryEntry {
   scanId: string;
+  status: "pending" | "running" | "done" | "failed" | "canceled";
   createdAt: string;
   companiesDone: number;
+  companiesTotal: number;
   jobsFound: number;
   jobsNew: number;
   totalJobs: number;
@@ -144,14 +146,16 @@ export default function DiscoverPage() {
     } catch { /* ignore */ }
   }, [showDismissed]);
 
-  const fetchHistory = useCallback(async (page = 1) => {
+  const fetchHistory = useCallback(async (page = 1): Promise<ScanHistoryEntry[]> => {
     try {
       const res = await fetch(`/api/scan/history?page=${page}&limit=10`);
-      if (!res.ok) return;
+      if (!res.ok) return [];
       const data = await res.json();
-      setHistory(data?.data?.history || []);
+      const history = (data?.data?.history || []) as ScanHistoryEntry[];
+      setHistory(history);
       setHistoryTotal(data?.data?.total || 0);
-    } catch { /* ignore */ }
+      return history;
+    } catch { return []; }
   }, []);
 
   const checkActiveScan = useCallback(async () => {
@@ -199,7 +203,15 @@ export default function DiscoverPage() {
       setLoading(true);
       await fetchJobs();
       const active = await checkActiveScan();
-      if (!active) await fetchHistory();
+      if (!active) {
+        const history = await fetchHistory();
+        const latest = history[0];
+        // A finished scan must survive a refresh: seed the terminal status from history so the
+        // results tab shows the completion summary instead of “尚未开始岗位发现”.
+        if (latest && ["done", "failed", "canceled"].includes(latest.status)) {
+          setScanStatus({ ...latest, companies: [] } as ScanStatus);
+        }
+      }
       setLoading(false);
     })();
     return () => { if (pollRef.current) clearInterval(pollRef.current); };
@@ -663,14 +675,30 @@ export default function DiscoverPage() {
               ))}
             </div>
           ) : visibleJobs.length === 0 ? (
-            <div className="max-w-xl mx-auto py-16 text-center space-y-6">
-              <div className="w-16 h-16 mx-auto rounded-full bg-[var(--color-primary-muted)] flex items-center justify-center">
-                <Search size={24} className="text-[var(--color-primary)]" />
+            scanStatus && ["done", "failed", "canceled"].includes(scanStatus.status) ? (
+              <div className="max-w-xl mx-auto py-16 text-center space-y-6">
+                <div className="w-16 h-16 mx-auto rounded-full bg-[var(--color-primary-muted)] flex items-center justify-center">
+                  <Search size={24} className="text-[var(--color-primary)]" />
+                </div>
+                <HandwritingTitle as="h2">本次岗位发现已结束</HandwritingTitle>
+                <p className="text-[var(--color-muted)] text-sm">
+                  已检查 {scanStatus.companiesDone}/{scanStatus.companiesTotal} 家公司，发现 {scanStatus.jobsFound} 个岗位机会（{scanStatus.jobsNew} 个新）；当前筛选下没有可展示的岗位。
+                </p>
+                <div className="flex items-center justify-center gap-2">
+                  <WarmButton variant="ghost" size="sm" onClick={() => setActiveTab("history")}>查看扫描历史</WarmButton>
+                  <WarmButton variant="primary" size="sm" onClick={startScan}>开始岗位发现</WarmButton>
+                </div>
               </div>
-              <HandwritingTitle as="h2">尚未开始岗位发现</HandwritingTitle>
-              <p className="text-[var(--color-muted)] text-sm">点击「开始岗位发现」自动抓取国内目标公司的招聘官网</p>
-              <WarmButton variant="primary" size="sm" onClick={startScan}>开始岗位发现</WarmButton>
-            </div>
+            ) : (
+              <div className="max-w-xl mx-auto py-16 text-center space-y-6">
+                <div className="w-16 h-16 mx-auto rounded-full bg-[var(--color-primary-muted)] flex items-center justify-center">
+                  <Search size={24} className="text-[var(--color-primary)]" />
+                </div>
+                <HandwritingTitle as="h2">尚未开始岗位发现</HandwritingTitle>
+                <p className="text-[var(--color-muted)] text-sm">点击「开始岗位发现」自动抓取国内目标公司的招聘官网</p>
+                <WarmButton variant="primary" size="sm" onClick={startScan}>开始岗位发现</WarmButton>
+              </div>
+            )
           ) : (
             <StaggerList className="grid gap-3 sm:grid-cols-2">
               {visibleJobs.map(job => (

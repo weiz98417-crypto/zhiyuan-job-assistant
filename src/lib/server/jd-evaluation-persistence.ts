@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import type { PoolClient } from "pg";
 import type { ExecutionPrincipal } from "@/lib/agent/runtime/durable-agent-run";
-import { getDataRepositories } from "@/lib/data-repositories";
+import { getDataRepositories, normalizeBodyForMatch } from "@/lib/data-repositories";
 import { getDatabaseDriver, isPostgresConfigured, withPostgresClient } from "@/lib/postgres";
 import type { AppRow, JDRow, ReportRow } from "@/lib/server-data-types";
 import {
@@ -282,21 +282,41 @@ async function persistPostgresTransaction(
 
   let jdId: number | null = null;
   if (rows.jd) {
-    const inserted = await client.query(`
-      INSERT INTO jds (user_id, company, role, source_type, source_url, body, keywords_json, report_id)
-      VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb,$8)
-      RETURNING id
-    `, [
-      input.userId,
-      rows.jd.company,
-      rows.jd.role,
-      rows.jd.source_type,
-      rows.jd.source_url || "",
-      rows.jd.body,
-      rows.jd.keywords_json,
-      rows.jd.report_id ?? null,
-    ]);
-    jdId = Number(inserted.rows[0]?.id);
+    const reusable = await findReusableJd(client, input.userId, rows.jd);
+    if (reusable) {
+      jdId = Number(reusable.id);
+      await client.query(`
+        UPDATE jds SET company=$1, role=$2, body=$3, keywords_json=$4::jsonb, report_id=$5,
+          source_type=$6, source_url=CASE WHEN $7 = '' THEN source_url ELSE $7 END
+        WHERE id=$8 AND user_id=$9
+      `, [
+        rows.jd.company,
+        rows.jd.role,
+        rows.jd.body,
+        rows.jd.keywords_json,
+        rows.jd.report_id ?? null,
+        rows.jd.source_type,
+        rows.jd.source_url || "",
+        jdId,
+        input.userId,
+      ]);
+    } else {
+      const inserted = await client.query(`
+        INSERT INTO jds (user_id, company, role, source_type, source_url, body, keywords_json, report_id)
+        VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb,$8)
+        RETURNING id
+      `, [
+        input.userId,
+        rows.jd.company,
+        rows.jd.role,
+        rows.jd.source_type,
+        rows.jd.source_url || "",
+        rows.jd.body,
+        rows.jd.keywords_json,
+        rows.jd.report_id ?? null,
+      ]);
+      jdId = Number(inserted.rows[0]?.id);
+    }
     const jdReadBack = (await client.query(
       "SELECT * FROM jds WHERE id = $1 AND user_id = $2",
       [jdId, input.userId],
@@ -377,6 +397,23 @@ function assertReportReadBack(
       { reportNum, jdId: null, reportReadBackVerified: false, jdReadBackVerified: false },
     );
   }
+}
+
+async function findReusableJd(client: PoolClient, userId: string, jd: JDRow): Promise<JDRow | null> {
+  if (jd.source_url) {
+    const byUrl = await client.query(
+      "SELECT * FROM jds WHERE user_id = $1 AND source_url = $2 ORDER BY id DESC LIMIT 1",
+      [userId, jd.source_url],
+    );
+    if (byUrl.rows[0]) return byUrl.rows[0] as JDRow;
+  }
+  const normalized = normalizeBodyForMatch(jd.body || "");
+  if (!normalized) return null;
+  const list = await client.query(
+    "SELECT * FROM jds WHERE user_id = $1 ORDER BY id DESC LIMIT 100",
+    [userId],
+  );
+  return (list.rows as JDRow[]).find((row) => normalizeBodyForMatch(row.body) === normalized) || null;
 }
 
 function assertJdReadBack(
