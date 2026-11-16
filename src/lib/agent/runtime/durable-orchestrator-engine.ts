@@ -32,13 +32,13 @@ import {
   resolveTaskContractRunOutcome,
   type AgentTaskContract,
 } from "@/lib/agent/task-contract";
-import { buildCareerPositioningArtifact, buildCareerPositioningFallback, buildCareerPositioningReview, renderCareerPositioningReview, requestsCareerPositioningReview, parseCareerPositioningReview, verifyCareerPositioningReview, hasUnsupportedPositioningClaims, claimsProfileSave, isCareerPositioningConfirmation, isGenericCareerPositioningCompletion, isUsableCareerPositioningResponse, parseCareerPositioningScene, scopeCareerPositioningMessages, type PositioningMessage } from "@/lib/agent/career-positioning-result";
+import { buildCareerPositioningArtifact, buildCareerPositioningFallback, buildCareerPositioningReview, renderCareerPositioningReview, requestsCareerPositioningReview, parseCareerPositioningReview, verifyCareerPositioningReview, hasUnsupportedPositioningClaims, correctUnverifiedProfileSaveClaims, isCareerPositioningConfirmation, isGenericCareerPositioningCompletion, isUsableCareerPositioningResponse, parseCareerPositioningScene, scopeCareerPositioningMessages, type PositioningMessage } from "@/lib/agent/career-positioning-result";
 import { loadAgentMode } from "@/lib/server/agent-mode-service";
 import { loadCareerPositioningScene, saveCareerPositioningScene } from "@/lib/server/career-positioning-service";
 import { completeGroundingPrefix, repairPositioningResponse, verifyPositioningGrounding } from "@/lib/agent/positioning-grounding";
 import { buildServerRunContextDirectives } from "@/lib/agent/runtime/server-run-context-directives";
 import { buildContractForTask, constrainTaskContract } from "@/lib/agent/run-admission";
-import { finishGuidedSession, isConfirmedGuidedTaskSwitch, isExplicitGuidedTaskCancel, startOrContinueGuidedSession, taskAgentId } from "@/lib/agent/guided-session-state";
+import { finishGuidedSession, isConfirmedGuidedTaskSwitch, isExplicitGuidedTaskCancel, isGuidedSessionActive, isGuidedTaskSwitchRequest, startOrContinueGuidedSession, taskAgentId } from "@/lib/agent/guided-session-state";
 import { savePositioningGuidedSession } from "@/lib/server/positioning-guided-session";
 import { deriveIntentConstraints, mergeIntentConstraints, resolveConversationIntentConstraints } from "@/lib/agent/intent-constraints";
 import type { VerifiedActionResult } from "@/lib/agent/verified-action";
@@ -47,6 +47,7 @@ import { projectDurableUiEvent } from "@/lib/agent/runtime/run-event-projection"
 import { projectAssistantText } from "@/lib/agent/assistant-text-projection";
 import { inferJDResumeMatchingDirective } from "@/lib/agent/jd-resume-scope-intent";
 import { projectToolResultForUser } from "@/lib/agent/surface-projection";
+import { guardInterviewDemo } from "@/lib/agent/interview-demo-guard";
 import { getActionToolRisk } from "@/lib/agent/tools/action-tool-risk";
 import {
   buildRunContext,
@@ -493,7 +494,36 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
         messages: executionContext.messages,
         interviewContext: sessionDirectives?.interviewContext,
       }).catch(() => undefined);
-      if (envelope) {
+      const persistedGuided = sessionDirectives?.activeGuidedSession;
+      const guidedTaskType = persistedGuided && isGuidedSessionActive(persistedGuided)
+        ? persistedGuided.taskType
+        : contract && (contract.taskType === "career_positioning_guidance" || contract.taskType === "interview_coaching")
+          ? contract.taskType
+          : null;
+      const envelopeWouldLeaveGuidedTask = Boolean(
+        guidedTaskType
+        && envelope
+        && !isExplicitGuidedTaskCancel(latestInput)
+        && !isConfirmedGuidedTaskSwitch(latestInput)
+        && (
+          envelope.kind === "clarify"
+          || (envelope.kind === "resolved"
+            && envelope.envelope.primaryTask
+            && envelope.envelope.primaryTask !== guidedTaskType
+            && !isGuidedTaskSwitchRequest(latestInput, envelope.envelope.primaryTask))
+        ),
+      );
+      if (envelope && envelopeWouldLeaveGuidedTask && guidedTaskType) {
+        await this.options.runtime.recordEvent({
+          runId: input.run.id,
+          workerId: input.run.ownerId!,
+          fencingToken: input.run.fencingToken,
+          executionEpoch: input.run.executionEpoch,
+          type: "run.ui_event",
+          payload: { event: { type: "intent", agentId: taskAgentId(guidedTaskType), audit: `envelope.guided_lock:${guidedTaskType}`, clarify: false } },
+        });
+      }
+      if (envelope && !envelopeWouldLeaveGuidedTask) {
         const contractIntent = attachment.material?.intake.documentType === "offer" && envelope.envelope.primaryTask === "offer_evaluation"
           ? latestInput + "\nOffer附件" : latestInput;
         if (contract) contract = constrainTaskContract(contract, envelope.envelope.constraints, contractIntent);
@@ -631,12 +661,19 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
       attachment.material && operationAttachmentSource(contract.taskType, attachment.material.intake)
       || taskConversationMessages.some((message) => message.role === "user" && hasOperationSource(contract!.taskType, message.content))
     )) completedCriteria.add("operation source bound");
-    const positioningMessages: PositioningMessage[] = needsPositioningScope || contract?.taskType === "career_positioning_guidance"
-      ? scopeCareerPositioningMessages(taskConversationMessages.flatMap<PositioningMessage>((message) => (
+    const positioningScopeSources: PositioningMessage[] = taskConversationMessages.flatMap<PositioningMessage>((message) => (
       message.role === "user" || message.role === "assistant" || message.role === "tool"
         ? [{ role: message.role, content: message.content, itemId: message.itemId || message.id, toolName: message.toolName, toolResult: message.toolResult }]
         : []
-    )), sessionDirectives.positioningScene) : [];
+    ));
+    const positioningMessages: PositioningMessage[] = needsPositioningScope || contract?.taskType === "career_positioning_guidance"
+      ? (() => {
+          const scoped = scopeCareerPositioningMessages(positioningScopeSources, sessionDirectives.positioningScene);
+          // A fresh scene starts after this turn, so the scoped list is empty on the
+          // first reply. Ground it against the in-scope user turn instead of an
+          // empty conversation; never widen to history.
+          return scoped.length ? scoped : latestInScopeUserMessage(positioningScopeSources);
+        })() : [];
     const positioningArtifact = isCareerPositioningConfirmation(latestInput)
       ? buildCareerPositioningArtifact(positioningMessages) : null;
     const displayedPositioningMessage = positioningMessages.findLast((message) => message.role === "assistant");
@@ -819,7 +856,15 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
       await this.options.runtime.recordEvent({ runId: input.run.id, workerId: input.run.ownerId!, fencingToken: input.run.fencingToken,
         type: "run.positioning_grounding_checked", payload: { phase, status: result.status,
           ...(result.status === "unavailable" ? { reason: result.reason } : {}),
+          sourceCount: sources.length,
+          sourceCharCount: sources.reduce((total, message) => total + message.content.length, 0),
           claimCount: result.status === "unsupported" ? result.claims.length : 0,
+          ...(result.status === "unsupported" ? {
+            unsupportedClaims: result.claims,
+            ...(result.claimDetails?.length ? { claimDetails: result.claimDetails } : {}),
+            // Admin-evidence only: the verifier event is never projected to the user transcript.
+            candidateText: text,
+          } : {}),
           candidateHash: createHash("sha256").update(text).digest("hex"), latencyMs: Date.now() - started } });
       return result;
     };
@@ -1131,11 +1176,15 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
     }
     const positioningScene = positioningResetInLoop && !restrictedContext
       ? await loadCareerPositioningScene(principal, input.run.conversationId) : sessionDirectives.positioningScene;
+    const responseScopeSources: PositioningMessage[] = [...taskConversationMessages, ...projectedMessages].flatMap<PositioningMessage>((message) => (
+      message.role === "user" || message.role === "assistant" || message.role === "tool"
+        ? [{ role: message.role, content: message.content, itemId: message.itemId || message.id, toolName: message.toolName, toolResult: message.toolResult }] : []
+    ));
     const responseSources = contract?.taskType === "career_positioning_guidance"
-      ? scopeCareerPositioningMessages([...taskConversationMessages, ...projectedMessages].flatMap<PositioningMessage>((message) => (
-          message.role === "user" || message.role === "assistant" || message.role === "tool"
-            ? [{ role: message.role, content: message.content, itemId: message.itemId || message.id, toolName: message.toolName, toolResult: message.toolResult }] : []
-        )), positioningScene) : [];
+      ? (() => {
+          const scoped = scopeCareerPositioningMessages(responseScopeSources, positioningScene);
+          return scoped.length ? scoped : latestInScopeUserMessage(responseScopeSources);
+        })() : [];
     // Templates may fill a missing opening/tool prompt. They must never replace a
     // substantive model answer or turn a rejected answer into claimed success.
     const careerPositioningFallback = contract?.taskType === "career_positioning_guidance"
@@ -1194,9 +1243,11 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
       && asRecord(latestSuccessfulToolResult.data).done === true
       && asRecord(latestSuccessfulToolResult.data).readBackVerified === true;
     if (!verifiedProfileSave
-      && (contract?.taskType === "career_positioning_guidance" || contract?.taskType === "profile_update")
-      && claimsProfileSave(assistantText)) {
-      assistantText = "这次还没有把结果写入求职画像；只有完成写入并通过读回核对后才会显示已保存。你可以确认后再让我保存。";
+      && (contract?.taskType === "career_positioning_guidance" || contract?.taskType === "profile_update")) {
+      assistantText = correctUnverifiedProfileSaveClaims(assistantText);
+    }
+    if (contract?.taskType === "interview_coaching" && assistantText.trim()) {
+      assistantText = guardInterviewDemo(assistantText, latestInput);
     }
     const assistantProjection = projectAssistantText(assistantText);
     assistantText = assistantProjection.blockedSensitiveValue ? "" : assistantProjection.text;
@@ -1331,7 +1382,7 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
       charCount: contractRecoveryPending ? 0 : assistantText.length,
       toolResultCount: contractRecoveryPending ? 0 : projectedMessages.filter((message) => message.role === "tool").length,
       assistantText: contractRecoveryPending ? undefined : assistantText,
-      failure: terminalToolFailure,
+      failure: normalizeStoredFailure(terminalToolFailure),
       contractEvaluation: contractOutcome
         ? {
             canClaimSuccess: (!interviewOutcome || interviewOutcome === "succeeded") && contractOutcome.gate.canClaimSuccess,
@@ -1799,6 +1850,17 @@ function isSideEffectTool(toolName: string): boolean {
   return Boolean(risk && risk.risk !== "read-only");
 }
 
+function normalizeStoredFailure(failure?: StoredToolFailure): StoredToolFailure | undefined {
+  if (!failure) return undefined;
+  return {
+    toolName: failure.toolName || "response_delivery",
+    message: failure.message || "本轮未能生成可展示的回复",
+    category: failure.category || "delivery",
+    recoverable: false,
+    ...(failure.effectState ? { effectState: failure.effectState } : {}),
+  };
+}
+
 export function permanentToolObservation(failure: StoredToolFailure) {
   const normalized = failure.message.toLowerCase().replace(/\d+/g, "#").slice(0, 120);
   // 票29 F17：区分「写入可能已生效 / 治理拒绝 / 缺输入 / 系统失败」，给出可读原因与重试能力。
@@ -1828,6 +1890,11 @@ export function permanentToolObservation(failure: StoredToolFailure) {
     diagnosticRef: failure.toolName,
     recoveryCapabilities: effectAtRisk ? [] : denied ? ["adjust_request"] : needsInput ? ["provide_input"] : ["retry"],
   };
+}
+
+function latestInScopeUserMessage(messages: PositioningMessage[]): PositioningMessage[] {
+  const latest = messages.findLast((message) => message.role === "user" && message.content.trim());
+  return latest ? [latest] : [];
 }
 
 function interruptedEvidencePayload(text: string, checkpointId?: number): Record<string, unknown> {

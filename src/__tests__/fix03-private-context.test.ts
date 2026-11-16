@@ -64,6 +64,11 @@ describe("FIX-03 task-scoped private context at the Worker boundary", () => {
     expect(resolveContextReadScope("仅不允许读取画像").allowedSources).not.toContain("profile");
     expect(resolveContextReadScope("不允许读取画像", resolveContextReadScope("仅根据当前输入回答")).allowedSources).toEqual([]);
   });
+  it("does not read a save-only refusal as a blanket read denial (EXEC-005 root)", () => {
+    expect(resolveContextReadScope("今天我想带走一个更清晰的方向感，不用保存资料。").allowedSources).toEqual([...PRIVATE_CONTEXT_SOURCES]);
+    expect(resolveContextReadScope("也不用现在就定岗，也不要保存资料。").allowedSources).toEqual([...PRIVATE_CONTEXT_SOURCES]);
+    expect(resolveContextReadScope("不用读取简历").allowedSources).not.toContain("cv");
+  });
   it("distinguishes all private materials from a named material when restricting reads", () => {
     expect(resolveContextReadScope("不要读取私人资料和历史对话").allowedSources).toEqual([]);
     const named = resolveContextReadScope("不读画像资料");

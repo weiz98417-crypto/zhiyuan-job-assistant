@@ -3,10 +3,15 @@ import { parseLlmJsonObject } from "@/lib/llm-json";
 import { hasUnsupportedPositioningClaims, isUsableCareerPositioningResponse, type PositioningMessage } from "@/lib/agent/career-positioning-result";
 import { projectAssistantText } from "@/lib/agent/assistant-text-projection";
 
+export interface PositioningGroundingClaimDetail {
+  quote: string;
+  reason?: string;
+}
+
 export type PositioningGroundingResult =
   | { status: "grounded" }
-  | { status: "unsupported"; claims: string[] }
-  | { status: "unavailable"; reason: "empty" | "source_too_long" | "invalid_response" | "verification_failed" };
+  | { status: "unsupported"; claims: string[]; claimDetails?: PositioningGroundingClaimDetail[] }
+  | { status: "unavailable"; reason: "empty" | "empty_source" | "source_too_long" | "invalid_response" | "verification_failed" };
 
 const MAX_SOURCE_CHARS = 48_000;
 const MAX_RESPONSE_CHARS = 12_000;
@@ -75,6 +80,9 @@ export async function verifyPositioningGrounding(input: {
   const messages = input.messages.filter((message) =>
     (message.role === "user" || message.role === "assistant" || message.role === "tool") && message.content.trim()
   ).map((message) => ({ role: message.role, content: message.content }));
+  // An empty conversation cannot ground any claim; asking the verifier would make
+  // the verdict depend on model mood (observed: correct paraphrase judged unsupported).
+  if (messages.length === 0) return { status: "unavailable", reason: "empty_source" };
   const source = JSON.stringify(messages);
   if (source.length > MAX_SOURCE_CHARS || text.length > MAX_RESPONSE_CHARS) {
     return { status: "unavailable", reason: "source_too_long" };
@@ -108,11 +116,19 @@ export async function verifyPositioningGrounding(input: {
     if (!parsed || (parsed.status !== "grounded" && parsed.status !== "unsupported") || !Array.isArray(parsed.claims)) {
       return { status: "unavailable", reason: "invalid_response" };
     }
+    const claimDetails: PositioningGroundingClaimDetail[] = [];
     const claims = parsed.claims.map((claim) => {
       if (!claim || typeof claim !== "object" || Array.isArray(claim)) return null;
       const quote = (claim as Record<string, unknown>).quote;
       if (typeof quote !== "string" || !quote.trim() || !text.includes(quote.trim())) return null;
-      return supportedApproximateDurationClaim(quote.trim(), messages) ? "" : quote.trim();
+      const normalizedQuote = quote.trim();
+      if (supportedApproximateDurationClaim(normalizedQuote, messages)) return "";
+      const reason = (claim as Record<string, unknown>).reason;
+      claimDetails.push({
+        quote: normalizedQuote,
+        ...(typeof reason === "string" && reason.trim() ? { reason: reason.trim().slice(0, 300) } : {}),
+      });
+      return normalizedQuote;
     });
     const supportedClaimsRemoved = claims.filter((claim): claim is string => Boolean(claim));
     if (claims.some((claim) => claim === null) || (parsed.status === "unsupported" && claims.length === 0)
@@ -120,7 +136,10 @@ export async function verifyPositioningGrounding(input: {
       return { status: "unavailable", reason: "invalid_response" };
     }
     if (parsed.status === "unsupported" && supportedClaimsRemoved.length === 0) return { status: "grounded" };
-    return parsed.status === "grounded" ? { status: "grounded" } : { status: "unsupported", claims: supportedClaimsRemoved };
+    return parsed.status === "grounded" ? { status: "grounded" } : {
+      status: "unsupported", claims: supportedClaimsRemoved,
+      ...(claimDetails.length ? { claimDetails } : {}),
+    };
   } catch {
     return { status: "unavailable", reason: "verification_failed" };
   }

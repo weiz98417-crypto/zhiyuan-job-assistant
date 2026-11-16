@@ -87,7 +87,8 @@ describe("positioning grounding verifier", () => {
       { quote: "而不是它被用上的那一刻", reason: "用户未陈述不在乎被使用" },
     ] }));
     expect(await verifyPositioningGrounding({ messages, text: unsafe, complete: model }))
-      .toEqual({ status: "unsupported", claims: ["而不是它被用上的那一刻"] });
+      .toEqual({ status: "unsupported", claims: ["而不是它被用上的那一刻"],
+        claimDetails: [{ quote: "而不是它被用上的那一刻", reason: "用户未陈述不在乎被使用" }] });
     expect(model.mock.calls[0][0].systemPrompt).toContain("偏好一件事不表示排斥另一件事");
     expect(model.mock.calls[0][0].systemPrompt).toContain("起止月份");
     expect(model.mock.calls[0][0].systemPrompt).toContain("待验证建议");
@@ -135,6 +136,13 @@ describe("positioning grounding verifier", () => {
   ])("fails closed on invalid verifier response: %s", async (response) => {
     expect(await verifyPositioningGrounding({ messages, text: unsafe, complete: completion(response) }))
       .toEqual({ status: "unavailable", reason: "invalid_response" });
+  });
+
+  it("does not ask the verifier to judge an empty conversation", async () => {
+    const model = completion('{"status":"unsupported","claims":[{"quote":"用户","reason":"空"}]}');
+    expect(await verifyPositioningGrounding({ messages: [], text: safe, complete: model }))
+      .toEqual({ status: "unavailable", reason: "empty_source" });
+    expect(model).not.toHaveBeenCalled();
   });
 
   it("fails closed when verification is unavailable", async () => {

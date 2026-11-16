@@ -49,7 +49,9 @@ export function resolveContextReadScope(content: string, previous = unrestricted
   for (const clause of text.split(/[，,。；！？;!\n]/)) {
     if (/^(?:\s*)(?:引用|材料原文|JD原文|示例|quoted|example)\s*[:：]/i.test(clause)) continue;
     const currentOnly = resetsContextInputBoundary(clause);
-    const deny = /(?:不要|请勿|禁止|不允许|不用|无需|别|不)(?:再|去|主动|自动)?\s*(?:读取|读|看|访问|查询|查|加载|使用|用|参考|调用)|\b(?:do not|don['’]t|never)\s+(?:read|access|load|use|retrieve|consult)\b/i.test(clause);
+    // "不用保存资料" must not backtrack to the bare "不" + the "用" inside "不用",
+    // which would read as a blanket "do not use data" and clear every source.
+    const deny = /(?:不要|请勿|禁止|不允许|不用|无需|别|不(?!用))(?:再|去|主动|自动)?\s*(?:读取|读|看|访问|查询|查|加载|使用|用|参考|调用)|\b(?:do not|don['’]t|never)\s+(?:read|access|load|use|retrieve|consult)\b/i.test(clause);
     const permit = /(?:现在|本轮|接下来)?(?:可以|允许|同意|授权).{0,8}(?:读取|读|看|访问|查询|加载|使用)|\b(?:now\s+)?(?:you may|allow|authorize|permit)\b.{0,16}\b(?:read|access|load|use|retrieve)\b/i.test(clause);
     const broad = /资料|私人资料|个人资料|任何资料|已存资料|已保存的资料|所有资料|private\s+(?:data|information|materials)|personal\s+(?:data|information)|stored\s+(?:data|information)/i.test(clause);
     const sources = namedSources(clause);

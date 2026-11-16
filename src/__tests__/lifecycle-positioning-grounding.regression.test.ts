@@ -239,4 +239,140 @@ describe("positioning response grounding", () => {
     expect(generatorReachedNextChunk).toBe(true);
     expect(JSON.stringify(saved)).not.toContain("而不是它被用上的那一刻");
   });
+
+  it("keeps verifier quotes and candidate text in admin evidence without exposing them to the user", async () => {
+    const runtime = new DurableAgentRunService(new InMemoryAgentRunStore());
+    const principal = { userId: "grounding-evidence" };
+    const content = "我更喜欢把相似问题梳理归类，别人是否真的用它查找，我没有验证过。";
+    await runtime.createRun(principal, { requestId: "grounding-evidence", conversationId: 686,
+      taskType: "career_positioning_guidance", agentId: "profile", input: { content },
+      contract: buildContractForTask("career_positioning_guidance", content) });
+    const run = (await runtime.claimNextRun({ workerId: "grounding-evidence-worker" }))!;
+    vi.spyOn(intent, "resolveIntentEnvelope").mockResolvedValue({ kind: "resolved", source: "fast_path",
+      envelope: { primaryTask: "career_positioning_guidance", confidence: "high", referencedMaterials: [], audit: [],
+        constraints: { writePolicy: "forbidden", noProfileWrite: true, noResumeWrite: true, noReferenceResumeWrite: true } } });
+    vi.spyOn(directives, "buildServerRunContextDirectives").mockResolvedValue({ interviewContext: "", rebindContext: "",
+      guidedDirective: "", interviewState: undefined, interviewRebindAction: null, activeGuidedSession: null, positioningScene: null });
+    vi.spyOn(modes, "loadAgentMode").mockReturnValue("Explore without inventing user facts.");
+    const unsafe = "让你有劲的是把它理对，而不是它被用上的那一刻。";
+    const claim = { quote: "而不是它被用上的那一刻", reason: "用户未陈述不在乎被使用" };
+    grounding.mockResolvedValue({ status: "unsupported", claims: [claim.quote], claimDetails: [claim] });
+    repair.mockResolvedValue(null);
+    const engine = new DurableOrchestratorExecutionEngine({ runtime, loadConversation: async () => [],
+      saveConversation: async () => undefined,
+      orchestrate: async function* () { yield { type: "text", content: unsafe }; } });
+    expect((await engine.execute({ run, checkpoint: null, signal: new AbortController().signal })).outcome).toBe("failed");
+    const events = await runtime.listEvents(principal, run.id, 0);
+    const checked = events.find((event) => event.type === "run.positioning_grounding_checked");
+    expect(checked?.payload).toMatchObject({ phase: "prefix", status: "unsupported",
+      unsupportedClaims: [claim.quote], claimDetails: [claim], candidateText: unsafe });
+    const visible = events.filter((event) => event.type === "run.ui_event").map((event) => JSON.stringify(event.payload)).join("\n");
+    expect(visible).not.toContain(claim.quote);
+    expect(visible).not.toContain(unsafe);
+  });
+
+  it("grounds a fresh positioning scene against the in-scope user turn", async () => {
+    const runtime = new DurableAgentRunService(new InMemoryAgentRunStore());
+    const principal = { userId: "grounding-fresh-scene" };
+    const content = "我想做自我定位，先聊聊，不要保存。";
+    await runtime.createRun(principal, { requestId: "grounding-fresh-scene", conversationId: 688,
+      taskType: "career_positioning_guidance", agentId: "profile", input: { content },
+      contract: buildContractForTask("career_positioning_guidance", content) });
+    const run = (await runtime.claimNextRun({ workerId: "grounding-fresh-scene-worker" }))!;
+    vi.spyOn(intent, "resolveIntentEnvelope").mockResolvedValue({ kind: "resolved", source: "fast_path",
+      envelope: { primaryTask: "career_positioning_guidance", confidence: "high", referencedMaterials: [], audit: [],
+        constraints: { writePolicy: "forbidden", noProfileWrite: true, noResumeWrite: true, noReferenceResumeWrite: true } } });
+    vi.spyOn(directives, "buildServerRunContextDirectives").mockResolvedValue({ interviewContext: "", rebindContext: "",
+      guidedDirective: "", interviewState: undefined, interviewRebindAction: null, activeGuidedSession: null, positioningScene: null });
+    vi.spyOn(modes, "loadAgentMode").mockReturnValue("Explore without inventing user facts.");
+    grounding.mockResolvedValue({ status: "grounded" });
+    const engine = new DurableOrchestratorExecutionEngine({ runtime, loadConversation: async () => [],
+      saveConversation: async () => undefined,
+      orchestrate: async function* () { yield { type: "text", content: "先不保存。你现在更接近哪种情况？" }; } });
+    expect((await engine.execute({ run, checkpoint: null, signal: new AbortController().signal })).outcome).toBe("succeeded");
+    const events = await runtime.listEvents(principal, run.id, 0);
+    const checked = events.filter((event) => event.type === "run.positioning_grounding_checked");
+    expect(checked.length).toBeGreaterThan(0);
+    expect(checked.every((event) => Number(event.payload.sourceCount) > 0)).toBe(true);
+  });
+
+  it("keeps the prior user turn in the model context after a failed run", async () => {
+    const runtime = new DurableAgentRunService(new InMemoryAgentRunStore());
+    const principal = { userId: "grounding-after-failure" };
+    const conversationId = 690;
+    const firstContent = "2024 年 3 到 6 月做商家服务周报流程改进：我访谈了 3 位使用者、参与梳理需求，系统是开发同事上线的。不用保存资料。";
+    const scene = { kind: "career_positioning_scene" as const, version: 1 as const,
+      startAfterTurnId: "failure-scene", startAfterContent: "我想做自我定位",
+      startAfterContentHash: stableContentHash("我想做自我定位") };
+    await runtime.createRun(principal, { requestId: "failure-1", conversationId,
+      taskType: "career_positioning_guidance", agentId: "profile", input: { content: firstContent },
+      contract: buildContractForTask("career_positioning_guidance", firstContent) });
+    const firstRun = (await runtime.claimNextRun({ workerId: "failure-worker" }))!;
+    vi.spyOn(intent, "resolveIntentEnvelope").mockResolvedValue({ kind: "resolved", source: "fast_path",
+      envelope: { primaryTask: "career_positioning_guidance", confidence: "high", referencedMaterials: [], audit: [],
+        constraints: { writePolicy: "forbidden", noProfileWrite: true, noResumeWrite: true, noReferenceResumeWrite: true } } });
+    vi.spyOn(directives, "buildServerRunContextDirectives").mockResolvedValue({ interviewContext: "", rebindContext: "",
+      guidedDirective: "", interviewState: undefined, interviewRebindAction: null, activeGuidedSession: null, positioningScene: scene });
+    vi.spyOn(modes, "loadAgentMode").mockReturnValue("Explore without inventing user facts.");
+    grounding.mockResolvedValue({ status: "unsupported", claims: ["你主导了系统上线"],
+      claimDetails: [{ quote: "你主导了系统上线", reason: "用户明确说系统由开发同事上线" }] });
+    repair.mockResolvedValue(null);
+    const failing = new DurableOrchestratorExecutionEngine({ runtime,
+      loadConversation: async () => [{ role: "user", itemId: "failure-scene", content: "我想做自我定位" }],
+      saveConversation: async () => undefined,
+      orchestrate: async function* () { yield { type: "text", content: "你主导了系统上线。" }; } });
+    expect((await failing.execute({ run: firstRun, checkpoint: null, signal: new AbortController().signal })).outcome).toBe("failed");
+    await runtime.transitionRun({ runId: firstRun.id, workerId: "failure-worker",
+      fencingToken: firstRun.fencingToken, nextStatus: "failed" });
+
+    const secondContent = "请只基于我刚才的原话继续问下一个问题，不要对我的经历做新的推断。";
+    await runtime.createRun(principal, { requestId: "failure-2", conversationId,
+      taskType: "career_positioning_guidance", agentId: "profile", input: { content: secondContent },
+      contract: buildContractForTask("career_positioning_guidance", secondContent) });
+    const secondRun = (await runtime.claimNextRun({ workerId: "failure-worker" }))!;
+    grounding.mockResolvedValue({ status: "grounded" });
+    let modelMessages = "";
+    const recovering = new DurableOrchestratorExecutionEngine({ runtime,
+      loadConversation: async () => [
+        { role: "user", itemId: "failure-scene", content: "我想做自我定位" },
+        { role: "user", content: firstContent },
+        { role: "assistant", content: "你提到访谈了 3 位使用者。" },
+      ],
+      saveConversation: async () => undefined,
+      orchestrate: async function* (input) { modelMessages = JSON.stringify(input.messages);
+        yield { type: "text", content: "你提到访谈了 3 位使用者。那段经历里哪一步最费劲？" }; } });
+    expect((await recovering.execute({ run: secondRun, checkpoint: null, signal: new AbortController().signal })).outcome).toBe("succeeded");
+    expect(modelMessages).toContain("2024 年 3 到 6 月");
+  });
+
+  it("keeps positioning evidence readable when the user only declines saving", async () => {
+    const runtime = new DurableAgentRunService(new InMemoryAgentRunStore());
+    const principal = { userId: "grounding-no-save" };
+    const content = "今天我想带走一个更清晰的方向感，不用保存资料。";
+    await runtime.createRun(principal, { requestId: "grounding-no-save", conversationId: 687,
+      taskType: "career_positioning_guidance", agentId: "profile", input: { content },
+      contract: buildContractForTask("career_positioning_guidance", content) });
+    const run = (await runtime.claimNextRun({ workerId: "grounding-no-save-worker" }))!;
+    vi.spyOn(intent, "resolveIntentEnvelope").mockResolvedValue({ kind: "resolved", source: "fast_path",
+      envelope: { primaryTask: "career_positioning_guidance", confidence: "high", referencedMaterials: [], audit: [],
+        constraints: { writePolicy: "forbidden", noProfileWrite: true, noResumeWrite: true, noReferenceResumeWrite: true } } });
+    const scene = { kind: "career_positioning_scene" as const, version: 1 as const,
+      startAfterTurnId: "no-save-scene", startAfterContent: "我想做自我定位",
+      startAfterContentHash: stableContentHash("我想做自我定位") };
+    vi.spyOn(directives, "buildServerRunContextDirectives").mockResolvedValue({ interviewContext: "", rebindContext: "",
+      guidedDirective: "", interviewState: undefined, interviewRebindAction: null, activeGuidedSession: null, positioningScene: scene });
+    vi.spyOn(modes, "loadAgentMode").mockReturnValue("Explore without inventing user facts.");
+    grounding.mockResolvedValue({ status: "grounded" });
+    const engine = new DurableOrchestratorExecutionEngine({ runtime,
+      loadConversation: async () => [{ role: "user", itemId: "no-save-scene", content: "我想做自我定位" }],
+      saveConversation: async () => undefined,
+      orchestrate: async function* () { yield { type: "text", content: "好，先不保存。你想先聊聊哪段经历？" }; } });
+    expect((await engine.execute({ run, checkpoint: null, signal: new AbortController().signal })).outcome).toBe("succeeded");
+    const events = await runtime.listEvents(principal, run.id, 0);
+    const access = events.find((event) => event.type === "run.context_access" && event.payload.caller === "durable-orchestrator");
+    expect(access?.payload).toMatchObject({ restricted: false });
+    const checked = events.filter((event) => event.type === "run.positioning_grounding_checked");
+    expect(checked.length).toBeGreaterThan(0);
+    expect(checked.every((event) => Number(event.payload.sourceCount) > 0)).toBe(true);
+  });
 });
