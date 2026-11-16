@@ -171,6 +171,8 @@ const SAFE_NESTED_FIELDS = new Set([
   "cvSections", "goals", "refResumes", "dnaSummary", "memoryContext", "structuredCount", "semanticCount", "recoveredExistingScan",
   "readBackEvidence", "index", "imagesCount", "perImage", "extractedTextLength", "returned", "open", "matchConfidence", "verificationStatus",
   "request", "userVisibleName", "args", "proposalId", "gateId", "runId", "toolName", "risk", "scopeHash", "decision", "resolvedAt",
+  // ADR-0048：审批门展示 advisory flagged 明细（仅展示，不参与审批作用域）
+  "advisory", "advisoryReason", "flagged", "flaggedCount", "sourceDraftId", "item",
   // Spec 30：评分锚定（bands/evidence/states/review）与拒信解析（parse 子对象）的嵌套键
   "bands", "overallBand", "evidence", "states", "review", "scoringVersion",
   "structure", "specificity", "highlight", "timing",

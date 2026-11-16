@@ -87,6 +87,16 @@ describe("intent write constraints — confirmation release", () => {
     expect(constraints.writePolicy).toBe("allowed");
   });
 
+  it("releases a deferred proposal on the proposal-card apply/rollback/discard wording", () => {
+    for (const action of ["应用简历修改提案 rep_123", "回滚简历修改提案 rep_123", "废弃简历修改提案 rep_123"]) {
+      const constraints = resolveConversationIntentConstraints([
+        "优化工作经历，生成修改提案，先让我确认，不要直接写入",
+        action,
+      ]);
+      expect(constraints.writePolicy, action).toBe("allowed");
+    }
+  });
+
   it("releases only the named domain of a global prohibition", () => {
     const constraints = resolveConversationIntentConstraints([
       "不要保存、提交或替我做决定。",

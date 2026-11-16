@@ -14,6 +14,37 @@ describe("agent user-safe surface projection", () => {
       uiPayload: { type: "interview_score", scoringStatus: "unscored", suggestions: ["请补充你的实际行动"] } });
     expect(view.uiPayload).toMatchObject({ scoringStatus: "unscored", suggestions: ["请补充你的实际行动"] });
   });
+  it("keeps advisory flagged items on the approval gate card", () => {
+    const view = projectToolResultForUser({
+      toolName: "apply_resume_edit_proposal",
+      success: false,
+      uiPayload: {
+        type: "run_gate",
+        runId: "run-1",
+        status: "pending",
+        request: {
+          toolName: "apply_resume_edit_proposal",
+          userVisibleName: "应用简历修改",
+          args: { proposalId: "rep_1" },
+          advisory: {
+            advisoryReason: "编造判定：unsupported_claim",
+            flaggedCount: 1,
+            flagged: [{ item: "提升 30%", reason: "原文无此数字" }],
+          },
+        },
+      },
+    });
+    expect(view.uiPayload).toMatchObject({
+      type: "run_gate",
+      request: {
+        advisory: {
+          advisoryReason: "编造判定：unsupported_claim",
+          flaggedCount: 1,
+          flagged: [{ item: "提升 30%", reason: "原文无此数字" }],
+        },
+      },
+    });
+  });
   it.each([["download_report_pdf", "report_blocks"], ["generate_interview_questions", "resume_document"],
     ["evaluate_jd_full", "recent_jd_context"]])("FIX-05 hides historical %s cards with the wrong %s artifact", (toolName, type) => {
     const view = projectToolResultForUser({ toolName, success: true, uiPayload: { type, content: "WRONG_SOURCE" } });

@@ -286,6 +286,16 @@ export class GovernedToolAttemptExecutor {
     }
 
     if (gateRequired && !gateApproved && input.allowlist.includes(input.toolName) && !input.policyDenial) {
+      // ADR-0048: the approval gate must surface advisory-flagged items. This is display data
+      // only — it never enters the binding or the approval scope hash.
+      const gateAdvisory = input.toolName === "apply_resume_edit_proposal"
+        ? await import("@/lib/agent/resume-gate-advisory")
+          .then((module) => module.loadResumeGateAdvisory(
+            input.principal,
+            typeof input.args.proposalId === "string" ? input.args.proposalId : undefined,
+          ))
+          .catch(() => null)
+        : null;
       const gate = await this.gates!.openGate({
         runId: input.runId,
         workerId: input.workerId,
@@ -297,6 +307,7 @@ export class GovernedToolAttemptExecutor {
           toolName: input.toolName,
           args: input.args,
           userVisibleName: tool?.governance?.userVisibleNameZh || input.toolName,
+          ...(gateAdvisory ? { advisory: gateAdvisory } : {}),
           ...(gateBinding ? { binding: gateBinding, attemptId: begun.attempt.id, idempotencyKey,
             expiresAt: new Date(Date.now() + 24 * 60 * 60_000).toISOString() } : {}),
         },

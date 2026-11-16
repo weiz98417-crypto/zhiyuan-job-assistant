@@ -176,4 +176,20 @@ describe("resume section wording routes to the gated proposal flow", () => {
       agentId: "resume",
     }).allowed).toBe(false);
   });
+
+  it("releases the deferred proposal when the user applies it from the proposal card", () => {
+    const admission = admitAgentRun({
+      conversationId: 701,
+      input: { content: "应用简历修改提案 rep_353ac8ce2a3aeb47509749448def3df2" },
+      inheritedIntentConstraints: {
+        writePolicy: "proposal_only",
+        noProfileWrite: false,
+        noResumeWrite: false,
+        noReferenceResumeWrite: false,
+      },
+    });
+    expect(admission.taskType).toBe("resume_edit");
+    expect(admission.contract?.routing?.intentConstraints?.writePolicy).toBe("allowed");
+    expect(admission.contract?.routing?.allowedTools).toContain("apply_resume_edit_proposal");
+  });
 });

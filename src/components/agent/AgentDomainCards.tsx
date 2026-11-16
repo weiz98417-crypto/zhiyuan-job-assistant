@@ -329,6 +329,21 @@ export function RunGateCard({
   const failureSummary = status === "approved" ? textValue(payload.failureSummary) : "";
   const retryability = textValue(payload.retryability);
   const retryAllowed = Boolean(failureSummary) && retryability !== "never" && retryability !== "wait_user";
+  const advisory = request.advisory && typeof request.advisory === "object" && !Array.isArray(request.advisory)
+    ? request.advisory as Record<string, unknown>
+    : null;
+  const advisoryItems = Array.isArray(advisory?.flagged)
+    ? (advisory!.flagged as unknown[]).flatMap((entry) => {
+        if (!entry || typeof entry !== "object" || Array.isArray(entry)) return [];
+        const record = entry as Record<string, unknown>;
+        const item = textValue(record.item);
+        const reason = textValue(record.reason);
+        return item || reason ? [{ item, reason }] : [];
+      })
+    : [];
+  const advisoryReason = textValue(advisory?.advisoryReason);
+  const advisoryCount = Number(advisory?.flaggedCount) || advisoryItems.length;
+  const showAdvisory = status === "pending" && Boolean(advisory) && (advisoryItems.length > 0 || Boolean(advisoryReason));
 
   const decide = async (decision: "approved" | "denied") => {
     if (!gateId || !onDecision || submitting || status !== "pending") return;
@@ -376,6 +391,26 @@ export function RunGateCard({
           {textValue(request.toolName) ? ` · 工具 ${textValue(request.toolName)}` : ""}
           {status === "pending" ? " · 可回滚" : ""}
         </p>
+        {showAdvisory && (
+          <details className="mb-3 rounded-[var(--radius-sm)] border border-amber-200 bg-amber-50/60 px-3 py-2">
+            <summary className="cursor-pointer text-[11px] font-medium text-amber-800">
+              {advisoryItems.length > 0
+                ? `此提案有 ${advisoryCount} 处内容缺少材料依据 — 应用前请逐条核对`
+                : "此提案被判「仅供参考」— 展开查看原因"}
+            </summary>
+            <ul className="mt-1.5 max-h-48 space-y-1 overflow-y-auto">
+              {advisoryItems.map((entry, index) => (
+                <li key={`${entry.item}-${index}`} className="text-[11px] leading-relaxed text-[var(--color-text)]">
+                  <span className="font-medium">{entry.item || entry.reason}</span>
+                  {entry.item && entry.reason && <span className="text-[var(--color-muted)]"> — {entry.reason}</span>}
+                </li>
+              ))}
+              {advisoryItems.length === 0 && (
+                <li className="text-[11px] text-[var(--color-muted)]">{advisoryReason || "未取到判定条目，请谨慎选用。"}</li>
+              )}
+            </ul>
+          </details>
+        )}
         <div className="flex items-center gap-2.5">
           {status === "pending" ? (
             <>

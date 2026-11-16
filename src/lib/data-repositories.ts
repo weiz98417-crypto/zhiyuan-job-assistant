@@ -319,6 +319,7 @@ export interface DataRepositories {
     createArtifact(inputs: ResumeDraftRecord[], userId: string): Promise<ResumeDraftRecord[]>;
     get(id: string, userId: string): Promise<ResumeDraftRecord | undefined>;
     listByArtifact(artifactId: string, userId: string): Promise<ResumeDraftRecord[]>;
+    findByContent(userId: string, content: string, limit?: number): Promise<ResumeDraftRecord[]>;
     updateStatus(id: string, status: ResumeDraftRecord["status"], userId: string): Promise<ResumeDraftRecord | undefined>;
   };
   resumeEditProposals: {
@@ -1214,6 +1215,13 @@ function createPostgresResumeDraftRepository(): DataRepositories["resumeDrafts"]
       return withPostgresClient(async (client) => rows<ResumeDraftRecord>((await client.query(`
         SELECT * FROM resume_drafts WHERE artifact_id = $1 AND user_id = $2 ORDER BY created_at ASC
       `, [artifactId, userId])).rows));
+    },
+    async findByContent(userId, content, limit = 5) {
+      return withPostgresClient(async (client) => rows<ResumeDraftRecord>((await client.query(`
+        SELECT * FROM resume_drafts
+        WHERE user_id = $1 AND content_json->>'content' = $2
+        ORDER BY created_at DESC LIMIT $3
+      `, [userId, content, limit])).rows));
     },
     async updateStatus(id, status, userId) {
       return withPostgresClient(async (client) => one<ResumeDraftRecord>(await client.query(`

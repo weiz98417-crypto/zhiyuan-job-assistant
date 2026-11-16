@@ -30,12 +30,12 @@ const AUTHORIZATION_DOMAIN_PATTERNS: Array<[TaskWriteDomain, RegExp]> = [
   ["report", /(?:现在|之后|接下来|本轮|本次|我明确).{0,8}(?:可以|允许|同意|确认|批准).{0,12}(?:保存|写入|生成|更新).{0,16}(?:报告|Offer|录用)/i],
 ];
 /** A deferred write is released by a later explicit confirmation, not only by a time-word grant. */
-const AUTHORIZATION_START = /^\s*(?:好的?|那|行|嗯)?[，,]?\s*(?:确认|同意|批准|允许|可以|就按|按这个|保存吧|写入吧|应用吧|写进|存到|导入)/;
+const AUTHORIZATION_START = /^\s*(?:好的?|那|行|嗯)?[，,]?\s*(?:确认|同意|批准|允许|可以|就按|按这个|保存吧|写入吧|应用吧|写进|存到|导入|应用|回滚|废弃|撤销)/;
 const AUTHORIZATION_BLOCKER = /(?:吗|呢|？|\?|怎么|如何|哪里|在哪|是否|能不能|可不可以|要不要|不要|禁止|不允许|不得|请勿|无需|不用|没有|还没|让我|等我|待我|先别|先不要)/;
 const CONFIRMATION_DOMAIN_PATTERNS: Array<[TaskWriteDomain, RegExp]> = [
   ["profile", /(?:保存|写入|写进|存到|更新|交接|记录|提取|确认).{0,16}(?:求职画像|职业画像|个人画像|画像|profile)/i],
   ["memory_candidate", /(?:保存|写入|记录|提取|记住|确认).{0,16}(?:长期记忆|记忆|memory)/i],
-  ["resume", /(?:保存|写入|更新|导入|覆盖|应用|确认).{0,16}(?:简历|履历|resume|cv)/i],
+  ["resume", /(?:保存|写入|更新|导入|覆盖|应用|回滚|废弃|撤销|确认).{0,16}(?:简历|履历|resume|cv)/i],
   ["reference_resume", /(?:保存|写入|加入|沉淀|确认).{0,16}(?:参考|优秀|标杆|样例|范例).{0,8}(?:简历|履历|resume|cv)/i],
   ["report", /(?:保存|写入|生成|更新|确认).{0,16}(?:报告|Offer|录用)/i],
 ];
