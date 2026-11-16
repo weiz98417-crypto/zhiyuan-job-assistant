@@ -323,6 +323,7 @@ export function RunGateCard({
     ? payload.request as Record<string, unknown>
     : {};
   const status = textValue(payload.status) || "pending";
+  const completed = status === "completed";
   const title = textValue(request.userVisibleName) || "确认继续执行";
   // 票37 F10：批准后 Run 失败时，把失败摘要投影到这张卡上，并提供安全的重试入口。
   const failureSummary = status === "approved" ? textValue(payload.failureSummary) : "";
@@ -342,21 +343,23 @@ export function RunGateCard({
   return (
     <div className={COMPACT_AGENT_CARD_CLASS}>
       {/* Spec 17 三态审批卡:pending=白瓷卡+朱砂描边+双按钮;approved=翠色徽记;denied=朱红徽记 */}
-      <div className={`rounded-[14px] border-[1.5px] bg-[var(--color-surface)] px-4 py-4 ${status === "pending" ? "border-[var(--zhusha)]" : failureSummary ? "border-amber-300" : status === "approved" ? "border-emerald-300" : "border-red-300"}`}>
+      <div className={`rounded-[14px] border-[1.5px] bg-[var(--color-surface)] px-4 py-4 ${status === "pending" ? "border-[var(--zhusha)]" : failureSummary ? "border-amber-300" : status === "approved" || completed ? "border-emerald-300" : "border-red-300"}`}>
         <div className="mb-2 flex items-center gap-2">
           {status === "approved" ? (
             failureSummary ? <AlertTriangle size={16} className="text-amber-600" /> : <ShieldCheck size={16} className="text-emerald-600" />
+          ) : completed ? (
+            <Check size={16} className="text-emerald-600" />
           ) : status === "denied" ? (
             <Ban size={16} className="text-red-500" />
           ) : (
             <ShieldCheck size={16} className="text-[var(--zhusha)]" />
           )}
           <span className="text-sm font-medium text-[var(--ink)]">
-            {status === "approved" ? `${failureSummary ? "已批准 · 执行失败" : "已批准"} · ${title}` : status === "denied" ? `已拒绝 · ${title}` : `需要你的批准 · ${title}`}
+            {status === "approved" ? `${failureSummary ? "已批准 · 执行失败" : "已批准"} · ${title}` : completed ? `已完成 · ${title}` : status === "denied" ? `已拒绝 · ${title}` : `需要你的批准 · ${title}`}
           </span>
           {status !== "pending" && (
-            <span className={`ml-auto rounded-full px-2 py-0.5 text-[11px] font-medium ${failureSummary ? "bg-amber-50 text-amber-700" : status === "approved" ? "bg-emerald-50 text-emerald-700" : "bg-red-50 text-red-600"}`}>
-              {failureSummary ? "执行失败" : status === "approved" ? "已批准" : "已拒绝"}
+            <span className={`ml-auto rounded-full px-2 py-0.5 text-[11px] font-medium ${failureSummary ? "bg-amber-50 text-amber-700" : status === "approved" || completed ? "bg-emerald-50 text-emerald-700" : "bg-red-50 text-red-600"}`}>
+              {failureSummary ? "执行失败" : completed ? "已完成" : status === "approved" ? "已批准" : "已拒绝"}
             </span>
           )}
         </div>
@@ -367,7 +370,9 @@ export function RunGateCard({
               ? failureSummary
               : status === "approved"
                 ? "已按你的批准继续执行该动作"
-                : "已按你的决定拒绝该动作，任务会继续寻找安全路径"}
+                : completed
+                  ? "已按你的批准完成该动作"
+                  : "已按你的决定拒绝该动作，任务会继续寻找安全路径"}
           {textValue(request.toolName) ? ` · 工具 ${textValue(request.toolName)}` : ""}
           {status === "pending" ? " · 可回滚" : ""}
         </p>
@@ -396,7 +401,7 @@ export function RunGateCard({
               ) : null}
             </>
           ) : (
-            <span className="text-xs text-[var(--muted)]">{status === "approved" ? "正在继续" : "已结束该分支"}</span>
+            <span className="text-xs text-[var(--muted)]">{completed ? "已完成" : status === "approved" ? "正在继续" : "已结束该分支"}</span>
           )}
         </div>
       </div>

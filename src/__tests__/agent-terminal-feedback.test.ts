@@ -39,4 +39,66 @@ describe("terminal Agent Run transcript", () => {
   it("does not change a run that is still executing", () => {
     expect(ensureTerminalRunFeedback([userMessage], { ...run, status: "running" }, run.updatedAt)).toEqual([userMessage]);
   });
+
+  it("adds a readable terminal receipt when a failed run has no failure card", () => {
+    const failure = { summary: "这次处理没有完成。你可以稍后重试；若反复失败，请反馈让我核查。", retryability: "retry" };
+    const first = ensureTerminalRunFeedback([userMessage], { ...run, status: "failed" }, run.updatedAt, failure);
+    expect(first).toHaveLength(2);
+    expect(first[1]).toMatchObject({
+      role: "assistant",
+      itemId: "run-terminal:run-1",
+    });
+    expect(first[1].content).toContain(failure.summary);
+    expect(first[1].content).toContain("可直接重试");
+    const second = ensureTerminalRunFeedback(first, { ...run, status: "failed" }, run.updatedAt, failure);
+    expect(second).toHaveLength(2);
+    expect(second[1].itemId).toBe("run-terminal:run-1");
+  });
+
+  it("does not duplicate a receipt when a visible tool failure card already exists", () => {
+    const messages: AgentMessage[] = [userMessage, {
+      role: "tool",
+      itemId: "tool-1",
+      content: "工具执行失败",
+      timestamp: run.updatedAt,
+      toolResult: { durableRunId: "run-1", success: false, status: "failed" },
+    }];
+    const result = ensureTerminalRunFeedback(messages, { ...run, status: "failed" }, run.updatedAt, {
+      summary: "这次处理没有完成。你可以稍后重试；若反复失败，请反馈让我核查。",
+      retryability: "retry",
+    });
+    expect(result).toEqual(messages);
+  });
+
+  it("asks the user to verify side effects before retrying when the failure is not retryable", () => {
+    const result = ensureTerminalRunFeedback([userMessage], { ...run, status: "failed" }, run.updatedAt, {
+      summary: "本轮回答未能生成，但已有写入（如记忆候选或草稿）生效。请先到对应页面核对，再重试，避免重复写入。",
+      retryability: "never",
+    });
+    expect(result[1].content).toContain("核对已完成的结果");
+  });
+
+  it("moves an approved run gate to completed when the run succeeds", () => {
+    const messages: AgentMessage[] = [userMessage, {
+      role: "tool",
+      itemId: "gate-1",
+      content: "",
+      timestamp: run.updatedAt,
+      toolResult: { uiPayload: { type: "run_gate", runId: "run-1", status: "approved" } },
+    }];
+    const result = ensureTerminalRunFeedback(messages, { ...run, status: "succeeded" }, run.updatedAt);
+    expect((result[1].toolResult as Record<string, unknown>).uiPayload).toMatchObject({ status: "completed" });
+  });
+
+  it("does not rewrite a denied gate on success", () => {
+    const messages: AgentMessage[] = [userMessage, {
+      role: "tool",
+      itemId: "gate-2",
+      content: "",
+      timestamp: run.updatedAt,
+      toolResult: { uiPayload: { type: "run_gate", runId: "run-1", status: "denied" } },
+    }];
+    const result = ensureTerminalRunFeedback(messages, { ...run, status: "succeeded" }, run.updatedAt);
+    expect((result[1].toolResult as Record<string, unknown>).uiPayload).toMatchObject({ status: "denied" });
+  });
 });

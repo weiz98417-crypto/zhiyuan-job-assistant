@@ -34,7 +34,7 @@ import {
 } from "@/lib/agent/task-contract";
 import { buildCareerPositioningArtifact, buildCareerPositioningFallback, buildCareerPositioningReview, renderCareerPositioningReview, requestsCareerPositioningReview, parseCareerPositioningReview, verifyCareerPositioningReview, hasUnsupportedPositioningClaims, claimsProfileSave, isCareerPositioningConfirmation, isGenericCareerPositioningCompletion, isUsableCareerPositioningResponse, parseCareerPositioningScene, scopeCareerPositioningMessages, type PositioningMessage } from "@/lib/agent/career-positioning-result";
 import { loadAgentMode } from "@/lib/server/agent-mode-service";
-import { loadCareerPositioningScene } from "@/lib/server/career-positioning-service";
+import { loadCareerPositioningScene, saveCareerPositioningScene } from "@/lib/server/career-positioning-service";
 import { completeGroundingPrefix, repairPositioningResponse, verifyPositioningGrounding } from "@/lib/agent/positioning-grounding";
 import { buildServerRunContextDirectives } from "@/lib/agent/runtime/server-run-context-directives";
 import { buildContractForTask, constrainTaskContract } from "@/lib/agent/run-admission";
@@ -42,10 +42,12 @@ import { finishGuidedSession, isConfirmedGuidedTaskSwitch, isExplicitGuidedTaskC
 import { savePositioningGuidedSession } from "@/lib/server/positioning-guided-session";
 import { deriveIntentConstraints, mergeIntentConstraints, resolveConversationIntentConstraints } from "@/lib/agent/intent-constraints";
 import type { VerifiedActionResult } from "@/lib/agent/verified-action";
+import { stableContentHash } from "@/lib/agent/verified-action";
 import { projectDurableUiEvent } from "@/lib/agent/runtime/run-event-projection";
 import { projectAssistantText } from "@/lib/agent/assistant-text-projection";
 import { inferJDResumeMatchingDirective } from "@/lib/agent/jd-resume-scope-intent";
 import { projectToolResultForUser } from "@/lib/agent/surface-projection";
+import { getActionToolRisk } from "@/lib/agent/tools/action-tool-risk";
 import {
   buildRunContext,
   type DurableRunContextSource,
@@ -439,6 +441,7 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
     let pendingRecoverableFailure = "";
     const activeToolCalls = new Map<string, { name: string; argsHash: string }>();
     let terminalToolFailure: StoredToolFailure | undefined;
+    let appliedSideEffect = false;
     let waitingUserRequested = false;
     let interviewOutcome: AgentRunExecutionResult["outcome"] | undefined;
     let waitingUserToolName: string | undefined;
@@ -544,6 +547,30 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
       }
     } catch {
       // Envelope failures must never block execution — the admitted contract stands.
+    }
+    // The positioning scene boundary must not depend on the model remembering to call
+    // mine_profile start: when the positioning contract is final and no boundary exists,
+    // establish it server-side from the current durable turn before any tool runs.
+    if (!restrictedContext && !specialistHandoff && !goalHandoff
+      && contract?.taskType === "career_positioning_guidance"
+      && input.run.conversationId !== null && !sessionDirectives.positioningScene) {
+      const boundary = latestDurableMessage;
+      if (boundary) {
+        const scene = {
+          kind: "career_positioning_scene" as const,
+          version: 1 as const,
+          startAfterTurnId: boundary.id,
+          startAfterContent: boundary.content,
+          startAfterContentHash: stableContentHash(boundary.content),
+        };
+        try {
+          await this.assertWriteFence(input.run);
+          await saveCareerPositioningScene(principal, input.run.conversationId, scene);
+          sessionDirectives = { ...sessionDirectives, positioningScene: scene };
+        } catch {
+          // The server-side boundary is a backstop; a storage blip must not block the turn.
+        }
+      }
     }
     const priorGuided = sessionDirectives?.activeGuidedSession;
     if (!restrictedContext && !specialistHandoff && !goalHandoff && input.run.conversationId !== null) {
@@ -865,6 +892,9 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
               success: false, result: pendingRecoverableFailure };
           }
           if (typeof event.toolCallId === "string") activeToolCalls.delete(event.toolCallId);
+        }
+        if (event.type === "tool_result" && event.success === true && isSideEffectTool(String(event.name))) {
+          appliedSideEffect = true;
         }
         if (input.signal.aborted) throw new Error("Agent execution cancelled");
         const projectionItemId = event.type === "tool_result"
@@ -1238,6 +1268,7 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
     if (contractRecoveryPending) await publishText("", true);
     if (contractFailureExhausted) {
       terminalToolFailure = { toolName: "response_delivery", category: "permanent", recoverable: false,
+        ...(appliedSideEffect ? { effectState: "unknown" as const } : {}),
         message: registerInternalFailureNotice("本轮未能生成有效且符合任务要求的回答，已停止自动恢复。原始输入仍保留，请重试本轮。") };
       assistantText = "";
     } else if ((contractNoticeRequired || terminalToolFailure && contractOutcome?.replaceAssistantMessage)
@@ -1763,22 +1794,30 @@ function annotateRunGateFailure(
   });
 }
 
+function isSideEffectTool(toolName: string): boolean {
+  const risk = getActionToolRisk(toolName);
+  return Boolean(risk && risk.risk !== "read-only");
+}
+
 export function permanentToolObservation(failure: StoredToolFailure) {
   const normalized = failure.message.toLowerCase().replace(/\d+/g, "#").slice(0, 120);
   // 票29 F17：区分「写入可能已生效 / 治理拒绝 / 缺输入 / 系统失败」，给出可读原因与重试能力。
   // 写入可能已生效（applied/unknown）时绝不重试，避免重复写入。
   const effectAtRisk = failure.effectState === "applied" || failure.effectState === "unknown";
+  const deliveryWithSideEffects = failure.toolName === "response_delivery" && effectAtRisk;
   const denied = failure.category === "policy_denied"
     || /未授权|无权限|禁止|不允许|不属于|治理|forbidden|denied|not\s+allowed|policy/i.test(failure.message);
   const needsInput = !denied && (failure.category === "need_user_input"
     || /请提供|请明确|请先|缺少|来源证据|当前用户原文|原文/.test(failure.message));
-  const userSafeSummary = effectAtRisk
-    ? "这次操作可能已部分生效，请先核对当前结果再重试，避免重复写入。"
-    : denied
-      ? "这次操作被安全策略拦截，没有执行。你可以调整请求或补充授权后重试。"
-      : needsInput
-        ? "这次操作还缺必要的信息，未能完成。请补充后重试。"
-        : "这次处理没有完成。你可以稍后重试；若反复失败，请反馈让我核查。";
+  const userSafeSummary = deliveryWithSideEffects
+    ? "本轮回答未能生成，但已有写入（如记忆候选或草稿）生效。请先到对应页面核对，再重试，避免重复写入。"
+    : effectAtRisk
+      ? "这次操作可能已部分生效，请先核对当前结果再重试，避免重复写入。"
+      : denied
+        ? "这次操作被安全策略拦截，没有执行。你可以调整请求或补充授权后重试。"
+        : needsInput
+          ? "这次操作还缺必要的信息，未能完成。请补充后重试。"
+          : "这次处理没有完成。你可以稍后重试；若反复失败，请反馈让我核查。";
   return {
     category: "tool_permanent" as const,
     stage: "tool_execution",

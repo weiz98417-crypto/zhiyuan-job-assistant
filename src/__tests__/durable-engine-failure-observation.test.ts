@@ -28,4 +28,14 @@ describe("票29 F17 失败观测按类别可读并区分重试能力", () => {
     expect(obs.userSafeSummary).toContain("可能已部分生效");
     expect(obs.recoveryCapabilities).toEqual([]);
   });
+  it("回答失败但已有写入：提示先去对应页面核对，且不自动重试", () => {
+    const obs = permanentToolObservation(failure({
+      toolName: "response_delivery",
+      message: "本轮未能生成有效且符合任务要求的回答",
+      effectState: "unknown",
+    }));
+    expect(obs.retryability).toBe("never");
+    expect(obs.userSafeSummary).toContain("已有写入");
+    expect(obs.recoveryCapabilities).toEqual([]);
+  });
 });

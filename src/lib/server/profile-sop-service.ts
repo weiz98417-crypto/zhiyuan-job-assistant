@@ -32,7 +32,10 @@ export async function runProfileSop(
   const agentState = parseState(conversation.agent_state_json ?? conversation.agentState);
   let scene = parseCareerPositioningScene(agentState.careerPositioningScene);
   const action = input.action || "start";
-  if (action === "start" && !scene) {
+  if ((action === "start" || action === "stage_prompt") && !scene) {
+    // Keep the fail-closed guard for a reset receipt whose boundary was lost or reverted:
+    // never synthesize a new boundary over an inconsistent replay history.
+    scopeCareerPositioningMessages(allMessages, null);
     const startTurn = allMessages.findLast((message) => message.role === "user");
     if (startTurn?.itemId) {
       await saveCareerPositioningScene(principal, conversationId!, {
