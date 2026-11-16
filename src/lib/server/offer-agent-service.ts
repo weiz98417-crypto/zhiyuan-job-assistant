@@ -2,7 +2,7 @@ import type { ExecutionPrincipal } from "@/lib/agent/runtime/durable-agent-run";
 import { assembleAgentMemoryContext } from "@/lib/agent/memory-context";
 import { getDataRepositories, type DataRepositories } from "@/lib/data-repositories";
 import { evaluateOfferSnapshot, normalizeOfferSnapshot, renderOfferReportMarkdown as reportToMarkdown } from "@/lib/offer-evaluation";
-import { normalizeOfferBonusUnit, nullableOfferBoolean, nullableOfferNumber, parseOfferBonus, offerEmploymentFromText, offerEquityType, offerSocialInsuranceFromText, OfferTermsInputError as OfferAgentInputError } from "@/lib/offer-conditions";
+import { normalizeOfferBonusUnit, nullableOfferBoolean, nullableOfferNumber, parseOfferBonus, offerEmploymentFromText, normalizeOfferEmploymentForm, offerOtherBenefitsFromText, offerEquityType, offerSocialInsuranceFromText, OfferTermsInputError as OfferAgentInputError } from "@/lib/offer-conditions";
 import {
   offerLatestReportMatches,
   offerReadBackMatches,
@@ -379,9 +379,9 @@ function parseOfferText(text: string, params: Record<string, unknown>): OfferSna
     hasSocialInsurance: offerSocialInsuranceFromText(text, params.hasSocialInsurance),
     housingFundRate: nullableOfferNumber(params.housingFundRate ?? fundMatch?.[1]),
     probationMonths: nullableOfferNumber(params.probationMonths ?? probationMatch?.[1]),
-    otherBenefits: stringValue(params.otherBenefits) || text.slice(0, 1000),
+    otherBenefits: stringValue(params.otherBenefits) || offerOtherBenefitsFromText(text),
     options: stringValue(params.options) || text.match(/(?:期权|RSU|股票)[:：]?\s*([^\n]+)/i)?.[1]?.trim() || "",
-    employmentForm: offerEmploymentFromText(text),
+    employmentForm: normalizeOfferEmploymentForm(params.employmentForm) || offerEmploymentFromText(text),
     equityType: offerEquityType(text, params.equityType),
     overtimePolicy: enumValue(params.overtimePolicy, ["none", "occasional", "common", "intense", "unknown"], /大小周|996|高强度/.test(confirmedWorkload) ? "intense" : "unknown") as OfferSnapshot["overtimePolicy"],
     sourceLabel: stringValue(params.sourceLabel),

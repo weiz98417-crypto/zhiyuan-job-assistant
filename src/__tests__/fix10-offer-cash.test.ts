@@ -46,7 +46,7 @@ describe("FIX-10 Offer cash through the agent service", () => {
       offerText: "公司：测试公司\n岗位：产品经理\n月薪20K，12薪，没有股票。",
       employmentForm: "direct_hire", bonusGuarantee: "none", annualBonus: 10000, annualBonusUnit: "cny",
     }, fixture);
-    expect(result.offerSnapshot).toMatchObject({ annualBonus: null, bonusGuarantee: "unknown", equityType: "none", employmentForm: "unknown" });
+    expect(result.offerSnapshot).toMatchObject({ annualBonus: null, bonusGuarantee: "unknown", equityType: "none", employmentForm: "direct_hire" });
     expect(result.missingInfo).toContain("奖金兑现规则");
     expect(result.missingInfo).not.toContain("股权归属/行权安排");
     expect(result.redFlags).not.toContain("股权归属与行权条款不清");

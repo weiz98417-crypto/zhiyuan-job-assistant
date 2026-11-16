@@ -72,15 +72,41 @@ function bonusIncludedInSalary(text: string): boolean {
   });
 }
 
-export function offerEmploymentFromText(text: string): "direct_hire" | "outsourcing" | "dispatch" | "intern" | "contractor" | "unknown" {
-  const confirmed = text.split(/[\n，,。；;]/).filter(clause => !/(?:是否|能否|未确认|未明确|未知|不确定)/.test(clause)).map(clause => clause.replace(/(?:非|不是|不属于?|没有|不采用|不走|不保证)\s*(?:劳务)?(?:外包|派遣|直签|直聘|正式员工|实习生)/g, ""));
+export type OfferEmploymentForm = "direct_hire" | "outsourcing" | "dispatch" | "intern" | "contractor" | "unknown";
+
+export function offerEmploymentFromText(text: string): OfferEmploymentForm {
+  const confirmed = text.split(/[\n，,。；;]/).filter(clause => !/(?:是否|能否|未确认|未明确|未知|不确定)/.test(clause)).map(clause => clause.replace(/(?:非|不是|不属于?|没有|不采用|不走|不保证)\s*(?:劳务)?(?:正式直聘|正式录用|外包|派遣|直签|直聘|正式员工|实习生)/g, ""));
   const source = confirmed.join("；");
   if (/外包/.test(source)) return "outsourcing";
   if (/派遣/.test(source)) return "dispatch";
   if (/(?:用工|雇佣|合同|岗位)[^\n。；;]{0,10}实习|实习生/.test(source)) return "intern";
   if (/独立承包|自由职业合同/.test(source)) return "contractor";
-  if (/直签|直接雇佣|正式员工|与公司直接签订劳动合同/.test(source)) return "direct_hire";
+  if (/正式直聘|直聘|直签|直接雇佣|正式员工|正式录用|与公司直接签订劳动合同/.test(source)) return "direct_hire";
   return "unknown";
+}
+
+/** Normalize a model-provided employment form before falling back to text parsing. */
+export function normalizeOfferEmploymentForm(value: unknown): OfferEmploymentForm | null {
+  if (typeof value !== "string") return null;
+  const text = value.trim();
+  if (!text) return null;
+  const lowered = text.toLowerCase();
+  if (/^(?:direct_hire|directhire|direct hire|direct)$/.test(lowered) || /正式直聘|直聘|直签|正式员工|正式录用/.test(text)) return "direct_hire";
+  if (/^(?:outsourcing|outsource)$/.test(lowered) || /外包/.test(text)) return "outsourcing";
+  if (/^(?:dispatch|dispatched)$/.test(lowered) || /派遣/.test(text)) return "dispatch";
+  if (/^(?:intern|internship)$/.test(lowered) || /实习/.test(text)) return "intern";
+  if (/^(?:contractor|freelance)$/.test(lowered) || /独立承包|自由职业/.test(text)) return "contractor";
+  return null;
+}
+
+/** Only explicit benefit clauses belong in otherBenefits — never the whole offer text. */
+export function offerOtherBenefitsFromText(text: string): string {
+  const clauses = text.split(/[。；;\n]/)
+    .map((clause) => clause.trim())
+    .filter(Boolean)
+    .filter((clause) => /(福利|补贴|补助|餐补|交通补|房补|体检|团建|年假|带薪|弹性|班车|下午茶|股票|期权|股权)/.test(clause))
+    .filter((clause) => !/^(?:无|没有|不含|不提供)|(?:没有|无)(?:任何)?(?:福利|补贴|股票|期权)/.test(clause) || /(?<!没)有|提供|包含|享受/.test(clause));
+  return clauses.join("；").slice(0, 300);
 }
 
 export function offerEquityType(text: string, type?: unknown): string {

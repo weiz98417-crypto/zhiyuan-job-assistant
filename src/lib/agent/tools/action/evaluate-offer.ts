@@ -1,6 +1,6 @@
 import type { OfferEvaluationReport, OfferSnapshot } from "@/types";
 import { evaluateOfferSnapshot, formatOfferCashSummary, normalizeOfferSnapshot, renderOfferReportMarkdown as reportToMarkdown } from "@/lib/offer-evaluation";
-import { normalizeOfferBonusUnit, nullableOfferBoolean, nullableOfferNumber, parseOfferBonus, offerEmploymentFromText, offerEquityType, offerSocialInsuranceFromText } from "@/lib/offer-conditions";
+import { normalizeOfferBonusUnit, nullableOfferBoolean, nullableOfferNumber, parseOfferBonus, offerEmploymentFromText, normalizeOfferEmploymentForm, offerOtherBenefitsFromText, offerEquityType, offerSocialInsuranceFromText } from "@/lib/offer-conditions";
 import {
   evaluateOfferForAgent,
   reconcileOfferEvaluationForAgent,
@@ -71,9 +71,9 @@ function parseOfferText(text: string, params: Record<string, unknown>): OfferSna
     socialInsuranceBaseK: numberParam(params.socialInsuranceBaseK, 0) || undefined,
     housingFundRate: nullableOfferNumber(params.housingFundRate ?? fundMatch?.[1]),
     probationMonths: nullableOfferNumber(params.probationMonths ?? probationMatch?.[1]),
-    otherBenefits: String(params.otherBenefits || text).slice(0, 1000),
+    otherBenefits: String(params.otherBenefits || offerOtherBenefitsFromText(text)).slice(0, 1000),
     options: String(params.options || text.match(/(?:期权|RSU|股票)[:：]?\s*([^\n]+)/i)?.[1] || "").trim(),
-    employmentForm: offerEmploymentFromText(text),
+    employmentForm: normalizeOfferEmploymentForm(params.employmentForm) || offerEmploymentFromText(text),
     equityType: offerEquityType(text, params.equityType),
     employerName: String(params.employerName || "").trim(),
     contractMonths: numberParam(params.contractMonths, 0) || undefined,
