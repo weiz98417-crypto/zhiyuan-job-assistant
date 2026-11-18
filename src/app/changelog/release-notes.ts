@@ -11,6 +11,26 @@ export type ReleaseNote = {
 
 export const releaseNotes: ReleaseNote[] = [
   {
+    version: "0.15.4",
+    stage: "production",
+    summary: "委托研究工具执行窗口延长：研究子任务不再被 30 秒父工具上限取消。",
+    sections: [
+      {
+        title: "委托研究",
+        changes: [
+          { title: "研究委派不再被 30 秒父工具上限截断", description: "delegate_research 的工具执行 deadline 从 30 秒放宽到 90 秒，覆盖子研究 60 秒超时与父任务 75 秒等待。" },
+        ],
+      },
+      {
+        title: "运行与测试",
+        changes: [
+          { description: "新增研究委派 capability 回归；全量测试与生产 LF-10 复测随后确认。" },
+        ],
+      },
+    ],
+    caveat: "本次无数据库变更；上线后复测 LF-10 市场研究（需外部搜索可用）。",
+  },
+  {
     version: "0.15.3",
     stage: "production",
     summary: "委托研究可靠性修复：单次可恢复搜索失败不再中止研究，延长超时并保留真实失败原因。",
