@@ -85,10 +85,13 @@ export function deriveToolCapability(
   const isRead = effect === "read" || effect === "guide";
   const isHighRisk = effect === "high_risk_write" || effect === "admin";
   const requiresReadBack = !isRead && governance.requiresReadBack;
+  // Research delegation waits for a read-only child run (model turns + searches),
+  // so it needs more than the 30s foreground-read budget.
+  const isResearchDelegation = toolName === "delegate_research";
   return {
     risk: isHighRisk ? "high" : isRead ? "low" : "medium",
     deadlineClass: backgroundCapable ? "background" : isRead ? "foreground_read" : "verified_write",
-    deadlineMs: backgroundCapable ? 5 * 60_000 : isRead ? 30_000 : 60_000,
+    deadlineMs: backgroundCapable ? 5 * 60_000 : isResearchDelegation ? 90_000 : isRead ? 30_000 : 60_000,
     cancellation: isRead ? "cooperative" : "after_dispatch_reconcile",
     idempotency: isRead ? "none" : "request_key",
     reconciliation: requiresReadBack ? "read_back" : isRead ? "none" : "manual",
