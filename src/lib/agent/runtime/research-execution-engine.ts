@@ -15,7 +15,8 @@ export async function executeResearchChild(
   const contract = input.run.contract as ResearchDelegationContract;
   const principal = { userId: input.run.userId };
   const cancellation = new AbortController();
-  const signal = AbortSignal.any([input.signal, cancellation.signal, AbortSignal.timeout(15_000)]);
+  // Research includes model turns plus external searches; 15s aborted healthy runs.
+  const signal = AbortSignal.any([input.signal, cancellation.signal, AbortSignal.timeout(60_000)]);
   let checkingCancellation = false;
   const cancellationTimer = setInterval(() => {
     if (checkingCancellation || signal.aborted) return;
@@ -66,6 +67,8 @@ export async function executeResearchChild(
         ].join("\n");
         let output = "";
         let finished = false;
+        let lastToolError = "";
+        let recoverableToolErrors = 0;
         for await (const event of loop({ agent: { ...agent, toolNames: contract.allowedTools }, systemPrompt,
           messages: [{ role: "user", content: contract.purpose }], tools: registry.toOpenAITools(contract.allowedTools, true), signal,
           executionContext: { principal, runId: input.run.id, conversationId: null, workerId: input.run.ownerId!,
@@ -73,12 +76,25 @@ export async function executeResearchChild(
           if (signal.aborted) throw new Error("研究子任务已取消或超时");
           if (event.type === "text") output += event.content;
           if (output.length > 8_000) throw new Error("研究结果超过结构化输出预算");
-          if (event.type === "error" || event.type === "tool_error" || event.type === "run_directive" && event.directive !== "continue") {
+          if (event.type === "error") throw new Error("研究子任务执行未完成，不能采用部分文本");
+          if (event.type === "tool_error") {
+            // A transient web_search failure must not discard an otherwise recoverable
+            // research turn; let the model see the error and retry or narrow the query.
+            lastToolError = `${event.name}: ${event.error}`;
+            recoverableToolErrors += 1;
+            if (event.recoverable === false || recoverableToolErrors >= 3) {
+              throw new Error(`研究子任务工具失败：${lastToolError}`);
+            }
+            continue;
+          }
+          if (event.type === "run_directive" && event.directive !== "continue") {
             throw new Error("研究子任务执行未完成，不能采用部分文本");
           }
           if (event.type === "done") finished = true;
         }
-        if (signal.aborted || !finished) throw new Error("研究子任务缺少完整结束证据");
+        if (signal.aborted || !finished) throw new Error(lastToolError
+          ? `研究子任务缺少完整结束证据（最近工具错误：${lastToolError}）`
+          : "研究子任务缺少完整结束证据");
         if (stableJson(await prepareCurrent()) !== stableJson(contract)) throw new Error("研究完成前授权、来源或读取范围已变更");
         const findings = parseResearchFindings(output, contract);
         await runtime.saveCheckpoint({ runId: input.run.id, workerId: input.run.ownerId!, fencingToken: input.run.fencingToken,

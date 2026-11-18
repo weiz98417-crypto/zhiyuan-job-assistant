@@ -85,6 +85,29 @@ describe("Runtime governed collaboration", () => {
     } finally { stop.abort(); await queue; }
   });
 
+  it("keeps a research child alive after a recoverable web_search failure", async () => {
+    const content = "请委派 general 专家研究星河公司的经营风险。";
+    const { runtime, principal, run, context } = await collaborationFixture(content, ["delegate_research", "web_search"]);
+    const contract = await new ResearchDelegationService(runtime).prepare({ target_agent_id: "general", goal: "星河公司的经营风险" }, context);
+    const child = await runtime.createRun(principal, { requestId: contract.delegationId, conversationId: null,
+      taskType: "delegated_research", agentId: "general", parentRunId: run.id, runtimeMode: "worker_readonly",
+      input: { content: contract.purpose, persistInConversation: false }, contract });
+    const findings = { schema: "research-findings/v1", findings: "公开搜索暂时失败，已改用当前输入中的已知信息；市场数据仍待核验。",
+      keyPoints: ["web_search 可恢复失败后继续研究"], sourceArtifactIds: contract.sourceArtifactIds, limitations: ["外部搜索未返回结果"] };
+    let sawToolError = false;
+    const engine = new DurableOrchestratorExecutionEngine({ runtime, researchLoop: async function* () {
+      sawToolError = true;
+      yield { type: "tool_error", name: "web_search", error: "搜索超时", recoverable: true };
+      yield { type: "text", content: JSON.stringify(findings) };
+      yield { type: "done" };
+    } });
+    expect((await new AgentWorker({ runtime, engine, workerId: "recoverable-research-child" }).runOnce())?.status).toBe("succeeded");
+    expect(sawToolError).toBe(true);
+    const saved = await runtime.getLatestCheckpoint(principal, child.run.id);
+    expect(saved?.boundary).toBe("research_completed");
+    expect(saved?.context.researchFindings).toMatchObject({ findings: findings.findings });
+  });
+
   it("recovers an authorized current-input-only handoff without old progress or findings", async () => {
     const content = "仅根据当前输入回答。请交接给 evaluate 专家继续星河公司的经营风险。";
     const { runtime, principal, run, context } = await collaborationFixture(content, ["transfer_to_agent", "fetch_jd_content", "get_profile"]);

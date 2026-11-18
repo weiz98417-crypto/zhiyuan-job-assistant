@@ -6,7 +6,7 @@ async function handler(params: Record<string, unknown>, context?: ToolExecutionC
   if (!context?.workerId || !Number.isFinite(context.fencingToken)) return {
     success: false, data: null, error: "研究委派只能在 durable worker 执行的 Run 中使用", errorCategory: "policy_denied", recoverable: false,
   };
-  return new ResearchDelegationService(getDurableAgentRuntime()).execute(params, context);
+  return new ResearchDelegationService(getDurableAgentRuntime(), 75_000).execute(params, context);
 }
 
 export const delegateResearch: ToolDefinition = {
