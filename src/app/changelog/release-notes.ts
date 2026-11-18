@@ -11,6 +11,27 @@ export type ReleaseNote = {
 
 export const releaseNotes: ReleaseNote[] = [
   {
+    version: "0.15.3",
+    stage: "production",
+    summary: "委托研究可靠性修复：单次可恢复搜索失败不再中止研究，延长超时并保留真实失败原因。",
+    sections: [
+      {
+        title: "委托研究",
+        changes: [
+          { title: "单次搜索失败不再中止研究", description: "可恢复的 web_search 失败会交给模型重试或收窄查询，最多容忍 3 次；只有不可恢复失败才终止子任务。" },
+          { title: "研究超时与等待对齐", description: "子研究超时 15 秒→60 秒，父任务等待 20 秒→75 秒；失败时保留最近工具错误，不再笼统写成「取消或超时」。" },
+        ],
+      },
+      {
+        title: "运行与测试",
+        changes: [
+          { description: "新增可恢复 web_search 失败后研究子 Run 仍成功的回归；全量 3205 通过 / 333 跳过 / 0 失败。" },
+        ],
+      },
+    ],
+    caveat: "本次无数据库变更；上线后建议复测 LF-10 市场研究（需外部搜索可用）。",
+  },
+  {
     version: "0.15.2",
     stage: "production",
     summary: "生命周期执行阻断修复：定位保存与路由稳定、失败回执可恢复，grounding 与上下文不再误判。",
