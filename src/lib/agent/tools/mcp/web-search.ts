@@ -4,7 +4,7 @@ import { searchWeb } from "@/lib/server/external-agent-service";
 /* ── Tool definition ── */
 export const webSearch: ToolDefinition = {
   name: "web_search",
-  description: "万能网络搜索，用于查询公司信息、薪资行情、政策法规等求职相关信息。同时调用AI知识库和维基百科。",
+  description: "实时网络搜索（DeepSeek Search，返回来源链接与发布日期），用于查询公司信息、薪资行情、政策法规等求职相关信息。同时补充AI知识库和维基百科。",
   category: "query",
   parameters: {
     query: { type: "string", required: true, description: "搜索关键词" },

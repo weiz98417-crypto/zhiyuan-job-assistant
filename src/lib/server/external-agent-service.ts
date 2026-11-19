@@ -2,6 +2,7 @@ import { llmRetry } from "@/lib/llm-retry";
 import { mcpManager } from "@/lib/agent/mcp/manager";
 
 const DEEPSEEK_API_URL = "https://api.deepseek.com/chat/completions";
+const DEEPSEEK_SEARCH_API_URL = "https://api.deepseek.com/v1/tools/search";
 const SEARCH_MODEL = "deepseek-flash";
 
 export interface ExternalSearchResult {
@@ -84,13 +85,18 @@ export async function searchWeb(query: string, signal?: AbortSignal): Promise<Ex
   const normalizedQuery = query.trim();
   if (!normalizedQuery) throw new Error("缺少搜索关键词");
 
-  const [mcp, knowledge, wikipedia] = await Promise.all([
+  const [deepseek, mcp, knowledge, wikipedia] = await Promise.all([
+    searchDeepSeek(normalizedQuery, signal),
     searchWithMcp(normalizedQuery, signal),
     lookupModelKnowledge(normalizedQuery, signal),
     searchWikipedia(normalizedQuery, signal),
   ]);
   const parts: string[] = [];
   const sources: string[] = [];
+  if (deepseek) {
+    parts.push(`【DeepSeek 实时搜索】\n${deepseek}`);
+    sources.push("DeepSeek Search");
+  }
   if (mcp) {
     parts.push(`【SerpAPI MCP】\n${mcp}`);
     sources.push("SerpAPI MCP");
@@ -107,6 +113,60 @@ export async function searchWeb(query: string, signal?: AbortSignal): Promise<Ex
     text: parts.join("\n\n") || "未找到相关结果",
     sources,
   };
+}
+
+const DEEPSEEK_SEARCH_RESULT_COUNT = 6;
+
+async function searchDeepSeek(query: string, signal?: AbortSignal): Promise<string> {
+  const apiKey = process.env.DEEPSEEK_API_KEY;
+  if (!apiKey) return "";
+  try {
+    let response: Response | null = null;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      if (attempt > 0) await new Promise((resolve) => setTimeout(resolve, 800));
+      response = await fetchWithTimeout(DEEPSEEK_SEARCH_API_URL, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${apiKey}`,
+        },
+        body: JSON.stringify({
+          query,
+          count: DEEPSEEK_SEARCH_RESULT_COUNT,
+          need_content: false,
+        }),
+      }, signal, 10_000);
+      if (response.ok || (response.status !== 429 && response.status < 500)) break;
+    }
+    if (!response?.ok) {
+      console.warn(`[search] DeepSeek Search HTTP ${response?.status ?? "unknown"}`);
+      return "";
+    }
+    const data = await response.json();
+    const results = Array.isArray(data?.results)
+      ? data.results as Array<Record<string, unknown>>
+      : [];
+    return results
+      .filter((item) => String(item?.url || "").trim())
+      .map((item, index) => {
+        const title = String(item.title || "").trim();
+        const url = String(item.url || "").trim();
+        const site = String(item.site_name || "").trim();
+        const date = typeof item.date === "string" ? item.date.slice(0, 10) : "";
+        const authority = typeof item.authority === "number" && item.authority >= 0
+          ? `权威度: ${item.authority}`
+          : "";
+        const meta = [site && `来源: ${site}`, date && `日期: ${date}`, authority]
+          .filter(Boolean)
+          .join(" | ");
+        const summary = String(item.summary || item.snippet || "").trim().slice(0, 400);
+        return `${index + 1}. ${title}\n   ${meta}\n   ${summary}\n   ${url}`;
+      })
+      .join("\n\n");
+  } catch (error) {
+    rethrowAbort(signal, error);
+    return "";
+  }
 }
 
 async function searchWithMcp(query: string, signal?: AbortSignal): Promise<string> {
