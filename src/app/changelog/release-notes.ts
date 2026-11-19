@@ -11,6 +11,33 @@ export type ReleaseNote = {
 
 export const releaseNotes: ReleaseNote[] = [
   {
+    version: "0.15.5",
+    stage: "production",
+    summary: "联网搜索接入 DeepSeek 实时搜索；定位事实核验单次异常不再导致整轮失败。",
+    sections: [
+      {
+        title: "联网搜索",
+        changes: [
+          { title: "web_search 改用 DeepSeek Search API", description: "复用现有 DeepSeek Key 调用 /v1/tools/search，结果包含来源站点、发布日期与权威度；与 AI 知识库、维基百科并行汇总，单路失败不中断搜索。" },
+          { title: "移除失效的 SerpAPI 默认依赖", description: "SerpAPI MCP npm 包已不存在（404），不再作为默认搜索来源；研究任务首次具备带日期的真实市场证据。" },
+        ],
+      },
+      {
+        title: "定位可靠性（OBS-007）",
+        changes: [
+          { title: "核验器单次异常自动重试", description: "final verifier 出现 invalid_response 或超时后自动重试一次，不再因单次异常让整轮定位回复失败；连续两次失败仍拒绝未核对内容。" },
+        ],
+      },
+      {
+        title: "运行与测试",
+        changes: [
+          { description: "新增 DeepSeek 搜索聚合与核验重试回归；全量测试、tsc、eslint 校验通过。" },
+        ],
+      },
+    ],
+    caveat: "无数据库变更；上线后复测 LF-10/LF-12（真实搜索证据）与 LF-06（定位回复）。",
+  },
+  {
     version: "0.15.4",
     stage: "production",
     summary: "委托研究工具执行窗口延长：研究子任务不再被 30 秒父工具上限取消。",
