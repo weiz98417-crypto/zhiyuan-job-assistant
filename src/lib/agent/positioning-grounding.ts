@@ -87,6 +87,7 @@ export async function verifyPositioningGrounding(input: {
   if (source.length > MAX_SOURCE_CHARS || text.length > MAX_RESPONSE_CHARS) {
     return { status: "unavailable", reason: "source_too_long" };
   }
+  const verifyOnce = async (): Promise<PositioningGroundingResult> => {
   try {
     const result = await (input.complete || complete)({
       systemPrompt: [
@@ -143,6 +144,17 @@ export async function verifyPositioningGrounding(input: {
   } catch {
     return { status: "unavailable", reason: "verification_failed" };
   }
+  };
+  // OBS-007: one malformed or transient verifier response must not fail an otherwise valid run.
+  const first = await verifyOnce();
+  if (
+    first.status === "unavailable"
+    && (first.reason === "invalid_response" || first.reason === "verification_failed")
+    && !input.signal?.aborted
+  ) {
+    return verifyOnce();
+  }
+  return first;
 }
 
 export async function repairPositioningResponse(input: {

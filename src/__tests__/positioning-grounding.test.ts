@@ -55,19 +55,24 @@ describe("positioning grounding verifier", () => {
     { text: '{"status":"grounded","claims":[]}', finishReason: "tool_calls", toolCalls: [{ id: "unexpected", name: "noop", arguments: "{}" }] },
   ])("does not accept an incomplete or nontext verifier completion: $finishReason $text", async (result) => {
     const model = completion(result.text);
-    model.mockResolvedValueOnce({ ...result, modelUsed: "test" });
+    model.mockResolvedValue({ ...result, modelUsed: "test" });
     expect(await verifyPositioningGrounding({ messages, text: safe, complete: model }))
       .toEqual({ status: "unavailable", reason: "invalid_response" });
+    expect(model).toHaveBeenCalledTimes(2);
   });
 
-  it.each([
-    '{"status":"unsupported","claims":[{"quote":"更喜欢梳理归类","reason":"test"}]}',
-    "invalid",
-  ])("withholds a repair when its own verification fails: %s", async (verdict) => {
-    const model = completion(verdict);
+  it("withholds a repair when its own verification finds unsupported claims", async () => {
+    const model = completion('{"status":"unsupported","claims":[{"quote":"更喜欢梳理归类","reason":"test"}]}');
     model.mockResolvedValueOnce({ text: safe, modelUsed: "test", toolCalls: [], finishReason: "stop" });
     expect(await repairPositioningResponse({ messages, text: unsafe, claims: ["而不是它被用上的那一刻"], complete: model })).toBeNull();
     expect(model).toHaveBeenCalledTimes(2);
+  });
+
+  it("withholds a repair when its own verification stays invalid after retry", async () => {
+    const model = completion("invalid");
+    model.mockResolvedValueOnce({ text: safe, modelUsed: "test", toolCalls: [], finishReason: "stop" });
+    expect(await repairPositioningResponse({ messages, text: unsafe, claims: ["而不是它被用上的那一刻"], complete: model })).toBeNull();
+    expect(model).toHaveBeenCalledTimes(3);
   });
 
   it.each([
@@ -149,6 +154,24 @@ describe("positioning grounding verifier", () => {
     const model = vi.fn<(request: ChatCompletionRequest) => Promise<ChatResult>>().mockRejectedValue(new Error("timeout"));
     expect(await verifyPositioningGrounding({ messages, text: unsafe, complete: model }))
       .toEqual({ status: "unavailable", reason: "verification_failed" });
+    expect(model).toHaveBeenCalledTimes(2);
+  });
+
+  it("retries a single invalid verifier response instead of failing the run", async () => {
+    const model = completion('{"status":"grounded","claims":[]}');
+    model.mockResolvedValueOnce({ text: "invalid", modelUsed: "test", toolCalls: [], finishReason: "stop" });
+    expect(await verifyPositioningGrounding({ messages, text: safe, complete: model }))
+      .toEqual({ status: "grounded" });
+    expect(model).toHaveBeenCalledTimes(2);
+  });
+
+  it("retries a single verifier timeout instead of failing the run", async () => {
+    const model = completion('{"status":"unsupported","claims":[{"quote":"更喜欢梳理归类","reason":"用户未确认被使用"}]}');
+    model.mockRejectedValueOnce(new Error("timeout"));
+    expect(await verifyPositioningGrounding({ messages, text: safe, complete: model }))
+      .toEqual({ status: "unsupported", claims: ["更喜欢梳理归类"],
+        claimDetails: [{ quote: "更喜欢梳理归类", reason: "用户未确认被使用" }] });
+    expect(model).toHaveBeenCalledTimes(2);
   });
 
   it("does not silently discard prior evidence when the source exceeds the verification limit", async () => {
