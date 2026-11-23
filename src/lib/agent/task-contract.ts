@@ -349,6 +349,12 @@ export function inferCompletedCriteriaFromToolResult(
     if (signals.toolName === "optimize_resume_section" || signals.toolName === "create_resume_edit_proposal" || signals.toolName === "apply_resume_edit_proposal" || signals.toolName === "save_resume_section") {
       completed.add("draft generated");
     }
+    if (draftOnly && signals.toolName === "create_base_resume_draft") {
+      const draftPersisted = hasNonEmptyString(data.artifactId) && Array.isArray(data.draftIds) && data.draftIds.length > 0;
+      const readBack = data.readBackVerified === true || signals.readBackVerified === true || uiPayload.readBackVerified === true;
+      if (draftPersisted) completed.add("draft generated");
+      if (draftPersisted && readBack) completed.add("draft read-back verification passes");
+    }
     if (draftOnly && signals.toolName === "optimize_resume_section") {
       const draftPersisted = hasNonEmptyString(data.artifactId)
         && (Array.isArray(data.draftIds) || Array.isArray(uiPayload.variants) || Array.isArray(data.variants));

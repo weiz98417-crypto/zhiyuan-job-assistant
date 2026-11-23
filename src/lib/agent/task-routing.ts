@@ -104,9 +104,9 @@ function isResumeProposalIntent(content: string): boolean {
 export function isDraftOnlyResumeIntent(content: string): boolean {
   const text = content.trim();
   if (!/(简历|履历|resume|cv)/i.test(text)) return false;
-  const asksForDraft = /(?:草稿|提案|方案|建议|draft|proposal)/i.test(text)
+  const asksForDraft = /(?:草稿|初稿|提案|方案|建议|draft|proposal)/i.test(text)
     && /(?:优化|修改|改写|润色|重写|生成|定制)/i.test(text);
-  const explicitDraftOnly = /(?:只|仅|先).{0,8}(?:生成|给我|做).{0,16}(?:草稿|建议|方案)|(?:草稿|建议|方案).{0,20}(?:不应用|不覆盖|不保存|不写入|不落库|不新增)/i.test(text);
+  const explicitDraftOnly = /(?:只|仅|先).{0,12}(?:生成|给|给我|做).{0,20}(?:草稿|初稿|建议|方案)|(?:草稿|初稿|建议|方案).{0,20}(?:不直接?应用|不覆盖|不保存|不写入|不落库|不新增)/i.test(text);
   return asksForDraft && explicitDraftOnly;
 }
 

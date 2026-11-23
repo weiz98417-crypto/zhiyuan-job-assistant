@@ -24,6 +24,7 @@ const SERVER_EXECUTION_TOOLS = new Set([
   "decode_black_market_terms",
   "fetch_jd_content",
   "check_ats_compatibility",
+  "create_base_resume_draft",
   "evaluate_offer",
   "compare_offers_deep",
   "generate_offer_negotiation_strategy",

@@ -489,6 +489,18 @@ export const TOOL_GOVERNANCE_REGISTRY: Record<string, ToolGovernance> = {
     successContract: "Guide profile mining; durable completion must pass profile write verification.",
     userVisibleNameZh: "画像挖掘",
   }),
+  create_base_resume_draft: meta({
+    writeDomain: "resume_proposal",
+    name: "create_base_resume_draft",
+    effect: "guide",
+    allowedTaskTypes: ["resume_edit"],
+    agentAllowlist: ["resume"],
+    documentTypes: ["resume"],
+    requiresUserConfirmation: false,
+    requiresReadBack: true,
+    successContract: "Create a recoverable base resume draft from approved profile fields without touching the formal CV.",
+    userVisibleNameZh: "生成基础简历草稿",
+  }),
   optimize_resume_section: meta({
     name: "optimize_resume_section",
     effect: "guide",

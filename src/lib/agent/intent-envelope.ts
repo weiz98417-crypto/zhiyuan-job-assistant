@@ -21,6 +21,7 @@ import {
   isAmbiguousGuidedFollowUp,
   isConfirmedGuidedTaskSwitch,
   isExplicitGuidedTaskCancel,
+  isBaseResumeDraftRequest,
   isGuidedSessionActive,
   isResumeIntakeAnswer,
   isZeroStartResumeRequest,
@@ -210,6 +211,40 @@ export async function resolveIntentEnvelope(input: {
       primaryTask: continuingTask.taskType, constraints: deriveIntentConstraints(content), referencedMaterials: [], confidence: "high",
       audit: [`envelope.fast_path:guided_continuation:${continuingTask.taskType}`],
     } };
+  }
+  // LF-17 deterministic rule: base CV draft generation (no JD) is a resume_edit
+  // draft_only task and must not be downgraded to read-only intake.
+  if (isBaseResumeDraftRequest(content)) {
+    const active = input.activeGuidedSession;
+    if (isGuidedSessionActive(active) && active.taskType !== "resume_edit"
+      && !isConfirmedGuidedTaskSwitch(content) && !isExplicitGuidedTaskCancel(content)) {
+      const decision = getGuidedSwitchDecision({ content, activeTask: active, requestedTaskType: "resume_edit" });
+      if (decision.shouldAskConfirmation && decision.clarificationQuestion) {
+        return {
+          kind: "clarify",
+          question: decision.clarificationQuestion,
+          source: "llm_low_confidence",
+          envelope: {
+            primaryTask: null,
+            constraints: deriveIntentConstraints(content),
+            referencedMaterials: deriveMaterials(content, input.imageIntake),
+            confidence: "low",
+            audit: ["envelope.rule:base_draft_switch_confirmation"],
+          },
+        };
+      }
+    }
+    return {
+      kind: "resolved",
+      source: "regex_fallback",
+      envelope: {
+        primaryTask: "resume_edit",
+        constraints: deriveIntentConstraints(content),
+        referencedMaterials: deriveMaterials(content, input.imageIntake),
+        confidence: "high",
+        audit: ["envelope.rule:base_resume_draft"],
+      },
+    };
   }
   // LF-15 deterministic rule: zero-start CV collection is read-only and must not be
   // overridden by the LLM classifier (which tends to pick resume_edit).

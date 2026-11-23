@@ -169,6 +169,13 @@ export const ACTION_TOOL_RISK_AUDIT: ActionToolRiskRecord[] = [
     requiresVerifiedWrite: true,
   },
   {
+    toolName: "create_base_resume_draft",
+    risk: "low-risk-write",
+    targets: ["cv"],
+    summary: "Creates a recoverable base resume draft artifact from approved profile fields; the live CV content is never modified.",
+    requiresVerifiedWrite: false,
+  },
+  {
     toolName: "optimize_resume_section",
     risk: "low-risk-write",
     targets: ["cv"],

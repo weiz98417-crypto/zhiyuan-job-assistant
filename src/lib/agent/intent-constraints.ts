@@ -7,6 +7,7 @@ import {
 import { requestsPendingRejectionCandidate } from "@/lib/agent/pending-memory-intent";
 import { hasSessionOnlyIntent } from "@/lib/agent/session-only-intent";
 import { isCareerPositioningSaveApproval } from "@/lib/agent/career-positioning-result";
+import { isBaseResumeDraftRequest } from "@/lib/agent/guided-session-state";
 import type { TaskWriteDomain } from "@/lib/agent/task-operation";
 
 export type IntentWritePolicy = "forbidden" | "proposal_only" | "allowed";
@@ -70,6 +71,11 @@ export function explicitlyAuthorizedWriteDomains(content: string): ExplicitWrite
   }
   // LF-14: "只保存刚列出的这些字段..." approves the displayed positioning save list.
   if (isCareerPositioningSaveApproval(content)) domains.add("profile");
+  // LF-17: requesting a base CV draft authorizes draft/proposal writes, never the formal CV.
+  if (isBaseResumeDraftRequest(content)
+    && !/(?:不要|禁止|不允许|不得|请勿).{0,8}(?:保存|写入|记录|生成)/.test(content)) {
+    domains.add("resume_proposal");
+  }
   const all = instructions.some((clause) => AUTHORIZATION_ALL_WRITES.test(clause))
     || confirmations.some((clause) => CONFIRM_ALL_WRITES.test(clause));
   const bareConfirmation = confirmations.some((clause) => (
@@ -180,6 +186,14 @@ export function deriveIntentConstraints(content: string): IntentConstraints {
   }
   // A deferred write already keeps direct writes behind the proposal/confirmation path; adding an
   // approval gate on top would demand write credentials for proposal-side derived writes.
+  // LF-17: "不直接应用" scopes the draft; it is not a prohibition on draft writes.
+  if (isBaseResumeDraftRequest(content)
+    && !/(?:不要|禁止|不允许|不得|请勿).{0,8}(?:保存|写入|记录|生成)/.test(content)) {
+    constraints.writePolicy = "allowed";
+    constraints.noResumeWrite = false;
+    constraints.forbiddenWriteDomains = (constraints.forbiddenWriteDomains || [])
+      .filter((domain) => domain !== "resume_proposal");
+  }
   if (deferredForbiddenClauses.length === 0) {
     const approvalClauses = content.split(/[。；;\n]/).filter((clause) => (
       !/(?:不需要|无需|不用|不要|不必).{0,6}(?:审批|批准|确认)/.test(clause)

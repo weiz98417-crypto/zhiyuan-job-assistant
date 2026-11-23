@@ -307,6 +307,13 @@ export function hasResumeQueryIntent(content: string): boolean {
   });
 }
 
+export function isBaseResumeDraftRequest(content: string): boolean {
+  const text = content.trim();
+  if (!text) return false;
+  if (/(?:不要|不用|无需|先别).{0,6}(?:生成|创建|做|写).{0,6}(?:简历|cv)/.test(text)) return false;
+  return /(?:生成|创建|做|给|写).{0,12}(?:第一份|零起点|从零开始)(?:通用|基础)?(?:简历|cv).{0,6}(?:草稿|初稿)|(?:生成|创建|做|给|写).{0,12}(?:通用|基础)(?:简历|cv).{0,6}(?:草稿|初稿)|(?:第一份|零起点|从零开始|通用|基础)(?:简历|cv).{0,6}(?:草稿|初稿)/i.test(text);
+}
+
 export function isZeroStartResumeRequest(content: string): boolean {
   const text = content.trim();
   if (!text) return false;
@@ -327,8 +334,8 @@ export function inferRequestedTaskFromText(content: string): AgentTaskType | nul
   // LF-14 read-back: "读回画像里的目标/底线/技能" is a profile read, not a
   // profile write or a resume query.
   if (isProfileFieldReadbackRequest(text)) return "career_positioning_guidance";
-  // LF-15 zero-start CV: first resume without old CV or target JD. Collection is
-  // read-only (resume_query) so the agent cannot optimize a non-existent CV.
+  // LF-17 base draft generation is a write-to-draft task; LF-15 collection stays read-only.
+  if (isBaseResumeDraftRequest(text)) return "resume_edit";
   if (isZeroStartResumeRequest(text)) return "resume_query";
   if (inferJDResumeMatchingDirective(text) !== undefined
     && /(?:\bjd\b|job description|匹配|对照|结合|比较|不是我求职|不是我应聘|我不求职)/i.test(text)

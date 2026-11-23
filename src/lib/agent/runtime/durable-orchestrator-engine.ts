@@ -38,7 +38,7 @@ import { loadCareerPositioningScene, saveCareerPositioningScene } from "@/lib/se
 import { completeGroundingPrefix, repairPositioningResponse, verifyPositioningGrounding } from "@/lib/agent/positioning-grounding";
 import { buildServerRunContextDirectives } from "@/lib/agent/runtime/server-run-context-directives";
 import { buildContractForTask, constrainTaskContract } from "@/lib/agent/run-admission";
-import { finishGuidedSession, isConfirmedGuidedTaskSwitch, isExplicitGuidedTaskCancel, isGuidedSessionActive, isGuidedTaskSwitchRequest, isResumeIntakeAnswer, isZeroStartResumeRequest, startOrContinueGuidedSession, taskAgentId } from "@/lib/agent/guided-session-state";
+import { finishGuidedSession, isBaseResumeDraftRequest, isConfirmedGuidedTaskSwitch, isExplicitGuidedTaskCancel, isGuidedSessionActive, isGuidedTaskSwitchRequest, isResumeIntakeAnswer, isZeroStartResumeRequest, startOrContinueGuidedSession, taskAgentId } from "@/lib/agent/guided-session-state";
 import { savePositioningGuidedSession } from "@/lib/server/positioning-guided-session";
 import { deriveIntentConstraints, mergeIntentConstraints, resolveConversationIntentConstraints } from "@/lib/agent/intent-constraints";
 import type { VerifiedActionResult } from "@/lib/agent/verified-action";
@@ -908,6 +908,9 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
       promptContextInjection: [isProfileFieldReadbackRequest(latestInput)
         ? "\nProfile read-back (server detected): this turn is a read-back of SAVED profile fields. Call get_profile and restate only the fields it returns. Anything that exists only in this conversation must be labeled 仅本会话、未保存 and must never be described as saved."
         : "",
+      isBaseResumeDraftRequest(latestInput)
+        ? "\nBase CV draft (server detected): 当前没有正式 CV，禁止调用 optimize_resume_section/import_resume/parse_resume。直接调用 create_base_resume_draft（无需 JD，从已批准画像字段与本会话联系方式持久化可恢复草稿），然后把返回的板块展示给用户审阅；不要应用、覆盖或声称正式简历已保存。"
+        : "",
       isZeroStartResumeRequest(latestInput) || isResumeIntakeAnswer(latestInput)
         ? "\nZero-start CV (server detected): the user has no old CV and no target JD. Do NOT call optimize_resume_section, import_resume, parse_resume or reference-resume tools, and never tell the user to create the CV on another page. Call get_profile for the saved facts, then ask item by item only for the missing necessary fields (contact info etc.) and collect the base CV raw material in this conversation. Never copy a team/reference resume into the user's material."
         : "",
@@ -915,6 +918,8 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
         positioningFramework ? `\nPositioning framework (server loaded):\n${positioningFramework}\nUse the conversation's actual user statements. Continue from the latest answer; do not restart or repeat already answered questions. A user constraint or correction is not a completed exploration stage. Preserve unknowns, learning status and personal/team ownership. Give one contextual question or substantive analysis; a tool completion notice is not an answer. Framework loading does not authorize profile or memory writes. If a previous research delegation was denied by policy, do not repeat it this turn; answer the current user message first. Only delegate again when the current user message explicitly re-authorizes that research.\n` : ""].join("\n") || undefined,
       frozenToolCall: applicationFollowup
         ? { name: "get_application_context", args: { id: applicationFollowup.applicationId, offerIntent: applicationFollowup.intent } }
+        : isBaseResumeDraftRequest(latestInput) && contract?.resumeEditMode === "draft_only"
+          ? { name: "create_base_resume_draft", args: {} }
         : positioningConfirmation ? { name: "mine_profile", args: { action: "complete" } } : latestApprovedGate
         ? {
             name: String(latestApprovedGate.request?.toolName || latestApprovedGate.toolName),

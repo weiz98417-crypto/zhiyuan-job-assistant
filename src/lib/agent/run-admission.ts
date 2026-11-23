@@ -4,6 +4,7 @@ import {
   type AgentTaskType,
 } from "@/lib/agent/task-contract";
 import {
+  isBaseResumeDraftRequest,
   isGuidedSessionActive,
   isResumeIntakeAnswer,
   isZeroStartResumeRequest,
@@ -109,12 +110,29 @@ const AGENT_TASK_TYPES = new Set<AgentTaskType>([
 const DRAFT_ONLY_ALLOWED_TOOLS = new Set([
   "read_file",
   "get_recent_jd_context",
+  "create_base_resume_draft",
   "optimize_resume_section",
   "get_reference_detail",
   "check_ats_compatibility",
 ]);
 
+const BASE_DRAFT_ALLOWED_TOOLS = new Set([
+  "create_base_resume_draft",
+  "read_file",
+  "get_recent_jd_context",
+  "get_reference_detail",
+  "check_ats_compatibility",
+]);
+
 function specializeResumeEditRoute(route: AgentTaskRouteDecision, target: string): AgentTaskRouteDecision {
+  if (route.taskType === "resume_edit" && isBaseResumeDraftRequest(target)) {
+    return {
+      ...route,
+      resumeEditMode: "draft_only",
+      allowedTools: route.allowedTools.filter((tool) => BASE_DRAFT_ALLOWED_TOOLS.has(tool)),
+      auditSummary: `${route.auditSummary}:base_draft_only`,
+    };
+  }
   if (route.taskType === "resume_edit" && (buildResumeEditProposalActionPlan([{ role: "user", content: target }])
     || /^(?:确认|批准|同意).{0,12}(?:应用|写入|执行)/.test(target))) {
     return { ...route, resumeEditMode: "apply" };

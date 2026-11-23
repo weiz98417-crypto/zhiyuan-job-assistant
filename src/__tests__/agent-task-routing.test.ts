@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { inferAgentTaskType, isResumeReadOnlyIntent, routeAgentTask } from "@/lib/agent/task-routing";
-import { getGuidedSwitchDecision, inferRequestedTaskFromText, isResumeIntakeAnswer, startOrContinueGuidedSession } from "@/lib/agent/guided-session-state";
+import { getGuidedSwitchDecision, inferRequestedTaskFromText, isBaseResumeDraftRequest, isResumeIntakeAnswer, startOrContinueGuidedSession } from "@/lib/agent/guided-session-state";
 import { resolveIntentEnvelope } from "@/lib/agent/intent-envelope";
 import {
   createAgentTaskContract,
@@ -39,6 +39,12 @@ describe("agent task routing", () => {
     expect(envelope.kind).toBe("resolved");
     expect(envelope.envelope.primaryTask).toBe("resume_query");
     expect(envelope.envelope.audit.join("|")).toContain("zero_start_intake_continuation");
+  });
+
+  it("routes base CV draft generation to resume_edit instead of zero-start intake", () => {
+    const content = "请生成第一份通用基础CV草稿，不需要定向JD；包含教育、工作、两个项目和技能。先给可恢复的草稿让我审阅，不直接应用。";
+    expect(isBaseResumeDraftRequest(content)).toBe(true);
+    expect(inferRequestedTaskFromText(content)).toBe("resume_edit");
   });
 
   it("recognizes zero-start intake answers without treating them as resume reads", () => {
