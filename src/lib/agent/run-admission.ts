@@ -5,6 +5,8 @@ import {
 } from "@/lib/agent/task-contract";
 import {
   isGuidedSessionActive,
+  isResumeIntakeAnswer,
+  isZeroStartResumeRequest,
   taskAgentId,
   taskLabelZh,
   type GuidedSessionState,
@@ -294,8 +296,13 @@ export function createServerOwnedContract(
     }));
   const resumeEditMode = taskType === "resume_edit" ? (route.resumeEditMode || "propose") : undefined;
   const draftOnly = resumeEditMode === "draft_only";
+  // LF-15: zero-start CV collection has no resume to read; it is a conversational
+  // intake, not a resume_query that must produce a read-only resume response.
+  const zeroStartCv = taskType === "resume_query"
+    && (isZeroStartResumeRequest(target) || isResumeIntakeAnswer(target));
   const contract = createAgentTaskContract({
     operationPlan: requiresClarification ? { operation: "query", phase: "clarify", writeScope: [] }
+      : zeroStartCv ? { operation: "query", phase: "respond", writeScope: [] }
       : resolveTaskOperation(taskType, target, intentConstraints, resumeEditMode),
     taskType,
     target,
@@ -303,12 +310,14 @@ export function createServerOwnedContract(
     resumeEditMode,
     successCriteria: requiresClarification
       ? ["clarification question asked"]
+      : zeroStartCv ? ["answer generated"]
       : applicationFollowup ? ["application context bound", "operation response generated"]
       : draftOnly
         ? ["draft generated", "draft read-back verification passes"]
         : undefined,
     validators: requiresClarification
       ? ["user_intent_clarification"]
+      : zeroStartCv ? []
       : applicationFollowup ? ["application_owner_and_id", "source_grounded_response", "read_only"]
       : draftOnly
         ? ["draft_read_back"]

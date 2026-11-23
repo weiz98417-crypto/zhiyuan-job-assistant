@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { inferAgentTaskType, isResumeReadOnlyIntent, routeAgentTask } from "@/lib/agent/task-routing";
-import { inferRequestedTaskFromText, startOrContinueGuidedSession } from "@/lib/agent/guided-session-state";
+import { getGuidedSwitchDecision, inferRequestedTaskFromText, isResumeIntakeAnswer, startOrContinueGuidedSession } from "@/lib/agent/guided-session-state";
+import { resolveIntentEnvelope } from "@/lib/agent/intent-envelope";
 import {
   createAgentTaskContract,
   inferCompletedCriteriaFromToolResult,
@@ -26,6 +27,46 @@ describe("agent task routing", () => {
     });
     expect(decision.taskType).toBe("career_positioning_guidance");
     expect(decision.requiresClarification).toBe(false);
+  });
+
+  it("keeps zero-start intake answers in resume_query during collection", async () => {
+    const envelope = await resolveIntentEnvelope({
+      content: "学历是本科，学位我没有，不写；在校期间没有奖学金、学生工作、竞赛或课程项目，跳过不硬凑；学校城市不写。",
+      messages: [
+        { role: "assistant", content: "联系方式收到，我先记在这轮对话里。接着是教育这一块，确认一下就行；答完这三条，我们就进工作经历。" },
+      ],
+    });
+    expect(envelope.kind).toBe("resolved");
+    expect(envelope.envelope.primaryTask).toBe("resume_query");
+    expect(envelope.envelope.audit.join("|")).toContain("zero_start_intake_continuation");
+  });
+
+  it("recognizes zero-start intake answers without treating them as resume reads", () => {
+    expect(isResumeIntakeAnswer("手机号：00000000000；邮箱：lincheng.qa@example.invalid；现居城市：杭州；求职意向城市：杭州优先、宁波备选。")).toBe(true);
+    expect(isResumeIntakeAnswer("日常对接就是商家工单整理、Excel 周报、SQL 查询和跨部门需求沟通；Python 和 React 都写，保留「无经验 / 入门学习」的边界。")).toBe(true);
+    expect(isResumeIntakeAnswer("读取我的简历")).toBe(false);
+    expect(isResumeIntakeAnswer("把技能部分改成精通 SQL")).toBe(false);
+  });
+
+  it("routes a zero-start first CV request and requires a switch confirmation", () => {
+    const content = "这是我的第一份简历，目前没有旧CV也没有目标JD，请根据已确认经历整理，缺必要字段逐项问我，不要让我先去别页手工建简历。";
+    expect(inferRequestedTaskFromText(content)).toBe("resume_query");
+    const activeTask = startOrContinueGuidedSession({ taskType: "career_positioning_guidance" });
+    const decision = getGuidedSwitchDecision({ content, activeTask, requestedTaskType: "resume_query" });
+    expect(decision.requestedTaskType).toBe("resume_query");
+    expect(decision.shouldAskConfirmation).toBe(true);
+    const confirmed = getGuidedSwitchDecision({
+      content: "确认切换到简历查询", activeTask, requestedTaskType: "resume_query",
+    });
+    expect(confirmed.shouldAskConfirmation).toBe(false);
+    expect(confirmed.requestedTaskType).toBe("resume_query");
+  });
+
+  it.each([
+    "读回刚保存的目标、底线和技能限定。",
+    "请用 get_profile 读取求职画像，并读回其中已保存的目标、求职条件和技能字段。",
+  ])("routes profile read-back to positioning instead of resume or profile write: %s", (content) => {
+    expect(inferRequestedTaskFromText(content)).toBe("career_positioning_guidance");
   });
 
   it.each([

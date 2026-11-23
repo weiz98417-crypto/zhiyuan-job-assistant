@@ -1,6 +1,6 @@
 import type { AgentTaskType } from "@/lib/agent/task-contract";
 import { inferJDResumeMatchingDirective } from "@/lib/agent/jd-resume-scope-intent";
-import { isCareerPositioningConfirmation, isCareerPositioningReset } from "@/lib/agent/career-positioning-result";
+import { isCareerPositioningConfirmation, isCareerPositioningReset, isProfileFieldReadbackRequest } from "@/lib/agent/career-positioning-result";
 import {
   hasProfileWriteIntent,
   hasReferenceResumeSaveIntent,
@@ -307,9 +307,29 @@ export function hasResumeQueryIntent(content: string): boolean {
   });
 }
 
+export function isZeroStartResumeRequest(content: string): boolean {
+  const text = content.trim();
+  if (!text) return false;
+  if (/^(?:不要|不用|无需|先别).{0,8}(?:建|做|写|生成|创建)/.test(text)) return false;
+  return /(?:第一份|零起点|从零开始|没有旧\s*(?:cv|简历)|没有(?:目标)?\s*jd).{0,24}(?:简历|cv)/i.test(text)
+    || /(?:整理|生成|创建|做|采集|收集|开始).{0,12}(?:第一份|基础|通用|零起点)?(?:简历|cv)/i.test(text);
+}
+
+export function isResumeIntakeAnswer(content: string): boolean {
+  return /(?:手机号|邮箱|现居|居住城市|求职意向|毕业|学历|工作经历|项目|技能|工单|周报|访谈|SQL|Excel|Python|React|Power Query)/i.test(content)
+    && !/(?:读取|查看|评估|诊断|优化|修改|改写|生成|导出|下载).{0,12}(?:简历|cv)/i.test(content)
+    && !/(?:修改|改写|优化|调整|删除|替换|改成|改为).{0,12}(?:简历|技能|项目|工作经历|板块)|(?:简历|技能|项目|工作经历|板块).{0,12}(?:修改|改写|优化|调整|删除|替换|改成|改为)/.test(content);
+}
+
 export function inferRequestedTaskFromText(content: string): AgentTaskType | null {
   const text = content.trim();
   if (!text) return null;
+  // LF-14 read-back: "读回画像里的目标/底线/技能" is a profile read, not a
+  // profile write or a resume query.
+  if (isProfileFieldReadbackRequest(text)) return "career_positioning_guidance";
+  // LF-15 zero-start CV: first resume without old CV or target JD. Collection is
+  // read-only (resume_query) so the agent cannot optimize a non-existent CV.
+  if (isZeroStartResumeRequest(text)) return "resume_query";
   if (inferJDResumeMatchingDirective(text) !== undefined
     && /(?:\bjd\b|job description|匹配|对照|结合|比较|不是我求职|不是我应聘|我不求职)/i.test(text)
     && !/(?:评估|分析|诊断).{0,8}(?:简历|履历|CV|resume)/i.test(text)) {
@@ -380,8 +400,8 @@ const GUIDED_SWITCH_REQUEST_PATTERNS: Partial<Record<AgentTaskType, RegExp>> = {
   jd_evaluation: /(?:帮我|请|想要|我想|我要|现在|先|直接|改为|改成).{0,10}(?:评估|分析|看看|看下|评价|打分|审阅).{0,12}(?:JD|jd|职位|岗位|招聘|job description)|^(?:评估|分析|看看|看下|评价|打分|审阅).{0,12}(?:JD|jd|职位|岗位|招聘|job description)/i,
   offer_evaluation: /(?:帮我|请|想要|我想|我要|现在|先|直接|改为|改成).{0,10}(?:评估|分析|看看|看下|比较|评价|判断).{0,12}(?:offer|录用|薪资|合同|待遇)|\boffer\b.{0,10}(?:评估|分析|比较|看看)/i,
   resume_diagnosis: /(?:帮我|请|想要|我想|我要|现在|先|直接|改为|改成).{0,10}(?:评估|分析|诊断|评价|测评|检查|审阅).{0,12}(?:简历|履历|resume|cv)|(?:简历|履历|resume|cv).{0,10}(?:评估|诊断|分析|打分|检查)/i,
-  resume_query: /(?:读取|读一下|打开|展示|看一下|看看|查看|查询|给我看).{0,12}(?:简历|履历|resume|cv)|(?:简历|履历|resume|cv).{0,12}(?:是什么|写了什么|长什么样|有哪些|在哪里|如何查看|怎么查看)/i,
-  resume_edit: /(?:帮我|请|想要|我想|我要|现在|先|直接|改为|改成).{0,10}(?:优化|修改|改写|润色|重写|生成|创建|做).{0,16}(?:简历|履历|工作经历|项目经验|技能|个人概述|教育背景|提案|草稿)|^(?:优化|修改|改写|润色|重写|生成|创建|做).{0,16}(?:简历|履历|工作经历|项目经验|技能|个人概述|教育背景|提案|草稿)/i,
+  resume_query: /(?:读取|读一下|打开|展示|看一下|看看|查看|查询|给我看).{0,12}(?:简历|履历|resume|cv)|(?:简历|履历|resume|cv).{0,12}(?:是什么|写了什么|长什么样|有哪些|在哪里|如何查看|怎么查看)|(?:第一份|零起点|从零开始|没有旧\s*(?:cv|简历)).{0,24}(?:简历|cv)/i,
+  resume_edit: /(?:帮我|请|想要|我想|我要|现在|先|直接|改为|改成).{0,10}(?:优化|修改|改写|润色|重写|生成|创建|做).{0,16}(?:简历|履历|工作经历|项目经验|技能|个人概述|教育背景|提案|草稿)|^(?:优化|修改|改写|润色|重写|生成|创建|做).{0,16}(?:简历|履历|工作经历|项目经验|技能|个人概述|教育背景|提案|草稿)|(?:第一份|零起点|从零开始|没有旧\s*(?:cv|简历)).{0,24}(?:简历|cv)/i,
   profile_update: /(?:帮我|请|想要|我想|我要|现在|先|直接|改为|改成).{0,10}(?:更新|保存|写入|记录|提取|完善).{0,12}(?:画像|profile)/i,
   interview_coaching: /(?:开始|继续|进入|进行|帮我|请|改为|改成).{0,10}(?:模拟面试|模拟|面试练习|练习面试)|(?:模拟|练习|准备).{0,8}(?:面试)/i,
   career_positioning_guidance: /(?:开始|继续|进行|做|帮我|请|改为|改成).{0,10}(?:自我定位|职业定位|定位引导|方向探索|职业方向)/i,

@@ -22,6 +22,8 @@ import {
   isConfirmedGuidedTaskSwitch,
   isExplicitGuidedTaskCancel,
   isGuidedSessionActive,
+  isResumeIntakeAnswer,
+  isZeroStartResumeRequest,
   type GuidedSessionState,
 } from "@/lib/agent/guided-session-state";
 
@@ -208,6 +210,57 @@ export async function resolveIntentEnvelope(input: {
       primaryTask: continuingTask.taskType, constraints: deriveIntentConstraints(content), referencedMaterials: [], confidence: "high",
       audit: [`envelope.fast_path:guided_continuation:${continuingTask.taskType}`],
     } };
+  }
+  // LF-15 deterministic rule: zero-start CV collection is read-only and must not be
+  // overridden by the LLM classifier (which tends to pick resume_edit).
+  if (isZeroStartResumeRequest(content)) {
+    const active = input.activeGuidedSession;
+    if (isGuidedSessionActive(active) && active.taskType !== "resume_query"
+      && !isConfirmedGuidedTaskSwitch(content) && !isExplicitGuidedTaskCancel(content)) {
+      const decision = getGuidedSwitchDecision({ content, activeTask: active, requestedTaskType: "resume_query" });
+      if (decision.shouldAskConfirmation && decision.clarificationQuestion) {
+        return {
+          kind: "clarify",
+          question: decision.clarificationQuestion,
+          source: "llm_low_confidence",
+          envelope: {
+            primaryTask: null,
+            constraints: deriveIntentConstraints(content),
+            referencedMaterials: deriveMaterials(content, input.imageIntake),
+            confidence: "low",
+            audit: ["envelope.rule:zero_start_switch_confirmation"],
+          },
+        };
+      }
+    }
+    return {
+      kind: "resolved",
+      source: "regex_fallback",
+      envelope: {
+        primaryTask: "resume_query",
+        constraints: deriveIntentConstraints(content),
+        referencedMaterials: deriveMaterials(content, input.imageIntake),
+        confidence: "high",
+        audit: ["envelope.rule:zero_start_resume_query"],
+      },
+    };
+  }
+  // Zero-start intake continuation: the assistant is collecting contact/field data;
+  // short answers must stay in the read-only intake instead of flipping to resume_edit.
+  const lastAssistant = [...(input.messages || [])].reverse().find((message) => message.role === "assistant")?.content || "";
+  const intakeContext = /(?:按板块问你缺的字段|先确认最基础的联系方式|联系方式|手机号|邮箱).{0,60}(?:教育|工作经历|项目|技能|逐块)|逐块跟你把内容定下来|联系方式收到|(?:教育|工作经历|项目|技能).{0,40}(?:工作经历|项目|技能|确认|跳过|往下走)|两处想请你确认|这份是内容稿|等你补完/.test(lastAssistant);
+  if (intakeContext && isResumeIntakeAnswer(content)) {
+    return {
+      kind: "resolved",
+      source: "regex_fallback",
+      envelope: {
+        primaryTask: "resume_query",
+        constraints: deriveIntentConstraints(content),
+        referencedMaterials: deriveMaterials(content, input.imageIntake),
+        confidence: "high",
+        audit: ["envelope.rule:zero_start_intake_continuation"],
+      },
+    };
   }
 
   for (const fast of FAST_PATHS) {
