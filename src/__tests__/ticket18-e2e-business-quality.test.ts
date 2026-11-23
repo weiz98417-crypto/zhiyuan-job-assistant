@@ -39,6 +39,29 @@ describe("ticket 18 E2E-012/013/014: deterministic positioning hard rules", () =
     expect(hasUnsupportedPositioningClaims("薪资待验证，假设落在 16–20K 区间。", [user("我底线18K。")])).toBe(false);
   });
 
+  it("allows a salary range backed by tool research evidence", () => {
+    const research: PositioningMessage = {
+      role: "tool",
+      content: "【研究结果】商家服务类 15-30k·15薪（猎聘，2025-12-21）",
+      toolName: "delegate_research",
+      toolResult: { data: { findings: "阿里国际站平台售后服务（猎聘，2025-12-21）15-30k·15薪，本科3年以上。" } },
+    };
+    expect(hasUnsupportedPositioningClaims(
+      "杭州商家服务/客户支持体系类薪资分层明显：执行层 7千-1.1万，规则与体系设计层 15-30k·15薪，来源猎聘（2025-12-21）。",
+      [user("请研究杭州三个方向的薪资证据"), research],
+    )).toBe(false);
+  });
+
+  it("still flags a salary range absent from the tool research evidence", () => {
+    const research: PositioningMessage = {
+      role: "tool",
+      content: "【研究结果】商家服务类 15-30k·15薪（猎聘，2025-12-21）",
+      toolName: "delegate_research",
+      toolResult: { data: { findings: "阿里国际站平台售后服务（猎聘，2025-12-21）15-30k·15薪。" } },
+    };
+    expect(hasUnsupportedPositioningClaims("你的第一个 offer 大概率落在 16–20K。", [user("请研究杭州薪资"), research])).toBe(true);
+  });
+
   it("flags an unsourced market supply comparison", () => {
     expect(hasUnsupportedPositioningClaims("宁波岗位密度明显低于杭州。", [user("我在杭州工作。")])).toBe(true);
   });

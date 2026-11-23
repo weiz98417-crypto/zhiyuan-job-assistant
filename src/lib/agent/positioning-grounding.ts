@@ -77,13 +77,34 @@ export async function verifyPositioningGrounding(input: {
 }): Promise<PositioningGroundingResult> {
   const text = input.text.trim();
   if (!text) return { status: "unavailable", reason: "empty" };
-  const messages = input.messages.filter((message) =>
+  let messages = input.messages.filter((message) =>
     (message.role === "user" || message.role === "assistant" || message.role === "tool") && message.content.trim()
-  ).map((message) => ({ role: message.role, content: message.content }));
+  ).map((message) => ({
+    role: message.role,
+    // Tool cards project a short label as content; the sanitized payload carries the
+    // actual research evidence (findings, sources, dates) the verifier must see.
+    content: message.role === "tool" && message.toolResult !== undefined
+      ? `${message.content}\n${JSON.stringify(message.toolResult)}`
+      : message.content,
+  }));
   // An empty conversation cannot ground any claim; asking the verifier would make
   // the verdict depend on model mood (observed: correct paraphrase judged unsupported).
   if (messages.length === 0) return { status: "unavailable", reason: "empty_source" };
-  const source = JSON.stringify(messages);
+  let source = JSON.stringify(messages);
+  if (source.length > MAX_SOURCE_CHARS && text.length <= MAX_RESPONSE_CHARS) {
+    // Long conversations keep growing past the verifier budget. Keep the most recent
+    // messages (the latest user turn and tool evidence) instead of failing the turn.
+    const kept: typeof messages = [];
+    let keptChars = 2;
+    for (let index = messages.length - 1; index >= 0; index -= 1) {
+      const entryChars = JSON.stringify(messages[index]).length + 1;
+      if (kept.length > 0 && keptChars + entryChars > MAX_SOURCE_CHARS) break;
+      kept.unshift(messages[index]);
+      keptChars += entryChars;
+    }
+    messages = kept;
+    source = JSON.stringify(messages);
+  }
   if (source.length > MAX_SOURCE_CHARS || text.length > MAX_RESPONSE_CHARS) {
     return { status: "unavailable", reason: "source_too_long" };
   }

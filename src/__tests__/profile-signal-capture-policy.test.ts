@@ -48,6 +48,13 @@ describe("profile signal capture consent", () => {
     expect(permitsProfileSignalCapture(content)).toBe(true);
   });
 
+  it("reauthorizes profile capture for a field-scoped save approval after a deferred prohibition", () => {
+    const initialProhibition = "现在先聊，未经我明确确认，不要把这些信息保存到长期画像或记忆里。";
+    const consent = "我愿意长期保存已核对的教育/工作时间线、两项目个人贡献和边界、技能实际程度、最后确认的主方向/备选。请逐字段列给我审阅，没展示的不要保存。";
+    const approval = "只保存刚列出的这些字段，经济缓冲和自我怀疑不保存。";
+    expect(permitsProfileSignalCapture(approval, [initialProhibition, consent])).toBe(true);
+  });
+
   it("continues capturing ordinary autobiographical user facts", () => {
     const content = "我精通 React。我不接受 996，目标是前端工程师。";
     expect(permitsProfileSignalCapture(content)).toBe(true);

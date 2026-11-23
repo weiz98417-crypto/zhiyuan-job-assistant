@@ -1,5 +1,6 @@
 import { deriveIntentConstraints, explicitlyAuthorizedWriteDomains } from "@/lib/agent/intent-constraints";
 import { hasSessionOnlyIntent } from "@/lib/agent/session-only-intent";
+import { isCareerPositioningSaveApproval } from "@/lib/agent/career-positioning-result";
 
 export type ProfileCaptureDomain = "profile_signal" | "memory_candidate" | "profile" | "memory_index";
 
@@ -28,7 +29,9 @@ function hasEnglishPersonalWriteProhibition(text: string): boolean {
 }
 
 function explicitlyReauthorizesProfileCapture(text: string): boolean {
-  return /(?:^|[。！？；.!?;\n])\s*(?:现在|之后|接下来|本轮|本次).{0,8}(?:可以|允许|同意|请).{0,8}(?:保存|记录|写入|更新|提取).{0,16}(?:画像|个人资料|职业事实|记忆)|^(?:you may|now you can|it is okay to|please)\b.{0,16}\b(?:save|store|remember|write|update)\b.{0,16}\b(?:profile|memory|personal facts?)\b/i.test(text);
+  // LF-13/14: the user first consents to a field list, then approves that exact list.
+  if (isCareerPositioningSaveApproval(text)) return true;
+  return /(?:^|[。！？；.!?;\n])\s*(?:现在|之后|接下来|本轮|本次).{0,8}(?:可以|允许|同意|请).{0,8}(?:保存|记录|写入|更新|提取).{0,16}(?:画像|个人资料|职业事实|记忆)|(?:愿意|同意|确认).{0,8}(?:长期)?保存.{0,40}(?:教育|工作时间线|项目|贡献|技能|主方向|备选|薪资|底线|城市)|^(?:you may|now you can|it is okay to|please)\b.{0,16}\b(?:save|store|remember|write|update)\b.{0,16}\b(?:profile|memory|personal facts?)\b/i.test(text);
 }
 
 export function resolveProfileSignalCapturePolicy(content: string, priorUserContent: readonly string[] = []): ProfileCapturePolicy {

@@ -32,13 +32,13 @@ import {
   resolveTaskContractRunOutcome,
   type AgentTaskContract,
 } from "@/lib/agent/task-contract";
-import { buildCareerPositioningArtifact, buildCareerPositioningFallback, buildCareerPositioningReview, renderCareerPositioningReview, requestsCareerPositioningReview, parseCareerPositioningReview, verifyCareerPositioningReview, hasUnsupportedPositioningClaims, correctUnverifiedProfileSaveClaims, isCareerPositioningConfirmation, isGenericCareerPositioningCompletion, isUsableCareerPositioningResponse, parseCareerPositioningScene, scopeCareerPositioningMessages, type PositioningMessage } from "@/lib/agent/career-positioning-result";
+import { buildCareerPositioningArtifact, buildCareerPositioningFallback, buildCareerPositioningReview, renderCareerPositioningReview, requestsCareerPositioningReview, parseCareerPositioningReview, verifyCareerPositioningReview, hasUnsupportedPositioningClaims, correctUnverifiedProfileSaveClaims, isCareerPositioningConfirmation, isCareerPositioningSaveApproval, isProfileFieldReadbackRequest, isGenericCareerPositioningCompletion, isUsableCareerPositioningResponse, parseCareerPositioningScene, scopeCareerPositioningMessages, type PositioningMessage } from "@/lib/agent/career-positioning-result";
 import { loadAgentMode } from "@/lib/server/agent-mode-service";
 import { loadCareerPositioningScene, saveCareerPositioningScene } from "@/lib/server/career-positioning-service";
 import { completeGroundingPrefix, repairPositioningResponse, verifyPositioningGrounding } from "@/lib/agent/positioning-grounding";
 import { buildServerRunContextDirectives } from "@/lib/agent/runtime/server-run-context-directives";
 import { buildContractForTask, constrainTaskContract } from "@/lib/agent/run-admission";
-import { finishGuidedSession, isConfirmedGuidedTaskSwitch, isExplicitGuidedTaskCancel, isGuidedSessionActive, isGuidedTaskSwitchRequest, startOrContinueGuidedSession, taskAgentId } from "@/lib/agent/guided-session-state";
+import { finishGuidedSession, isConfirmedGuidedTaskSwitch, isExplicitGuidedTaskCancel, isGuidedSessionActive, isGuidedTaskSwitchRequest, isResumeIntakeAnswer, isZeroStartResumeRequest, startOrContinueGuidedSession, taskAgentId } from "@/lib/agent/guided-session-state";
 import { savePositioningGuidedSession } from "@/lib/server/positioning-guided-session";
 import { deriveIntentConstraints, mergeIntentConstraints, resolveConversationIntentConstraints } from "@/lib/agent/intent-constraints";
 import type { VerifiedActionResult } from "@/lib/agent/verified-action";
@@ -469,6 +469,7 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
       ? "本轮读取范围已收紧，旧交接材料已停用。请说明仅用本轮输入的新目标，或重新明确授权需要继续使用的来源。"
       : null;
     const needsPositioningScope = contract?.taskType === "career_positioning_guidance"
+      || requestsCareerPositioningReview(latestInput)
       || (isCareerPositioningConfirmation(latestInput) && Boolean(conversationMessages.findLast((message) => message.role === "assistant")?.content.includes("来源证据")));
     let sessionDirectives = await buildServerRunContextDirectives({
       principal,
@@ -506,7 +507,10 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
         && !isExplicitGuidedTaskCancel(latestInput)
         && !isConfirmedGuidedTaskSwitch(latestInput)
         && (
-          envelope.kind === "clarify"
+          (envelope.kind === "clarify"
+            // The guided switch confirmation is itself a clarify; surface it instead
+            // of silently locking the user into the current guided task.
+            && !envelope.envelope.audit.some((entry) => entry.startsWith("envelope.guided_switch_confirmation:")))
           || (envelope.kind === "resolved"
             && envelope.envelope.primaryTask
             && envelope.envelope.primaryTask !== guidedTaskType
@@ -687,7 +691,12 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
         reviewConfirmed = true;
       } catch { clarificationQuestion = "定位来源或审阅版本已变化，请先重新展示保存前审阅对象，再明确确认保存。"; }
     }
-    const positioningConfirmation = reviewConfirmed || Boolean(!reviewedPositioning && positioningArtifact?.sourceEvidence.length
+    // LF-13/14 field-scoped approval: the displayed save list is the approval object.
+    const saveApprovalConfirmation = isCareerPositioningSaveApproval(latestInput)
+      && (positioningMessages.length ? positioningMessages : positioningScopeSources).slice(-6).some((message) => message.role === "assistant"
+        && /准备长期保存的字段|待保存字段|准备保存的字段|明确不保存|还没有写入任何地方|确认后才会保存|只留这轮对话|只留本次对话/.test(message.content));
+    const positioningConfirmation = reviewConfirmed || saveApprovalConfirmation
+      || Boolean(!reviewedPositioning && positioningArtifact?.sourceEvidence.length
       && positioningArtifact.sourceEvidence.every((evidence) => displayedPositioning.includes(evidence.evidenceId))
       && displayedPositioning.includes("来源证据"));
     if (positioningConfirmation && !specialistHandoff && !goalHandoff) {
@@ -896,7 +905,13 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
       interviewState: directives?.interviewState,
       interviewRebindAction: directives?.interviewRebindAction || undefined,
       onModelUsage: (report) => { modelUsage = report; },
-      promptContextInjection: [directives ? `${directives.interviewContext}${directives.rebindContext}${directives.guidedDirective}` : "",
+      promptContextInjection: [isProfileFieldReadbackRequest(latestInput)
+        ? "\nProfile read-back (server detected): this turn is a read-back of SAVED profile fields. Call get_profile and restate only the fields it returns. Anything that exists only in this conversation must be labeled 仅本会话、未保存 and must never be described as saved."
+        : "",
+      isZeroStartResumeRequest(latestInput) || isResumeIntakeAnswer(latestInput)
+        ? "\nZero-start CV (server detected): the user has no old CV and no target JD. Do NOT call optimize_resume_section, import_resume, parse_resume or reference-resume tools, and never tell the user to create the CV on another page. Call get_profile for the saved facts, then ask item by item only for the missing necessary fields (contact info etc.) and collect the base CV raw material in this conversation. Never copy a team/reference resume into the user's material."
+        : "",
+      directives ? `${directives.interviewContext}${directives.rebindContext}${directives.guidedDirective}` : "",
         positioningFramework ? `\nPositioning framework (server loaded):\n${positioningFramework}\nUse the conversation's actual user statements. Continue from the latest answer; do not restart or repeat already answered questions. A user constraint or correction is not a completed exploration stage. Preserve unknowns, learning status and personal/team ownership. Give one contextual question or substantive analysis; a tool completion notice is not an answer. Framework loading does not authorize profile or memory writes. If a previous research delegation was denied by policy, do not repeat it this turn; answer the current user message first. Only delegate again when the current user message explicitly re-authorizes that research.\n` : ""].join("\n") || undefined,
       frozenToolCall: applicationFollowup
         ? { name: "get_application_context", args: { id: applicationFollowup.applicationId, offerIntent: applicationFollowup.intent } }
@@ -1337,10 +1352,13 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
       }
     }
     const completionId = modelCompletionId;
+    const reviewSources = responseSources.length ? responseSources
+      : positioningMessages.length ? positioningMessages : positioningScopeSources;
     const positioningReview = !contractRecoveryPending && !terminalToolFailure
-      && contract?.taskType === "career_positioning_guidance" && assistantText.trim()
+      && (contract?.taskType === "career_positioning_guidance" || Boolean(sessionDirectives?.positioningScene))
+      && assistantText.trim()
       && requestsCareerPositioningReview(latestInput)
-      ? buildCareerPositioningReview(responseSources, `run:${input.run.id}:completion:${completionId}:assistant`) : null;
+      ? buildCareerPositioningReview(reviewSources, `run:${input.run.id}:completion:${completionId}:assistant`) : null;
     if (positioningReview) assistantText += "\n\n" + renderCareerPositioningReview(positioningReview);
     if (contract?.taskType === "career_positioning_guidance" && assistantText.trim() && !terminalToolFailure && !positioningGroundingFailure) {
       await publishText(assistantText, true);

@@ -6,6 +6,7 @@ import {
 } from "@/lib/agent/write-intent";
 import { requestsPendingRejectionCandidate } from "@/lib/agent/pending-memory-intent";
 import { hasSessionOnlyIntent } from "@/lib/agent/session-only-intent";
+import { isCareerPositioningSaveApproval } from "@/lib/agent/career-positioning-result";
 import type { TaskWriteDomain } from "@/lib/agent/task-operation";
 
 export type IntentWritePolicy = "forbidden" | "proposal_only" | "allowed";
@@ -67,6 +68,8 @@ export function explicitlyAuthorizedWriteDomains(content: string): ExplicitWrite
   for (const [domain, pattern] of CONFIRMATION_DOMAIN_PATTERNS) {
     if (confirmations.some((clause) => pattern.test(clause))) domains.add(domain);
   }
+  // LF-14: "只保存刚列出的这些字段..." approves the displayed positioning save list.
+  if (isCareerPositioningSaveApproval(content)) domains.add("profile");
   const all = instructions.some((clause) => AUTHORIZATION_ALL_WRITES.test(clause))
     || confirmations.some((clause) => CONFIRM_ALL_WRITES.test(clause));
   const bareConfirmation = confirmations.some((clause) => (

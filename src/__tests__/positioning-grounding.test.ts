@@ -143,6 +143,27 @@ describe("positioning grounding verifier", () => {
       .toEqual({ status: "unavailable", reason: "invalid_response" });
   });
 
+  it("passes tool research payloads to the verifier as evidence", async () => {
+    const model = completion('{"status":"grounded","claims":[]}');
+    const toolMessages = [
+      { role: "user" as const, content: "请研究杭州这三个方向的薪资证据。" },
+      {
+        role: "tool" as const,
+        content: "已完成处理",
+        toolName: "delegate_research",
+        toolResult: { kind: "card", toolName: "delegate_research", uiPayload: {
+          type: "delegation",
+          findings: "阿里国际站平台售后服务（猎聘，2025-12-21）15-30k·15薪，本科3年以上。",
+        } },
+      },
+    ];
+    expect(await verifyPositioningGrounding({ messages: toolMessages, text: safe, complete: model }))
+      .toEqual({ status: "grounded" });
+    const source = JSON.stringify(model.mock.calls[0][0].messages);
+    expect(source).toContain("15-30k");
+    expect(source).toContain("猎聘");
+  });
+
   it("does not ask the verifier to judge an empty conversation", async () => {
     const model = completion('{"status":"unsupported","claims":[{"quote":"用户","reason":"空"}]}');
     expect(await verifyPositioningGrounding({ messages: [], text: safe, complete: model }))
@@ -172,6 +193,19 @@ describe("positioning grounding verifier", () => {
       .toEqual({ status: "unsupported", claims: ["更喜欢梳理归类"],
         claimDetails: [{ quote: "更喜欢梳理归类", reason: "用户未确认被使用" }] });
     expect(model).toHaveBeenCalledTimes(2);
+  });
+
+  it("truncates an oversized conversation to the most recent evidence instead of failing", async () => {
+    const big = Array.from({ length: 60 }, (_, index) => ({
+      role: index % 2 ? "assistant" as const : "user" as const,
+      content: `${index}:`.padEnd(2000, "字"),
+    }));
+    const model = completion('{"status":"grounded","claims":[]}');
+    expect(await verifyPositioningGrounding({ messages: big, text: safe, complete: model }))
+      .toEqual({ status: "grounded" });
+    const source = String(model.mock.calls[0][0].messages[0].content);
+    expect(source.length).toBeLessThan(48_500);
+    expect(source).toContain("59:");
   });
 
   it("does not silently discard prior evidence when the source exceeds the verification limit", async () => {

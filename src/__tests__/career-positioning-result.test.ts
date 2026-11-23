@@ -9,8 +9,45 @@ import {
   scopeCareerPositioningMessages,
   claimsProfileSave,
   correctUnverifiedProfileSaveClaims,
+  requestsCareerPositioningReview,
+  buildApprovedProfileFields,
 } from "@/lib/agent/career-positioning-result";
 import { stableContentHash } from "@/lib/agent/verified-action";
+
+describe("approved profile fields", () => {
+  it("extracts the approved field matrix without age or session-only values", () => {
+    const fields = buildApprovedProfileFields([
+      { role: "user", content: "我叫林澄，26岁。2018年9月到2022年6月在江城学院读信息管理与信息系统本科。2022年7月到2026年8月在禾木服务公司的电商商家服务团队做运营支持专员，因业务调整离职，不是管理岗。平时做商家工单整理、Excel周报、SQL查询和跨部门需求沟通。" },
+      { role: "user", content: "周报流程改进我访谈3位使用者，个人周报从5小时到2小时，开发同事负责上线。" },
+      { role: "user", content: "我 Python 完全不会且没在学，在学的是 React，还没有实际项目。" },
+      { role: "user", content: "SQL的join、group by有工作实践，复杂查询优化不熟；Excel会透视表和Power Query。" },
+      { role: "user", content: "城市杭州优先、宁波备选；正式全职，排除外包派遣；不接受固定996；税前月薪底线18K、目标22K。" },
+      { role: "user", content: "我愿意长期保存已核对的教育/工作时间线、两项目个人贡献和边界、技能实际程度、最后确认的主方向/备选，以及城市、税前月薪底线/目标、正式全职、排除外包派遣、不接受固定996。年龄、经济缓冲、学习时间和情绪担忧只留本会话。" },
+    ]);
+    expect(fields.education.length).toBeGreaterThan(0);
+    expect(fields.work.length).toBeGreaterThan(0);
+    expect(fields.projects.length).toBeGreaterThan(0);
+    expect(fields.skills.join(" ")).toContain("Python");
+    expect(fields.skills.join(" ")).toContain("React");
+    expect(fields.skills.join(" ")).toContain("join、group by");
+    expect(fields.skills.join(" ")).toContain("透视表");
+    expect(fields.conditions.location).toContain("杭州");
+    expect(fields.conditions.salary).toContain("18K");
+    expect(fields.conditions.excluded).toContain("外包");
+    expect(fields.conditions.workHours).toContain("996");
+    expect(JSON.stringify(fields)).not.toContain("26岁");
+    expect(JSON.stringify(fields)).not.toContain("经济缓冲");
+  });
+});
+
+describe("career positioning review request", () => {
+  it("treats a field-by-field save list request as a source review request", () => {
+    expect(requestsCareerPositioningReview(
+      "我愿意长期保存已核对的教育/工作时间线、两项目个人贡献和边界、技能实际程度。请逐字段列给我审阅，没展示的不要保存。",
+    )).toBe(true);
+    expect(requestsCareerPositioningReview("继续问我下一个问题。")).toBe(false);
+  });
+});
 
 describe("career positioning result fallback", () => {
   it("retains a known degree when a later answer denies a different degree and rejects leading questions", () => {
@@ -279,6 +316,8 @@ describe("career positioning result fallback", () => {
   it("recognizes short confirmation replies for saving positioning results", () => {
     expect(isCareerPositioningConfirmation("确认")).toBe(true);
     expect(isCareerPositioningConfirmation("就这个")).toBe(true);
+    expect(isCareerPositioningConfirmation("只保存刚列出的这些字段，经济缓冲和自我怀疑不保存。")).toBe(true);
+    expect(isCareerPositioningConfirmation("经济缓冲和自我怀疑不保存。")).toBe(false);
     expect(isCareerPositioningConfirmation("我想调整一下目标场景")).toBe(false);
   });
 

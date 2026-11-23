@@ -96,6 +96,24 @@ async function handler(
       if (roles.length) summaryParts.push(`目标: ${roles.map(r => r.level ? `${r.role}(${r.level})` : r.role).join(", ")}`);
       const dealBreakers = goals.dealBreakers as string[] | undefined;
       if (dealBreakers?.length) summaryParts.push(`底线: ${dealBreakers.join(", ")}`);
+      // LF-14: read-back of the approved field matrix must come from stored profile data.
+      const approved = goals.approvedProfileFields as {
+        education?: string[]; work?: string[]; projects?: string[]; skills?: string[];
+        directions?: { main?: string; alternatives?: string[] };
+        conditions?: Record<string, string | undefined>;
+      } | undefined;
+      if (approved) {
+        const fields: string[] = [];
+        if (approved.education?.length) fields.push(`教育: ${approved.education.join("；")}`);
+        if (approved.work?.length) fields.push(`工作: ${approved.work.join("；")}`);
+        if (approved.projects?.length) fields.push(`项目: ${approved.projects.join("；")}`);
+        if (approved.skills?.length) fields.push(`技能: ${approved.skills.join("；")}`);
+        if (approved.directions?.main) fields.push(`主方向: ${approved.directions.main}`);
+        if (approved.directions?.alternatives?.length) fields.push(`备选: ${approved.directions.alternatives.join("；")}`);
+        const conditions = Object.values(approved.conditions || {}).filter((value): value is string => Boolean(value));
+        if (conditions.length) fields.push(`求职条件: ${conditions.join("；")}`);
+        if (fields.length) summaryParts.push(`已保存画像字段: ${fields.join(" | ")}`);
+      }
     }
 
     const memoryInput = {

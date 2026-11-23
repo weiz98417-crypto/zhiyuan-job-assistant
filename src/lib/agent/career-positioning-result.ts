@@ -115,7 +115,10 @@ function positioningSourceHash(messages: PositioningMessage[]): string {
 
 export function requestsCareerPositioningReview(text: string): boolean {
   return shouldForceCareerPositioningClose([{ role: "user", content: text }])
-    || /(?:保存前|待保存).{0,12}(?:审阅|核对|字段|对象)|(?:审阅|核对).{0,12}(?:保存对象|画像字段)/.test(text);
+    || /(?:保存前|待保存).{0,12}(?:审阅|核对|字段|对象)|(?:审阅|核对).{0,12}(?:保存对象|画像字段)/.test(text)
+    // LF-13: asking for a field-by-field save list is also a source review request;
+    // the displayed list must carry the positioning evidence IDs for the save gate.
+    || /(?:逐字段|逐项).{0,16}(?:列出|列给|展示|审阅|核对)/.test(text);
 }
 
 export function buildCareerPositioningReview(messages: PositioningMessage[], displayItemId: string): CareerPositioningReview | null {
@@ -163,6 +166,12 @@ const CONFIRM_RE = /^(?:确认|可以|好的|好|就这个|就按这个|按这�
 // closing sentence ("那就按这个保存吧"), but never when negated ("先别保存") or asked as a question.
 const CONFIRM_NEGATION_RE = /(?:先别|别|不要|不用|不想|暂不|暂时不|先不|取消|不保|不改|纠正|修改|改一下|改改|不对|不是|重来|重新|等等|再说)/;
 const CONFIRM_FALLBACK_RE = /(?:确认保存|按这个保存|就按这个|保存这个|保存吧|就这样|这么定|可以保存|保存画像|写入画像|写进画像|确认并交接(?:画像|定位)?(?:更新)?|交接(?:画像|定位)更新)/;
+// LF-13/14: a field-scoped approval of the displayed save list. The trailing
+// "经济缓冲和自我怀疑不保存" excludes specific items, not the whole save.
+const SAVE_APPROVAL_RE = /(?:只|仅)?(?:保存|写入|存)(?:刚|刚才|上面|上述|以下)?(?:列出|展示|确认)?的?(?:这些|那些|的)?(?:字段|信息|内容|事实)/;
+export function isCareerPositioningSaveApproval(text: string): boolean {
+  return SAVE_APPROVAL_RE.test(compact(text));
+}
 
 function compact(text: string): string {
   return text.replace(/\s+/g, " ").trim();
@@ -203,12 +212,23 @@ export function hasUnsupportedPositioningClaims(text: string, messages: Position
   // green-light. Unsourced salary/market figures stated as fact, and asserting
   // absence of experience/tools the user never provided, are hard failures.
   const userText = messages.filter((message) => message.role === "user").map((message) => message.content).join("\n");
+  // Tool research output is a legitimate source for market figures; the LLM verifier
+  // still checks attribution and dates, so the deterministic rule only blocks
+  // numbers that appear in neither the user's own words nor tool evidence.
+  const toolText = messages
+    .filter((message) => message.role === "tool")
+    .map((message) => `${message.content}\n${message.toolResult ? JSON.stringify(message.toolResult) : ""}`)
+    .join("\n");
   const salaryRange = /\d+\s*[–\-~到至]\s*\d+\s*[Kk千]/;
+  const normalizeRangeText = (value: string) => value.replace(/\s+/g, "").replace(/[–~到至]/g, "-").toLowerCase();
+  const sourcedRangeText = normalizeRangeText(`${userText}\n${toolText}`);
+  const unsourcedRange = (text.match(new RegExp(salaryRange.source, "g")) || [])
+    .some((range) => !sourcedRangeText.includes(normalizeRangeText(range)));
   const hedged = /待验证|假设|如需|仅供参考|或许|不确定/.test(text);
   if (!hedged && /(?:落在|大概率|薪资|薪酬|能拿|月薪|年薪| offer ).{0,20}/.test(text)
-    && salaryRange.test(text) && !salaryRange.test(userText)) return true;
+    && unsourcedRange) return true;
   if (!hedged && /(?:岗位密度|岗位供给).{0,12}(?:低于|高于|明显少|明显多)|四年经验都够得着/.test(text)
-    && !/岗位密度|岗位供给/.test(userText)) return true;
+    && !/岗位密度|岗位供给/.test(userText) && !/(?:岗位密度|岗位供给)/.test(toolText)) return true;
   for (const sentence of sentences) {
     if (/(?:是否|有没有|能否|假设|如果|待确认|未知|可能)/.test(sentence)) continue;
     const absence = sentence.match(/(?:没有|没做过|未曾|不具备).{0,14}(?:BI\s*工具|完整的分析|策划|面向商家)/);
@@ -272,7 +292,7 @@ export function isGenericCareerPositioningCompletion(text: string): boolean {
 
 export function isCareerPositioningConfirmation(text: string): boolean {
   const normalized = compact(text);
-  if (CONFIRM_RE.test(normalized)) return true;
+  if (CONFIRM_RE.test(normalized) || isCareerPositioningSaveApproval(normalized)) return true;
   if (!normalized || normalized.length > 24 || CONFIRM_NEGATION_RE.test(normalized) || /[?？]\s*$/.test(normalized)) return false;
   return CONFIRM_FALLBACK_RE.test(normalized);
 }
@@ -484,6 +504,9 @@ function collectUserPositioningEvidence(messages: PositioningMessage[]): Map<str
     }
     let nonPersonalScope = false;
     let exampleScope = false;
+    // A save-scope authorization lists categories to keep; it must not overwrite
+    // the actual condition values stated earlier in the conversation.
+    const saveScopeMessage = /(?:长期保存|逐字段|只留本会话|没展示的不要保存|保存范围)/.test(sourceQuote);
     let personalScope = /^(?:SQL|Excel|Python|React|Power Query)(?:的|会|用|不|最近|完全)/i.test(sourceQuote);
     for (const rawStatement of statements) {
       const statement = rawStatement.trim();
@@ -561,7 +584,9 @@ function collectUserPositioningEvidence(messages: PositioningMessage[]): Map<str
       if (/餐饮培训学校.{0,8}(?:会买单|目标|用户)|(?:我|本人).{0,8}(?:选择|选|目标).{0,8}餐饮培训学校/.test(statement)) record("scenario:training_school", "提出餐饮培训学校作为待验证目标场景");
       if (hasNo996Constraint(statement)) record("constraint:996", "不接受 996");
       else if (/(?:我|本人).{0,8}(?:接受|可以).{0,6}996/.test(statement)) record("constraint:996", "接受 996");
-      if (personalScope && !/^(?:请|先|根据|继续|读取|输出|保留|给我|不要(?:把|将|保存)|未经)/.test(statement)) {
+      const conditionsScope = personalScope
+        || /(?:优先|备选|底线|目标|排除|不接受|正式全职|996|薪资|月薪|城市)/.test(statement);
+      if (conditionsScope && !/^(?:请|先|根据|继续|读取|输出|保留|给我|不要(?:把|将|保存)|未经)/.test(statement)) {
         const statementId = stableContentHash(statement).split(":")[1];
         if (!isAspirational && /(?:任职|工作经历|平时做|离职|不是管理岗|(?:做|任).{0,14}(?:专员|工程师|运营|设计|开发|分析|经理|助理|支持)|在.{0,35}(?:公司|团队).{0,15}(?:做|担任|负责))/.test(statement)) {
           record(`work:${statementId}`, statement);
@@ -574,16 +599,72 @@ function collectUserPositioningEvidence(messages: PositioningMessage[]): Map<str
               : `project:${statementId}`;
           record(topic, statement);
         }
-        if (/(?:优先|备选|只考虑|工作城市|城市|地点)/.test(statement)
-          && !/(?:岗位|职级|技能|方向|公司规模)/.test(statement)) record("constraint:location", statement);
-        if (/(?:薪资|月薪|年薪|薪酬|\d+(?:\.\d+)?\s*[kK万]).{0,20}(?:底线|目标|最低)|(?:底线|目标|最低).{0,12}\d+(?:\.\d+)?\s*[kK万元]/.test(statement)) record("constraint:salary", statement);
-        if (/(?:正式全职|正式员工|全职|兼职|雇佣|劳动合同)/.test(statement)) record("constraint:employment", statement);
-        if (/(?:排除|不接受|不考虑|不要).{0,15}(?:外包|派遣|销售|应酬)/.test(statement)) record("constraint:excluded_work", statement);
+        if (!saveScopeMessage && /(?:优先|备选|只考虑|工作城市|城市|地点)/.test(statement)
+          && !/(?:岗位|职级|技能|方向|公司规模)/.test(statement)) {
+          const prior = facts.get("constraint:location")?.claim;
+          const correction = /(?:只考虑|仅考虑|改为|改成|不再|搬到|换到)/.test(statement);
+          record("constraint:location", !correction && prior && !prior.includes(statement) && !statement.includes(prior)
+            ? `${prior}；${statement}` : statement);
+        }
+        if (!saveScopeMessage && /(?:薪资|月薪|年薪|薪酬|\d+(?:\.\d+)?\s*[kK万]).{0,20}(?:底线|目标|最低)|(?:底线|目标|最低).{0,12}\d+(?:\.\d+)?\s*[kK万元]/.test(statement)) record("constraint:salary", statement);
+        if (!saveScopeMessage && /(?:正式全职|正式员工|全职|兼职|雇佣|劳动合同)/.test(statement)) record("constraint:employment", statement);
+        if (!saveScopeMessage && /(?:排除|不接受|不考虑|不要).{0,15}(?:外包|派遣|销售|应酬)/.test(statement)) record("constraint:excluded_work", statement);
         if (/(?:喜欢|不喜欢|兴趣|擅长|享受)/.test(statement)) record(`preference:${statementId}`, statement);
       }
     }
   });
   return facts;
+}
+
+export function isProfileFieldReadbackRequest(text: string): boolean {
+  return /(?:读回|读出来|读取|核对).{0,16}(?:画像|底线|求职条件|技能限定|已保存)/.test(text)
+    && !/(?:简历|履历|\bcv\b|\bresume\b|\bjd\b|岗位描述)/i.test(text)
+    && !/(?:保存|写入|更新|修改|删除|记录).{0,4}(?:求职|职业|个人)?画像|(?:求职|职业|个人)?画像.{0,4}(?:保存|写入|更新|修改|删除|记录)/.test(text);
+}
+
+/** LF-13/14: the approved field matrix persisted with the profile so read-back can
+ *  come from stored data instead of replaying the conversation. */
+export function buildApprovedProfileFields(messages: PositioningMessage[]): {
+  education: string[];
+  work: string[];
+  projects: string[];
+  skills: string[];
+  directions: { main?: string; alternatives?: string[] };
+  conditions: { location?: string; salary?: string; employment?: string; excluded?: string; workHours?: string };
+} {
+  const fields = {
+    education: [] as string[], work: [] as string[], projects: [] as string[], skills: [] as string[],
+    directions: {} as { main?: string; alternatives?: string[] },
+    conditions: {} as { location?: string; salary?: string; employment?: string; excluded?: string; workHours?: string },
+  };
+  const pushUnique = (bucket: string[], value: string) => {
+    if (value && !bucket.includes(value)) bucket.push(value);
+  };
+  for (const [topic, fact] of collectUserPositioningEvidence(messages)) {
+    if (topic.startsWith("education:")) pushUnique(fields.education, fact.claim);
+    else if (topic.startsWith("work:")) pushUnique(fields.work, fact.claim);
+    else if (topic.startsWith("project:") || topic === "contribution:personal") pushUnique(fields.projects, fact.claim);
+    else if (topic.startsWith("skill:")) {
+      // Keep the user's detailed wording (join/group by, 透视表 …) so read-back
+      // matches the saved profile instead of the collector's coarse label.
+      const skill = topic.slice("skill:".length);
+      const escapedSkill = skill.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const skillClauses = fact.sourceQuote.split(/[，,。；;\n]/).map((item) => item.trim())
+        .filter((item) => new RegExp(escapedSkill, "i").test(item));
+      const clause = skillClauses.find((item) => new RegExp(`^${escapedSkill}(?:的|会|不|有|刚|完|：|:)`, "i").test(item))
+        || skillClauses.find((item) => /(?:精通|熟练|会|不熟|没|在学|入门|join|group by|透视表|工作实践)/.test(item))
+        || skillClauses[0];
+      const detail = clause ? clause.replace(new RegExp(`^\\s*(?:我|本人)?\\s*${skill.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*的?\\s*`, "i"), "").trim() : "";
+      pushUnique(fields.skills, detail ? `${skill}：${detail}` : fact.claim);
+    }
+    else if (topic === "goal:selected_role") fields.directions.main = fact.claim;
+    else if (topic === "constraint:location") fields.conditions.location = fact.claim;
+    else if (topic === "constraint:salary") fields.conditions.salary = fact.claim;
+    else if (topic === "constraint:employment") fields.conditions.employment = fact.claim;
+    else if (topic === "constraint:excluded_work") fields.conditions.excluded = fact.claim;
+    else if (topic === "constraint:996") fields.conditions.workHours = fact.claim;
+  }
+  return fields;
 }
 
 export function buildCareerPositioningFallback(params: {

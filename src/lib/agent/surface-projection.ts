@@ -178,11 +178,14 @@ const SAFE_NESTED_FIELDS = new Set([
   "structure", "specificity", "highlight", "timing",
   "effectiveEvidence", "mainGaps", "stateVerdict", "betterStructure",
   "quote", "reasonLabel", "freeText", "candidateId", "ledgerStatus", "parse",
+  // LF-14: approved profile field matrix must survive projection for read-back.
+  "approvedProfileFields", "education", "work", "projects", "skills", "directions", "conditions", "alternatives", "workHours", "excluded",
+  "targetRoles", "positioningSummary", "positioningEvidence", "positioningSourceEvidence", "positioningScenario", "positioningMvp", "level",
 ]);
 
 const HIDDEN_KEY = /^(raw|data|result|params?|arguments?|prompt|system|stack|trace|llm|internal|toolContext|sourceText)$/i;
 const HIDDEN_KEY_FRAGMENT = /(prompt|internal|secret|credential|authorization|token|password|raw|stack|trace)/i;
-const SENSITIVE_TEXT = /(chain[- ]?of[- ]?thought|思维链|system prompt|系统提示词|api[_ -]?key|password|authorization|secret|开始阶段|自我定位引导完成|职业方向探索)/i;
+const SENSITIVE_TEXT = /(chain[- ]?of[- ]?thought|思维链|system prompt|系统提示词|api[_ -]?key|password|authorization|secret|开始阶段|自我定位引导完成)/i;
 const SENSITIVE_VALUE = /(?:bearer\s+[a-z0-9._-]{12,}|sk-[a-z0-9_-]{12,}|postgres(?:ql)?:\/\/[^\s]+|-----begin [^-]+ key-----|[a-z0-9+/]{180,}={0,2})/i;
 
 export function projectToolResultForUser(input: {

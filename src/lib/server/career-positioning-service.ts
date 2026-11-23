@@ -1,10 +1,11 @@
 import type { ExecutionPrincipal } from "@/lib/agent/runtime/durable-agent-run";
 import { loadExecutionConversation } from "@/lib/agent/runtime/execution-session-service";
 import { getDataRepositories } from "@/lib/data-repositories";
-import { isCareerPositioningConfirmation, buildCareerPositioningArtifact, parseCareerPositioningScene, parseCareerPositioningReview, verifyCareerPositioningReview, scopeCareerPositioningMessages, verifyCareerPositioningSources, type CareerPositioningScene, type PositioningMessage } from "@/lib/agent/career-positioning-result";
+import { isCareerPositioningConfirmation, buildCareerPositioningArtifact, buildApprovedProfileFields, parseCareerPositioningScene, parseCareerPositioningReview, verifyCareerPositioningReview, scopeCareerPositioningMessages, verifyCareerPositioningSources, type CareerPositioningScene, type PositioningMessage } from "@/lib/agent/career-positioning-result";
 import { stableContentHash } from "@/lib/agent/verified-action";
 import { createHash } from "node:crypto";
 import { permitsProfileSignalCapture } from "@/lib/agent/profile-signal-capture-policy";
+import { redactSessionOnlyProfileText } from "@/lib/agent/session-only-redaction";
 import { acquireProfileCaptureScope } from "@/lib/server/profile-capture-lifecycle";
 import { withPostgresClient } from "@/lib/postgres";
 
@@ -124,19 +125,49 @@ async function persistCareerPositioning(principal: ExecutionPrincipal, input: {
   const data = parseObject(current?.data_json);
   const currentGoals = parseObject(current?.goals_json);
   const confirmationHash = createHash("sha256").update(canonical({ conversationId: input.conversationId, sourceEvidence: artifact.sourceEvidence, targetRoles: artifact.targetRoles })).digest("hex");
+  // LF-13/14: session-only values stay out of the stored profile, including the
+  // source quotes that get copied into evidence.
+  const storedSourceEvidence = artifact.sourceEvidence.map((item) => ({
+    ...item,
+    claim: redactSessionOnlyProfileText(String(item.claim || "")),
+    sourceQuote: redactSessionOnlyProfileText(String(item.sourceQuote || "")),
+    ...(item.contextQuote ? { contextQuote: redactSessionOnlyProfileText(item.contextQuote) } : {}),
+  }));
+  const approvedFields = buildApprovedProfileFields(sourceMessages.flatMap((message) =>
+    message.role === "user" || message.role === "assistant" || message.role === "tool"
+      ? [{ role: message.role, content: message.content, itemId: message.itemId || message.id, toolName: message.toolName, toolResult: message.toolResult }] : []));
+  const redactFields = (list: string[]) => list.map(redactSessionOnlyProfileText);
   const goals = {
     ...currentGoals,
+    approvedProfileFields: {
+      education: redactFields(approvedFields.education),
+      work: redactFields(approvedFields.work),
+      projects: redactFields(approvedFields.projects),
+      skills: redactFields(approvedFields.skills),
+      directions: {
+        ...approvedFields.directions,
+        ...(approvedFields.directions.main ? { main: redactSessionOnlyProfileText(approvedFields.directions.main) } : {}),
+        ...(approvedFields.directions.alternatives ? { alternatives: redactFields(approvedFields.directions.alternatives) } : {}),
+      },
+      conditions: Object.fromEntries(Object.entries(approvedFields.conditions)
+        .filter(([, value]) => typeof value === "string" && value)
+        .map(([key, value]) => [key, redactSessionOnlyProfileText(String(value))])),
+    },
     targetRoles: artifact.targetRoles,
-    positioningSummary: artifact.positioningSummary,
-    positioningEvidence: artifact.evidence,
-    positioningSourceEvidence: artifact.sourceEvidence,
-    positioningScenario: artifact.targetScenario,
-    positioningMvp: artifact.mvp,
-    nextActions: artifact.nextActions,
+    positioningSummary: redactSessionOnlyProfileText(artifact.positioningSummary),
+    positioningEvidence: artifact.evidence.map(redactSessionOnlyProfileText),
+    positioningSourceEvidence: storedSourceEvidence,
+    positioningScenario: redactSessionOnlyProfileText(artifact.targetScenario),
+    positioningMvp: redactSessionOnlyProfileText(artifact.mvp),
+    nextActions: artifact.nextActions.map(redactSessionOnlyProfileText),
     positioningConfirmationHash: confirmationHash,
   };
   const history = parseArray(current?.history_json);
-  if (currentGoals.positioningConfirmationHash !== confirmationHash) history.push(artifact.historyEntry);
+  if (currentGoals.positioningConfirmationHash !== confirmationHash) history.push({
+    ...artifact.historyEntry,
+    event: redactSessionOnlyProfileText(artifact.historyEntry.event),
+    changes: artifact.historyEntry.changes.map(redactSessionOnlyProfileText),
+  });
   await repositories.profiles.upsert(principal.userId, JSON.stringify(data), JSON.stringify(history), JSON.stringify(goals));
   const readBack = await repositories.profiles.get(principal.userId);
   if (!readBack || canonical(parseObject(readBack.data_json)) !== canonical(data)
@@ -145,8 +176,9 @@ async function persistCareerPositioning(principal: ExecutionPrincipal, input: {
     throw new Error("画像写入后读回校验失败，定位来源或原有画像不一致");
   }
   const signalContent = {
-    role: artifact.roleSignal.role, reason: artifact.roleSignal.reason, evidence: artifact.roleSignal.evidence,
-    confidence: artifact.roleSignal.confidence, sourceEvidence: artifact.sourceEvidence,
+    role: artifact.roleSignal.role, reason: redactSessionOnlyProfileText(artifact.roleSignal.reason),
+    evidence: redactSessionOnlyProfileText(artifact.roleSignal.evidence || ""),
+    confidence: artifact.roleSignal.confidence, sourceEvidence: storedSourceEvidence,
     provenanceCategory: "hypothesis", status: "confirmed", confirmationHash,
   };
   const signalQuery = { source: "dingwei", signal_type: "role_preference", limit: 100 };

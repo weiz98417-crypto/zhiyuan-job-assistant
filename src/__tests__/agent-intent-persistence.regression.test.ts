@@ -57,6 +57,15 @@ describe("cross-run intent write restrictions", () => {
     })).toMatchObject({ allowed: true });
   });
 
+  it("releases the profile boundary for a field-scoped save approval", () => {
+    const constraints = resolveConversationIntentConstraints([
+      "现在先聊，未经我明确确认，不要把这些信息保存到长期画像或记忆里。",
+      "我愿意长期保存已核对的教育/工作时间线、两项目个人贡献和边界、技能实际程度、最后确认的主方向/备选。请逐字段列给我审阅，没展示的不要保存。",
+      "只保存刚列出的这些字段，经济缓冲和自我怀疑不保存。",
+    ]);
+    expect(constraints).toMatchObject({ writePolicy: "allowed", noProfileWrite: false });
+  });
+
   it("does not require an approval gate for a read-only operation", () => {
     const contract = buildContractForTask("offer_evaluation", "比较这两个Offer，任何写入前先审批。", undefined, {
       writePolicy: "forbidden", noProfileWrite: false, noResumeWrite: false, noReferenceResumeWrite: false,
