@@ -163,7 +163,7 @@ export class PostgresAgentRunStore implements AgentRunStore {
     return this.withClient(async (client) => {
       await client.query("BEGIN");
       try {
-        const now = command.now || new Date();
+        const now = command.now ?? null;
         const leaseMs = command.leaseMs ?? 30_000;
         const candidate = await client.query(`
           SELECT candidate.id
@@ -174,7 +174,7 @@ export class PostgresAgentRunStore implements AgentRunStore {
               SELECT 1 FROM agent_runtime_controls control
               WHERE control.id = 'global' AND control.claims_paused = TRUE
             )
-            AND candidate.wake_at <= $1
+            AND candidate.wake_at <= COALESCE($1::timestamptz, now())
             AND (
               candidate.task_type <> 'delegated_research'
               OR candidate.status = 'cancel_requested'
@@ -190,7 +190,7 @@ export class PostgresAgentRunStore implements AgentRunStore {
                     AND parent.legacy = FALSE
                     AND parent.status IN ('running', 'recovering')
                     AND parent.owner_id IS NOT NULL
-                    AND parent.lease_expires_at > $1
+                    AND parent.lease_expires_at > COALESCE($1::timestamptz, now())
                 )
               )
             )
@@ -199,7 +199,7 @@ export class PostgresAgentRunStore implements AgentRunStore {
               OR (candidate.status = 'cancel_requested' AND candidate.owner_id IS NULL)
               OR (
                 candidate.status IN ('running', 'recovering', 'verifying', 'cancel_requested')
-                AND candidate.lease_expires_at <= $1
+                AND candidate.lease_expires_at <= COALESCE($1::timestamptz, now())
               )
             )
             AND NOT EXISTS (
@@ -209,7 +209,7 @@ export class PostgresAgentRunStore implements AgentRunStore {
                 AND active.id <> candidate.id
                 AND active.legacy = FALSE
                 AND active.status IN ('running', 'recovering', 'verifying', 'cancel_requested')
-                AND active.lease_expires_at > $1
+                AND active.lease_expires_at > COALESCE($1::timestamptz, now())
                 AND NOT (
                   candidate.task_type = 'delegated_research'
                   AND candidate.runtime_mode = 'worker_readonly'
@@ -223,7 +223,7 @@ export class PostgresAgentRunStore implements AgentRunStore {
                       AND parent.legacy = FALSE
                       AND parent.status IN ('running', 'recovering')
                       AND parent.owner_id IS NOT NULL
-                      AND parent.lease_expires_at > $1
+                      AND parent.lease_expires_at > COALESCE($1::timestamptz, now())
                   )
                   AND (
                     active.id = candidate.parent_run_id
@@ -247,11 +247,11 @@ export class PostgresAgentRunStore implements AgentRunStore {
           SET status = CASE WHEN status = 'queued' THEN 'running' ELSE status END,
               owner_id = $2,
               fencing_token = fencing_token + 1,
-              heartbeat_at = $3::timestamptz,
-              lease_expires_at = $3::timestamptz + ($4::integer * interval '1 millisecond'),
+              heartbeat_at = COALESCE($3::timestamptz, now()),
+              lease_expires_at = COALESCE($3::timestamptz, now()) + ($4::integer * interval '1 millisecond'),
               snapshot_version = snapshot_version + 1,
               event_sequence = event_sequence + 1,
-              updated_at = $3::timestamptz
+              updated_at = COALESCE($3::timestamptz, now())
           WHERE id = $1
           RETURNING *
         `, [candidate.rows[0].id, command.workerId, now, leaseMs]);
@@ -995,12 +995,12 @@ export class PostgresAgentRunStore implements AgentRunStore {
 
   async heartbeat(command: HeartbeatAgentRunCommand): Promise<AgentRunSnapshot> {
     return this.withClient(async (client) => {
-      const now = command.now || new Date();
+      const now = command.now ?? null;
       const result = await client.query(`
         UPDATE agent_runs
-        SET heartbeat_at = $4::timestamptz,
-            lease_expires_at = $4::timestamptz + ($5::integer * interval '1 millisecond'),
-            updated_at = $4::timestamptz
+        SET heartbeat_at = COALESCE($4::timestamptz, now()),
+            lease_expires_at = COALESCE($4::timestamptz, now()) + ($5::integer * interval '1 millisecond'),
+            updated_at = COALESCE($4::timestamptz, now())
         WHERE id = $1
           AND owner_id = $2
           AND fencing_token = $3

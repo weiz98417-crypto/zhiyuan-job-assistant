@@ -70,7 +70,16 @@ export class ResearchDelegationService {
     const optionalAuthorized = /(?:可选|辅助|补充|optional|supporting).{0,20}(?:研究|委派|委托|research|delegate)/i.test(quote);
     const dependency = program.researchDependency === "supporting" && optionalAuthorized && params.dependency !== "required" ? "supporting" : "required";
     if (params.dependency !== undefined && params.dependency !== dependency) throw new Error("研究依赖等级必须符合 Program 和用户授权，不能由模型降级");
-    const availableRefs = checkpoint?.factRefs || [];
+    const availableRefs = [...(checkpoint?.factRefs || [])];
+  if (process.env.DB_DRIVER === "postgres" && process.env.DATABASE_URL) {
+    const { PostgresRunContextSource } = await import("@/lib/agent/runtime/postgres-run-context-source");
+    const currentFacts = await new PostgresRunContextSource().load({ userId: parent!.userId }, parent!.id, effectiveReadScope);
+    for (const ref of currentFacts.factRefs) {
+      if (!availableRefs.some((entry) => entry.id === ref.id && entry.hash === ref.hash && entry.version === ref.version)) {
+        availableRefs.push(ref);
+      }
+    }
+  }
     const requested = params.source_artifact_ids;
     if (requested !== undefined && (!Array.isArray(requested) || requested.some((value) => typeof value !== "string"))) throw new Error("研究来源必须是已绑定材料的 ID 集合");
     const sourceArtifactIds = [...new Set([turnId, ...((requested === undefined ? availableRefs.map((ref) => ref.id) : requested) as string[])])].sort();

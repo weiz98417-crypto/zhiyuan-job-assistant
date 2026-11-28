@@ -24,7 +24,7 @@ export class PostgresAgentBackgroundJobStore implements AgentBackgroundJobStore 
       const inserted = await client.query(`
         INSERT INTO agent_background_jobs (
           id, run_id, tool_attempt_id, user_id, job_type, handle_json, wake_at
-        ) VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7)
+        ) VALUES ($1, $2, $3, $4, $5, $6::jsonb, COALESCE($7::timestamptz, now()))
         ON CONFLICT (id) DO NOTHING
         RETURNING *
       `, [
@@ -34,7 +34,7 @@ export class PostgresAgentBackgroundJobStore implements AgentBackgroundJobStore 
         principal.userId,
         command.jobType,
         json(command.handle || {}),
-        command.wakeAt || new Date(),
+        command.wakeAt || null,
       ]);
       if (inserted.rows[0]) return normalizeJob(inserted.rows[0]);
       const existing = await client.query(
@@ -50,15 +50,15 @@ export class PostgresAgentBackgroundJobStore implements AgentBackgroundJobStore 
     return this.withClient(async (client) => {
       await client.query("BEGIN");
       try {
-        const now = command.now || new Date();
+        const now = command.now ?? null;
         const leaseMs = Math.max(1, command.leaseMs || 30_000);
         const candidate = await client.query(`
           SELECT id
           FROM agent_background_jobs
-          WHERE wake_at <= $1
+          WHERE wake_at <= COALESCE($1::timestamptz, now())
             AND (
               status IN ('queued', 'waiting')
-              OR (status = 'running' AND lease_expires_at <= $1)
+              OR (status = 'running' AND lease_expires_at <= COALESCE($1::timestamptz, now()))
               OR (status = 'cancel_requested' AND owner_id IS NULL)
             )
           ORDER BY wake_at ASC, created_at ASC
@@ -74,8 +74,8 @@ export class PostgresAgentBackgroundJobStore implements AgentBackgroundJobStore 
           SET status = CASE WHEN status = 'cancel_requested' THEN status ELSE 'running' END,
               owner_id = $2,
               fencing_token = fencing_token + 1,
-              lease_expires_at = $3::timestamptz + ($4::integer * interval '1 millisecond'),
-              updated_at = $3::timestamptz
+              lease_expires_at = COALESCE($3::timestamptz, now()) + ($4::integer * interval '1 millisecond'),
+              updated_at = COALESCE($3::timestamptz, now())
           WHERE id = $1
           RETURNING *
         `, [candidate.rows[0].id, command.workerId, now, leaseMs]);
@@ -146,10 +146,10 @@ export class PostgresAgentBackgroundJobStore implements AgentBackgroundJobStore 
 
   async heartbeat(command: HeartbeatAgentBackgroundJobCommand): Promise<AgentBackgroundJobSnapshot> {
     return this.withClient(async (client) => {
-      const now = command.now || new Date();
+      const now = command.now ?? null;
       const updated = await client.query(`
         UPDATE agent_background_jobs
-        SET lease_expires_at = $4::timestamptz + ($5::integer * interval '1 millisecond'), updated_at = $4::timestamptz
+        SET lease_expires_at = COALESCE($4::timestamptz, now()) + ($5::integer * interval '1 millisecond'), updated_at = COALESCE($4::timestamptz, now())
         WHERE id = $1 AND owner_id = $2 AND fencing_token = $3 AND status = 'running'
         RETURNING *
       `, [command.jobId, command.workerId, command.fencingToken, now, Math.max(1, command.leaseMs || 30_000)]);

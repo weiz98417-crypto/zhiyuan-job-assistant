@@ -10,6 +10,7 @@ import {
   inferTaskFromImageClarificationReply,
   inferRequestedTaskFromText,
   isAmbiguousGuidedFollowUp,
+  isBaseResumeDraftRevisionRequest,
   isExplicitGuidedTaskCancel,
   isConfirmedGuidedTaskSwitch,
   isGuidedSessionActive,
@@ -79,20 +80,28 @@ export function getJobDiscoveryIntent(content: string): {
     return { intent: false, requiresClarification: false, changeBatch: false };
   }
 
-  const requiresClarification = !changeBatch && !hasJobDiscoveryCriteria(text);
+  const missing = missingDiscoveryCriteria(text);
+  const requiresClarification = !changeBatch && missing.role;
   return {
     intent: true,
     requiresClarification,
     clarificationQuestion: requiresClarification
-      ? "你想发现什么方向的岗位？请告诉我岗位关键词、城市和数量上限，我会先给你确认卡。"
+      ? `要生成条件确认卡，还差：岗位关键词（按已确认方向，用什么关键词搜）${missing.count ? "；本轮数量上限（最多想看几个岗位）" : ""}。其他条件我会保留。`
       : undefined,
     changeBatch,
   };
 }
 
+function missingDiscoveryCriteria(text: string): { role: boolean; count: boolean } {
+  if (/^确认开始岗位发现\s*\[条件凭据:[a-f0-9]{64}\]\s*$/.test(text.trim())) return { role: false, count: false };
+  return {
+    role: !/(AI|Agent|大模型|产品|运营|开发|测试|算法|销售|市场|设计|数据|增长|策略|商业|用户|平台|B端|C端|经理|助理|工程师|分析|专员|负责人|实习|校招|社招)/i.test(text),
+    count: !/\d+\s*(个|条|份|家|职位|岗位)|(?:数量上限|数量)\s*\d+/i.test(text),
+  };
+}
+
 function hasJobDiscoveryCriteria(text: string): boolean {
-  if (/^确认开始岗位发现\s*\[条件凭据:[a-f0-9]{64}\]\s*$/.test(text.trim())) return true;
-  return /(AI|Agent|大模型|产品|运营|数据|增长|策略|商业|用户|平台|B端|C端|经理|实习|校招|社招|北京|上海|深圳|广州|杭州|成都|南京|苏州|武汉|远程|\d+\s*(个|条|份|家)|top\s*\d+)/i.test(text);
+  return !missingDiscoveryCriteria(text).role;
 }
 
 function isResumeProposalIntent(content: string): boolean {
@@ -171,6 +180,26 @@ export function routeAgentTask(input: {
     return buildRouteDecision({ taskType: "offer_evaluation", auditSummary: "application_offer_followup" });
   }
 
+  if (/\bexport_file\b/i.test(content) && /导出文件|导出/.test(content)) {
+    return buildRouteDecision({ taskType: "file_export", auditSummary: "intent:file_export_tool" });
+  }
+
+  if (/\b(?:preview_offer_decision|record_offer_decision)\b/i.test(content)
+    || /(?:记录|保存).{0,8}(?:选择|决定)|(?:决定|选定|选择).{0,4}[AB](?:\s*v\d+)?/i.test(content)) {
+    return buildRouteDecision({ taskType: "offer_evaluation", auditSummary: "intent:offer_decision" });
+  }
+
+  if (/\b(?:compare_offers_deep|generate_offer_hr_question_list|generate_offer_negotiation_strategy)\b/i.test(content)
+    && !/\bofferReportId\s*=/i.test(content)) {
+    return buildRouteDecision({ taskType: "offer_evaluation", auditSummary: "intent:offer_assist_tool" });
+  }
+
+  if (/\bofferId\s*[=:：]?\s*\d+/i.test(content)
+    && (/\b(?:preview_offer_correction|apply_offer_correction)\b/i.test(content)
+      || /\bA-(?:CORRECTION|NEGOTIATION)-v\d+/i.test(content))) {
+    return buildRouteDecision({ taskType: "offer_evaluation", auditSummary: "intent:offer_correction" });
+  }
+
   if (negatedWriteTarget && !input.envelopeTask
     && !(isGuidedSessionActive(activeTask) && !isExplicitGuidedTaskCancel(content)
       && (!requestedTaskType || requestedTaskType === activeTask.taskType))) {
@@ -197,6 +226,16 @@ export function routeAgentTask(input: {
         imageDecision,
         resumeEditMode: isDraftOnlyResumeIntent(content) ? "draft_only" : "propose",
         auditSummary: "intent:resume_edit:proposal_only",
+      });
+    }
+    // LF-19: "先不应用" scopes a base-draft revision to the draft; it is not a
+    // request to read the resume or a ban on persisting a new draft version.
+    if (negatedWriteTarget === "resume" && isBaseResumeDraftRevisionRequest(content)) {
+      return buildRouteDecision({
+        taskType: "resume_edit",
+        imageDecision,
+        resumeEditMode: "draft_only",
+        auditSummary: "intent:resume_edit:base_draft_revision:no_formal_write",
       });
     }
     return buildRouteDecision({
@@ -380,6 +419,18 @@ export function routeAgentTask(input: {
         : jobDiscoveryIntent.requiresClarification
           ? "intent:job_search:needs_criteria"
           : "intent:job_search",
+    });
+  }
+
+  // A revision of a named saved base draft stays draft-only even when the
+  // envelope already resolved resume_edit; the envelope must not widen it to a
+  // formal proposal.
+  if (requestedTaskType === "resume_edit" && isBaseResumeDraftRevisionRequest(content)) {
+    return buildRouteDecision({
+      taskType: "resume_edit",
+      imageDecision,
+      resumeEditMode: "draft_only",
+      auditSummary: "intent:resume_edit:base_draft_revision",
     });
   }
 

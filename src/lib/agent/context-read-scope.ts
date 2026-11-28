@@ -93,7 +93,7 @@ export function contextToolAllowed(scope: ContextReadScope | undefined, tool: st
     : sources.every((source) => contextSourceAllowed(scope, source)));
 }
 
-const PUBLIC_TOOLS = ["web_search", "fetch_jd_content", "get_weather", "search_place", "parse_resume", "decode_black_market_terms", "search_jobs"];
+const PUBLIC_TOOLS = ["web_search", "fetch_jd_content", "get_weather", "search_place", "parse_resume", "decode_black_market_terms", "search_jobs", "export_file"];
 export function contextToolSources(tool: string, params: Record<string, unknown> = {}): PrivateContextSource[] {
   if (tool === "get_profile") return ["profile", "cv", "reference_resume", "memory"];
   if (PUBLIC_TOOLS.includes(tool)) return [];
@@ -101,6 +101,9 @@ export function contextToolSources(tool: string, params: Record<string, unknown>
     const path = String(params.path || params.file || "");
     return [/参考|reference/i.test(path) ? "reference_resume" : /简历|resume|\bcv\b/i.test(path) ? "cv" : "project_file"];
   }
+  if (tool === "read_base_resume_draft" || tool === "revise_base_resume_draft" || tool === "apply_base_resume_draft" || tool === "export_base_resume") return ["cv"];
+  if (tool === "get_scan_status") return ["jd"];
+  if (tool === "preview_offer_decision" || tool === "record_offer_decision") return ["offer_report", "application"];
   if (tool === "delegate_research" || tool === "transfer_to_agent") return [...PRIVATE_CONTEXT_SOURCES];
   const source: PrivateContextSource | undefined = /reference/.test(tool) ? "reference_resume"
     : /profile|positioning|directions/.test(tool) ? "profile"

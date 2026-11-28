@@ -1,6 +1,8 @@
 import { getApplicationContext } from "@/lib/application-workflow";
 import type { ApplicationContextInput } from "@/lib/application-workflow";
+import { withApplicationEntities } from "@/lib/server/application-entity-service";
 import type { ToolDefinition, ToolExecutionContext, ToolResult } from "../types";
+import { nullableOfferNumber, parseProbationPayRate } from "@/lib/offer-conditions";
 
 async function handler(params: Record<string, unknown>, context?: ToolExecutionContext): Promise<ToolResult> {
   const sp = new URLSearchParams();
@@ -17,6 +19,9 @@ async function handler(params: Record<string, unknown>, context?: ToolExecutionC
       return { success: false, data: json, error: json.error || "读取投递上下文失败", errorCategory: "permanent" };
     }
     const ctx = json.data || {};
+    if (context?.principal && ctx.application?.id) {
+      ctx.application = (await withApplicationEntities([ctx.application], context.principal.userId))[0];
+    }
     const app = ctx.application || {};
     return {
       success: true,
@@ -43,6 +48,8 @@ function applicationEvidenceSummary(ctx: Awaited<ReturnType<typeof getApplicatio
     annualBonus: offer.annual_bonus, annualBonusUnit: offer.annual_bonus_unit, bonusGuarantee: offer.bonus_guarantee,
     socialInsurance: offer.has_social_insurance, housingFundRate: offer.housing_fund_rate,
     probationMonths: offer.probation_months,
+    probationPayRate: nullableOfferNumber(offer.probation_pay_rate ?? offerBenefits(offer).probationPayRate)
+      ?? parseProbationPayRate(String(offerBenefits(offer).rawText || "")),
     workCity: offer.location, employmentType: offer.employment_form,
     report: report ? { id: report.id, summary: bounded(report.summary, 800),
       missingInfo: report.missing_info_json, negotiationLevers: report.negotiation_levers_json, hrQuestions: report.hr_questions_json } : null,
@@ -56,6 +63,15 @@ function applicationEvidenceSummary(ctx: Awaited<ReturnType<typeof getApplicatio
     jd: ctx.jd ? { id: ctx.jd.id, sourceUrl: ctx.jd.source_url, body: bounded(ctx.jd.body, 2_000) } : null,
     report: ctx.report ? { reportNum: ctx.report.report_num, blocks: bounded(ctx.report.blocks_json, 2_000) } : null,
   });
+}
+
+function offerBenefits(offer: Record<string, unknown>): Record<string, unknown> {
+  try {
+    const value = typeof offer.benefits_json === "string" ? JSON.parse(offer.benefits_json) : offer.benefits_json;
+    return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
+  } catch {
+    return {};
+  }
 }
 
 function bounded(value: unknown, max: number): string {

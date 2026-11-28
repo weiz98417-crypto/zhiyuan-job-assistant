@@ -151,6 +151,7 @@ export interface Offer {
   housingFundRate: number | null;
   options?: string;
   probationMonths: number | null;
+  probationPayRate?: number | null;
   startDate?: string;
   otherBenefits?: string;
   applicationId?: number;
@@ -167,6 +168,8 @@ export interface Offer {
   cityCostLevel?: "low" | "medium" | "high" | "very_high" | "unknown";
   jobNature?: string;
   latestReportId?: number;
+  version?: string;
+  benefits?: Record<string, unknown>;
   updatedAt?: string;
 }
 
@@ -207,6 +210,7 @@ export interface OfferSnapshot {
   socialInsuranceBaseK?: number;
   housingFundRate: number | null;
   probationMonths: number | null;
+  probationPayRate?: number | null;
   startDate?: string;
   otherBenefits?: string;
   options?: string;
@@ -222,6 +226,7 @@ export interface OfferSnapshot {
   jobNature?: string;
   applicationId?: number;
   sourceLabel?: string;
+  sourceText?: string;
   evaluatedAt?: string;
 }
 

@@ -4,8 +4,11 @@ import {
   type AgentTaskType,
 } from "@/lib/agent/task-contract";
 import {
+  isBaseResumeDraftApplyRequest,
   isBaseResumeDraftRequest,
+  isBaseResumeDraftRevisionRequest,
   isGuidedSessionActive,
+  isInterviewSessionStartRequest,
   isResumeIntakeAnswer,
   isZeroStartResumeRequest,
   taskAgentId,
@@ -124,7 +127,44 @@ const BASE_DRAFT_ALLOWED_TOOLS = new Set([
   "check_ats_compatibility",
 ]);
 
+const BASE_DRAFT_REVISION_ALLOWED_TOOLS = new Set([
+  "read_base_resume_draft",
+  "revise_base_resume_draft",
+]);
+
+const BASE_DRAFT_RESEARCH_ALLOWED_TOOLS = new Set([
+  "delegate_research",
+  "get_application_context",
+  "read_file",
+  "get_recent_jd_context",
+]);
+
+const BASE_DRAFT_APPLY_ALLOWED_TOOLS = new Set([
+  "read_base_resume_draft",
+  "apply_base_resume_draft",
+]);
+
 function specializeResumeEditRoute(route: AgentTaskRouteDecision, target: string): AgentTaskRouteDecision {
+  if (route.taskType === "resume_edit" && isBaseResumeDraftApplyRequest(target)) {
+    return {
+      ...route,
+      resumeEditMode: "apply",
+      allowedTools: route.allowedTools.filter((tool) => BASE_DRAFT_APPLY_ALLOWED_TOOLS.has(tool)),
+      auditSummary: `${route.auditSummary}:base_draft_apply`,
+    };
+  }
+  if (route.taskType === "resume_edit" && isBaseResumeDraftRevisionRequest(target)) {
+    const expertResearch = /(?:委派|委托|delegate_research|岗位(?:评估)?专家)/i.test(target)
+      && /(?:研究|核对|分析|调研|解释)/i.test(target)
+      && !/[?？]|什么是|什么意思|如何|怎么/i.test(target);
+    return {
+      ...route,
+      resumeEditMode: "draft_only",
+      allowedTools: route.allowedTools.filter((tool) => BASE_DRAFT_REVISION_ALLOWED_TOOLS.has(tool)
+        || expertResearch && BASE_DRAFT_RESEARCH_ALLOWED_TOOLS.has(tool)),
+      auditSummary: `${route.auditSummary}:base_draft_revision`,
+    };
+  }
   if (route.taskType === "resume_edit" && isBaseResumeDraftRequest(target)) {
     return {
       ...route,
@@ -300,6 +340,10 @@ export function createServerOwnedContract(
 ): AgentTaskContract {
   route = specializeResumeEditRoute(route, target);
   const applicationFollowup = taskType === "offer_evaluation" && readApplicationOfferFollowup(target);
+  const offerCorrectionApply = taskType === "offer_evaluation"
+    && /\bapply_offer_correction\b/i.test(target)
+    && /\bpreviewHash\s*[=:：]\s*[a-f0-9]{64}\b/i.test(target)
+    && /\bconfirmed\s*[=:：]\s*true\b/i.test(target);
   if (applicationFollowup) intentConstraints = { ...intentConstraints, writePolicy: "forbidden",
     noProfileWrite: true, noResumeWrite: true, noReferenceResumeWrite: true };
   const requiresClarification = route.requiresClarification;
@@ -330,6 +374,7 @@ export function createServerOwnedContract(
       ? ["clarification question asked"]
       : zeroStartCv ? ["answer generated"]
       : applicationFollowup ? ["application context bound", "operation response generated"]
+      : offerCorrectionApply ? ["offer correction read-back verification passes"]
       : draftOnly
         ? ["draft generated", "draft read-back verification passes"]
         : undefined,
@@ -337,6 +382,7 @@ export function createServerOwnedContract(
       ? ["user_intent_clarification"]
       : zeroStartCv ? []
       : applicationFollowup ? ["application_owner_and_id", "source_grounded_response", "read_only"]
+      : offerCorrectionApply ? ["offer_read_back"]
       : draftOnly
         ? ["draft_read_back"]
         : undefined,
@@ -403,6 +449,13 @@ export function constrainTaskContract(contract: AgentTaskContract, constraints: 
       params: toolName === "mine_profile" ? { action: "start" } : undefined,
     }).allowed
   ));
+  if (contract.taskType === "interview_coaching" && isInterviewSessionStartRequest(intentText)) {
+    boundedContract.routing!.allowedTools = [...new Set([
+      ...boundedContract.routing!.allowedTools,
+      "prepare_interview_full",
+      "start_interview_session",
+    ])];
+  }
   return boundedContract;
 }
 

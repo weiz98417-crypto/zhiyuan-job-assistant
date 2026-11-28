@@ -334,6 +334,23 @@ export function inferCompletedCriteriaFromToolResult(
   if (["track_application", "update_application_status"].includes(signals.toolName) && contract.writeScope?.includes("application")
     && isRecord(data.data) && typeof data.data.id === "number" && isRecord(data.event) && typeof data.event.id === "number"
     && (signals.readBackVerified === true || uiPayload.readBackVerified === true)) completed.add("application write read-back verification passes");
+  if (["save_interview", "create_reminder"].includes(signals.toolName) && contract.writeScope?.includes("application")
+    && isRecord(data.data) && typeof data.data.id === "number" && isRecord(data.entity) && typeof data.entity.id === "number") {
+    const entities = signals.toolName === "save_interview" ? data.data.interviews : data.data.reminders;
+    const entityId = Number(data.entity.id);
+    const readBack = signals.readBackVerified === true || data.readBackVerified === true || uiPayload.readBackVerified === true;
+    const remindersComplete = signals.toolName !== "create_reminder" || data.allRequestedRemindersPersisted === true;
+    const planComplete = signals.toolName !== "create_reminder" || !/跟进计划/.test(contract.target)
+      || (typeof data.plan === "string" && data.plan.trim().length > 0);
+    if (readBack && remindersComplete && planComplete && Array.isArray(entities) && entities.some((item) => isRecord(item) && Number(item.id) === entityId)) {
+      completed.add("application write read-back verification passes");
+    }
+  }
+  if (signals.toolName === "record_offer_decision" && contract.writeScope?.includes("application")
+    && typeof data.offerId === "number" && typeof data.eventId === "number"
+    && (data.readBackVerified === true || signals.readBackVerified === true || uiPayload.readBackVerified === true)) {
+    completed.add("application write read-back verification passes");
+  }
 
   if (contract.taskType === "resume_edit") {
     if (["discard_resume_edit_proposal", "rollback_resume_edit_proposal"].includes(signals.toolName)
@@ -349,7 +366,14 @@ export function inferCompletedCriteriaFromToolResult(
     if (signals.toolName === "optimize_resume_section" || signals.toolName === "create_resume_edit_proposal" || signals.toolName === "apply_resume_edit_proposal" || signals.toolName === "save_resume_section") {
       completed.add("draft generated");
     }
-    if (draftOnly && signals.toolName === "create_base_resume_draft") {
+    if (signals.toolName === "apply_base_resume_draft") {
+      completed.add("draft generated");
+      completed.add("user approved draft");
+      if (verifiedReadBack) completed.add("target section read-back hash matches applied content");
+      if (validatorsPassed(signals.verifiedAction)) completed.add("content validator passes");
+      if (signals.verifiedAction?.evidence?.versionId) completed.add("version snapshot created");
+    }
+    if (draftOnly && (signals.toolName === "create_base_resume_draft" || signals.toolName === "revise_base_resume_draft")) {
       const draftPersisted = hasNonEmptyString(data.artifactId) && Array.isArray(data.draftIds) && data.draftIds.length > 0;
       const readBack = data.readBackVerified === true || signals.readBackVerified === true || uiPayload.readBackVerified === true;
       if (draftPersisted) completed.add("draft generated");
@@ -434,6 +458,11 @@ export function inferCompletedCriteriaFromToolResult(
     }
   }
 
+  if (contract.taskType === "offer_evaluation" && signals.toolName === "apply_offer_correction"
+    && data.readBackVerified === true && typeof data.offerId === "number") {
+    completed.add("offer correction read-back verification passes");
+  }
+
   if (contract.taskType === "offer_evaluation" && signals.toolName === "evaluate_offer") {
     completed.add("offer content extracted or fetched");
     if (hasOfferModules(signals.data, uiPayload)) {
@@ -492,6 +521,14 @@ export function inferCompletedCriteriaFromToolResult(
     }
   }
 
+  if (contract.taskType === "file_export" && signals.toolName === "export_base_resume") {
+    const files = Array.isArray(data.files) ? data.files.filter((file): file is Record<string, unknown> => isRecord(file)) : [];
+    const readBackVerified = signals.readBackVerified === true || data.readBackVerified === true || uiPayload.readBackVerified === true;
+    if (readBackVerified && files.length > 0) completed.add("export generated");
+    if (readBackVerified && files.every((file) => typeof file.downloadUrl === "string" && file.downloadUrl)) completed.add("file exists");
+    if (readBackVerified && files.every((file) => Number(file.size) > 0)) completed.add("file size is non-zero");
+    if (readBackVerified && files.every((file) => typeof file.sha256 === "string" && file.sha256.trim())) completed.add("file hash verified");
+  }
   if (contract.taskType === "file_export" && (signals.toolName === "export_file" || signals.toolName === "download_report_pdf")) {
     const readBackVerified = signals.readBackVerified === true || data.readBackVerified === true || uiPayload.readBackVerified === true;
     const size = typeof data.size === "number" ? data.size : Number(uiPayload.size || 0);

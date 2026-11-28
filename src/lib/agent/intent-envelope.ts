@@ -8,6 +8,7 @@
  */
 import { complete, getThinkModelChain } from "@/lib/ai/model-gateway";
 import type { AgentTaskType } from "@/lib/agent/task-contract";
+import { requestsApplicationEntityWrite } from "@/lib/agent/task-operation";
 import type { ImageDocumentType, ImageIntakeResult } from "@/lib/agent/image-intake";
 import {
   hasProfileWriteIntent,
@@ -22,6 +23,14 @@ import {
   isConfirmedGuidedTaskSwitch,
   isExplicitGuidedTaskCancel,
   isBaseResumeDraftRequest,
+  isBaseResumeDiagnosisRequest,
+  isBaseResumeDraftApplyRequest,
+  isBaseResumeDraftRevisionRequest,
+  isATSCheckRequest,
+  isExternalInterviewFeedbackRequest,
+  isJDPasteSaveRequest,
+  isJobDiscoveryCriteriaEditRequest,
+  isScanStatusQueryRequest,
   isGuidedSessionActive,
   isResumeIntakeAnswer,
   isZeroStartResumeRequest,
@@ -108,6 +117,12 @@ interface FastPath {
 
 const FAST_PATHS: FastPath[] = [
   { name: "application_offer_followup", test: (text) => readApplicationOfferFollowup(text) !== null, task: "offer_evaluation" },
+  {
+    name: "application_entity_write",
+    test: (text) => /(?:申请|APP-[A-Z]|applicationId)\s*(?:id)?\s*[=:#]?\s*\d+/i.test(text)
+      && requestsApplicationEntityWrite(text),
+    task: "general_chat",
+  },
   {
     name: "next_batch",
     test: (t) => /(换一批|再来一批|下一批|换几个|换一组)/i.test(t),
@@ -211,6 +226,197 @@ export async function resolveIntentEnvelope(input: {
       primaryTask: continuingTask.taskType, constraints: deriveIntentConstraints(content), referencedMaterials: [], confidence: "high",
       audit: [`envelope.fast_path:guided_continuation:${continuingTask.taskType}`],
     } };
+  }
+  // Gap analysis over a saved report is read-only advisory chat.
+  if (/(?:报告编号|报告\s*#?\d+|JD\s*ID|JD-[AB])/i.test(content) && /(?:差距|补强|缺口|缺项|放弃条件)/.test(content)) {
+    return {
+      kind: "resolved",
+      source: "fast_path",
+      envelope: {
+        primaryTask: "general_chat",
+        constraints: deriveIntentConstraints(content),
+        referencedMaterials: deriveMaterials(content, input.imageIntake),
+        confidence: "high",
+        audit: ["envelope.rule:report_gap_analysis"],
+      },
+    };
+  }
+  // LF-29: a pasted full JD is a JD intake/evaluation turn, never job discovery.
+  if (isJDPasteSaveRequest(content)) {
+    return {
+      kind: "resolved",
+      source: "fast_path",
+      envelope: {
+        primaryTask: "jd_evaluation",
+        constraints: deriveIntentConstraints(content),
+        referencedMaterials: deriveMaterials(content, input.imageIntake),
+        confidence: "high",
+        audit: ["envelope.rule:jd_paste_save"],
+      },
+    };
+  }
+  // LF-27: a one-field criteria edit must produce a fresh confirmation card.
+  if (isJobDiscoveryCriteriaEditRequest(content)) {
+    return {
+      kind: "resolved",
+      source: "fast_path",
+      envelope: {
+        primaryTask: "job_search",
+        constraints: deriveIntentConstraints(content),
+        referencedMaterials: deriveMaterials(content, input.imageIntake),
+        confidence: "high",
+        audit: ["envelope.rule:job_discovery_criteria_edit"],
+      },
+    };
+  }
+  // External interview feedback is a record/comparison turn, not a request to
+  // start or continue a durable mock interview.
+  if (isExternalInterviewFeedbackRequest(content)) {
+    return {
+      kind: "resolved",
+      source: "fast_path",
+      envelope: {
+        primaryTask: "general_chat",
+        constraints: deriveIntentConstraints(content),
+        referencedMaterials: deriveMaterials(content, input.imageIntake),
+        confidence: "high",
+        audit: ["envelope.rule:external_interview_feedback"],
+      },
+    };
+  }
+  // A read-only ATS check must reach resume_query so check_ats_compatibility is
+  // exposed; the diagnosis envelope would hide the tool.
+  if (isATSCheckRequest(content)) {
+    return {
+      kind: "resolved",
+      source: "fast_path",
+      envelope: {
+        primaryTask: "resume_query",
+        constraints: deriveIntentConstraints(content),
+        referencedMaterials: deriveMaterials(content, input.imageIntake),
+        confidence: "high",
+        audit: ["envelope.rule:ats_check"],
+      },
+    };
+  }
+  // Scan progress questions are read-only status lookups, not a new discovery run.
+  // fast_path (not regex_fallback) so the worker may replace a discovery contract
+  // that POST admission derived without the envelope.
+  if (isScanStatusQueryRequest(content)) {
+    return {
+      kind: "resolved",
+      source: "fast_path",
+      envelope: {
+        primaryTask: "general_chat",
+        constraints: deriveIntentConstraints(content),
+        referencedMaterials: deriveMaterials(content, input.imageIntake),
+        confidence: "high",
+        audit: ["envelope.rule:scan_status_query"],
+      },
+    };
+  }
+  // LF-20 deterministic rule: applying an explicitly approved base draft version
+  // to the formal CV is a resume_edit/apply turn with an exact approval gate.
+  if (isBaseResumeDraftApplyRequest(content)) {
+    const active = input.activeGuidedSession;
+    if (isGuidedSessionActive(active) && active.taskType !== "resume_edit"
+      && !isConfirmedGuidedTaskSwitch(content) && !isExplicitGuidedTaskCancel(content)) {
+      const decision = getGuidedSwitchDecision({ content, activeTask: active, requestedTaskType: "resume_edit" });
+      if (decision.shouldAskConfirmation && decision.clarificationQuestion) {
+        return {
+          kind: "clarify",
+          question: decision.clarificationQuestion,
+          source: "llm_low_confidence",
+          envelope: {
+            primaryTask: null,
+            constraints: deriveIntentConstraints(content),
+            referencedMaterials: deriveMaterials(content, input.imageIntake),
+            confidence: "low",
+            audit: ["envelope.rule:base_apply_switch_confirmation"],
+          },
+        };
+      }
+    }
+    return {
+      kind: "resolved",
+      source: "regex_fallback",
+      envelope: {
+        primaryTask: "resume_edit",
+        constraints: deriveIntentConstraints(content),
+        referencedMaterials: deriveMaterials(content, input.imageIntake),
+        confidence: "high",
+        audit: ["envelope.rule:base_resume_draft_apply"],
+      },
+    };
+  }
+  // LF-19 deterministic rule: a targeted revision of the saved base draft is a
+  // resume_edit draft_only turn ("给我diff，先不应用"), never a formal CV write.
+  if (isBaseResumeDraftRevisionRequest(content)) {
+    const active = input.activeGuidedSession;
+    if (isGuidedSessionActive(active) && active.taskType !== "resume_edit"
+      && !isConfirmedGuidedTaskSwitch(content) && !isExplicitGuidedTaskCancel(content)) {
+      const decision = getGuidedSwitchDecision({ content, activeTask: active, requestedTaskType: "resume_edit" });
+      if (decision.shouldAskConfirmation && decision.clarificationQuestion) {
+        return {
+          kind: "clarify",
+          question: decision.clarificationQuestion,
+          source: "llm_low_confidence",
+          envelope: {
+            primaryTask: null,
+            constraints: deriveIntentConstraints(content),
+            referencedMaterials: deriveMaterials(content, input.imageIntake),
+            confidence: "low",
+            audit: ["envelope.rule:base_revision_switch_confirmation"],
+          },
+        };
+      }
+    }
+    return {
+      kind: "resolved",
+      source: "regex_fallback",
+      envelope: {
+        primaryTask: "resume_edit",
+        constraints: deriveIntentConstraints(content),
+        referencedMaterials: deriveMaterials(content, input.imageIntake),
+        confidence: "high",
+        audit: ["envelope.rule:base_resume_draft_revision"],
+      },
+    };
+  }
+  // LF-18 deterministic rule: diagnosing the saved base draft is a read-only
+  // resume_diagnosis turn. The LLM classifier tends to pick resume_edit, and the
+  // "没有JD" phrasing would otherwise drag the turn into jd_evaluation.
+  if (isBaseResumeDiagnosisRequest(content)) {
+    const active = input.activeGuidedSession;
+    if (isGuidedSessionActive(active) && active.taskType !== "resume_diagnosis"
+      && !isConfirmedGuidedTaskSwitch(content) && !isExplicitGuidedTaskCancel(content)) {
+      const decision = getGuidedSwitchDecision({ content, activeTask: active, requestedTaskType: "resume_diagnosis" });
+      if (decision.shouldAskConfirmation && decision.clarificationQuestion) {
+        return {
+          kind: "clarify",
+          question: decision.clarificationQuestion,
+          source: "llm_low_confidence",
+          envelope: {
+            primaryTask: null,
+            constraints: deriveIntentConstraints(content),
+            referencedMaterials: deriveMaterials(content, input.imageIntake),
+            confidence: "low",
+            audit: ["envelope.rule:base_diagnosis_switch_confirmation"],
+          },
+        };
+      }
+    }
+    return {
+      kind: "resolved",
+      source: "regex_fallback",
+      envelope: {
+        primaryTask: "resume_diagnosis",
+        constraints: deriveIntentConstraints(content),
+        referencedMaterials: deriveMaterials(content, input.imageIntake),
+        confidence: "high",
+        audit: ["envelope.rule:base_resume_diagnosis"],
+      },
+    };
   }
   // LF-17 deterministic rule: base CV draft generation (no JD) is a resume_edit
   // draft_only task and must not be downgraded to read-only intake.

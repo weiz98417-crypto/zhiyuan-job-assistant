@@ -311,7 +311,94 @@ export function isBaseResumeDraftRequest(content: string): boolean {
   const text = content.trim();
   if (!text) return false;
   if (/(?:不要|不用|无需|先别).{0,6}(?:生成|创建|做|写).{0,6}(?:简历|cv)/.test(text)) return false;
+  // LF-18/LF-19/LF-20: "基础简历草稿" alone also appears in diagnosis, revision,
+  // and apply phrasing; those win unless the user explicitly asks for a new draft.
+  if (isBaseResumeDraftApplyRequest(text)) return false;
+  if (isBaseResumeDraftRevisionRequest(text)) return false;
+  if (isBaseResumeDiagnosisRequest(text)) return false;
   return /(?:生成|创建|做|给|写).{0,12}(?:第一份|零起点|从零开始)(?:通用|基础)?(?:简历|cv).{0,6}(?:草稿|初稿)|(?:生成|创建|做|给|写).{0,12}(?:通用|基础)(?:简历|cv).{0,6}(?:草稿|初稿)|(?:第一份|零起点|从零开始|通用|基础)(?:简历|cv).{0,6}(?:草稿|初稿)/i.test(text);
+}
+
+export function isJDPasteSaveRequest(content: string): boolean {
+  const text = content.trim();
+  if (!text) return false;
+  if (/(?:帮我|给我|请|想要|想|要).{0,6}(?:找|搜|搜索|推荐|发现|扫描).{0,8}(?:岗位|职位)/.test(text)) return false;
+  const mentionsJD = /(?:JD|jd|职位描述|岗位描述|岗位职责|任职要求)/.test(text);
+  const saveVerb = /(?:获取|保存|收录|录入|导入).{0,10}(?:JD|jd|职位描述|岗位描述)/.test(text)
+    || /(?:JD|jd).{0,10}(?:保存|收录|录入|导入)/.test(text);
+  const pastedBody = text.length > 200 && /(?:岗位职责|任职要求|工作职责|职责：|要求：)/.test(text);
+  return mentionsJD && (saveVerb || pastedBody);
+}
+
+export function isJobDiscoveryCriteriaEditRequest(content: string): boolean {
+  const text = content.trim();
+  if (!text) return false;
+  if (!/(?:岗位|职位|扫描|条件)/.test(text)) return false;
+  const fieldChange = /(?:城市|地点|薪资|月薪|年薪|全职|兼职|数量|排除|关键词|方向).{0,12}(?:改成|改为|换成|调整为|变成)|(?:改成|改为|换成|调整为|变成).{0,12}(?:城市|地点|薪资|月薪|年薪|全职|数量|排除|关键词)/.test(text);
+  const showFirst = /(?:先|只|暂|暂时).{0,8}(?:展示|给我|整理).{0,8}(?:新|条件|卡片|确认)|确认后再|不开始扫描|先不扫描|先确认/.test(text);
+  return fieldChange && showFirst;
+}
+
+export function isScanStatusQueryRequest(content: string): boolean {
+  const text = content.trim();
+  if (!text) return false;
+  if (/(?:开始|发起|执行|确认).{0,6}扫描|(?:帮我|给我|请|想要|想|要).{0,6}(?:找|搜|搜索).{0,8}(?:岗位|职位)/.test(text)) return false;
+  return /(?:扫描|岗位发现).{0,10}(?:进展|状态|进度|哪些来源|来源完成|完成情况|跑完|结束了吗)/.test(text)
+    || /(?:此次|本次|这次|刚才|刚刚).{0,12}(?:找到|搜到|结果|岗位)/.test(text)
+    || /(?:原始来源|去重依据|零结果|来源失败)/.test(text);
+}
+
+export function isBaseResumeDraftApplyRequest(content: string): boolean {
+  const text = content.trim();
+  if (!text) return false;
+  const mentionsDraft = /draft_artifact_base_cv_[a-z0-9]+|(?:基础|通用)(?:简历|cv)(?:草稿|初稿|稿)?|基础(?:稿|草稿|初稿)|草稿/i.test(text);
+  if (!mentionsDraft) return false;
+  const positiveApproval = /(?:只|仅|就|现在)?\s*(?:批准|同意|采用).{0,10}(?:这一版|这版|当前版|当前展示|刚展示|最新版|当前草稿|这份草稿|base-v\d|draft_artifact)|(?:应用|保存|写入|落地).{0,12}(?:正式简历|正式\s*cv|正式\s*CV)/i.test(text);
+  const negatedApplyOnly = /(?:先|暂|暂时|别|不要|不用|先别|不(?!批准|同意)).{0,8}(?:应用|保存|写入)/i.test(text)
+    && !/(?:只|仅|就)\s*(?:批准|应用|保存)/i.test(text);
+  return positiveApproval && !negatedApplyOnly;
+}
+
+export function isBaseResumeDraftRevisionRequest(content: string): boolean {
+  const text = content.trim();
+  if (!text) return false;
+  // A read-only review of a named draft ("展开 diff / 不修改 / 不要写入") asks for
+  // an explanation turn, not a new draft version.
+  const withoutNegations = text.replace(/(?:不要修改|不修改|不要写入|不写入|不改|不要应用|先不应用)/g, "");
+  const readOnlyReview = /(?:只读|仅审阅|只审阅)/.test(text)
+    || (/(?:不要修改|不修改|不要写入|不写入|不改)/.test(text)
+      && !/(?:修改|改写|更新|生成|修订|补写|改成|应用)/.test(withoutNegations));
+  if (readOnlyReview) return false;
+  // A revision must point at an existing base draft (explicit artifact id, 基础稿,
+  // or "这份/当前草稿"); a generic "简历优化草稿" request stays the optimize path.
+  const anchoredDraft = /draft_artifact_base_cv_[a-z0-9]+|(?:基础|通用)(?:简历|cv)(?:草稿|初稿|稿)?|基础(?:稿|草稿|初稿)/i.test(text);
+  const mentionsDraft = anchoredDraft || /(?:这份|该|当前|刚才的|上面的)\s*草稿/i.test(text);
+  if (!mentionsDraft) return false;
+  const namesSection = /(?:个人概述|summary|教育(?:背景|经历)?|education|工作经历|experience|项目(?:经验|经历)?|projects?|技能|skills?|段落|板块)/i.test(text);
+  const revisionAction = /(?:改|修改|调整|补充|纠正|修正|替换|润色|重写|优化|换成|改为|改成|措辞|diff|差异|对比)/i.test(text);
+  const asksForNewDraft = /(?:生成|创建|做|写|整理出?)(?:一|这|那|份|个|第一份|一份)?[^。；;\n]{0,12}(?:草稿|初稿)/i.test(text);
+  // A message that names the saved base draft/artifact and specific sections is a
+  // revision even when it says "生成一份草稿"; only the generic draft request is
+  // kept out of this path.
+  return namesSection && revisionAction && (!asksForNewDraft || anchoredDraft);
+}
+
+export function isBaseResumeDiagnosisRequest(content: string): boolean {
+  const text = content.trim();
+  if (!text) return false;
+  // A JD evaluation turn may mention the formal CV version ("basecv_...");
+  // it is not a diagnosis of a saved base draft.
+  if (/(?:评估|分析).{0,12}(?:JD|jd|职位描述|岗位描述)/.test(text)) return false;
+  if (isBaseResumeDraftRevisionRequest(text)) return false;
+  // A read-only full diff of a saved draft is a review question, not a diagnosis.
+  if (/(?:只读|不修改|不要修改|不写入|不要写入)/.test(text) && /diff|改前|改后|差异|对比/i.test(text)) return false;
+  if (/(?:不要|不用|无需|先别|别).{0,8}(?:诊断|检查|评估|审阅|分析).{0,10}(?:简历|cv|草稿|基础稿)/i.test(text)) return false;
+  const mentionsBaseDraft = /(?:基础|通用)(?:简历|cv)(?:草稿|初稿|稿)?|(?:第一份|零起点)?base\s*(?:cv|resume)|基础(?:稿|草稿|初稿)/i.test(text);
+  const diagnosisAction = /(?:诊断|检查|评估|审阅|体检|结构|叙事|缺项|ATS|解析性|可解析|排版)/i.test(text);
+  // Asking for a new draft ("生成/给…草稿") stays a draft request even when the
+  // sentence also mentions reviewing the existing base draft.
+  const asksForNewDraft = /(?:生成|创建|做|写|整理出?|给(?:我)?)(?:一|这|那|份|个|第一份|一份)?[^。；;\n]{0,12}(?:草稿|初稿)/i.test(text);
+  return mentionsBaseDraft && diagnosisAction && !asksForNewDraft && !hasResumeWriteIntent(text);
 }
 
 export function isZeroStartResumeRequest(content: string): boolean {
@@ -328,14 +415,62 @@ export function isResumeIntakeAnswer(content: string): boolean {
     && !/(?:修改|改写|优化|调整|删除|替换|改成|改为).{0,12}(?:简历|技能|项目|工作经历|板块)|(?:简历|技能|项目|工作经历|板块).{0,12}(?:修改|改写|优化|调整|删除|替换|改成|改为)/.test(content);
 }
 
+export function isATSCheckRequest(content: string): boolean {
+  const text = content.trim();
+  return /check_ats_compatibility|\bATS\b/i.test(text)
+    && /检查|兼容|风险|覆盖|筛/.test(text)
+    && /只读|不修改|不要修改|不改|不写入|不要写入/.test(text);
+}
+
+export function isInterviewSessionStartRequest(content: string): boolean {
+  const text = content.trim();
+  if (/(?:不要|别|禁止|取消|停止).{0,8}(?:开始|启动|进入).{0,12}(?:模拟|面试)/i.test(text)) return false;
+  return /(?:开始|启动|进入).{0,30}(?:模拟面试|完整模拟)/i.test(text)
+    || /(?:模拟面试|完整模拟).{0,12}(?:开始|启动)/i.test(text);
+}
+
+export function isExternalInterviewFeedbackRequest(content: string): boolean {
+  const text = content.trim();
+  return /(?:外部合成|合成外部|HR-\d+).{0,24}(?:面试)?反馈|外部(?:面试)?反馈原文/i.test(text)
+    && /(?:APP-[AB]|申请|首轮|复面)/i.test(text)
+    && !isInterviewSessionStartRequest(text);
+}
+
 export function inferRequestedTaskFromText(content: string): AgentTaskType | null {
   const text = content.trim();
   if (!text) return null;
+  // "不用匹配 JD" excludes the JD from this request; it must not make a
+  // resume diagnosis look like a JD evaluation.
+  const jdScopeText = text.replace(/(?:不用|无需|不需要|不必|别|不(?:要)?)\s*(?:去)?\s*(?:匹配|评估|分析|对照|结合|看|用|管)?\s*(?:JD|jd)/g, " ");
+  // A read-only ATS check is a resume read that must reach check_ats_compatibility,
+  // not a diagnosis contract that hides the tool.
+  if (isATSCheckRequest(text)) return "resume_query";
+  // A read-only full diff review of a saved draft is a resume read, not a
+  // diagnosis or a new revision.
+  if (/(?:只读|不修改|不要修改|不写入|不要写入)/.test(text) && /diff|改前|改后/i.test(text)
+    && /基础稿|draft_artifact_base_cv_|basecv_/i.test(text)) return "resume_query";
   // LF-14 read-back: "读回画像里的目标/底线/技能" is a profile read, not a
   // profile write or a resume query.
   if (isProfileFieldReadbackRequest(text)) return "career_positioning_guidance";
   // LF-17 base draft generation is a write-to-draft task; LF-15 collection stays read-only.
+  // LF-18 diagnoses the saved base draft read-only, even when the text mentions "没有JD".
+  // Gap analysis over a saved report is advisory chat grounded in that report.
+  if (/(?:报告编号|报告\s*#?\d+|JD\s*ID|JD-[AB])/i.test(text) && /(?:差距|补强|缺口|缺项|放弃条件)/.test(text)) return "general_chat";
+  // LF-29: pasting a full JD for saving is a jd_evaluation intake turn, not a
+  // discovery search (the word "岗位" alone must not trigger job_search).
+  if (isJDPasteSaveRequest(text)) return "jd_evaluation";
+  // An explicit "评估/分析 JD" request outranks resume diagnosis even when it
+  // also mentions the CV version.
+  if (/(?:评估|分析).{0,12}(?:JD|jd|职位描述|岗位描述)/.test(jdScopeText)) return "jd_evaluation";
+  // LF-27: editing discovery criteria (e.g. only the city) stays job_search and
+  // must re-show a fresh confirmation card before any scan.
+  if (isJobDiscoveryCriteriaEditRequest(text)) return "job_search";
+  // LF-19 locally revises the base draft without applying it; LF-20 applies an
+  // explicitly approved version to the formal CV.
+  if (isBaseResumeDraftApplyRequest(text)) return "resume_edit";
+  if (isBaseResumeDraftRevisionRequest(text)) return "resume_edit";
   if (isBaseResumeDraftRequest(text)) return "resume_edit";
+  if (isBaseResumeDiagnosisRequest(text)) return "resume_diagnosis";
   if (isZeroStartResumeRequest(text)) return "resume_query";
   if (inferJDResumeMatchingDirective(text) !== undefined
     && /(?:\bjd\b|job description|匹配|对照|结合|比较|不是我求职|不是我应聘|我不求职)/i.test(text)
@@ -356,8 +491,9 @@ export function inferRequestedTaskFromText(content: string): AgentTaskType | nul
   if (/(评估|分析|看看|看下).{0,16}(offer|录用|薪资|合同|待遇)|\boffer\b/i.test(text)) return "offer_evaluation";
   if (resumeDiagnosisIntent) return "resume_diagnosis";
   const mentionsAnalysisRole = /(?:数据|运营|商业|用户|财务|业务)分析(?:岗位|方向|专员|师)/.test(text);
-  if (/(评估|分析|看看|看下).{0,16}(JD|jd|职位|岗位|招聘|job description)|\bjd\b/i.test(text)
+  if (/(评估|分析|看看|看下).{0,16}(JD|jd|职位|岗位|招聘|job description)|\bjd\b/i.test(jdScopeText)
     && !mentionsAnalysisRole) return "jd_evaluation";
+  if (isExternalInterviewFeedbackRequest(text)) return "general_chat";
   if (/(模拟|练习|准备|继续).{0,10}(面试)/.test(text)) return "interview_coaching";
   if (/(导出|下载).{0,16}(报告|PDF|文件|简历|履历|resume|cv)|(报告|PDF|文件|简历|履历|resume|cv).{0,16}(导出|下载)/i.test(text)) return "file_export";
   if (hasReferenceResumeSaveIntent(text)) {
@@ -406,7 +542,7 @@ const GUIDED_SWITCH_REQUEST_PATTERNS: Partial<Record<AgentTaskType, RegExp>> = {
   job_search: /(?:帮我|请|想要|我想|我要|开始|先|直接|给我|改为|改成).{0,10}(?:找|搜|搜索|扫描|推荐|发现|换一批|再来一批).{0,12}(?:岗位|职位|工作|JD|jd|招聘)|^(?:找|搜|搜索|扫描|推荐|发现|换一批|再来一批).{0,12}(?:岗位|职位|JD|jd|招聘)/i,
   jd_evaluation: /(?:帮我|请|想要|我想|我要|现在|先|直接|改为|改成).{0,10}(?:评估|分析|看看|看下|评价|打分|审阅).{0,12}(?:JD|jd|职位|岗位|招聘|job description)|^(?:评估|分析|看看|看下|评价|打分|审阅).{0,12}(?:JD|jd|职位|岗位|招聘|job description)/i,
   offer_evaluation: /(?:帮我|请|想要|我想|我要|现在|先|直接|改为|改成).{0,10}(?:评估|分析|看看|看下|比较|评价|判断).{0,12}(?:offer|录用|薪资|合同|待遇)|\boffer\b.{0,10}(?:评估|分析|比较|看看)/i,
-  resume_diagnosis: /(?:帮我|请|想要|我想|我要|现在|先|直接|改为|改成).{0,10}(?:评估|分析|诊断|评价|测评|检查|审阅).{0,12}(?:简历|履历|resume|cv)|(?:简历|履历|resume|cv).{0,10}(?:评估|诊断|分析|打分|检查)/i,
+  resume_diagnosis: /(?:帮我|请|想要|我想|我要|现在|先|直接|改为|改成).{0,10}(?:评估|分析|诊断|评价|测评|检查|审阅).{0,12}(?:简历|履历|resume|cv|基础稿|基础草稿|基础简历草稿)|(?:简历|履历|resume|cv|基础稿|基础草稿).{0,10}(?:评估|诊断|分析|打分|检查)/i,
   resume_query: /(?:读取|读一下|打开|展示|看一下|看看|查看|查询|给我看).{0,12}(?:简历|履历|resume|cv)|(?:简历|履历|resume|cv).{0,12}(?:是什么|写了什么|长什么样|有哪些|在哪里|如何查看|怎么查看)|(?:第一份|零起点|从零开始|没有旧\s*(?:cv|简历)).{0,24}(?:简历|cv)/i,
   resume_edit: /(?:帮我|请|想要|我想|我要|现在|先|直接|改为|改成).{0,10}(?:优化|修改|改写|润色|重写|生成|创建|做).{0,16}(?:简历|履历|工作经历|项目经验|技能|个人概述|教育背景|提案|草稿)|^(?:优化|修改|改写|润色|重写|生成|创建|做).{0,16}(?:简历|履历|工作经历|项目经验|技能|个人概述|教育背景|提案|草稿)|(?:第一份|零起点|从零开始|没有旧\s*(?:cv|简历)).{0,24}(?:简历|cv)/i,
   profile_update: /(?:帮我|请|想要|我想|我要|现在|先|直接|改为|改成).{0,10}(?:更新|保存|写入|记录|提取|完善).{0,12}(?:画像|profile)/i,

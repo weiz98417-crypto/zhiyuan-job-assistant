@@ -17,7 +17,7 @@ export function readCollaborationAuthorization(messages: unknown[], kind: "resea
     const action = new RegExp(command, "i").exec(unquoted);
     const prefix = action ? unquoted.slice(0, action.index) : "";
     const suffix = action ? unquoted.slice(action.index) : "";
-    const direct = /^(?:\s|可选辅助研究[：:]|辅助研究[：:])*(?:(?:请|麻烦|现在|立即|直接|帮我|我想让你|请你|请帮我|麻烦你|我授权|我明确授权并|授权)\s*|please\s+)?(?:(?:将|把)[^，,:：]{1,80})?$/i.test(prefix);
+    const direct = /^(?:\s|可选辅助研究[：:]|辅助研究[：:])*(?:(?:请|麻烦|现在|立即|直接|帮我|我想让你|请你|请帮我|麻烦你|我授权|我明确授权并|授权)\s*|please\s+)?(?:(?:先|实际|现在|立即|直接)\s*)*(?:(?:将|把)[^，,:：]{1,80})?$/i.test(prefix);
     const conditional = /(?:如果|假如|假设|倘若|除非|暂不|不要|不允许|不得|请勿|do not|don't|unless|\bif\b)/i.test(unquoted.replace(goal, ""));
     if (conditional || /[?？]/.test(quote)) return false;
     const aliasExplicit = Boolean(action) && Boolean(aliases[targetAgentId]?.some((alias) => new RegExp("^" + command + "(?:\\s|给|to\\s+)*" + alias
@@ -26,11 +26,15 @@ export function readCollaborationAuthorization(messages: unknown[], kind: "resea
     if (kind !== "research") return false;
     // A natural "请（业务）专家研究…市场/薪资/来源…" request is an explicit research
     // authorization even without the literal 委派 verb; keep the target/scope guards.
-    const researchRequest = /(?:请|让|找|麻烦)?(?:相关|专业|业务)?(?:专家|general|通用)(?:实际)?(?:研究|调研|分析|查)/i.test(unquoted)
-      && /(?:市场|薪资|工作内容|来源|证据|门槛|岗位|要求)/i.test(unquoted);
+    const researchRequest = /(?:请|让|找|麻烦)?(?:(?:先|实际|现在|立即|直接)\s*)?(?:相关|专业|业务)?(?:专家|general|通用)(?:实际)?(?:研究|调研|分析|查|核对|解释)/i.test(unquoted)
+      && /(?:市场|薪资|工作内容|来源|证据|门槛|岗位|要求|简历|故事|经历)/i.test(unquoted);
     const aliasPresent = targetAgentId === "general"
       ? /专家|general|通用/i.test(unquoted)
-      : Boolean(aliases[targetAgentId]?.some((alias) => unquoted.toLowerCase().includes(alias.toLowerCase())));
+      : targetAgentId === "resume"
+        ? /简历专家|resume\s*专家/i.test(unquoted)
+        : targetAgentId === "evaluate"
+          ? /岗位(?:评估)?专家|evaluate\s*专家/i.test(unquoted)
+          : false;
     return researchRequest && aliasPresent;
   });
   if (!turnId || quote.length > 8_000 || goal.length < 4 || goal.length > 500 || !authorized) {

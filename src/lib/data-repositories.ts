@@ -319,6 +319,7 @@ export interface DataRepositories {
     createArtifact(inputs: ResumeDraftRecord[], userId: string): Promise<ResumeDraftRecord[]>;
     get(id: string, userId: string): Promise<ResumeDraftRecord | undefined>;
     listByArtifact(artifactId: string, userId: string): Promise<ResumeDraftRecord[]>;
+    findLatestArtifactByPrefix(userId: string, artifactPrefix: string): Promise<{ artifactId: string; createdAt: string } | null>;
     findByContent(userId: string, content: string, limit?: number): Promise<ResumeDraftRecord[]>;
     updateStatus(id: string, status: ResumeDraftRecord["status"], userId: string): Promise<ResumeDraftRecord | undefined>;
   };
@@ -1216,6 +1217,24 @@ function createPostgresResumeDraftRepository(): DataRepositories["resumeDrafts"]
         SELECT * FROM resume_drafts WHERE artifact_id = $1 AND user_id = $2 ORDER BY created_at ASC
       `, [artifactId, userId])).rows));
     },
+    async findLatestArtifactByPrefix(userId, artifactPrefix) {
+      return withPostgresClient(async (client) => {
+        const result = await client.query(`
+          SELECT artifact_id, MAX(created_at) AS last_created_at
+          FROM resume_drafts
+          WHERE user_id = $1 AND starts_with(artifact_id, $2)
+          GROUP BY artifact_id
+          ORDER BY MAX(created_at) DESC
+          LIMIT 1
+        `, [userId, artifactPrefix]);
+        const row = result.rows[0] as { artifact_id?: unknown; last_created_at?: unknown } | undefined;
+        if (!row || typeof row.artifact_id !== "string") return null;
+        return {
+          artifactId: row.artifact_id,
+          createdAt: row.last_created_at instanceof Date ? row.last_created_at.toISOString() : String(row.last_created_at || ""),
+        };
+      });
+    },
     async findByContent(userId, content, limit = 5) {
       return withPostgresClient(async (client) => rows<ResumeDraftRecord>((await client.query(`
         SELECT * FROM resume_drafts
@@ -2068,10 +2087,10 @@ function createPostgresOfferRepository(): DataRepositories["offers"] {
             options=$8, probation_months=$9, start_date=$10, other_benefits=$11, location=$12, level=$13, employment_form=$14,
             employer_name=$15, contract_months=$16, overtime_policy=$17, bonus_guarantee=$18, equity_type=$19, equity_vesting=$20,
             commute_minutes=$21, city_cost_level=$22, job_nature=$23, benefits_json=$24::jsonb, application_id=$25, annual_bonus_unit=$26,
-            social_insurance_base_type=$27, social_insurance_base_k=$28, annual_bonus_included_in_salary=$29, updated_at=now()
-          WHERE id=$30 AND user_id=$31
+            social_insurance_base_type=$27, social_insurance_base_k=$28, annual_bonus_included_in_salary=$29, latest_report_id=$30, updated_at=now()
+          WHERE id=$31 AND user_id=$32
           RETURNING *
-        `, [next.company, next.role, ...values, id, userId]);
+        `, [next.company, next.role, ...values, next.latest_report_id ?? null, id, userId]);
         return one<AnyRow>(result);
       });
     },

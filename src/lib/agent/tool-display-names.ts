@@ -26,6 +26,8 @@ export const TOOL_DISPLAY: Record<string, ToolDisplay> = {
 
   track_application: { label: "加入投递追踪" },
   update_application_status: { label: "更新投递状态" },
+  save_interview: { label: "登记面试安排" },
+  create_reminder: { label: "登记提醒" },
   // Action tools
   evaluate_jd:          { label: "评估 JD" },
   evaluate_offer:       { label: "评估 Offer" },

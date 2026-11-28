@@ -99,10 +99,31 @@ export const ACTION_TOOL_RISK_AUDIT: ActionToolRiskRecord[] = [
     requiresVerifiedWrite: true,
   },
   {
+    toolName: "apply_offer_correction",
+    risk: "high-risk-write",
+    targets: ["offer", "report"],
+    summary: "Applies a confirmed Offer correction, preserves source history, stales the old report, and verifies read-back.",
+    requiresVerifiedWrite: true,
+  },
+  {
+    toolName: "record_offer_decision",
+    risk: "high-risk-write",
+    targets: ["application"],
+    summary: "Records one approved Offer choice intent as an application event without changing workflow status and verifies read-back.",
+    requiresVerifiedWrite: true,
+  },
+  {
     toolName: "evaluate_offer",
     risk: "high-risk-write",
     targets: ["offer", "report", "profile", "memory"],
     summary: "Evaluates offer content and may persist offer records, reports, profile signals, or memory.",
+    requiresVerifiedWrite: true,
+  },
+  {
+    toolName: "export_base_resume",
+    risk: "low-risk-write",
+    targets: ["file"],
+    summary: "Exports the formal CV active version as PDF and editable markdown artifacts; existence, size, and hash are verified.",
     requiresVerifiedWrite: true,
   },
   {
@@ -173,6 +194,20 @@ export const ACTION_TOOL_RISK_AUDIT: ActionToolRiskRecord[] = [
     risk: "low-risk-write",
     targets: ["cv"],
     summary: "Creates a recoverable base resume draft artifact from approved profile fields; the live CV content is never modified.",
+    requiresVerifiedWrite: false,
+  },
+  {
+    toolName: "apply_base_resume_draft",
+    risk: "high-risk-write",
+    targets: ["cv"],
+    summary: "Saves one user-approved base draft version as a new formal CV version after an exact approval gate; read-back hash is verified and unshown versions are refused.",
+    requiresVerifiedWrite: true,
+  },
+  {
+    toolName: "revise_base_resume_draft",
+    risk: "low-risk-write",
+    targets: ["cv"],
+    summary: "Persists a new base resume draft version with one targeted section revision and a diff; other sections stay byte-identical and the live CV is never modified.",
     requiresVerifiedWrite: false,
   },
   {
@@ -264,6 +299,20 @@ export const ACTION_TOOL_RISK_AUDIT: ActionToolRiskRecord[] = [
     risk: "high-risk-write",
     targets: ["application"],
     summary: "Changes an application workflow state and must return the persisted record and event evidence.",
+    requiresVerifiedWrite: true,
+  },
+  {
+    toolName: "save_interview",
+    risk: "high-risk-write",
+    targets: ["application"],
+    summary: "Persists one interview round on an exact application and returns the interview plus application read-back.",
+    requiresVerifiedWrite: true,
+  },
+  {
+    toolName: "create_reminder",
+    risk: "high-risk-write",
+    targets: ["application"],
+    summary: "Persists a future reminder todo on an exact application with stable request idempotency; it does not send notifications.",
     requiresVerifiedWrite: true,
   },
   {

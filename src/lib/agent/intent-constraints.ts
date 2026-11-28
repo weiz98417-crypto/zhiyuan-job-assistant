@@ -7,8 +7,8 @@ import {
 import { requestsPendingRejectionCandidate } from "@/lib/agent/pending-memory-intent";
 import { hasSessionOnlyIntent } from "@/lib/agent/session-only-intent";
 import { isCareerPositioningSaveApproval } from "@/lib/agent/career-positioning-result";
-import { isBaseResumeDraftRequest } from "@/lib/agent/guided-session-state";
-import type { TaskWriteDomain } from "@/lib/agent/task-operation";
+import { isBaseResumeDraftApplyRequest, isBaseResumeDraftRequest, isBaseResumeDraftRevisionRequest, isInterviewSessionStartRequest } from "@/lib/agent/guided-session-state";
+import { requestsApplicationEntityWrite, type TaskWriteDomain } from "@/lib/agent/task-operation";
 
 export type IntentWritePolicy = "forbidden" | "proposal_only" | "allowed";
 
@@ -71,10 +71,53 @@ export function explicitlyAuthorizedWriteDomains(content: string): ExplicitWrite
   }
   // LF-14: "只保存刚列出的这些字段..." approves the displayed positioning save list.
   if (isCareerPositioningSaveApproval(content)) domains.add("profile");
-  // LF-17: requesting a base CV draft authorizes draft/proposal writes, never the formal CV.
-  if (isBaseResumeDraftRequest(content)
+  // LF-17/LF-19: requesting a base CV draft or a local revision authorizes
+  // draft/proposal writes, never the formal CV.
+  if ((isBaseResumeDraftRequest(content) || isBaseResumeDraftRevisionRequest(content))
     && !/(?:不要|禁止|不允许|不得|请勿).{0,8}(?:保存|写入|记录|生成)/.test(content)) {
     domains.add("resume_proposal");
+  }
+  // LF-20: approving the displayed base draft version authorizes the formal CV
+  // write this turn (an earlier "先不应用" scoped a previous revision turn).
+  if (isBaseResumeDraftApplyRequest(content)
+    && !/(?:不要|禁止|不允许|不得|请勿).{0,8}(?:保存|写入|应用|记录|生成)/.test(content)) {
+    domains.add("resume");
+    domains.add("resume_proposal");
+  }
+  // A direct JD save/evaluation request authorizes the report domain for this
+  // turn (JD persistence uses the report write domain).
+  const directJDRequest = /(?:获取|保存|收录|录入|导入).{0,10}(?:JD|jd|职位描述|岗位描述)|(?:评估|分析).{0,10}(?:JD|jd|职位|岗位)/.test(content);
+  if (directJDRequest && !/(?:不要|禁止|不允许|不得|请勿).{0,8}(?:保存|写入|生成|记录)/.test(content)) {
+    domains.add("report");
+    // The product persists a JD evaluation as a pipeline entry with status
+    // "evaluated"; this is not a submission, but it lives in the application row.
+    domains.add("application");
+  }
+  if (requestsApplicationEntityWrite(content)) domains.add("application");
+  // A credential-bound Offer correction confirmation releases only the report domain.
+  if (/\bapply_offer_correction\b/i.test(content)
+    && /\bpreviewHash\s*[=:：]\s*[a-f0-9]{64}\b/i.test(content)
+    && /\bconfirmed\s*[=:：]\s*true\b/i.test(content)) {
+    domains.add("report");
+  }
+  // A credential-bound Offer decision confirmation releases only the application event write.
+  if (/\brecord_offer_decision\b/i.test(content)
+    && /\bpreviewHash\s*[=:：]\s*[a-f0-9]{64}\b/i.test(content)
+    && /\bconfirmed\s*[=:：]\s*true\b/i.test(content)) {
+    domains.delete("report");
+    domains.add("application");
+  }
+  // A direct export/download request releases an inherited file-write ban for
+  // this turn; otherwise an old "不要导出" would block every later export.
+  const directExportRequest = content
+    .split(/[，,。；;\n]/)
+    .some((clause) => !/(?:不要|禁止|不允许|不得|请勿|不用|无需|别)/.test(clause)
+      && /(?:导出|下载).{0,16}(?:简历|履历|文件|PDF|报告|\bcv\b)/i.test(clause));
+  if (directExportRequest) domains.add("file");
+  // LF-23: the credential-bound confirmation authorizes exactly this scan; it
+  // releases an earlier "只整理条件/不开始扫描" read-only stance for this turn.
+  if (/^确认开始岗位发现\s*\[条件凭据:[a-f0-9]{64}\]\s*$/.test(content.trim())) {
+    domains.add("job_search");
   }
   const all = instructions.some((clause) => AUTHORIZATION_ALL_WRITES.test(clause))
     || confirmations.some((clause) => CONFIRM_ALL_WRITES.test(clause));
@@ -105,21 +148,30 @@ export function mergeIntentConstraints(
   const forbiddenAllWrites = (previous.forbiddenAllWrites && !authorization.all && authorization.domains.length === 0) || current.forbiddenAllWrites;
   const inheritedForbidden = previous.writePolicy === "forbidden" && !authorization.all && authorization.domains.length === 0;
   const deferred = previous.writePolicy === "proposal_only" || current.writePolicy === "proposal_only";
+  // "先展示，确认后再 X" approvals are turn-scoped: a later unrelated request
+  // must not inherit approval gates it never asked for.
+  const carriesApproval = AUTHORIZATION_START.test(intentText.trim())
+    || /^(?:继续|接着|下一步|就按|按这个)/.test(intentText.trim());
   const writePolicy: IntentWritePolicy = forbiddenAllWrites || inheritedForbidden || current.writePolicy === "forbidden"
     ? "forbidden"
     : deferred && !confirmed
       ? "proposal_only"
       : "allowed";
+  const interviewStart = isInterviewSessionStartRequest(intentText);
+  const effectiveForbiddenAllWrites = interviewStart ? false : forbiddenAllWrites;
+  const effectiveForbiddenDomains = interviewStart
+    ? forbiddenWriteDomains.filter((domain) => domain !== "interview_session")
+    : forbiddenWriteDomains;
   return {
-    writePolicy,
+    writePolicy: interviewStart ? "allowed" : writePolicy,
     noProfileWrite,
     noResumeWrite,
     noReferenceResumeWrite,
-    ...(forbiddenAllWrites ? { forbiddenAllWrites: true } : {}),
-    ...(current.approvalAllWrites || previous.approvalAllWrites ? { approvalAllWrites: true } : {}),
-    ...((current.approvalWriteDomains?.length || previous.approvalWriteDomains?.length)
-      ? { approvalWriteDomains: [...new Set([...(previous.approvalWriteDomains || []), ...(current.approvalWriteDomains || [])])] } : {}),
-    ...(forbiddenWriteDomains.length ? { forbiddenWriteDomains } : {}),
+    ...(effectiveForbiddenAllWrites ? { forbiddenAllWrites: true } : {}),
+    ...(current.approvalAllWrites || (carriesApproval && previous.approvalAllWrites) ? { approvalAllWrites: true } : {}),
+    ...((current.approvalWriteDomains?.length || (carriesApproval && previous.approvalWriteDomains?.length))
+      ? { approvalWriteDomains: [...new Set([...(carriesApproval ? previous.approvalWriteDomains || [] : []), ...(current.approvalWriteDomains || [])])] } : {}),
+    ...(effectiveForbiddenDomains.length ? { forbiddenWriteDomains: effectiveForbiddenDomains } : {}),
   };
 }
 
@@ -175,6 +227,13 @@ export function deriveIntentConstraints(content: string): IntentConstraints {
   const deferredForbiddenClauses = forbiddenIndexes.filter(isDeferredAt).map((index) => clauses[index]);
   const hardDomains = writeDomainsInText(hardForbiddenClauses.flatMap(extractForbiddenSegments).join("\n"));
   if (hardDomains.length) constraints.forbiddenWriteDomains = hardDomains;
+  // "不要导出成 B" names the wrong object, not a ban on the requested A export.
+  const positiveExportRequest = /(?:导出|下载).{0,20}(?:报告|PDF|文件|简历|\bcv\b)/i.test(content);
+  const misTargetNegation = /(?:不要|别|禁止).{0,10}(?:导出|下载).{0,6}(?:成|错|别的|另一|最近)/.test(content);
+  if (positiveExportRequest && misTargetNegation) {
+    constraints.forbiddenWriteDomains = (constraints.forbiddenWriteDomains || []).filter((domain) => domain !== "file");
+    if (!constraints.forbiddenWriteDomains.length) delete constraints.forbiddenWriteDomains;
+  }
   const hardDomainless = hardForbiddenClauses.some((clause) => (
     writeDomainsInText(extractForbiddenSegments(clause).join("\n")).length === 0
   ));
@@ -186,13 +245,30 @@ export function deriveIntentConstraints(content: string): IntentConstraints {
   }
   // A deferred write already keeps direct writes behind the proposal/confirmation path; adding an
   // approval gate on top would demand write credentials for proposal-side derived writes.
-  // LF-17: "不直接应用" scopes the draft; it is not a prohibition on draft writes.
-  if (isBaseResumeDraftRequest(content)
+  // LF-17/LF-19: "不直接应用" scopes the draft; it is not a prohibition on draft writes.
+  if ((isBaseResumeDraftRequest(content) || isBaseResumeDraftRevisionRequest(content))
     && !/(?:不要|禁止|不允许|不得|请勿).{0,8}(?:保存|写入|记录|生成)/.test(content)) {
     constraints.writePolicy = "allowed";
     constraints.noResumeWrite = false;
     constraints.forbiddenWriteDomains = (constraints.forbiddenWriteDomains || [])
       .filter((domain) => domain !== "resume_proposal");
+  }
+  // LF-20: an explicit approval of the displayed base draft version releases
+  // inherited draft-only bans for this formal-CV write.
+  if (isBaseResumeDraftApplyRequest(content)
+    && !/(?:不要|禁止|不允许|不得|请勿).{0,8}(?:保存|写入|应用|记录|生成)/.test(content)) {
+    constraints.writePolicy = "allowed";
+    constraints.noResumeWrite = false;
+    constraints.forbiddenWriteDomains = (constraints.forbiddenWriteDomains || [])
+      .filter((domain) => domain !== "resume" && domain !== "resume_proposal");
+  }
+  // Starting a durable interview explicitly authorizes the session write. Earlier
+  // read-only turns must not strip prepare/start from this turn's tool schema.
+  if (isInterviewSessionStartRequest(content)) {
+    constraints.writePolicy = "allowed";
+    delete constraints.forbiddenAllWrites;
+    constraints.forbiddenWriteDomains = (constraints.forbiddenWriteDomains || [])
+      .filter((domain) => domain !== "interview_session");
   }
   if (deferredForbiddenClauses.length === 0) {
     const approvalClauses = content.split(/[。；;\n]/).filter((clause) => (

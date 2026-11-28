@@ -5,6 +5,7 @@ import { withPostgresClient } from "@/lib/postgres";
 import { normalizeAttempt } from "@/lib/agent/runtime/postgres-tool-attempt-store";
 import { assertToolAttemptIdentity } from "@/lib/agent/runtime/tool-attempt-identity";
 import { bindToolResult } from "@/lib/agent/runtime/tool-result-binding";
+import { formatOfferReportModelContext } from "@/lib/agent/offer-report-model-context";
 import type {
   DurableRunContextMaterial,
   DurableRunContextSource,
@@ -48,9 +49,8 @@ export class PostgresRunContextSource implements DurableRunContextSource {
           FROM agent_run_gates gate
           JOIN agent_runs run ON run.id = gate.run_id
           WHERE gate.run_id = $1 AND run.user_id = $2
-            AND NOT $3::boolean
           ORDER BY gate.created_at ASC
-        `, [runId, principal.userId, restricted]);
+        `, [runId, principal.userId]);
       const evidence = await client.query(`
           SELECT event.event_type, event.payload_json
           FROM agent_run_events event
@@ -115,7 +115,7 @@ export class PostgresRunContextSource implements DurableRunContextSource {
           content: `charCount=${Number.isFinite(charCount) ? Math.max(0, charCount) : 0}`,
         }];
       }),
-      gates: (restricted ? [] : gates).map((row) => ({
+      gates: gates.map((row) => ({
         gateId: String(row.id || ""),
         toolName: String(row.tool_name || ""),
         status: String(row.status || ""),
@@ -135,6 +135,9 @@ export class PostgresRunContextSource implements DurableRunContextSource {
 
 function attemptSummary(row: Record<string, unknown>): string {
   const result = record(row.result_json);
+  if (String(row.tool_name || "") === "read_offer_report") {
+    return cleanSummary(formatOfferReportModelContext(String(result.llmSummary || "已读取 Offer 报告"), result.rawData ?? result.data), 16_000);
+  }
   return cleanSummary(result.llmSummary)
     || `工具 ${String(row.tool_name || "unknown")} 已完成并记录为 ${String(row.effect_state || "succeeded")}`;
 }
@@ -150,9 +153,9 @@ function recoverySummary(row: Record<string, unknown>): string {
     : `工具尝试状态为 ${status}/${effectState}，恢复前必须先确认其副作用状态`;
 }
 
-function cleanSummary(value: unknown): string {
+function cleanSummary(value: unknown, maxChars = 2_000): string {
   return typeof value === "string"
-    ? value.replace(/\s+/g, " ").trim().slice(0, 2_000)
+    ? value.trim().slice(0, maxChars)
     : "";
 }
 

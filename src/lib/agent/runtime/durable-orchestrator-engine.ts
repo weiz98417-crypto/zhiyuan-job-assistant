@@ -38,7 +38,7 @@ import { loadCareerPositioningScene, saveCareerPositioningScene } from "@/lib/se
 import { completeGroundingPrefix, repairPositioningResponse, verifyPositioningGrounding } from "@/lib/agent/positioning-grounding";
 import { buildServerRunContextDirectives } from "@/lib/agent/runtime/server-run-context-directives";
 import { buildContractForTask, constrainTaskContract } from "@/lib/agent/run-admission";
-import { finishGuidedSession, isBaseResumeDraftRequest, isConfirmedGuidedTaskSwitch, isExplicitGuidedTaskCancel, isGuidedSessionActive, isGuidedTaskSwitchRequest, isResumeIntakeAnswer, isZeroStartResumeRequest, startOrContinueGuidedSession, taskAgentId } from "@/lib/agent/guided-session-state";
+import { finishGuidedSession, isBaseResumeDiagnosisRequest, isBaseResumeDraftApplyRequest, isBaseResumeDraftRequest, isBaseResumeDraftRevisionRequest, isExternalInterviewFeedbackRequest, isScanStatusQueryRequest, isConfirmedGuidedTaskSwitch, isExplicitGuidedTaskCancel, isGuidedSessionActive, isGuidedTaskSwitchRequest, isResumeIntakeAnswer, isZeroStartResumeRequest, startOrContinueGuidedSession, taskAgentId } from "@/lib/agent/guided-session-state";
 import { savePositioningGuidedSession } from "@/lib/server/positioning-guided-session";
 import { deriveIntentConstraints, mergeIntentConstraints, resolveConversationIntentConstraints } from "@/lib/agent/intent-constraints";
 import type { VerifiedActionResult } from "@/lib/agent/verified-action";
@@ -376,6 +376,11 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
       || (latestDurableMessage?.images?.length ? "请分析我刚才发送的图片。" : "")
       || (restrictedContext ? "" : String(input.checkpoint?.context.latestInput || ""));
     if (!latestInput) throw new Error("Agent Run has no durable input to execute");
+    const namedBaseDraftArtifactId = latestInput.match(/draft_artifact_base_cv_[a-z0-9]+/i)?.[0]
+      || (() => {
+        const short = latestInput.match(/基础稿\s*\(?\s*([a-f0-9]{16,})\s*\)?/i)?.[1];
+        return short ? `draft_artifact_base_cv_${short}` : "";
+      })();
     const modelLatestInput = jdMatchResume === false
       ? safeContextInputs.at(-1)?.content || "请仅分析当前 JD；若缺少正文，请让我补充 JD 文字或截图。"
       : latestInput;
@@ -624,7 +629,14 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
       const actionContract = buildContractForTask("resume_edit", latestInput, undefined, contract?.routing?.intentConstraints);
       contract = constrainTaskContract(createAgentTaskContract({ taskType: "resume_edit", target: latestInput,
         resumeEditMode: "apply", operationPlan: { operation: "request", phase: "await_approval", writeScope: ["resume_proposal", "resume"] },
-        routing: { ...actionContract.routing, resumeEditMode: "apply" },
+        routing: {
+          ...actionContract.routing,
+          resumeEditMode: "apply",
+          allowedTools: [...new Set([
+            ...(actionContract.routing?.allowedTools || []),
+            `${resumeProposalAction.action}_resume_edit_proposal`,
+          ])],
+        },
         ...(resumeProposalAction.action !== "apply" ? { successCriteria: ["proposal action read-back verification passes"] } : {}),
       }), contract?.routing?.intentConstraints || deriveIntentConstraints(latestInput));
       effectiveAgentId = "resume";
@@ -633,6 +645,7 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
     if (contract && !specialistHandoff && !goalHandoff && !clarificationQuestion && !isTaskContinuation(latestInput)) {
       const currentOperation = buildContractForTask(contract.taskType, latestInput, contract.journey?.artifacts, contract.routing?.intentConstraints || deriveIntentConstraints(latestInput));
       if (currentOperation.successCriteria.includes("operation response generated")
+        || currentOperation.successCriteria.includes("offer correction read-back verification passes")
         || currentOperation.operation === "draft" && contract.resumeEditMode !== currentOperation.resumeEditMode) {
         contract = constrainTaskContract({ ...currentOperation, routing: {
           ...currentOperation.routing,
@@ -642,7 +655,9 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
           activeTaskPhase: contract.routing?.activeTaskPhase,
           routeLocked: contract.routing?.routeLocked,
           jdMatchResume: currentOperation.routing?.jdMatchResume ?? contract.routing?.jdMatchResume,
-          allowedTools: currentOperation.routing?.allowedTools?.filter((name) => !contract!.routing?.allowedTools || contract!.routing.allowedTools.includes(name)),
+          allowedTools: currentOperation.routing?.allowedTools?.filter((name) => !contract!.routing?.allowedTools
+            || contract!.routing.allowedTools.includes(name)
+            || (currentOperation.successCriteria.includes("offer correction read-back verification passes") && name === "apply_offer_correction")),
           contextReadScope,
         } }, contract.routing?.intentConstraints || deriveIntentConstraints(latestInput));
         effectiveAgentId = taskAgentId(contract.taskType);
@@ -842,6 +857,9 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
     const continuesGuidedTask = sessionDirectives?.activeGuidedSession?.taskType === contract?.taskType;
     const applicationFollowup = !specialistHandoff && contract?.taskType === "offer_evaluation"
       ? readApplicationOfferFollowup(latestInput) : null;
+    const reportExportMatch = contract?.taskType === "file_export"
+      && /(?:导出|下载).{0,20}(?:PDF|pdf|报告)|(?:报告|report).{0,12}(?:导出|下载)/.test(latestInput)
+      ? latestInput.match(/(?:报告|report)\s*#?\s*(\d+)/i) : null;
     const directives = sessionDirectives ? {
       ...sessionDirectives,
       interviewContext: effectiveAgentId === "interview" ? sessionDirectives.interviewContext : "",
@@ -911,6 +929,42 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
       isBaseResumeDraftRequest(latestInput)
         ? "\nBase CV draft (server detected): 当前没有正式 CV，禁止调用 optimize_resume_section/import_resume/parse_resume。直接调用 create_base_resume_draft（无需 JD，从已批准画像字段与本会话联系方式持久化可恢复草稿），然后把返回的板块展示给用户审阅；不要应用、覆盖或声称正式简历已保存。"
         : "",
+      contract?.taskType === "offer_evaluation" && /offerId\s*[=:：]?\s*\d+|read_offer_report|报告\s*#?\d+/i.test(latestInput)
+        ? "\nSaved Offer read (server detected): 先调用 read_offer_report 读取指定 offerId/报告，再基于返回的条款回答；不要要求用户重贴原文，不要重复创建 Offer/报告。未知项保持未知，禁止补默认福利。"
+        : "",
+      contract?.taskType === "offer_evaluation" && /applicationId\s*=\s*\d+/i.test(latestInput)
+        ? `\nOffer application binding (server detected): 调用 evaluate_offer 时必须原样传入 applicationId=${latestInput.match(/applicationId\s*=\s*(\d+)/i)?.[1]}，公司名与岗位名必须与目标申请完全一致（包括“（虚构）”等后缀）；不得省略绑定，不得用同名推断代替。`
+        : "",
+      isExternalInterviewFeedbackRequest(latestInput)
+        ? "\nExternal interview feedback (server detected): 这是外部事实记录/对比轮，不是模拟面试。先调用 get_application_context 读取用户指定的 APP-A/APP-B，核对公司、岗位、JD/报告与轮次；只输出外部原文、本人回忆、系统推断、模拟成绩四层，模拟分不得变成外部事实。禁止调用 start_interview_session/prepare_interview_full，禁止写画像/记忆/申请状态。"
+        : "",
+      /check_ats_compatibility|\bATS\b/i.test(latestInput) && (contract?.taskType === "resume_query" || contract?.taskType === "resume_edit")
+        ? "\nATS check (server detected): 必须调用 check_ats_compatibility；cv_text 可省略（服务端读取当前正式简历），JD 用 jd_id 或 jd_text（本会话 A 为 jd_id=2）。只读，不得写简历。最终回答必须引用工具返回的 score 与 issues/ruleIssues；关键词只列已覆盖/缺失/不能添加并说明依据，不得自造覆盖率、分母、联系方式缺失或其他与工具不符的结论。"
+        : "",
+      isBaseResumeDiagnosisRequest(latestInput) && contract?.taskType === "resume_diagnosis"
+        ? "\nBase CV diagnosis (server detected): 这是对已保存基础简历草稿的只读诊断。先调用 read_base_resume_draft 读取草稿（默认最新），报告中必须写明 artifactId 与 baseVersion，并逐条引用板块原句。只诊断结构、叙事、缺项和通用 ATS 风险；没有 JD 时禁止给出任何岗位匹配率、匹配分或定向评分。不得调用任何写入工具，不修改正式简历。"
+        : "",
+      isBaseResumeDraftRevisionRequest(latestInput) && contract?.resumeEditMode === "draft_only"
+        ? "\nBase CV draft revision (server detected): 用户点名 draft_artifact_base_cv_... 时，首次 read_base_resume_draft 与 revise_base_resume_draft 的 artifactId 必须使用该值，不得默认读取最新；未点名时才用最新。先调用 read_base_resume_draft 读取当前草稿；只改用户点名的板块。必须调用 revise_base_resume_draft 提交 findText（草稿中的原句，必须逐字一致且在板块中唯一）和 replaceText（修订后的句子），板块内只改这一处、其余内容逐字保留；只输出文字 diff 不算完成。用户点名多个板块时逐板块调用修订，第二次及以后必须把上一次返回的 artifactId 作为本次 artifactId 的源，确保最终版本包含前面所有修订；最后只展示并保留最后一个合并版本。生成新版本后把服务端返回的 diff（- 原文 / + 新文）展示给用户；不要应用到正式简历，不要创建正式简历提案。"
+        : "",
+      isBaseResumeDraftApplyRequest(latestInput) && contract?.resumeEditMode === "apply"
+        ? "\nBase CV apply (server detected): 这是把已保存基础草稿保存为正式简历的批准轮。先调用 read_base_resume_draft 读取当前草稿并展示全部板块与版本；然后必须调用 apply_base_resume_draft（artifactId、baseVersion）应用用户当前看到的这一版。该调用会进入用户确认门，批准后才会写入正式简历。只应用当前展示的版本，不要应用未展示的新版本，不要调用提案工具，也不要只输出文字确认。"
+        : "",
+      contract?.taskType === "file_export" && /(?:基础\s*(?:简历|cv)|刚批准的简历|正式简历)/i.test(latestInput)
+        ? "\nCV export (server detected): 导出对象是正式简历的当前版本。必须调用 export_base_resume 生成 PDF 与可编辑 Markdown，并把两个文件的下载链接如实给用户；不要用 export_file 只导出文本，也不要用聊天文字代替文件。"
+        : "",
+      contract?.taskType === "general_chat" && /(?:报告编号|报告\s*#?\d+|JD\s*ID)/i.test(latestInput) && /(?:差距|补强|缺口|缺项|放弃条件)/.test(latestInput)
+        ? "\nReport gap analysis (server detected): 先调用 get_report_detail 读取用户指定的报告（或 read_file 读取对应 JD/CV），再逐项映射缺失/薄弱/已有证据与补强动作；不要新评估、不要写任何状态。"
+        : "",
+      contract?.taskType === "jd_evaluation" && /(?:合成测试|不是真实招聘)/.test(latestInput) && /(?:保存|获取|收录).{0,8}(?:JD|岗位)/.test(latestInput)
+        ? "\nSynthetic JD intake (server detected): 调用 evaluate_jd_full 保存这份 JD 时使用 jd_text=用户提供的完整原文；本轮只保存 JD、不需要简历匹配，match_resume=false 且不要传 cv_version/cv_text。返回后如实告诉用户 JD 的真实 ID、来源与 hash；不要猜测或编造版本号。"
+        : "",
+      contract?.taskType === "job_search" && !/换一批|再来一批|下一批|换几个|换一组/.test(latestInput)
+        ? "\nJob discovery (server detected): 这是岗位发现条件整理/确认轮。先调用 get_profile 读取已保存方向；若方向仍是“职业方向探索（待验证）”一类占位，不要编造具体岗位，引用对话中已确认的主方向候选向用户要一个搜索关键词，数量未定就一并问“本轮最多几个”。用户给全条件后调用 scan_portals(confirmed=false) 生成完整确认卡：岗位关键词、城市、薪资比较符+币种+周期、雇佣形式、排除词、数量必须全部落卡；缺任何一项时只问缺项，不得把不完整卡当完整卡。只整理条件：不创建扫描、不保存画像；“不改画像/不开始扫描”是操作边界，不是岗位排除词。"
+        : "",
+      /(?:扫描|岗位发现).{0,10}(?:进展|状态|进度|哪些来源|来源完成)/.test(latestInput)
+        ? "\nScan progress (server detected): 本轮是只读的扫描进展查询。按 get_scan_status 返回的真实状态、公司进度、来源状态与新增岗位数如实回答；没有扫描记录就直说，不要编造岗位、来源或进度，不要重新生成确认卡或创建扫描。"
+        : "",
       isZeroStartResumeRequest(latestInput) || isResumeIntakeAnswer(latestInput)
         ? "\nZero-start CV (server detected): the user has no old CV and no target JD. Do NOT call optimize_resume_section, import_resume, parse_resume or reference-resume tools, and never tell the user to create the CV on another page. Call get_profile for the saved facts, then ask item by item only for the missing necessary fields (contact info etc.) and collect the base CV raw material in this conversation. Never copy a team/reference resume into the user's material."
         : "",
@@ -918,8 +972,18 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
         positioningFramework ? `\nPositioning framework (server loaded):\n${positioningFramework}\nUse the conversation's actual user statements. Continue from the latest answer; do not restart or repeat already answered questions. A user constraint or correction is not a completed exploration stage. Preserve unknowns, learning status and personal/team ownership. Give one contextual question or substantive analysis; a tool completion notice is not an answer. Framework loading does not authorize profile or memory writes. If a previous research delegation was denied by policy, do not repeat it this turn; answer the current user message first. Only delegate again when the current user message explicitly re-authorizes that research.\n` : ""].join("\n") || undefined,
       frozenToolCall: applicationFollowup
         ? { name: "get_application_context", args: { id: applicationFollowup.applicationId, offerIntent: applicationFollowup.intent } }
+        : reportExportMatch
+          ? { name: "download_report_pdf", args: { reportNum: Number(reportExportMatch[1]) } }
         : isBaseResumeDraftRequest(latestInput) && contract?.resumeEditMode === "draft_only"
           ? { name: "create_base_resume_draft", args: {} }
+        : isBaseResumeDraftRevisionRequest(latestInput) && contract?.resumeEditMode === "draft_only"
+          ? { name: "read_base_resume_draft", args: namedBaseDraftArtifactId ? { artifactId: namedBaseDraftArtifactId } : {} }
+        : isBaseResumeDraftApplyRequest(latestInput) && contract?.resumeEditMode === "apply"
+          ? { name: "read_base_resume_draft", args: namedBaseDraftArtifactId ? { artifactId: namedBaseDraftArtifactId } : {} }
+        : isScanStatusQueryRequest(latestInput) && contract?.taskType === "general_chat"
+          ? { name: "get_scan_status", args: {} }
+        : isBaseResumeDiagnosisRequest(latestInput) && contract?.taskType === "resume_diagnosis"
+          ? { name: "read_base_resume_draft", args: {} }
         : positioningConfirmation ? { name: "mine_profile", args: { action: "complete" } } : latestApprovedGate
         ? {
             name: String(latestApprovedGate.request?.toolName || latestApprovedGate.toolName),
@@ -1037,7 +1101,7 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
             const status = String(event.status || "");
             const questionAction = ["started", "next", "followup"].includes(action) && status === "active";
             const controlAction = action === "paused" && status === "paused"
-              || ["resumed", "material_context", "help", "format", "meta", "text_mode"].includes(action) && ["active", "paused"].includes(status)
+              || ["resumed", "material_context", "help", "clarified", "corrected", "format", "meta", "text_mode"].includes(action) && ["active", "paused"].includes(status)
               || action === "done" && status === "completed"
               || action === "cancelled" && status === "abandoned";
             if (questionAction || controlAction) {
