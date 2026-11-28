@@ -111,6 +111,40 @@ describe("FIX22 settings imports and local clearing through UI with independent 
     expect(screen.getAllByRole("spinbutton").map(input => (input as HTMLInputElement).value)).toEqual(["0", "0"]);
   });
 
+  it("flushes a pending salary save on pagehide before the debounce expires", async () => {
+    const writes: Record<string, unknown>[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (_url: string, init?: RequestInit) => {
+      if (init?.method === "PUT") writes.push(JSON.parse(String(init.body)));
+      return Response.json({ success: true, data: { data: {} } });
+    }));
+    render(<Settings />);
+    const salaryInputs = screen.getAllByRole("spinbutton") as HTMLInputElement[];
+    fireEvent.change(salaryInputs[0], { target: { value: "25" } });
+    fireEvent.change(salaryInputs[1], { target: { value: "30" } });
+    window.dispatchEvent(new Event("pagehide"));
+    await waitFor(() => expect(writes.length).toBe(1));
+    expect(writes[0]).toMatchObject({ data: { salaryMinK: 25, salaryMaxK: 30 } });
+  });
+
+  it("associates every settings input with an accessible label", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ success: true, data: { data: {} } })));
+    render(<Settings />);
+    expect(await screen.findByLabelText("职业故事")).toBeTruthy();
+    expect(screen.getByLabelText("核心优势")).toBeTruthy();
+    expect(screen.getByLabelText("最低 (K)")).toBeTruthy();
+    expect(screen.getByLabelText("最高 (K)")).toBeTruthy();
+    expect(screen.getByLabelText("目标公司")).toBeTruthy();
+    expect(screen.getByRole("group", { name: "刷新频次" })).toBeTruthy();
+  });
+
+  it("prefills salary from the server even when a stale local profile exists", async () => {
+    owners.ownerLocalStorage().setItem("zhiyuan-profile", JSON.stringify({ fullName: "Local", email: "", phone: "", location: "北京", linkedin: "", github: "", portfolioUrl: "", targetRoles: [], headline: "", exitStory: "", superpowers: [], salaryMinK: 0, salaryMaxK: 0, salaryFlexibility: "open" }));
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ success: true, data: { data: { fullName: "Server", location: "上海", salaryMinK: 25, salaryMaxK: 30 } } })));
+    render(<Settings />);
+    await waitFor(() => expect((screen.getAllByRole("spinbutton") as HTMLInputElement[]).map(input => input.value)).toEqual(["25", "30"]));
+    expect((screen.getByLabelText("姓名") as HTMLInputElement).value).toBe("Server");
+  });
+
   it("saves manual salary boundaries, rejects negative and inverted ranges, and restores the last valid values", async () => {
     let view = render(<Settings />);
     const salaryInputs = () => screen.getAllByRole("spinbutton") as HTMLInputElement[];

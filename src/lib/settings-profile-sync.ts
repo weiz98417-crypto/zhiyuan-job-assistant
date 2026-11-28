@@ -16,8 +16,8 @@ export function buildSettingsProfileData(p: UserProfile): Record<string, unknown
 function str(value: unknown, fallback: string | undefined): string {
   return typeof value === "string" ? value : (fallback ?? "");
 }
-function num(value: unknown, fallback: number): number {
-  return typeof value === "number" && Number.isFinite(value) ? value : fallback;
+function salary(value: unknown, fallback: number): number {
+  return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : fallback;
 }
 
 export function mergeServerProfile(prev: UserProfile, src: unknown): UserProfile {
@@ -28,7 +28,7 @@ export function mergeServerProfile(prev: UserProfile, src: unknown): UserProfile
     fullName: str(s.fullName, prev.fullName), email: str(s.email, prev.email), phone: str(s.phone, prev.phone),
     location: str(s.location, prev.location), linkedin: str(s.linkedin, prev.linkedin), github: str(s.github, prev.github),
     portfolioUrl: str(s.portfolioUrl, prev.portfolioUrl), headline: str(s.headline, prev.headline), exitStory: str(s.exitStory, prev.exitStory),
-    salaryMinK: num(s.salaryMinK, prev.salaryMinK), salaryMaxK: num(s.salaryMaxK, prev.salaryMaxK),
+    salaryMinK: salary(s.salaryMinK, prev.salaryMinK), salaryMaxK: salary(s.salaryMaxK, prev.salaryMaxK),
     salaryFlexibility: typeof s.salaryFlexibility === "string" ? s.salaryFlexibility as UserProfile["salaryFlexibility"] : prev.salaryFlexibility,
     targetRoles: Array.isArray(s.targetRoles) ? s.targetRoles as UserProfile["targetRoles"] : prev.targetRoles,
     superpowers: Array.isArray(s.superpowers) ? (s.superpowers as string[]) : prev.superpowers,
@@ -44,13 +44,15 @@ export async function syncSettingsProfileToServer(
     const res = await fetcher("/api/data/profile", {
       method: "PUT", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ data, source: "settings" }),
+      keepalive: true,
     });
     const json = await res.json().catch(() => ({}));
     if (!res.ok || !json?.success) return { ok: false, error: "已保存到本机，但同步服务端画像失败，请稍后重试。" };
     const backRes = await fetcher("/api/data/profile");
     const back = await backRes.json().catch(() => null);
     const saved = (back?.data?.data ?? {}) as Record<string, unknown>;
-    if (saved.fullName !== p.fullName || saved.location !== p.location) {
+    if (saved.fullName !== p.fullName || saved.location !== p.location
+      || saved.salaryMinK !== p.salaryMinK || saved.salaryMaxK !== p.salaryMaxK) {
       return { ok: false, error: "服务端画像读回校验未通过，请重试。" };
     }
     return { ok: true };

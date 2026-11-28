@@ -18,7 +18,7 @@ describe("票30 F27 设置画像同步服务端", () => {
     const fetcher = vi.fn(async (url: string, init?: { method?: string }) => {
       calls.push([url, init?.method]);
       if (init?.method === "PUT") return { ok: true, json: async () => ({ success: true }) };
-      return { ok: true, json: async () => ({ success: true, data: { data: { fullName: "林晓", location: "杭州" } } }) };
+      return { ok: true, json: async () => ({ success: true, data: { data: { fullName: "林晓", location: "杭州", salaryMinK: 25, salaryMaxK: 40 } } }) };
     });
     expect(await syncSettingsProfileToServer(profile, fetcher as unknown as FetchLike)).toEqual({ ok: true });
     expect(calls[0]).toEqual(["/api/data/profile", "PUT"]);
@@ -38,10 +38,23 @@ describe("票30 F27 设置画像同步服务端", () => {
     expect(result.error).toContain("读回");
   });
 
-  it("mergeServerProfile 从服务端预填且保留缺省值", () => {
-    const merged = mergeServerProfile(profile, { fullName: "张三", location: "宁波" });
-    expect(merged.fullName).toBe("张三");
-    expect(merged.location).toBe("宁波");
+  it("verifies salary fields on read-back", async () => {
+    const fetcher = vi.fn(async (_url: string, init?: { method?: string }) =>
+      init?.method === "PUT" ? { ok: true, json: async () => ({ success: true }) } : { ok: true, json: async () => ({ data: { data: { fullName: "林晓", location: "杭州", salaryMinK: 0, salaryMaxK: 0 } } }) });
+    const result = await syncSettingsProfileToServer(profile, fetcher as unknown as FetchLike);
+    expect(result.ok).toBe(false);
+    expect(result.error).toContain("读回");
+  });
+
+  it("prefers a non-zero server salary over stale local zero values", () => {
+    const merged = mergeServerProfile({ ...profile, salaryMinK: 0, salaryMaxK: 0 }, { salaryMinK: 25, salaryMaxK: 30 });
     expect(merged.salaryMinK).toBe(25);
+    expect(merged.salaryMaxK).toBe(30);
+  });
+
+  it("does not erase a local salary when the server still has an unset zero value", () => {
+    const merged = mergeServerProfile(profile, { salaryMinK: 0, salaryMaxK: 0 });
+    expect(merged.salaryMinK).toBe(25);
+    expect(merged.salaryMaxK).toBe(40);
   });
 });

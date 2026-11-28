@@ -36,10 +36,17 @@ export default function SettingsPage() {
   const [clearing, setClearing] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
   const profileSyncTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingProfileSyncRef = useRef<UserProfile | null>(null);
   const profileTouchedRef = useRef(false);
   const owner = useMemo(() => requireBrowserOwner(), []);
   const browserStorage = useMemo(() => ownerLocalStorage(owner), [owner]);
   const db = useMemo(() => captureOwnerDatabase(owner), [owner]);
+  const exitStoryId = useId();
+  const superpowerId = useId();
+  const salaryMinId = useId();
+  const salaryMaxId = useId();
+  const companyId = useId();
+  const refreshIntervalId = useId();
   const ownerIsCurrent = () => {
     try { assertBrowserOwner(owner); return true; } catch { return false; }
   };
@@ -49,12 +56,11 @@ export default function SettingsPage() {
 
   useEffect(() => {
     const stored = browserStorage.getItem("zhiyuan-profile");
+    let initial = DEFAULT_PROFILE;
     if (stored) {
-      try { setProfile(JSON.parse(stored)); } catch { /* ignore */ }
-      setMounted(true);
-      return;
+      try { initial = { ...DEFAULT_PROFILE, ...JSON.parse(stored) }; } catch { /* ignore */ }
     }
-    // 本地无画像时先渲染表单，再从服务端预填（票30 F27）；网络慢不能阻塞整页。
+    setProfile(initial);
     setMounted(true);
     let cancelled = false;
     void fetch("/api/data/profile").then((res) => res.json()).then((json) => {
@@ -128,14 +134,34 @@ export default function SettingsPage() {
     }
     setProfileError("");
     browserStorage.setItem("zhiyuan-profile", JSON.stringify(p));
+    pendingProfileSyncRef.current = p;
     // 票30 F27：同步服务端画像（去抖，避免每次按键都请求）并读回校验，使薪资/城市对 Agent 生效。
     if (profileSyncTimer.current) clearTimeout(profileSyncTimer.current);
     profileSyncTimer.current = setTimeout(() => {
       void syncSettingsProfileToServer(p).then((result) => {
+        if (pendingProfileSyncRef.current === p && result.ok) pendingProfileSyncRef.current = null;
         if (ownerIsCurrent() && !result.ok && result.error) setProfileError(result.error);
       });
     }, 800);
   };
+
+  useEffect(() => {
+    const flush = () => {
+      if (profileSyncTimer.current) clearTimeout(profileSyncTimer.current);
+      const pending = pendingProfileSyncRef.current;
+      if (!pending) return;
+      void syncSettingsProfileToServer(pending).then((result) => {
+        if (pendingProfileSyncRef.current === pending && result.ok) pendingProfileSyncRef.current = null;
+      });
+    };
+    const onVisibility = () => { if (document.visibilityState === "hidden") flush(); };
+    window.addEventListener("pagehide", flush);
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      window.removeEventListener("pagehide", flush);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, []);
 
   const exportAllData = async () => {
     try {
@@ -480,13 +506,13 @@ export default function SettingsPage() {
             <Field label="职业头衔" value={profile.headline}
               onChange={(v) => saveProfile({ ...profile, headline: v })} placeholder="如：10年产品人转型AI产品" />
             <div>
-              <label className="block text-xs text-[var(--color-muted)] mb-1">职业故事</label>
-              <textarea value={profile.exitStory}
+              <label htmlFor={exitStoryId} className="block text-xs text-[var(--color-muted)] mb-1">职业故事</label>
+              <textarea id={exitStoryId} value={profile.exitStory}
                 onChange={(e) => saveProfile({ ...profile, exitStory: e.target.value })} rows={3}
                 className="w-full p-3 bg-[var(--color-bg)] border border-[var(--color-border)] rounded-[var(--radius-sm)] text-sm text-[var(--color-text)] focus:outline-none focus:border-[var(--color-primary)] resize-y" />
             </div>
             <div>
-              <label className="block text-xs text-[var(--color-muted)] mb-1">核心优势</label>
+              <label htmlFor={superpowerId} className="block text-xs text-[var(--color-muted)] mb-1">核心优势</label>
               <div className="flex flex-wrap gap-2 mb-2">
                 {profile.superpowers.map((s, i) => (
                   <span key={i} className="inline-flex items-center gap-1 text-xs px-2 py-1 rounded-[var(--radius-sm)] bg-[var(--color-primary-muted)] text-[var(--color-text-soft)]">
@@ -496,7 +522,7 @@ export default function SettingsPage() {
                 ))}
               </div>
               <div className="flex gap-2">
-                <input value={superpowerInput} onChange={(e) => setSuperpowerInput(e.target.value)}
+                <input id={superpowerId} value={superpowerInput} onChange={(e) => setSuperpowerInput(e.target.value)}
                   onKeyDown={(e) => { if (e.key === "Enter" && superpowerInput.trim()) { saveProfile({ ...profile, superpowers: [...profile.superpowers, superpowerInput.trim()] }); setSuperpowerInput(""); e.preventDefault(); } }}
                   placeholder="添加优势" className="flex-1 p-2 bg-[var(--color-bg)] border border-[var(--color-border)] rounded-[var(--radius-sm)] text-sm focus:outline-none focus:border-[var(--color-primary)]" />
                 <WarmButton size="sm" variant="soft" onClick={() => { if (superpowerInput.trim()) { saveProfile({ ...profile, superpowers: [...profile.superpowers, superpowerInput.trim()] }); setSuperpowerInput(""); } }}>添加</WarmButton>
@@ -512,13 +538,13 @@ export default function SettingsPage() {
         <PaperCard>
           <div className="grid grid-cols-2 gap-4">
             <div>
-              <label className="block text-xs text-[var(--color-muted)] mb-1">最低 (K)</label>
-              <input type="number" value={profile.salaryMinK ?? ""} onChange={(e) => saveProfile({ ...profile, salaryMinK: Number(e.target.value) })}
+              <label htmlFor={salaryMinId} className="block text-xs text-[var(--color-muted)] mb-1">最低 (K)</label>
+              <input id={salaryMinId} type="number" value={profile.salaryMinK ?? ""} onChange={(e) => saveProfile({ ...profile, salaryMinK: Number(e.target.value) })}
                 className="w-full p-2 bg-[var(--color-bg)] border border-[var(--color-border)] rounded-[var(--radius-sm)] text-sm focus:outline-none focus:border-[var(--color-primary)]" />
             </div>
             <div>
-              <label className="block text-xs text-[var(--color-muted)] mb-1">最高 (K)</label>
-              <input type="number" value={profile.salaryMaxK ?? ""} onChange={(e) => saveProfile({ ...profile, salaryMaxK: Number(e.target.value) })}
+              <label htmlFor={salaryMaxId} className="block text-xs text-[var(--color-muted)] mb-1">最高 (K)</label>
+              <input id={salaryMaxId} type="number" value={profile.salaryMaxK ?? ""} onChange={(e) => saveProfile({ ...profile, salaryMaxK: Number(e.target.value) })}
                 className="w-full p-2 bg-[var(--color-bg)] border border-[var(--color-border)] rounded-[var(--radius-sm)] text-sm focus:outline-none focus:border-[var(--color-primary)]" />
             </div>
           </div>
@@ -540,7 +566,7 @@ export default function SettingsPage() {
           <div className="space-y-4">
             {/* Target Companies */}
             <div>
-              <label className="block text-xs text-[var(--color-muted)] mb-1">目标公司</label>
+              <label htmlFor={companyId} className="block text-xs text-[var(--color-muted)] mb-1">目标公司</label>
               <div className="flex flex-wrap gap-1.5 mb-2">
                 {targetCompanies.map((c) => (
                   <span key={c} className="inline-flex items-center gap-1 text-xs px-2.5 py-1 rounded-full bg-[var(--color-primary-muted)] text-[var(--color-text)]">
@@ -556,6 +582,7 @@ export default function SettingsPage() {
               </div>
               <div className="flex gap-2">
                 <input
+                  id={companyId}
                   value={companyInput}
                   onChange={(e) => setCompanyInput(e.target.value)}
                   onKeyDown={(e) => { if (e.key === "Enter") addCompany(); }}
@@ -575,8 +602,8 @@ export default function SettingsPage() {
 
             {/* Refresh Interval */}
             <div>
-              <label className="block text-xs text-[var(--color-muted)] mb-1">刷新频次</label>
-              <div className="flex gap-2 flex-wrap">
+              <label id={refreshIntervalId} className="block text-xs text-[var(--color-muted)] mb-1">刷新频次</label>
+              <div role="group" aria-labelledby={refreshIntervalId} className="flex gap-2 flex-wrap">
                 {(["6h", "12h", "24h", "manual"] as const).map((opt) => (
                   <button
                     key={opt}
