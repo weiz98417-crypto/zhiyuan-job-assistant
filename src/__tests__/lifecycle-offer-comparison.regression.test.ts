@@ -134,6 +134,11 @@ describe("lifecycle supplied Offer comparison", () => {
     expect(repositories.offerReports.insert).not.toHaveBeenCalled();
   });
 
+  it("parses 18-month pay and an explicit extra two-month bonus without falling back to defaults", () => {
+    const snapshot = offerComparisonSnapshot({ offerText: "月薪20K，18薪；额外2个月奖金。" }, 0);
+    expect(snapshot).toMatchObject({ monthlySalary: 20, monthsPerYear: 18, annualBonus: 2, annualBonusUnit: "months" });
+  });
+
   it("delivers the successful read-only comparison instead of asking for already supplied Offer text", async () => {
     const runtime = new DurableAgentRunService(new InMemoryAgentRunStore());
     const principal = { userId: "lifecycle-offer-owner" };

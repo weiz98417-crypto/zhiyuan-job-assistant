@@ -63,7 +63,8 @@ export function parseOfferBonus(text: string, params: Record<string, unknown>) {
   const source = clauses.join("；");
   const guarantee = offerBonusGuaranteeFromText(source);
   const amount = source.match(/(?:奖金|年终奖?)\s*[:：]?\s*(?:额外|固定|保证|保底|为|是|人民币|￥|¥)*\s*(\d+(?:,\d{3})*(?:\.\d+)?)\s*(万元|万|元|CNY|RMB|[kK])(?!\w)/);
-  const months = source.match(/(?:奖金|年终奖?)\s*[:：]?\s*(?:额外|固定|保证|保底|为|是)*\s*(\d+(?:\.\d+)?)\s*(?:个)?月/);
+  const months = source.match(/(?:奖金|年终奖?)\s*[:：]?\s*(?:额外|固定|保证|保底|为|是)*\s*(\d+(?:\.\d+)?)\s*(?:个)?月/)
+    || source.match(/(?:额外|固定|保证|保底|为|是)*\s*(\d+(?:\.\d+)?)\s*(?:个)?月\s*(?:奖金|年终奖?)/);
   const quantifiedBonuses = source.match(/(?:奖金|年终奖?)\s*[:：]?\s*(?:额外|固定|保证|保底|为|是|人民币|￥|¥)*\s*\d+(?:,\d{3})*(?:\.\d+)?\s*(?:万元|万|元|CNY|RMB|[kK]|(?:个)?月)/g) || [];
   if (quantifiedBonuses.length > 1) throw new OfferTermsInputError("检测到多笔奖金，请分别确认金额、单位、是否保证及是否已含发薪月数；确认后再计算，避免混用条件");
   if (guarantee === "none" && !amount && !months) return { annualBonus: 0, annualBonusUnit: "cny" as const, bonusGuarantee: guarantee, annualBonusIncludedInSalary: false };

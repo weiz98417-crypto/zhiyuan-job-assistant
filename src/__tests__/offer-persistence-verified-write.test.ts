@@ -106,6 +106,46 @@ describe("offer persistence verified writes", () => {
     expect(JSON.parse(savedReport.modules_json).find((module: { id: string }) => module.id === "cash").evidence).toContain("确定年现金 240K");
   });
 
+  it("keeps an existing Offer unchanged when a text evaluation omits bonus and benefits", async () => {
+    const { offersRoute } = await loadRouteHarness();
+    const detailRoute = await import("@/app/api/offers/[id]/route");
+    const created = await (await offersRoute.POST(new Request("http://localhost/api/offers", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ company: "评估保数据", role: "产品经理", monthly_salary: 20,
+        annual_bonus: 2, annual_bonus_unit: "months", other_benefits: "餐补", benefits: { meal: true } }),
+    }))).json();
+    const offerId = Number(created.data.id);
+    const { evaluateOfferForAgent } = await import("@/lib/server/offer-agent-service");
+    const { getDataRepositories } = await import("@/lib/data-repositories");
+    const report = await evaluateOfferForAgent({ userId: TEST_USER_ID }, {
+      offerText: "公司：评估保数据\n岗位：产品经理\n月薪25K，12薪。",
+    }, { adapters: {
+      repositories: getDataRepositories(),
+      inspectImages: async () => ({ offerText: "", structured: {}, errors: [] }),
+      getMemoryContext: async () => ({ structuredFacts: [], semanticSnippets: [], warnings: [] }),
+    } });
+    expect(report.offerId).toBe(offerId);
+    expect(report.offerSnapshot).toMatchObject({ monthlySalary: 20, annualBonus: 2, otherBenefits: "餐补" });
+    const context = { params: Promise.resolve({ id: String(offerId) }) };
+    const after = await (await detailRoute.GET(new Request(`http://localhost/api/offers/${offerId}`), context)).json();
+    expect(after.data).toMatchObject({ monthly_salary: 20, annual_bonus: 2, other_benefits: "餐补" });
+    expect(JSON.parse(after.data.benefits_json)).toEqual({ meal: true });
+  });
+
+  it("merges a repeated manual Offer upsert without erasing known bonus or benefits", async () => {
+    const { offersRoute } = await loadRouteHarness();
+    const create = async (body: Record<string, unknown>) => (await offersRoute.POST(new Request("http://localhost/api/offers", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+    }))).json();
+    await create({ company: "合并保留", role: "PM", monthly_salary: 20, annual_bonus: 2,
+      annual_bonus_unit: "months", other_benefits: "餐补", benefits: { meal: true } });
+    await create({ company: "合并保留", role: "PM", monthly_salary: 25 });
+    const rows = (await (await offersRoute.GET()).json()).data;
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ monthly_salary: 25, annual_bonus: 2, other_benefits: "餐补" });
+    expect(JSON.parse(rows[0].benefits_json)).toEqual({ meal: true });
+  });
+
   it("retains known terms and benefits when only editable cash fields change", async () => {
     const { offersRoute } = await loadRouteHarness();
     const detailRoute = await import("@/app/api/offers/[id]/route");

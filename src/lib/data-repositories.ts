@@ -412,6 +412,7 @@ export interface DataRepositories {
     list(userId: string): Promise<AnyRow[]>;
     get(id: number, userId: string): Promise<AnyRow | undefined>;
     upsert(input: AnyRow, userId: string): Promise<{ id: number; created?: boolean; updated?: boolean }>;
+    insert(input: AnyRow, userId: string): Promise<{ id: number; created: true }>;
     update(id: number, input: AnyRow, userId: string): Promise<AnyRow | undefined>;
     delete(id: number, userId: string): Promise<{ offerId: number; deletedReports: number } | null>;
   };
@@ -2048,10 +2049,15 @@ function createPostgresOfferRepository(): DataRepositories["offers"] {
     },
     async upsert(input, userId) {
       return withOfferTransaction(userId, async (client) => {
-        const monthlySalaryK = normalizeMonthlySalaryK(input.monthly_salary);
         const existing = one<AnyRow>(await client.query("SELECT * FROM offers WHERE user_id=$1 AND company=$2 AND role=$3", [userId, input.company, input.role]));
-        await validateOfferApplicationBinding(client, input, userId, existing);
-        const values = offerValues({ ...input, application_id: input.application_id === undefined ? existing?.application_id : input.application_id }, monthlySalaryK);
+        const merged = existing ? { ...existing, ...input } : input;
+        if (existing) {
+          for (const key of Object.keys(existing)) {
+            if (input[key] === null || input[key] === undefined) merged[key] = existing[key];
+          }
+        }
+        await validateOfferApplicationBinding(client, merged, userId, existing);
+        const values = offerValues({ ...merged, application_id: input.application_id === undefined ? existing?.application_id : input.application_id }, normalizeMonthlySalaryK(merged.monthly_salary));
         if (existing) {
           await client.query(`
             UPDATE offers SET monthly_salary=$1, months_per_year=$2, annual_bonus=$3, has_social_insurance=$4, housing_fund_rate=$5,
@@ -2072,6 +2078,23 @@ function createPostgresOfferRepository(): DataRepositories["offers"] {
           RETURNING id
         `, [userId, input.company, input.role, ...values]);
         return { id: Number(result.rows[0].id), created: true };
+      });
+    },
+    async insert(input, userId) {
+      return withOfferTransaction(userId, async (client) => {
+        const monthlySalaryK = normalizeMonthlySalaryK(input.monthly_salary);
+        await validateOfferApplicationBinding(client, input, userId);
+        const values = offerValues(input, monthlySalaryK);
+        const result = await client.query(`
+          INSERT INTO offers (user_id, company, role, monthly_salary, months_per_year, annual_bonus, has_social_insurance,
+            housing_fund_rate, options, probation_months, start_date, other_benefits, location, level, employment_form,
+            employer_name, contract_months, overtime_policy, bonus_guarantee, equity_type, equity_vesting, commute_minutes,
+            city_cost_level, job_nature, benefits_json, application_id, annual_bonus_unit, social_insurance_base_type,
+            social_insurance_base_k, annual_bonus_included_in_salary)
+          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25::jsonb,$26,$27,$28,$29,$30)
+          RETURNING id
+        `, [userId, input.company, input.role, ...values]);
+        return { id: Number(result.rows[0].id), created: true as const };
       });
     },
     async update(id, input, userId) {

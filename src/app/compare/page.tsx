@@ -12,7 +12,7 @@ import { formatOfferBonus, normalizeOfferBonusUnit, nullableOfferBoolean, nullab
 import { offerBonusGuaranteeLabel, offerEmploymentFormLabel, offerOvertimePolicyLabel } from "@/lib/offer-labels";
 import type { Offer, OfferEvaluationModule, OfferEvaluationReport, OfferVerdict } from "@/types";
 
-type OfferReportRow = {
+export type OfferReportRow = {
   id: number;
   title: string;
   report_type: string;
@@ -203,7 +203,7 @@ function mergeOffersWithReports(offers: Offer[], reports: OfferReportRow[]): Off
   });
 }
 
-function offerForComparison(offer: Offer, reports: OfferReportRow[]): Offer {
+export function offerForComparison(offer: Offer, reports: OfferReportRow[]): Offer {
   const report = reportForOffer(offer, reports);
   if (!report) return offer;
   const snapshot = reportSnapshot(report);
@@ -214,14 +214,14 @@ function offerForComparison(offer: Offer, reports: OfferReportRow[]): Offer {
     location: cleanText(snapshot.location, offer.location || "") || offer.location,
     monthlySalary: normalizeMonthlySalaryK(snapshot.monthlySalary) || offer.monthlySalary,
     monthsPerYear: Number(snapshot.monthsPerYear || offer.monthsPerYear || 12),
-    annualBonus: Object.hasOwn(snapshot, "annualBonus") ? nullableOfferNumber(snapshot.annualBonus) : offer.annualBonus,
-    annualBonusUnit: Object.hasOwn(snapshot, "annualBonus") ? normalizeOfferBonusUnit(snapshot.annualBonusUnit) : offer.annualBonusUnit,
-    annualBonusIncludedInSalary: Object.hasOwn(snapshot, "annualBonus") ? snapshot.annualBonusIncludedInSalary === true : offer.annualBonusIncludedInSalary,
-    hasSocialInsurance: Object.hasOwn(snapshot, "hasSocialInsurance") ? nullableOfferBoolean(snapshot.hasSocialInsurance) : offer.hasSocialInsurance,
-    housingFundRate: Object.hasOwn(snapshot, "housingFundRate") ? nullableOfferNumber(snapshot.housingFundRate) : offer.housingFundRate,
-    probationMonths: Object.hasOwn(snapshot, "probationMonths") ? nullableOfferNumber(snapshot.probationMonths) : offer.probationMonths,
-    probationPayRate: Object.hasOwn(snapshot, "probationPayRate") ? nullableOfferNumber(snapshot.probationPayRate) : offer.probationPayRate,
-    bonusGuarantee: Object.hasOwn(snapshot, "bonusGuarantee") ? snapshot.bonusGuarantee as Offer["bonusGuarantee"] : offer.bonusGuarantee,
+    annualBonus: nullableOfferNumber(snapshot.annualBonus) ?? offer.annualBonus,
+    annualBonusUnit: nullableOfferNumber(snapshot.annualBonus) !== null ? normalizeOfferBonusUnit(snapshot.annualBonusUnit) : offer.annualBonusUnit,
+    annualBonusIncludedInSalary: nullableOfferNumber(snapshot.annualBonus) !== null ? snapshot.annualBonusIncludedInSalary === true : offer.annualBonusIncludedInSalary,
+    hasSocialInsurance: nullableOfferBoolean(snapshot.hasSocialInsurance) ?? offer.hasSocialInsurance,
+    housingFundRate: nullableOfferNumber(snapshot.housingFundRate) ?? offer.housingFundRate,
+    probationMonths: nullableOfferNumber(snapshot.probationMonths) ?? offer.probationMonths,
+    probationPayRate: nullableOfferNumber(snapshot.probationPayRate) ?? offer.probationPayRate,
+    bonusGuarantee: snapshot.bonusGuarantee && snapshot.bonusGuarantee !== "unknown" ? snapshot.bonusGuarantee as Offer["bonusGuarantee"] : offer.bonusGuarantee,
   };
 }
 

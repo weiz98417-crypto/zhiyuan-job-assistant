@@ -2,8 +2,23 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 vi.mock("next/navigation", () => ({ useSearchParams: () => new URLSearchParams("applicationId=17") }));
-import ComparePage from "@/app/compare/page";
+import ComparePage, { offerForComparison, type OfferReportRow } from "@/app/compare/page";
+import type { Offer } from "@/types";
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+it("keeps persisted bonus and benefits when a report snapshot contains null", () => {
+  const offer: Offer = { id: 1, company: "A", role: "PM", monthlySalary: 20, monthsPerYear: 12,
+    annualBonus: 2, annualBonusUnit: "months", hasSocialInsurance: true, housingFundRate: 7,
+    probationMonths: 3, probationPayRate: 80, otherBenefits: "餐补", createdAt: new Date("2026-11-28") };
+  const report: OfferReportRow = { id: 9, title: "A", report_type: "single", offer_id: 1,
+    overall_score: 4, verdict: "accept", summary: "", offer_snapshot_json: JSON.stringify({ company: "A", role: "PM",
+      monthlySalary: 20, monthsPerYear: 12, annualBonus: null, hasSocialInsurance: null, housingFundRate: null,
+      probationMonths: null, probationPayRate: null }), modules_json: "[]", red_flags_json: "[]",
+    missing_info_json: "[]", negotiation_levers_json: "[]", hr_questions_json: "[]", assumptions_json: "[]",
+    take_home_json: "{}", report_markdown: "", created_at: "2026-11-28T00:00:00.000Z" };
+  expect(offerForComparison(offer, [report])).toMatchObject({ annualBonus: 2, annualBonusUnit: "months",
+    hasSocialInsurance: true, housingFundRate: 7, probationMonths: 3, probationPayRate: 80 });
+});
+
 it("reloads persisted comparison members and guides a missing Offer without fabricating conditions", async () => {
   vi.stubGlobal("fetch", vi.fn(async (url) => Response.json({ success: true, data: String(url).includes("comparison=1") ? [{ id: 3, applicationId: 17, offerId: null, company: "EXACT_COMPARE_TARGET", role: "Product" }] : [] })));
   render(<ComparePage />);

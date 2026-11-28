@@ -127,17 +127,31 @@ export async function evaluateOfferForAgent(
   options.signal?.throwIfAborted();
   const resolved = await resolveOfferSnapshot(principal, input, adapters);
   options.signal?.throwIfAborted();
-  const offerInput = resolved.offerRow || snapshotToRow(resolved.snapshot, resolved.offerText);
-  const saved = resolved.snapshot.offerId
-    ? { id: resolved.snapshot.offerId }
-    : await adapters.repositories.offers.upsert(offerInput, principal.userId);
-  const offerId = Number(saved.id);
-  const offerRow = await adapters.repositories.offers.get(offerId, principal.userId);
-  if (!offerReadBackMatches(offerRow, offerInput, offerId)) {
-    throw new Error("Offer 持久化后读回校验失败");
+  let snapshot = resolved.snapshot;
+  let offerRow = resolved.offerRow;
+  let saved: { id: number };
+  if (offerRow) {
+    saved = { id: Number(offerRow.id) };
+  } else {
+    const existing = (await adapters.repositories.offers.list(principal.userId))
+      .find((row) => row.company === snapshot.company && row.role === snapshot.role);
+    if (existing) {
+      offerRow = existing;
+      snapshot = rowToSnapshot(existing);
+      saved = { id: Number(existing.id) };
+    } else {
+      const offerInput = snapshotToRow(snapshot, resolved.offerText);
+      saved = await adapters.repositories.offers.insert(offerInput, principal.userId);
+      if (!offerReadBackMatches(await adapters.repositories.offers.get(saved.id, principal.userId), offerInput, saved.id)) {
+        throw new Error("Offer 持久化后回读校验失败");
+      }
+    }
   }
+  const offerId = Number(saved.id);
+  offerRow = await adapters.repositories.offers.get(offerId, principal.userId);
+  if (!offerRow) throw new OfferAgentInputError(`未找到 Offer #${offerId}`);
 
-  const snapshot = normalizeOfferSnapshot({ ...resolved.snapshot, offerId });
+  snapshot = normalizeOfferSnapshot({ ...snapshot, offerId });
   const report = evaluateOfferSnapshot(snapshot);
   const reportInput = reportToRow(report);
   const persistedReport = await persistOfferReportInput(principal, reportInput, adapters.repositories, offerRow);
@@ -361,10 +375,10 @@ function defaultAdapters(): OfferAgentAdapters {
 }
 
 function parseOfferText(text: string, params: Record<string, unknown>): OfferSnapshot {
-  const salaryMatch = text.match(/(\d+(?:\.\d+)?)\s*[kK]\s*(?:\*|x|×)?\s*(1[2-6])?/);
+  const salaryMatch = text.match(/(\d+(?:\.\d+)?)\s*[kK]\s*(?:\*|x|×)?\s*(2[0-4]|1[0-9]|[1-9])?(?!\d)/);
   const salaryWanMatch = text.match(/月薪\s*(\d+(?:\.\d+)?)\s*万/);
   const salaryCnyMatch = text.match(/(?:月薪|月工资|月基本工资)\s*[:：]?\s*(\d+(?:,\d{3})*(?:\.\d+)?)\s*(?:元|CNY|RMB)/i);
-  const monthsMatch = text.match(/(1[2-6])\s*(?:薪|个月)/);
+  const monthsMatch = text.match(/(2[0-4]|1[0-9]|[1-9])\s*(?:薪|个月)/);
   const fundMatch = text.match(/公积金\s*(\d{1,2})\s*%/);
   const probationMatch = text.match(/试用期\s*(\d)\s*(?:个月|月)/);
   const confirmedWorkload = text.split(/[\n，,。；;]/).filter(clause => !/未明确|未确认|未知|不确定|不(?:能)?接受|不是|非|底线/.test(clause)).join("；");
