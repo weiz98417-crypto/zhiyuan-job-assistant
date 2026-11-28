@@ -1,6 +1,7 @@
 import type { OfferEvaluationReport, OfferSnapshot } from "@/types";
+import { createHash } from "node:crypto";
 import { evaluateOfferSnapshot, formatOfferCashSummary, normalizeOfferSnapshot, renderOfferReportMarkdown as reportToMarkdown } from "@/lib/offer-evaluation";
-import { normalizeOfferBonusUnit, nullableOfferBoolean, nullableOfferNumber, parseOfferBonus, offerEmploymentFromText, normalizeOfferEmploymentForm, offerOtherBenefitsFromText, offerEquityType, offerSocialInsuranceFromText } from "@/lib/offer-conditions";
+import { normalizeOfferBonusUnit, nullableOfferBoolean, nullableOfferNumber, parseOfferBonus, parseProbationPayRate, offerEmploymentFromText, normalizeOfferEmploymentForm, offerOtherBenefitsFromText, offerEquityType, offerSocialInsuranceFromText } from "@/lib/offer-conditions";
 import {
   evaluateOfferForAgent,
   reconcileOfferEvaluationForAgent,
@@ -20,11 +21,17 @@ function numberParam(value: unknown, fallback = 0): number {
   return Number.isFinite(n) ? n : fallback;
 }
 
-function extractCompany(text: string): string {
+function parseJson<T>(value: unknown, fallback: T): T {
+  if (value === undefined || value === null) return fallback;
+  if (typeof value !== "string") return value as T;
+  try { return JSON.parse(value) as T; } catch { return fallback; }
+}
+
+export function extractCompany(text: string): string {
   const labeled = text.match(/(?:公司|company)[:：]\s*([^\n，,。；;]+)/i)?.[1]?.trim();
   if (labeled) return labeled;
 
-  const entity = text.match(/([^\n，,。；;]{2,40}?(?:有限责任公司|股份有限公司|科技有限公司|有限公司|公司))/)?.[1]?.trim();
+  const entity = text.match(/([^\n，,。；;]{2,40}?(?:有限责任公司|股份有限公司|科技有限公司|有限公司|公司)(?:\s*[（(][^）)]+[）)])?)/)?.[1]?.trim();
   if (entity) return entity.replace(/^[：:\s]+/, "").trim();
 
   const beforeOffer = text.match(/([^\n，,。；;]{2,40}?)(?:的)?(?:Offer|offer)/)?.[1]?.trim();
@@ -71,6 +78,7 @@ function parseOfferText(text: string, params: Record<string, unknown>): OfferSna
     socialInsuranceBaseK: numberParam(params.socialInsuranceBaseK, 0) || undefined,
     housingFundRate: nullableOfferNumber(params.housingFundRate ?? fundMatch?.[1]),
     probationMonths: nullableOfferNumber(params.probationMonths ?? probationMatch?.[1]),
+    probationPayRate: nullableOfferNumber(params.probationPayRate ?? parseProbationPayRate(text)),
     otherBenefits: String(params.otherBenefits || offerOtherBenefitsFromText(text)).slice(0, 1000),
     options: String(params.options || text.match(/(?:期权|RSU|股票)[:：]?\s*([^\n]+)/i)?.[1] || "").trim(),
     employmentForm: normalizeOfferEmploymentForm(params.employmentForm) || offerEmploymentFromText(text),
@@ -80,6 +88,9 @@ function parseOfferText(text: string, params: Record<string, unknown>): OfferSna
     overtimePolicy: (params.overtimePolicy as OfferSnapshot["overtimePolicy"]) || (/大小周|996|高强度/.test(text) ? "intense" : "unknown"),
     cityCostLevel: (params.cityCostLevel as OfferSnapshot["cityCostLevel"]) || "unknown",
     jobNature: String(params.jobNature || "").trim(),
+    applicationId: numberParam(params.applicationId, 0) || undefined,
+    sourceLabel: String(params.sourceLabel || "").trim() || undefined,
+    sourceText: text,
   };
 }
 
@@ -145,6 +156,7 @@ async function loadOfferById(offerId: number): Promise<OfferSnapshot | null> {
   const json = await res.json();
   if (!json.success || !json.data) return null;
   const row = json.data as Record<string, unknown>;
+  const benefits = parseJson<Record<string, unknown>>(row.benefits_json, {});
   return normalizeOfferSnapshot({
     offerId: Number(row.id),
     company: String(row.company || ""),
@@ -161,6 +173,8 @@ async function loadOfferById(offerId: number): Promise<OfferSnapshot | null> {
     hasSocialInsurance: nullableOfferBoolean(row.has_social_insurance),
     housingFundRate: nullableOfferNumber(row.housing_fund_rate),
     probationMonths: nullableOfferNumber(row.probation_months),
+    probationPayRate: nullableOfferNumber(row.probation_pay_rate ?? benefits.probationPayRate)
+      ?? parseProbationPayRate(String(benefits.rawText || "")),
     startDate: String(row.start_date || ""),
     otherBenefits: String(row.other_benefits || ""),
     options: String(row.options || ""),
@@ -203,7 +217,10 @@ async function saveOffer(snapshot: OfferSnapshot): Promise<{ id: number; readBac
       other_benefits: snapshot.otherBenefits || null,
       location: snapshot.location || "",
       level: snapshot.level || "",
-      benefits: {},
+      benefits: {
+        probationPayRate: snapshot.probationPayRate ?? null,
+        ...(snapshot.sourceLabel ? { source: snapshot.sourceLabel, version: snapshot.sourceLabel.match(/-v(\d+)$/i)?.[1] ? `v${snapshot.sourceLabel.match(/-v(\d+)$/i)![1]}` : "" } : {}),
+      },
       employment_form: snapshot.employmentForm || "unknown",
       employer_name: snapshot.employerName || null,
       contract_months: snapshot.contractMonths || null,
@@ -504,6 +521,8 @@ export const evaluateOffer: ToolDefinition = {
   matchHints: ["offer评估", "这个offer怎么样", "值不值得接", "薪资待遇", "录取"],
   parameters: {
     offerId: { type: "number", required: false, description: "已保存 Offer 的 ID。优先使用本地 offerId，而不是要求用户重贴。" },
+    applicationId: { type: "number", required: false, description: "关联申请 ID；服务端会校验公司/岗位与申请一致" },
+    sourceLabel: { type: "string", required: false, description: "来源标签，如 A-OFFER-v1 / B-OFFER-v1" },
     offerText: { type: "string", required: false, description: "Offer 原文或用户提供的关键待遇信息。" },
     company: { type: "string", required: false, description: "公司名。若用户对话里提到但 Offer 原文没有，也要传入。" },
     role: { type: "string", required: false, description: "岗位名。" },
@@ -518,6 +537,7 @@ export const evaluateOffer: ToolDefinition = {
     socialInsuranceBaseType: { type: "string", required: false, description: "full_salary/minimum_base/unknown，用于判断社保公积金缴纳基数风险。" },
     socialInsuranceBaseK: { type: "number", required: false, description: "社保/公积金缴纳基数，单位 K。" },
     probationMonths: { type: "number", required: false, description: "试用期月数。" },
+    probationPayRate: { type: "number", required: false, description: "试用期薪资占基本月薪的百分数，例如80或100；未知不填。" },
     employmentForm: { type: "string", required: false, description: "direct_hire/dispatch/outsourcing/intern/contractor/unknown。" },
     overtimePolicy: { type: "string", required: false, description: "none/occasional/common/intense/unknown。" },
     bonusGuarantee: { type: "string", required: false, description: "guaranteed/partial/uncertain/none/unknown。" },

@@ -98,6 +98,7 @@ function baseSnapshot(input: Offer | OfferSnapshot): OfferSnapshot {
     socialInsuranceBaseK: toNumber(maybeOffer.socialInsuranceBaseK, 0) || undefined,
     housingFundRate: nullableOfferNumber(maybeOffer.housingFundRate),
     probationMonths: nullableOfferNumber(maybeOffer.probationMonths),
+    probationPayRate: nullableOfferNumber(maybeOffer.probationPayRate),
     startDate: normalizeText(maybeOffer.startDate),
     otherBenefits: normalizeText(maybeOffer.otherBenefits),
     options: normalizeText(maybeOffer.options),
@@ -112,7 +113,8 @@ function baseSnapshot(input: Offer | OfferSnapshot): OfferSnapshot {
     cityCostLevel: maybeOffer.cityCostLevel || "unknown",
     jobNature: normalizeText(maybeOffer.jobNature),
     applicationId: maybeOffer.applicationId,
-    sourceLabel: maybeOffer.sourceLabel || "",
+    sourceLabel: normalizeText(maybeOffer.sourceLabel),
+    sourceText: normalizeText(maybeOffer.sourceText),
     evaluatedAt: new Date().toISOString(),
   };
 }
@@ -159,7 +161,7 @@ function cashModule(snapshot: OfferSnapshot): OfferEvaluationModule {
     score: clampScore(score),
     weight: MODULE_WEIGHTS.cash,
     confidence: 0.9,
-    evidence: [`税前月薪 ${snapshot.monthlySalary}K`, `${snapshot.monthsPerYear} 薪`, `确定年现金 ${cash.guaranteedAnnualK}K`, `确定现金月均 ${calculateOfferMonthlyCashK(snapshot)}K`, snapshot.annualBonus === null ? "年终奖未明确" : snapshot.bonusGuarantee === "guaranteed" ? `保证奖金 ${formatOfferBonus(snapshot)}` : `非保证奖金 ${formatOfferBonus(snapshot)}（${cash.variableBonusK === null ? "金额待核对" : `${cash.variableBonusK}K`}），不计确定现金`, ...(snapshot.annualBonusIncludedInSalary ? ["奖金已含发薪月数，不重复计入"] : [])],
+    evidence: [`税前月薪 ${snapshot.monthlySalary}K`, `${snapshot.monthsPerYear} 薪`, `确定年现金 ${cash.guaranteedAnnualK}K`, `确定现金月均 ${calculateOfferMonthlyCashK(snapshot)}K`, ...(snapshot.probationMonths && snapshot.probationPayRate !== null && snapshot.probationPayRate !== undefined && snapshot.probationPayRate < 100 ? [`首12个月固定 ${calculateOfferFirstYearFixedK(snapshot)}K（试用期 ${snapshot.probationPayRate}%）`] : []), snapshot.annualBonus === null ? "年终奖未明确" : snapshot.bonusGuarantee === "guaranteed" ? `保证奖金 ${formatOfferBonus(snapshot)}` : `非保证奖金 ${formatOfferBonus(snapshot)}（${cash.variableBonusK === null ? "金额待核对" : `${cash.variableBonusK}K`}），不计确定现金`, ...(snapshot.annualBonusIncludedInSalary ? ["奖金已含发薪月数，不重复计入"] : [])],
     risks: snapshot.annualBonus ? [] : ["总包高度依赖基础月薪"],
     missingInfo: snapshot.annualBonus && snapshot.annualBonusUnit === "unknown" ? ["奖金金额单位"] : [],
     notes: "按确定税前现金判断即时回报，非保证奖金分列",
@@ -387,9 +389,20 @@ export function calculateOfferCash(offer: Pick<OfferSnapshot, "monthlySalary" | 
   };
 }
 
+export function calculateOfferFirstYearFixedK(offer: Partial<Pick<OfferSnapshot, "monthlySalary" | "probationMonths" | "probationPayRate">>): number {
+  const probationMonths = Math.min(12, Math.max(0, offer.probationMonths ?? 0));
+  const probationRate = offer.probationPayRate === null || offer.probationPayRate === undefined
+    ? 1
+    : Math.min(1, Math.max(0, offer.probationPayRate / 100));
+  return (offer.monthlySalary ?? 0) * (probationMonths * probationRate + Math.max(0, 12 - probationMonths));
+}
+
 export function formatOfferCashSummary(offer: OfferSnapshot | Offer): string {
   const cash = calculateOfferCash(offer);
-  return `确定年现金 ${cash.guaranteedAnnualK}K，确定现金月均 ${calculateOfferMonthlyCashK(offer)}K；非保证奖金 ${cash.variableBonusK === null ? "未明确" : `${cash.variableBonusK}K`}${offer.annualBonusIncludedInSalary ? "；奖金已含发薪月数，不重复计入" : ""}`;
+  const firstYear = offer.probationMonths && offer.probationPayRate !== null && offer.probationPayRate !== undefined && offer.probationPayRate < 100
+    ? `；首12个月固定 ${calculateOfferFirstYearFixedK(offer)}K`
+    : "";
+  return `确定年现金 ${cash.guaranteedAnnualK}K，确定现金月均 ${calculateOfferMonthlyCashK(offer)}K${firstYear}；非保证奖金 ${cash.variableBonusK === null ? "未明确" : `${cash.variableBonusK}K`}${offer.annualBonusIncludedInSalary ? "；奖金已含发薪月数，不重复计入" : ""}`;
 }
 
 export function calculateOfferMonthlyCashK(offer: OfferSnapshot | Offer): number {

@@ -109,7 +109,7 @@ export const readOfferReport: ToolDefinition = {
     offerReportId: { type: "number", required: true, description: "Offer 报告 ID。" },
   },
   category: "query",
-  toolCtxCap: 900,
+  toolCtxCap: 16_000,
   handler,
   formatResult,
 };

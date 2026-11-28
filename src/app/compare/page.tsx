@@ -7,8 +7,8 @@ import { HandwritingTitle, PaperCard, ScoreBadge, WarmButton } from "@/component
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/overlay";
 import { createSession } from "@/lib/agent/sessions";
 import { formatFivePointScore } from "@/lib/score-scale";
-import { calculateOfferCash, calculateOfferMonthlyCashK, formatOfferComparison } from "@/lib/offer-evaluation";
-import { formatOfferBonus, normalizeOfferBonusUnit, nullableOfferBoolean, nullableOfferNumber } from "@/lib/offer-conditions";
+import { calculateOfferCash, calculateOfferFirstYearFixedK, calculateOfferMonthlyCashK, formatOfferComparison } from "@/lib/offer-evaluation";
+import { formatOfferBonus, normalizeOfferBonusUnit, nullableOfferBoolean, nullableOfferNumber, parseProbationPayRate } from "@/lib/offer-conditions";
 import { offerBonusGuaranteeLabel, offerEmploymentFormLabel, offerOvertimePolicyLabel } from "@/lib/offer-labels";
 import type { Offer, OfferEvaluationModule, OfferEvaluationReport, OfferVerdict } from "@/types";
 
@@ -72,6 +72,7 @@ function formatVerdict(verdict: OfferVerdict | ""): string {
 }
 
 function rowToOffer(row: Record<string, unknown>): Offer {
+  const benefits = parseJson<Record<string, unknown>>(row.benefits_json, {});
   return {
     id: Number(row.id),
     company: cleanText(row.company, "未命名公司"),
@@ -88,6 +89,7 @@ function rowToOffer(row: Record<string, unknown>): Offer {
     hasSocialInsurance: nullableOfferBoolean(row.has_social_insurance),
     housingFundRate: nullableOfferNumber(row.housing_fund_rate),
     probationMonths: nullableOfferNumber(row.probation_months),
+    probationPayRate: nullableOfferNumber(benefits.probationPayRate) ?? parseProbationPayRate(cleanText(benefits.rawText)),
     startDate: cleanText(row.start_date) || undefined,
     options: cleanText(row.options) || undefined,
     otherBenefits: cleanText(row.other_benefits) || undefined,
@@ -101,7 +103,10 @@ function rowToOffer(row: Record<string, unknown>): Offer {
     commuteMinutes: row.commute_minutes ? Number(row.commute_minutes) : undefined,
     cityCostLevel: (cleanText(row.city_cost_level) || "unknown") as Offer["cityCostLevel"],
     jobNature: cleanText(row.job_nature) || undefined,
+    applicationId: row.application_id ? Number(row.application_id) : undefined,
     latestReportId: row.latest_report_id ? Number(row.latest_report_id) : undefined,
+    version: cleanText(benefits.version) || undefined,
+    benefits,
     updatedAt: cleanText(row.updated_at) || undefined,
     createdAt: new Date(String(row.created_at || Date.now())),
   };
@@ -148,6 +153,7 @@ function syntheticOfferFromReport(report: OfferReportRow): Offer | null {
     hasSocialInsurance: nullableOfferBoolean(snapshot.hasSocialInsurance),
     housingFundRate: nullableOfferNumber(snapshot.housingFundRate),
     probationMonths: nullableOfferNumber(snapshot.probationMonths),
+    probationPayRate: nullableOfferNumber(snapshot.probationPayRate),
     startDate: cleanText(snapshot.startDate) || undefined,
     options: cleanText(snapshot.options) || undefined,
     otherBenefits: cleanText(snapshot.otherBenefits) || undefined,
@@ -214,6 +220,7 @@ function offerForComparison(offer: Offer, reports: OfferReportRow[]): Offer {
     hasSocialInsurance: Object.hasOwn(snapshot, "hasSocialInsurance") ? nullableOfferBoolean(snapshot.hasSocialInsurance) : offer.hasSocialInsurance,
     housingFundRate: Object.hasOwn(snapshot, "housingFundRate") ? nullableOfferNumber(snapshot.housingFundRate) : offer.housingFundRate,
     probationMonths: Object.hasOwn(snapshot, "probationMonths") ? nullableOfferNumber(snapshot.probationMonths) : offer.probationMonths,
+    probationPayRate: Object.hasOwn(snapshot, "probationPayRate") ? nullableOfferNumber(snapshot.probationPayRate) : offer.probationPayRate,
     bonusGuarantee: Object.hasOwn(snapshot, "bonusGuarantee") ? snapshot.bonusGuarantee as Offer["bonusGuarantee"] : offer.bonusGuarantee,
   };
 }
@@ -252,6 +259,7 @@ function ComparePageInner() {
   const [editingOfferId, setEditingOfferId] = useState<number | null>(null);
   const [formApplicationId, setFormApplicationId] = useState<number | null>(null);
   const [saving, setSaving] = useState(false);
+  const [comparisonBusyId, setComparisonBusyId] = useState<number | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -263,6 +271,9 @@ function ComparePageInner() {
     annualBonus: "",
     annualBonusUnit: "months",
     annualBonusIncludedInSalary: false,
+    housingFundRate: "",
+    probationMonths: "",
+    probationPayRate: "",
     location: "",
     otherBenefits: "",
   });
@@ -271,7 +282,7 @@ function ComparePageInner() {
     setEditingOfferId(null);
     setFormApplicationId(null);
     setSaveError(null);
-    setForm({ company: "", role: "", monthlySalary: "", monthsPerYear: "12", annualBonus: "", annualBonusUnit: "months", annualBonusIncludedInSalary: false, location: "", otherBenefits: "" });
+    setForm({ company: "", role: "", monthlySalary: "", monthsPerYear: "12", annualBonus: "", annualBonusUnit: "months", annualBonusIncludedInSalary: false, housingFundRate: "", probationMonths: "", probationPayRate: "", location: "", otherBenefits: "" });
   };
 
   async function loadData() {
@@ -399,10 +410,33 @@ function ComparePageInner() {
       annualBonus: offer.annualBonus === null || offer.annualBonus === undefined ? "" : String(offer.annualBonus),
       annualBonusUnit: offer.annualBonusUnit || "unknown",
       annualBonusIncludedInSalary: offer.annualBonusIncludedInSalary === true,
+      housingFundRate: offer.housingFundRate === null ? "" : String(offer.housingFundRate),
+      probationMonths: offer.probationMonths === null ? "" : String(offer.probationMonths),
+      probationPayRate: offer.probationPayRate === null || offer.probationPayRate === undefined ? "" : String(offer.probationPayRate),
       location: offer.location || "",
       otherBenefits: offer.otherBenefits || "",
     });
     setShowForm(true);
+  }
+
+  async function addToComparison(offer: Offer) {
+    if (!offer.applicationId || comparisonBusyId !== null) return;
+    setComparisonBusyId(offer.id!);
+    setError(null);
+    try {
+      const response = await fetch("/api/data/applications", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "add_comparison", id: offer.applicationId }),
+      });
+      const json = await response.json();
+      if (!response.ok || !json.success) throw new Error(json.error || "加入对比集失败");
+      await loadData();
+    } catch (error) {
+      setError(error instanceof Error ? error.message : "加入对比集失败");
+    } finally {
+      setComparisonBusyId(null);
+    }
   }
 
   async function deleteOffer(offerId: number) {
@@ -457,6 +491,12 @@ function ComparePageInner() {
         annual_bonus: nullableOfferNumber(form.annualBonus),
         annual_bonus_unit: form.annualBonusUnit,
         annual_bonus_included_in_salary: form.annualBonusIncludedInSalary,
+        housing_fund_rate: nullableOfferNumber(form.housingFundRate),
+        probation_months: nullableOfferNumber(form.probationMonths),
+        benefits: {
+          ...(offers.find((offer) => offer.id === editingOfferId)?.benefits || {}),
+          probationPayRate: nullableOfferNumber(form.probationPayRate),
+        },
         location: form.location.trim(),
         other_benefits: form.otherBenefits.trim(),
         ...(formApplicationId ? { application_id: formApplicationId } : {}),
@@ -568,6 +608,7 @@ function ComparePageInner() {
                   ["城市", (o: Offer) => o.location || "未录入"],
                   ["税前月薪", (o: Offer) => o.monthlySalary ? `${o.monthlySalary}K` : "未录入"],
                   ["确定年现金", (o: Offer) => o.monthlySalary ? `${totalAnnualComp(o)}K` : "未录入"],
+                  ["首12个月固定", (o: Offer) => o.monthlySalary ? `${calculateOfferFirstYearFixedK(o)}K` : "未录入"],
                   ["非保证奖金", (o: Offer) => { const bonus = calculateOfferCash(o).variableBonusK; return bonus === null ? "未明确" : `${bonus}K`; }],
                   ["社保", (o: Offer) => o.hasSocialInsurance === null ? "未明确" : o.hasSocialInsurance ? "有" : "无"],
                   ["公积金", (o: Offer) => o.housingFundRate === null ? "未明确" : `${o.housingFundRate}%`],
@@ -696,6 +737,12 @@ function ComparePageInner() {
                         </button>
                       </>
                     )}
+                    {selectedOffer.applicationId && (
+                      <WarmButton variant="soft" size="sm" disabled={comparisonBusyId !== null} onClick={() => addToComparison(selectedOffer)}>
+                        <Scale size={14} className="mr-1" />
+                        {members.some((member) => member.applicationId === selectedOffer.applicationId) ? "已在对比集" : comparisonBusyId === selectedOffer.id ? "加入中…" : "加入对比集"}
+                      </WarmButton>
+                    )}
                     {selectedOffer.id && selectedOffer.id > 0 && (
                       <WarmButton variant="soft" size="sm" onClick={() => startEditOffer(selectedOffer)}>
                         <Pencil size={14} className="mr-1" />
@@ -723,11 +770,13 @@ function ComparePageInner() {
                       <div>发薪月数：{selectedOffer.monthsPerYear || 12}</div>
                       <div>年终奖：{formatOfferBonus(selectedOffer)}{selectedOffer.annualBonusIncludedInSalary ? "（已含发薪月数，不重复计入）" : ""}</div>
                       <div>确定年现金：{totalAnnualComp(selectedOffer)}K</div>
+                      <div>首12个月固定：{calculateOfferFirstYearFixedK(selectedOffer)}K</div>
                       <div>确定现金月均：{calculateOfferMonthlyCashK(selectedOffer)}K</div>
                       <div>非保证奖金：{calculateOfferCash(selectedOffer).variableBonusK === null ? "未明确" : `${calculateOfferCash(selectedOffer).variableBonusK}K`}</div>
                       <div>社保：{selectedOffer.hasSocialInsurance === null ? "未明确" : selectedOffer.hasSocialInsurance ? "有" : "无"}</div>
                       <div>公积金：{selectedOffer.housingFundRate === null ? "未明确" : `${selectedOffer.housingFundRate}%`}</div>
-                      <div>试用期：{selectedOffer.probationMonths === null ? "未明确" : `${selectedOffer.probationMonths} 个月`}</div>
+                      <div>试用期：{selectedOffer.probationMonths === null ? "未明确" : `${selectedOffer.probationMonths} 个月`}{selectedOffer.probationPayRate === null || selectedOffer.probationPayRate === undefined ? "" : `，薪资 ${selectedOffer.probationPayRate}%`}</div>
+                      <div>版本：{selectedOffer.version || "未标注"}</div>
                       <div>聘用形式：{offerEmploymentFormLabel(selectedOffer.employmentForm)}</div>
                       <div>用工主体：{selectedOffer.employerName || "未录入"}</div>
                       <div>合同月数：{selectedOffer.contractMonths || "未录入"}</div>
@@ -872,6 +921,20 @@ function ComparePageInner() {
                     <option value="cny">人民币元</option>
                     <option value="unknown">待核对</option>
                   </select>
+                </label>
+              </div>
+              <div className="grid gap-3 sm:grid-cols-3">
+                <label className="space-y-1 text-sm">
+                  <span className="text-[var(--color-text-soft)]">公积金比例 %（未知留空）</span>
+                  <input type="number" value={form.housingFundRate} onChange={(e) => setForm({ ...form, housingFundRate: e.target.value })} className="w-full rounded-[var(--radius-sm)] border border-[var(--color-border)] bg-[var(--color-bg)] px-3 py-2" />
+                </label>
+                <label className="space-y-1 text-sm">
+                  <span className="text-[var(--color-text-soft)]">试用期月数</span>
+                  <input type="number" value={form.probationMonths} onChange={(e) => setForm({ ...form, probationMonths: e.target.value })} className="w-full rounded-[var(--radius-sm)] border border-[var(--color-border)] bg-[var(--color-bg)] px-3 py-2" />
+                </label>
+                <label className="space-y-1 text-sm">
+                  <span className="text-[var(--color-text-soft)]">试用期薪资比例 %</span>
+                  <input type="number" value={form.probationPayRate} onChange={(e) => setForm({ ...form, probationPayRate: e.target.value })} className="w-full rounded-[var(--radius-sm)] border border-[var(--color-border)] bg-[var(--color-bg)] px-3 py-2" />
                 </label>
               </div>
               <label className="flex items-center gap-2 text-sm text-[var(--color-text-soft)]">

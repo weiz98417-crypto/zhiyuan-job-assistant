@@ -40,6 +40,11 @@ function numberParam(value: unknown, fallback = 0): number {
 }
 
 function rowToSnapshot(row: Record<string, unknown>): OfferSnapshot {
+  let benefits: Record<string, unknown> = {};
+  try {
+    const parsed = typeof row.benefits_json === "string" ? JSON.parse(row.benefits_json) : row.benefits_json;
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) benefits = parsed as Record<string, unknown>;
+  } catch {}
   return normalizeOfferSnapshot({
     offerId: Number(row.id),
     company: String(row.company || ""),
@@ -56,6 +61,9 @@ function rowToSnapshot(row: Record<string, unknown>): OfferSnapshot {
     hasSocialInsurance: nullableOfferBoolean(row.has_social_insurance),
     housingFundRate: nullableOfferNumber(row.housing_fund_rate),
     probationMonths: nullableOfferNumber(row.probation_months),
+    probationPayRate: nullableOfferNumber(benefits.probationPayRate),
+    sourceLabel: String(benefits.source || ""),
+    sourceText: String(benefits.rawText || ""),
     otherBenefits: String(row.other_benefits || ""),
     options: String(row.options || ""),
     employmentForm: String(row.employment_form || "unknown") as OfferSnapshot["employmentForm"],
@@ -111,11 +119,12 @@ async function handler(
         context.principal,
         params as OfferComparisonInput,
       );
+      const response = sourcedComparisonResponse(reports, context.taskContract?.target);
       return {
         success: true,
-        data: { reports, ranking, response: sourcedComparisonResponse(reports, context.taskContract?.target) },
+        data: { reports, ranking, response },
         errorCategory: "ok",
-        llmSummary: comparisonSummary(reports, ranking),
+        llmSummary: `${response || ""}\n\n${comparisonSummary(reports, ranking)}`,
         uiPayload: {
           type: "offer_comparison",
           offers: reports.map((report) => ({
@@ -191,10 +200,12 @@ function sourcedComparisonResponse(reports: OfferEvaluationReport[], userText = 
   if (!reports.length || reports.some(report => !report.offerSnapshot)) return null;
   const details = reports.map(report => {
     const snapshot = report.offerSnapshot;
-    const source = snapshot.sourceLabel || "";
+    const source = snapshot.sourceText || snapshot.sourceLabel || "";
     const base = Math.round(snapshot.monthlySalary * snapshot.monthsPerYear * 1000);
     const salary = Math.round(snapshot.monthlySalary * 1000);
-    const probationRate = source.match(/试用期工资\s*(?:为|是|按)?\s*(\d+(?:\.\d+)?)\s*%/)?.[1];
+    const probationRate = snapshot.probationPayRate !== null && snapshot.probationPayRate !== undefined
+      ? String(snapshot.probationPayRate)
+      : source.match(/试用期工资\s*(?:为|是|按)?\s*(\d+(?:\.\d+)?)\s*%/)?.[1];
     const rate = probationRate ? Number(probationRate) / 100 : null;
     const reduction = rate !== null ? Math.round(salary * (1 - rate)) : null;
     const range = offerBonusRangeFromText(source);
@@ -219,7 +230,7 @@ function comparisonSummary(reports: OfferEvaluationReport[], ranking: OfferEvalu
   const differences = first?.offerSnapshot ? reports.slice(1).filter(report => report.offerSnapshot).map(report => formatOfferComparison(first.offerSnapshot, report.offerSnapshot, first.takeHomeEstimate, report.takeHomeEstimate)) : [];
   const sourcedTerms = reports.filter(report => report.offerSnapshot?.sourceLabel).map(report => {
     const snapshot = report.offerSnapshot;
-    const source = snapshot.sourceLabel || "";
+    const source = snapshot.sourceText || snapshot.sourceLabel || "";
     const range = offerBonusRangeFromText(source);
     const multiplier = range?.unit === "months" ? snapshot.monthlySalary * 1000 : 1;
     const bonus = range ? `奖金范围 ${range.min * multiplier}–${range.max * multiplier} 元（${snapshot.bonusGuarantee === "guaranteed" ? "保证范围的具体兑现条件待确认" : "非保证，不计确定收入"}）`
@@ -251,7 +262,7 @@ export const compareOffersDeep: ToolDefinition = {
     offerIds: { type: "array", required: false, description: "已保存 Offer 的 ID 列表；至少 2 个。" },
   },
   category: "action",
-  toolCtxCap: 900,
+  toolCtxCap: 8_000,
   handler,
   formatResult,
 };

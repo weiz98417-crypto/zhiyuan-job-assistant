@@ -8,6 +8,11 @@ import type { AgentDefinition, AgentPromptContext } from "@/lib/agent/registry/t
 
 const OFFER_TOOL_NAMES = [
   "evaluate_offer",
+  "preview_offer_correction",
+  "apply_offer_correction",
+  "preview_offer_decision",
+  "record_offer_decision",
+  "delegate_research",
   "get_application_context",
   "read_offer_report",
   "generate_offer_negotiation_strategy",
@@ -34,6 +39,11 @@ function buildOfferPrompt(ctx: AgentPromptContext): string {
 
 ## 工具边界
 - evaluate_offer：首次或明确重新评估单个 Offer。
+- preview_offer_correction：用户提供书面更正时，先只读展示新旧字段、版本、来源和现金影响。
+- apply_offer_correction：用户明确确认精确 previewHash 后，才应用更正、保留历史并标旧报告陈旧。
+- preview_offer_decision：用户明确选择某个 Offer 版本时，先只读预览选择理由、未决条件、Offer/报告版本和状态语义；展示后让用户点击预览卡“确认记录此选择”，不要要求用户手输 previewHash。
+- record_offer_decision：用户批准精确 previewHash 后，只记录选择意向事件并读回；不得改变申请状态、声称已接受 Offer、入职或联系 HR。
+- delegate_research：完整 Offer 决策需要真实专家协作时，使用 required 依赖委派只读研究，并把 findings 纳入当前回答。
 - read_offer_report：读取已有 Offer 报告，供解释、谈判、问 HR 使用。
 - generate_offer_negotiation_strategy：基于已有报告生成谈判策略。
 - generate_offer_hr_question_list：基于已有报告生成 HR 问询清单。

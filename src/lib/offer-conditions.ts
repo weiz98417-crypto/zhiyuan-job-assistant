@@ -4,6 +4,19 @@ export function nullableOfferNumber(value: unknown): number | null {
   return Number.isFinite(parsed) ? parsed : null;
 }
 
+export function parseProbationPayRate(text: string): number | null {
+  const patterns = [
+    /工资比例\s*从\s*\d{1,3}(?:\.\d+)?%\s*改为\s*(\d{1,3}(?:\.\d+)?)\s*%/i,
+    /试用期\s*\/?\s*转正均\s*(\d{1,3}(?:\.\d+)?)\s*%/i,
+    /试用期[^。；;\n]{0,40}?(\d{1,3}(?:\.\d+)?)\s*%/i,
+  ];
+  for (const pattern of patterns) {
+    const value = Number(text.match(pattern)?.[1]);
+    if (Number.isFinite(value) && value >= 0 && value <= 100) return value;
+  }
+  return null;
+}
+
 export function nullableOfferBoolean(value: unknown): boolean | null {
   if (value === true || value === 1 || value === "1" || value === "true") return true;
   if (value === false || value === 0 || value === "0" || value === "false") return false;

@@ -1,8 +1,9 @@
 import type { ExecutionPrincipal } from "@/lib/agent/runtime/durable-agent-run";
+import { createHash } from "node:crypto";
 import { assembleAgentMemoryContext } from "@/lib/agent/memory-context";
 import { getDataRepositories, type DataRepositories } from "@/lib/data-repositories";
 import { evaluateOfferSnapshot, normalizeOfferSnapshot, renderOfferReportMarkdown as reportToMarkdown } from "@/lib/offer-evaluation";
-import { normalizeOfferBonusUnit, nullableOfferBoolean, nullableOfferNumber, parseOfferBonus, offerEmploymentFromText, normalizeOfferEmploymentForm, offerOtherBenefitsFromText, offerEquityType, offerSocialInsuranceFromText, OfferTermsInputError as OfferAgentInputError } from "@/lib/offer-conditions";
+import { normalizeOfferBonusUnit, nullableOfferBoolean, nullableOfferNumber, parseOfferBonus, parseProbationPayRate, offerEmploymentFromText, normalizeOfferEmploymentForm, offerOtherBenefitsFromText, offerEquityType, offerSocialInsuranceFromText, OfferTermsInputError as OfferAgentInputError } from "@/lib/offer-conditions";
 import {
   offerLatestReportMatches,
   offerReadBackMatches,
@@ -126,7 +127,7 @@ export async function evaluateOfferForAgent(
   options.signal?.throwIfAborted();
   const resolved = await resolveOfferSnapshot(principal, input, adapters);
   options.signal?.throwIfAborted();
-  const offerInput = resolved.offerRow || snapshotToRow(resolved.snapshot);
+  const offerInput = resolved.offerRow || snapshotToRow(resolved.snapshot, resolved.offerText);
   const saved = resolved.snapshot.offerId
     ? { id: resolved.snapshot.offerId }
     : await adapters.repositories.offers.upsert(offerInput, principal.userId);
@@ -162,7 +163,7 @@ export async function reconcileOfferEvaluationForAgent(principal: ExecutionPrinc
   if (Array.isArray(input.images) && input.images.length && stringValue(input.offerText).length < 10) return null;
   const adapters = defaultAdapters();
   const resolved = await resolveOfferSnapshot(principal, input, adapters);
-  const expected = snapshotToRow(resolved.snapshot);
+  const expected = snapshotToRow(resolved.snapshot, resolved.offerText);
   const candidates = resolved.offerRow ? [resolved.offerRow] : await adapters.repositories.offers.list(principal.userId);
   const offer = candidates.find((row) => offerReadBackMatches(row, expected, Number(row.id)));
   if (!offer) return null;
@@ -379,12 +380,14 @@ function parseOfferText(text: string, params: Record<string, unknown>): OfferSna
     hasSocialInsurance: offerSocialInsuranceFromText(text, params.hasSocialInsurance),
     housingFundRate: nullableOfferNumber(params.housingFundRate ?? fundMatch?.[1]),
     probationMonths: nullableOfferNumber(params.probationMonths ?? probationMatch?.[1]),
+    probationPayRate: nullableOfferNumber(params.probationPayRate ?? parseProbationPayRate(text)),
     otherBenefits: stringValue(params.otherBenefits) || offerOtherBenefitsFromText(text),
     options: stringValue(params.options) || text.match(/(?:期权|RSU|股票)[:：]?\s*([^\n]+)/i)?.[1]?.trim() || "",
     employmentForm: normalizeOfferEmploymentForm(params.employmentForm) || offerEmploymentFromText(text),
     equityType: offerEquityType(text, params.equityType),
     overtimePolicy: enumValue(params.overtimePolicy, ["none", "occasional", "common", "intense", "unknown"], /大小周|996|高强度/.test(confirmedWorkload) ? "intense" : "unknown") as OfferSnapshot["overtimePolicy"],
     sourceLabel: stringValue(params.sourceLabel),
+    sourceText: text,
   });
 }
 
@@ -404,6 +407,7 @@ function paramsToSnapshot(params: Record<string, unknown>): OfferSnapshot {
     socialInsuranceBaseK: optionalNumber(params.socialInsuranceBaseK),
     housingFundRate: nullableOfferNumber(params.housingFundRate),
     probationMonths: nullableOfferNumber(params.probationMonths),
+    probationPayRate: nullableOfferNumber(params.probationPayRate),
     otherBenefits: stringValue(params.otherBenefits),
     options: stringValue(params.options),
     employmentForm: enumValue(params.employmentForm, ["direct_hire", "dispatch", "outsourcing", "intern", "contractor", "unknown"], "unknown") as OfferSnapshot["employmentForm"],
@@ -420,7 +424,10 @@ function paramsToSnapshot(params: Record<string, unknown>): OfferSnapshot {
   };
 }
 
-function rowToSnapshot(row: Record<string, unknown>): OfferSnapshot {
+export function rowToSnapshot(row: Record<string, unknown>): OfferSnapshot {
+  const benefits = parseJsonObject(row.benefits_json);
+  const corrections = Array.isArray(benefits.corrections) ? benefits.corrections.map(objectValue).filter(Boolean) : [];
+  const latestCorrection = corrections.at(-1);
   return normalizeOfferSnapshot({
     offerId: numberValue(row.id),
     company: stringValue(row.company),
@@ -437,6 +444,8 @@ function rowToSnapshot(row: Record<string, unknown>): OfferSnapshot {
     hasSocialInsurance: nullableOfferBoolean(row.has_social_insurance),
     housingFundRate: nullableOfferNumber(row.housing_fund_rate),
     probationMonths: nullableOfferNumber(row.probation_months),
+    probationPayRate: nullableOfferNumber(row.probation_pay_rate ?? benefits.probationPayRate)
+      ?? parseProbationPayRate(stringValue(benefits.rawText)),
     startDate: stringValue(row.start_date),
     otherBenefits: stringValue(row.other_benefits),
     options: stringValue(row.options),
@@ -451,10 +460,15 @@ function rowToSnapshot(row: Record<string, unknown>): OfferSnapshot {
     cityCostLevel: stringValue(row.city_cost_level) as OfferSnapshot["cityCostLevel"],
     jobNature: stringValue(row.job_nature),
     applicationId: optionalNumber(row.application_id),
+    sourceLabel: stringValue(latestCorrection?.sourceLabel) || stringValue(benefits.source),
+    sourceText: stringValue(latestCorrection?.sourceText) || stringValue(benefits.rawText),
   });
 }
 
-function snapshotToRow(snapshot: OfferSnapshot): Record<string, unknown> {
+function snapshotToRow(snapshot: OfferSnapshot, sourceText = ""): Record<string, unknown> {
+  const sourceLabel = stringValue(snapshot.sourceLabel);
+  const version = sourceLabel.match(/-v(\d+)$/i)?.[1] ? `v${sourceLabel.match(/-v(\d+)$/i)![1]}` : "";
+  const rawText = sourceText.trim();
   return {
     company: snapshot.company,
     role: snapshot.role,
@@ -473,7 +487,11 @@ function snapshotToRow(snapshot: OfferSnapshot): Record<string, unknown> {
     other_benefits: snapshot.otherBenefits || null,
     location: snapshot.location || "",
     level: snapshot.level || "",
-    benefits: {},
+    benefits_json: {
+      probationPayRate: snapshot.probationPayRate ?? null,
+      ...(sourceLabel ? { source: sourceLabel, version } : {}),
+      ...(rawText ? { rawText, rawTextSha256: createHash("sha256").update(rawText).digest("hex") } : {}),
+    },
     employment_form: snapshot.employmentForm || "unknown",
     employer_name: snapshot.employerName || null,
     contract_months: snapshot.contractMonths || null,
@@ -520,9 +538,9 @@ function usableOfferText(value: unknown): string {
   return text.length >= 10 ? text : "";
 }
 
-function extractCompany(text: string): string {
+export function extractCompany(text: string): string {
   return text.match(/(?:公司|company)[:：]\s*([^\n，,。；;]+)/i)?.[1]?.trim()
-    || text.match(/([^\n，,。；;]{2,40}?(?:有限责任公司|股份有限公司|科技有限公司|有限公司|公司))/)?.[1]?.trim()
+    || text.match(/([^\n，,。；;]{2,40}?(?:有限责任公司|股份有限公司|科技有限公司|有限公司|公司)(?:\s*[（(][^）)]+[）)])?)/)?.[1]?.trim()
     || text.match(/([^\n，,。；;]{2,40}?)(?:的)?(?:Offer|offer)/)?.[1]?.trim()
     || "";
 }
