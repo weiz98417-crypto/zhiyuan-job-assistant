@@ -118,7 +118,14 @@ export function buildAnalyticsSnapshot(rows: { applications: AnalyticsRow[]; eve
     const w = weekly(from, to, i === weeks - 1);
     return { start: w.period.start, end: w.period.end, label: `${formatAnalyticsDate(from)} – ${formatAnalyticsDate(to)}`, newApplications: w.stats.totalApplications, applied: w.stats.applicationsSent, responded: w.stats.responsesReceived, interview: w.stats.interviewsReached, offer: w.stats.offersReceived };
   });
+  const upcomingInterviews = interviews.filter((interview) => {
+    const time = Date.parse(interview.date);
+    return time >= end && time <= end + WEEK;
+  });
+  const currentWeek = weekly(end - WEEK, end, true);
+  currentWeek.interviews = upcomingInterviews;
+  currentWeek.stats.interviewsScheduled = upcomingInterviews.length;
   return { asOf, range, period: { start: start === null ? null : new Date(start).toISOString(), end: asOf, timeZone: "Asia/Shanghai" }, totalApplications: cohort.length, ownedApplications: owned.length, unknownDates: owned.filter((app) => analyticsTimestamp(app.date) === null).length, unknownStatuses: cohort.filter((app) => !recognizedApplicationStatus(app.status)).length,
     currentDistribution: counts(cohort), historicalReach: { population: owned.length, unknownApplications: owned.filter((app) => !evidenced.has(Number(app.id))).length, stages }, rejections: { total: rejected.length, unknown: rejected.length - [...reasons.values()].reduce((sum, reason) => sum + reason.count, 0), reasons: [...reasons.values()] }, weeklyTrend,
-    week: weekly(end - WEEK, end, true), previousWeek: weekly(end - 2 * WEEK, end - WEEK, false), applications: cohort.map((app) => applicationDtos.get(Number(app.id))!) };
+    week: currentWeek, previousWeek: weekly(end - 2 * WEEK, end - WEEK, false), applications: cohort.map((app) => applicationDtos.get(Number(app.id))!) };
 }

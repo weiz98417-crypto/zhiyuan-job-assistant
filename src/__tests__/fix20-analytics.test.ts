@@ -119,14 +119,16 @@ describe("FIX20 analytics HTTP and PostgreSQL facts", () => {
     expect((await read()).data.rejections).toEqual({ total: 3, unknown: 3, reasons: [] });
   });
 
-  it("reads independent persisted interview schedules by appointment time, not current application status", async () => {
+  it("reads independent persisted interview schedules from the future seven-day window", async () => {
     const old = await app(1, "discarded", "2026-10-26");
-    await fixture.database.query("INSERT INTO application_interviews(user_id,application_id,round,scheduled_at) VALUES('owner',$1,1,'2027-01-02T04:00:00Z'),('owner',$1,2,'2027-01-04T04:00:00.001Z')", [old]);
+    await fixture.database.query("INSERT INTO application_interviews(user_id,application_id,round,scheduled_at) VALUES('owner',$1,1,'2027-01-02T04:00:00Z'),('owner',$1,2,'2027-01-04T04:00:00Z'),('owner',$1,3,'2027-01-05T04:00:00Z'),('owner',$1,4,'2027-01-11T04:00:00Z'),('owner',$1,5,'2027-01-11T04:00:00.001Z')", [old]);
     const data = (await read("8w")).data;
-    expect(data.week.stats.interviewsScheduled).toBe(1);
+    expect(data.week.stats.interviewsScheduled).toBe(3);
     expect(data.week.stats.interviewsReached).toBe(0);
-    expect(data.week.interviews).toMatchObject([{ applicationId: old, company: "Company 1", date: "2027-01-02T04:00:00.000Z" }]);
-    expect(Number((await fixture.database.query("SELECT count(*) FROM application_interviews")).rows[0].count)).toBe(2);
+    expect(data.week.interviews.map((interview: { date: string }) => interview.date)).toEqual([
+      "2027-01-04T04:00:00.000Z", "2027-01-05T04:00:00.000Z", "2027-01-11T04:00:00.000Z",
+    ]);
+    expect(Number((await fixture.database.query("SELECT count(*) FROM application_interviews")).rows[0].count)).toBe(5);
   });
 
   it("does not truncate beyond one thousand applications", async () => {
