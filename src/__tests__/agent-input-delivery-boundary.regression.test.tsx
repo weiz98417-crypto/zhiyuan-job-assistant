@@ -32,6 +32,8 @@ let mode: "conflict" | "conflict-safe" | "timeout" | "accepted";
 let serverMessages: AgentMessage[];
 let run: AgentRunSnapshot;
 let posts: Array<{ requestId: string; input: { content: string; images: string[] } }>;
+let pauses: string[];
+let creates: Array<{ requestId: string; input: { content: string } }>;
 let accepted: Set<string>;
 
 function BoundaryChat() {
@@ -39,7 +41,9 @@ function BoundaryChat() {
   useEffect(() => { conversation.current = value; }, [value]);
   return <AgentChat currentSessionId={value.currentSessionId} conversationReady={value.conversationReady}
     messages={value.messages} streaming={value.streaming} phase={value.phase}
-    runStatus={value.activeRunNotice?.status} onSend={value.sendMessage} emptyState={null} />;
+    runStatus={value.activeRunNotice?.status} runSwitchConfirmation={value.pendingRunSwitch}
+    onConfirmRunSwitch={value.confirmPendingRunSwitch} onCancelRunSwitch={value.cancelPendingRunSwitch}
+    onSend={value.sendMessage} emptyState={null} />;
 }
 function session(): ChatSession {
   return { id: 703, title: "Input boundary", pinned: false, createdAt: at, updatedAt: at, messages: serverMessages };
@@ -61,6 +65,8 @@ beforeEach(() => {
   vi.stubGlobal("cancelAnimationFrame", vi.fn());
   mode = "conflict";
   posts = [];
+  pauses = [];
+  creates = [];
   accepted = new Set();
   serverMessages = [{ role: "user", itemId: "initial-user", content: "开始定位", timestamp: at },
     { role: "assistant", itemId: "initial-question", content: "你负责哪些工作？", timestamp: at }];
@@ -89,6 +95,17 @@ beforeEach(() => {
       }
       run = { ...run, status: "queued" };
       return Response.json({ success: true, data: { run, replayed } }, { status: replayed ? 200 : 201 });
+    }
+    if (url === `/api/agent/runs/${run.id}/pause`) {
+      pauses.push(run.id);
+      run = { ...run, status: "paused" };
+      return Response.json({ success: true, data: { run } });
+    }
+    if (url === "/api/agent/runs" && init?.method === "POST") {
+      const command = JSON.parse(String(init.body));
+      creates.push(command);
+      run = { ...run, id: "switched-run", status: "queued" };
+      return Response.json({ success: true, data: { run, replayed: false, assignment: { owner: "worker" } } }, { status: 201 });
     }
     if (url.startsWith("/api/agent/runs?")) return Response.json({ success: true, data: [] });
     return Response.json({ success: true, data: [] });
@@ -162,6 +179,21 @@ describe("LF-003 rejected input delivery boundary", () => {
     expect(conversation.current.messages.filter((message) => message.role === "user" && message.content === content)).toHaveLength(1);
   });
 
+  it("offers an inline switch confirmation and pauses before creating the new Run", async () => {
+    mode = "conflict-safe";
+    render(<BoundaryChat />);
+    await ready();
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: content } });
+    fireEvent.click(screen.getByRole("button", { name: "发送消息" }));
+    const confirm = await screen.findByRole("button", { name: "暂停并切换" });
+    expect(pauses).toHaveLength(0);
+    expect(creates).toHaveLength(0);
+    fireEvent.click(confirm);
+    await waitFor(() => expect(pauses).toEqual(["input-boundary-run"]));
+    await waitFor(() => expect(creates).toHaveLength(1));
+    expect(creates[0].input.content).toBe(content);
+  });
+
   it("shows the admission safeMessage when a waiting run rejects the continuation", async () => {
     mode = "conflict-safe";
     render(<BoundaryChat />);
@@ -169,9 +201,9 @@ describe("LF-003 rejected input delivery boundary", () => {
     fireEvent.change(screen.getByRole("textbox"), { target: { value: content } });
     fireEvent.click(screen.getByRole("button", { name: "发送消息" }));
     await waitFor(() => expect(screen.getAllByText(/当前「自我定位」尚未结束/).length).toBeGreaterThan(0));
-    expect(screen.getAllByText(/可先/).length).toBeGreaterThan(0);
+    expect(screen.getByRole("button", { name: "暂停并切换" })).toBeTruthy();
     expect(screen.queryByText("消息发送失败，内容已保留，请重试。")).toBeNull();
-    expect((screen.getByRole("textbox") as HTMLTextAreaElement).value).toBe(content);
+    expect(screen.getByText(content, { exact: true })).toBeTruthy();
     expect(posts).toHaveLength(1);
   });
 });

@@ -64,6 +64,9 @@ interface AgentChatProps {
   resultQuality?: string | null;
   /** Durable Run state used by the activity track. */
   runStatus?: string;
+  runSwitchConfirmation?: { message: string; content: string } | null;
+  onConfirmRunSwitch?: () => Promise<void>;
+  onCancelRunSwitch?: () => void;
   /** Safe versioned materials bound to the current Run. */
   contextArtifacts?: AgentArtifactRef[];
   /** Active mock interview binding from the persisted chat session. */
@@ -95,6 +98,9 @@ function AgentChatSession({
   completionInfo,
   resultQuality,
   runStatus,
+  runSwitchConfirmation,
+  onConfirmRunSwitch,
+  onCancelRunSwitch,
   contextArtifacts,
   interviewState,
   suggestions,
@@ -352,6 +358,19 @@ function AgentChatSession({
 
           {/* Input area */}
           <div className="mt-auto shrink-0">
+            {runSwitchConfirmation && (
+              <div role="alert" className="mx-4 mb-3 rounded-2xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-950">
+                <p className="font-medium">当前任务正在等你回答，要暂停并开始新任务吗？</p>
+                <p className="mt-1 text-xs text-amber-800">{runSwitchConfirmation.message}</p>
+                <p className="mt-2 line-clamp-2 rounded-lg bg-white/70 p-2 text-xs text-amber-950">{runSwitchConfirmation.content}</p>
+                <div className="mt-3 flex gap-2">
+                  <button type="button" className="rounded-lg bg-amber-700 px-3 py-2 text-white disabled:opacity-50" disabled={sendPending}
+                    onClick={() => { void onConfirmRunSwitch?.(); }}>暂停并切换</button>
+                  <button type="button" className="rounded-lg border border-amber-300 px-3 py-2 text-amber-900"
+                    onClick={() => { runtime.thread.composer.setText(runSwitchConfirmation.content); onCancelRunSwitch?.(); }}>继续当前任务</button>
+                </div>
+              </div>
+            )}
             {conversationReady && draftLoaded && <VoiceCoachBar
               key={draftKey}
               streaming={streaming}

@@ -112,6 +112,9 @@ function AgentPageInner() {
     handleRollbackLatestProposal,
     handleCancelActiveRun,
     sendMessage,
+    pendingRunSwitch,
+    confirmPendingRunSwitch,
+    cancelPendingRunSwitch,
     handleStopStreaming,
     handleNewSession,
     handleSelectSession,
@@ -302,6 +305,9 @@ function AgentPageInner() {
           completionInfo={completionInfo}
           resultQuality={resultQuality}
           runStatus={activeRunNotice?.status}
+          runSwitchConfirmation={pendingRunSwitch}
+          onConfirmRunSwitch={confirmPendingRunSwitch}
+          onCancelRunSwitch={cancelPendingRunSwitch}
           contextArtifacts={activeRunNotice?.artifacts}
           interviewState={currentSession?.interviewState}
           suggestions={activeAgent?.suggestions?.length ? activeAgent.suggestions.map(s => ({ icon: null as unknown as React.ReactNode, label: s.label, prompt: s.prompt })) : DEFAULT_SUGGESTIONS}

@@ -24,6 +24,7 @@ export const IMAGE_INTAKE_TIMEOUT_MS = 180_000;
 export type SendMessageOptions = {
   hideUserMessage?: boolean;
   forcedAgentId?: string;
+  confirmedRunSwitch?: boolean;
 };
 
 export type SavedJDForEvaluation = {

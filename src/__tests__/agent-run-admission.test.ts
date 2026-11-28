@@ -285,6 +285,18 @@ describe("Agent Run Admission", () => {
     expect(decision.route?.requiresClarification).toBe(false);
   });
 
+  it("absorbs interview answers while waiting even when the text resembles another task", () => {
+    const decision = admitAgentRun({
+      conversationId: 12,
+      input: { content: "扫描一批产品经理岗位" },
+      entryHints: { agentId: "general", taskType: "job_discovery", source: "agent_chat" },
+      activeRun: { id: "interview-run", taskType: "interview_coaching", status: "waiting_user", contract: null },
+    });
+    expect(decision.taskType).toBe("interview_coaching");
+    expect(decision.kind).toBe("continue_current_run");
+    expect(decision.currentRunId).toBe("interview-run");
+  });
+
   it("keeps an explicit draft-only resume request read-only after the production wording", () => {
     const decision = admitAgentRun({
       conversationId: 151,
