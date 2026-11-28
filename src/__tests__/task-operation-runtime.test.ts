@@ -241,6 +241,15 @@ describe("task operations through the durable Worker", () => {
     expect(turn.result?.contract).toMatchObject({ operation: "explain", phase: "respond", writeScope: [] });
   });
 
+  it("completes a profile authorization turn when remember_fact creates pending candidates", async () => {
+    const turn = await runTurn("请把求职偏好保存到画像，逐条确认后生效。", async function* () {
+      yield { type: "tool_result", name: "remember_fact", success: true, result: "已写入待确认候选", data: { ledgerStatus: "pending_confirmation", results: [{ canonicalText: "用户只考虑杭州", outcome: "candidate", candidateId: 7 }] } };
+      yield { type: "text", content: "已写入待确认候选，请在记忆管理逐条确认后生效。" };
+    });
+    expect(turn.result?.status).toBe("queued");
+    expect(turn.result?.contract).toMatchObject({ operation: "request", writeScope: ["memory_candidate"] });
+  });
+
   it("delivers analysis of the supplied JD without retrying for a report write", async () => {
     const turn = await runTurn(
       "仅分析这个JD的风险，不要保存报告。JD：负责AI产品规划和交付，要求三年经验，需要随时响应客户，薪资面议。",

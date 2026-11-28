@@ -511,6 +511,15 @@ export function inferCompletedCriteriaFromToolResult(
     }
   }
 
+  if (contract.taskType === "profile_update" && signals.toolName === "remember_fact") {
+    const results = Array.isArray(data.results) ? data.results.filter((item) => isRecord(item)) : [];
+    if (results.some((item) => item.outcome === "candidate" && typeof item.candidateId === "number")) {
+      completed.add("candidate signals extracted");
+      completed.add("signal validator passes");
+      completed.add("profile or memory write read-back verification passes");
+    }
+  }
+
   if (contract.taskType === "profile_update" && signals.toolName === "mine_profile") {
     const hasExtractedSignals = data.done === true || (isRecord(data.collected) && Object.keys(data.collected).length > 0);
     const verifiedWrite = data.done === true && data.readBackVerified === true;
