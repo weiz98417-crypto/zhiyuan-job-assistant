@@ -1457,6 +1457,26 @@ export async function withApplicationTransaction<T>(userId: string, work: (appli
   });
 }
 
+export async function withJDAnalysisTransaction<T>(
+  userId: string,
+  work: (context: { client: PoolClient; applications: DataRepositories["applications"]; reportNum: number }) => Promise<T>,
+): Promise<T> {
+  return withPostgresClient(async (client) => {
+    await client.query("BEGIN");
+    try {
+      await client.query("SELECT id FROM users WHERE id=$1 FOR UPDATE", [userId]);
+      const next = await client.query("SELECT COALESCE(MAX(report_num), 0)::bigint + 1 AS next_num FROM reports WHERE user_id=$1", [userId]);
+      const reportNum = Number(next.rows[0].next_num);
+      const result = await work({ client, applications: createPostgresApplicationRepository(client, userId), reportNum });
+      await client.query("COMMIT");
+      return result;
+    } catch (error) {
+      await client.query("ROLLBACK");
+      throw error;
+    }
+  });
+}
+
 function createPostgresApplicationRepository(transactionClient?: PoolClient, transactionOwner?: string): DataRepositories["applications"] {
   const withClient = <T>(work: (client: PoolClient) => Promise<T>) => transactionClient ? work(transactionClient) : withPostgresClient(work);
   const authorize = async (userId: string) => {

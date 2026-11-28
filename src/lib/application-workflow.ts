@@ -131,6 +131,14 @@ async function findExistingApplication(input: ApplicationContextInput, userId: s
 }
 
 export async function trackApplication(input: TrackApplicationInput, userId: string): Promise<TrackApplicationResult> {
+  return withApplicationTransaction(userId, (applications) => trackApplicationWithRepositories(input, userId, applications));
+}
+
+export async function trackApplicationWithRepositories(
+  input: TrackApplicationInput,
+  userId: string,
+  applications: DataRepositories["applications"],
+): Promise<TrackApplicationResult> {
   if (input.num !== undefined) applicationInteger(input.num, "投递编号", 2_147_483_647);
   if (input.reportNum !== undefined) applicationInteger(input.reportNum, "报告编号", 2_147_483_647);
   if (input.jdId !== undefined) applicationInteger(input.jdId, "JD编号");
@@ -138,59 +146,34 @@ export async function trackApplication(input: TrackApplicationInput, userId: str
   const company = clean(input.company);
   const role = clean(input.role);
   if (!company || !role) {
-    return {
-      success: false,
-      created: false,
-      updated: false,
-      error: "缺少公司或岗位名称，不能创建空的投递追踪记录。",
-      errorCategory: "need_user_input",
-    };
+    return { success: false, created: false, updated: false, error: "缺少公司或岗位名称，不能创建空的投递追踪记录。", errorCategory: "need_user_input" };
   }
-
-  return withApplicationTransaction(userId, async (applications) => {
-    const existing = await applications.list({ company, role, exactIdentity: true }, userId);
-    if (existing.length > 1) throw new ApplicationInputError("存在多个同公司同岗位申请，请先核对记录", 409);
-    const before = { application: existing[0] };
-    const status = normalizeApplicationStatus(input.status);
-    const saved = await applications.upsert({
-      num: before.application?.num || input.num || 0,
-      date: input.date || before.application?.date || today(),
-      company,
-      role,
-      score: Number(input.score ?? before.application?.score ?? 0),
-      status,
-      pdf_generated: before.application?.pdf_generated || 0,
-      report_path: input.reportNum ? reportPath(input.reportNum) : before.application?.report_path || "",
-      notes: input.notes || before.application?.notes || "",
-      jd_id: input.jdId ?? before.application?.jd_id ?? null,
-      source_url: input.sourceUrl || before.application?.source_url || "",
-      metadata_json: input.metadata === undefined ? before.application?.metadata_json || "{}" : eventMetadata(input.metadata),
-    }, userId);
-
-    if (!saved.id) {
-      return { success: false, created: false, updated: false, error: "投递追踪写入后没有读回记录。", errorCategory: "permanent" };
-    }
-    const created = !before.application || !sameIdentity(before.application, saved);
-    const changed = created || ["num", "status", "score", "report_path", "notes", "jd_id", "source_url"].some((key) => (before.application as unknown as Record<string, unknown>)?.[key] !== (saved as unknown as Record<string, unknown>)[key]);
-    const event = changed ? await applications.insertEvent({
-      application_id: saved.id,
-      event_type: created ? "tracked" : "updated",
-      from_status: before.application?.status || null,
-      to_status: saved.status,
-      note: input.notes || (created ? "加入投递追踪" : "更新投递追踪"),
-      source: input.source || "pipeline",
-      metadata_json: eventMetadata({ ...input.metadata, reportNum: input.reportNum, jdId: input.jdId }),
-    }, userId) : undefined;
-    const events = await applications.listEvents(saved.id, userId);
-    return {
-      success: true,
-      created,
-      updated: !created,
-      data: saved,
-      event,
-      nextActions: suggestNextActions(saved, events),
-    };
-  });
+  const existing = await applications.list({ company, role, exactIdentity: true }, userId);
+  if (existing.length > 1) throw new ApplicationInputError("存在多个同公司同岗位申请，请先核对记录", 409);
+  const before = { application: existing[0] };
+  const status = normalizeApplicationStatus(input.status);
+  const saved = await applications.upsert({
+    num: before.application?.num || input.num || 0,
+    date: input.date || before.application?.date || today(),
+    company, role, score: Number(input.score ?? before.application?.score ?? 0), status,
+    pdf_generated: before.application?.pdf_generated || 0,
+    report_path: input.reportNum ? reportPath(input.reportNum) : before.application?.report_path || "",
+    notes: input.notes || before.application?.notes || "",
+    jd_id: input.jdId ?? before.application?.jd_id ?? null,
+    source_url: input.sourceUrl || before.application?.source_url || "",
+    metadata_json: input.metadata === undefined ? before.application?.metadata_json || "{}" : eventMetadata(input.metadata),
+  }, userId);
+  if (!saved.id) return { success: false, created: false, updated: false, error: "投递追踪写入后没有读回记录。", errorCategory: "permanent" };
+  const created = !before.application || !sameIdentity(before.application, saved);
+  const changed = created || ["num", "status", "score", "report_path", "notes", "jd_id", "source_url"].some((key) => (before.application as unknown as Record<string, unknown>)?.[key] !== (saved as unknown as Record<string, unknown>)[key]);
+  const event = changed ? await applications.insertEvent({
+    application_id: saved.id, event_type: created ? "tracked" : "updated",
+    from_status: before.application?.status || null, to_status: saved.status,
+    note: input.notes || (created ? "加入投递追踪" : "更新投递追踪"), source: input.source || "pipeline",
+    metadata_json: eventMetadata({ ...input.metadata, reportNum: input.reportNum, jdId: input.jdId }),
+  }, userId) : undefined;
+  const events = await applications.listEvents(saved.id, userId);
+  return { success: true, created, updated: !created, data: saved, event, nextActions: suggestNextActions(saved, events) };
 }
 
 export async function updateApplicationStatus(input: UpdateApplicationStatusInput, userId: string): Promise<UpdateApplicationStatusResult> {

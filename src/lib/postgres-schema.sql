@@ -160,6 +160,13 @@ CREATE TABLE IF NOT EXISTS jds (
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'applications_jd_id_fkey') THEN
+    ALTER TABLE applications ADD CONSTRAINT applications_jd_id_fkey FOREIGN KEY (jd_id) REFERENCES jds(id) ON DELETE SET NULL;
+  END IF;
+END $$;
+
 CREATE TABLE IF NOT EXISTS jd_resume_matching_preferences (
   user_id TEXT NOT NULL REFERENCES users(id),
   source_hash TEXT NOT NULL,

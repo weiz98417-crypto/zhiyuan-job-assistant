@@ -1,11 +1,10 @@
-/* ── Report Save API (HITL confirmation) ── */
-
 import { NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/auth";
-import { getDataRepositories } from "@/lib/data-repositories";
-import { trackApplication } from "@/lib/application-workflow";
+import { withJDAnalysisTransaction } from "@/lib/data-repositories";
+import { trackApplicationWithRepositories } from "@/lib/application-workflow";
 import { isFivePointScore } from "@/lib/score-scale";
 import { AgentWriteAuthorizationError, assertInteractiveWriteRequest } from "@/lib/server/agent-write-authorization";
+import { ApplicationInputError } from "@/lib/application-validation";
 
 interface SaveRequest {
   company: string;
@@ -31,7 +30,6 @@ export async function POST(request: Request) {
     const body = (await request.json()) as SaveRequest;
     assertInteractiveWriteRequest(body as unknown as Record<string, unknown>);
     const user = await getCurrentUser();
-    const repos = getDataRepositories();
     const { company, role, overallScore, archetype, legitimacy, blocks, jdText, keywords = [], actions } = body;
 
     if (!company || !role) {
@@ -42,57 +40,39 @@ export async function POST(request: Request) {
     }
 
     const date = new Date().toISOString().split("T")[0];
-    const reportNum = Date.now() % 100000; // Simple sequential-ish number
+    const result = await withJDAnalysisTransaction(user.userId, async ({ client, applications, reportNum }) => {
+      await client.query(`
+        INSERT INTO reports (user_id, report_num, date, company, role, archetype, overall_score, legitimacy, blocks_json, keywords_json, source_hash)
+        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb,$10::jsonb,$11)
+      `, [user.userId, reportNum, date, company, role, archetype || "", overallScore, legitimacy || "", JSON.stringify(blocks), JSON.stringify(keywords), ""]);
 
-    await repos.reports.upsert({
-      report_num: reportNum,
-      date,
-      company, role,
-      archetype: archetype || "",
-      overall_score: overallScore,
-      legitimacy: legitimacy || "",
-      blocks_json: JSON.stringify(blocks),
-      keywords_json: JSON.stringify(keywords),
-    }, user.userId);
-
-    // Add to tracker if requested
-    let trackerResult = null;
-    if (actions.addToTracker) {
-      trackerResult = await trackApplication({
-        reportNum,
-        date,
-        company,
-        role,
-        score: overallScore,
-        status: "evaluated",
-        notes: `Archetype: ${archetype}`,
-        source: "report_save",
-        metadata: {
-          reportPath: `reports/${String(reportNum).padStart(3, "0")}-${slugify(company)}-${date}.md`,
-        },
-      }, user.userId);
-      if (!trackerResult.success) {
-        return NextResponse.json({ success: false, error: trackerResult.error || "投递追踪写入失败" }, { status: 400 });
+      let jdId: number | null = null;
+      if (actions.saveJD && jdText && jdText.trim().length >= 50) {
+        const inserted = await client.query(`
+          INSERT INTO jds (user_id, company, role, source_type, source_url, body, keywords_json, report_id)
+          VALUES ($1,$2,$3,'agent','',$4,$5::jsonb,$6) RETURNING id
+        `, [user.userId, company, role, jdText, JSON.stringify(keywords), reportNum]);
+        jdId = Number(inserted.rows[0].id);
       }
-    }
 
-    if (actions.saveJD && jdText && jdText.trim().length >= 50) {
-      await repos.jds.insert({
-        company,
-        role,
-        source_type: "agent",
-        source_url: "",
-        body: jdText,
-        keywords_json: JSON.stringify(keywords),
-        report_id: reportNum,
-      }, user.userId);
-    }
+      let trackerResult = null;
+      if (actions.addToTracker) {
+        trackerResult = await trackApplicationWithRepositories({
+          reportNum, date, company, role, jdId: jdId ?? undefined, score: overallScore, status: "evaluated",
+          notes: `Archetype: ${archetype}`, source: "report_save",
+          metadata: { reportPath: `reports/${String(reportNum).padStart(3, "0")}-${slugify(company)}-${date}.md` },
+        }, user.userId, applications);
+        if (!trackerResult.success) throw new ApplicationInputError(trackerResult.error || "投递追踪写入失败");
+      }
+      return { reportNum, jdId, trackerResult };
+    });
 
     return NextResponse.json({
       success: true,
-      data: { reportNum, jdSaved: actions.saveJD, trackerUpdated: Boolean(trackerResult?.success), tracker: trackerResult?.data },
+      data: { reportNum: result.reportNum, jdId: result.jdId, jdSaved: actions.saveJD, trackerUpdated: Boolean(result.trackerResult?.success), tracker: result.trackerResult?.data },
     });
   } catch (error: unknown) {
+    if (error instanceof ApplicationInputError) return NextResponse.json({ success: false, error: error.message }, { status: error.status });
     if (error instanceof AgentWriteAuthorizationError) return NextResponse.json({ success: false, error: error.message }, { status: 403 });
     const message = error instanceof Error ? error.message : "未知错误";
     return NextResponse.json({ success: false, error: `保存失败: ${message}` }, { status: 500 });
