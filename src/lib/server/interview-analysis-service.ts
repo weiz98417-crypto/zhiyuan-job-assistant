@@ -618,9 +618,7 @@ export async function handleInterviewSessionTurnForAgent(
   if (!answer) throw new Error("请提供面试回答");
   const agentState = parseJsonUnknownObject(row.agent_state_json);
   const turnFingerprint = createHash("sha256")
-    .update(stringValue(input.requestKey)
-      ? `${sessionId}\u0000request\u0000${stringValue(input.requestKey)}`
-      : `${sessionId}\u0000${session.currentQuestion?.id || ""}\u0000${answer}`)
+    .update(`${sessionId}\u0000request\u0000${stringValue(input.requestKey)}\u0000${session.currentQuestion?.id || ""}\u0000${answer}`)
     .digest("hex");
   if (stringValue(agentState.lastTurnFingerprint) === turnFingerprint) {
     const cached = parseJsonUnknownObject(agentState.lastTurnResult) as InterviewSessionTurnResult;
@@ -643,10 +641,16 @@ export async function handleInterviewSessionTurnForAgent(
       message = "面试已暂停，当前题目和已记录的回答已保存。发送“继续面试”即可恢复。";
     } else if (control === "finish" || control === "cancel") {
       if (session.pendingAnswer) {
+        const completeAnswer = completePendingInterviewAnswer(session);
+        const scored = control === "cancel"
+          ? { score: null, feedback: "本题未评分，面试已取消。" }
+          : await scoreSessionAnswer(principal, session, completeAnswer, options.signal, sessionId);
         session.answers.push({
           questionId: session.currentQuestion?.id || "", question: session.currentQuestion?.text || "",
-          answer: completePendingInterviewAnswer(session), primaryAnswer: session.pendingAnswer,
+          answer: completeAnswer, primaryAnswer: session.pendingAnswer,
           answerTurnId: `turn_user_${session.currentQuestion?.id || ""}`, createdAt: new Date().toISOString(),
+          score: scored.score ?? undefined, feedback: scored.feedback,
+          ...(scored.rubric ? { rubric: scored.rubric } : {}),
           followups: session.currentFollowups.map((question, index) => ({ question, answer: session.pendingFollowupAnswers?.[index] || "" })),
         });
         session.pendingAnswer = undefined;

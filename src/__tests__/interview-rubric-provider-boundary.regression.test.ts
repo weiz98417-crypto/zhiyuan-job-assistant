@@ -33,17 +33,27 @@ describe("interview rubric provider completion boundary", () => {
     if (!("unscored" in result)) expect(result.review.mainGaps).toBe("亮点不足");
   });
 
+  it("uses a third compact retry when the first two rubric responses cannot be parsed", async () => {
+    boundary.retry
+      .mockResolvedValueOnce(response("not-json", "stop"))
+      .mockResolvedValueOnce(response("{truncated", "stop"))
+      .mockResolvedValueOnce(response(JSON.stringify(complete), "stop"));
+    const result = await scoreAnswerWithRubric({ question: "介绍一个项目", answer });
+    expect(boundary.retry).toHaveBeenCalledTimes(3);
+    expect(result).not.toMatchObject({ unscored: true });
+  });
+
   it("records unscored when every provider response is truncated", async () => {
     boundary.retry.mockResolvedValue(response(JSON.stringify(complete).slice(0, -4), "length"));
     const result = await scoreAnswerWithRubric({ question: "介绍一个项目", answer });
-    expect(boundary.retry).toHaveBeenCalledTimes(2);
+    expect(boundary.retry).toHaveBeenCalledTimes(4);
     expect(result).toMatchObject({ unscored: true });
   });
 
   it("fails closed when the provider omits a completion reason", async () => {
     boundary.retry.mockResolvedValue({ json: async () => ({ choices: [{ message: { content: JSON.stringify(complete) } }] }) } as unknown as Response);
     const result = await scoreAnswerWithRubric({ question: "介绍一个项目", answer });
-    expect(boundary.retry).toHaveBeenCalledTimes(2);
+    expect(boundary.retry).toHaveBeenCalledTimes(4);
     expect(result).toMatchObject({ unscored: true });
   });
 });

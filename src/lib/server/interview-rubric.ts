@@ -224,6 +224,24 @@ async function callRubricOnce(
   return parseRubricJson(payload.choices?.[0]?.message?.content || "{}");
 }
 
+async function callRubricCompact(input: RubricScoringInput, completion?: RubricCompletion): Promise<Record<string, unknown> | null> {
+  const schema = '{"bands":{"structure":0,"specificity":0,"highlight":0,"timing":0},"overallBand":0,"evidence":{"structure":"","specificity":"","highlight":"","timing":""},"review":{"effectiveEvidence":"","mainGaps":"","stateVerdict":"","betterStructure":""}}';
+  const userContent = `题目：${input.question}\n回答：${input.answer}\n只输出一个完整 JSON 对象，不要 Markdown。bands 四档为 0-4 整数；evidence 四值必须从回答原文逐字连续摘抄；review 四字段各写一句。结构：${schema}`;
+  if (completion) {
+    const result = await completion({ messages: [{ role: "user", content: userContent }], systemPrompt: "You are a strict JSON-only interview rubric scorer.", temperature: 0, maxTokens: 1800 });
+    return result.finishReason && result.finishReason !== "stop" ? null : parseRubricJson(result.text);
+  }
+  const apiKey = process.env.DEEPSEEK_API_KEY?.trim();
+  if (!apiKey) throw new Error("未配置 DEEPSEEK_API_KEY");
+  const response = await llmRetry("https://api.deepseek.com/chat/completions", apiKey, {
+    model: "deepseek-flash", messages: [{ role: "system", content: "You are a strict JSON-only interview rubric scorer." }, { role: "user", content: userContent }],
+    temperature: 0, max_tokens: 1800, response_format: { type: "json_object" }, retries: 1, fallbackModel: "deepseek-flash", signal: input.signal,
+  });
+  const payload = await response.json() as { choices?: Array<{ message?: { content?: string }; finish_reason?: string }> };
+  if (payload.choices?.[0]?.finish_reason !== "stop") return null;
+  return parseRubricJson(payload.choices?.[0]?.message?.content || "{}");
+}
+
 /**
  * 锚定评分主入口：评分 → 无引用 veto → 带反馈重评一次 → 仍无引用 = 未评分。
  */
@@ -241,6 +259,15 @@ export async function scoreAnswerWithRubric(
     parsed = await callRubricOnce(input, mode, options.completion,
       "上一轮返回无法解析为合法 JSON。严格输出单个 JSON 对象：不要 markdown 围栏外的任何文本，字符串值内的双引号必须转义，不要在被截断处停止。");
     reevaluated = true;
+    if (!parsed) {
+      parsed = await callRubricOnce(input, mode, options.completion,
+        "上一次仍无法解析。只输出最小完整 JSON：bands 四档、evidence 四段逐字原文、overallBand、review 四字段；不要 Markdown，不要截断。");
+      reevaluated = true;
+    }
+    if (!parsed) {
+      parsed = await callRubricCompact(input, options.completion);
+      reevaluated = true;
+    }
     if (!parsed) {
       return { unscored: true, reason: "重试后仍无法解析为 JSON", scoringVersion: INTERVIEW_SCORING_VERSION };
     }

@@ -293,6 +293,48 @@ describe("durable interview session checkpoints", () => {
     expect(projectDurableInterviewEngineState(row.interview_state_json)?.questionGraph[0].answerTurnIds).toHaveLength(1);
   });
 
+  it("scores a pending answer before finishing instead of saving it without a rubric", async () => {
+    const principal = { userId: "user-1" };
+    const rubricInputs: string[] = [];
+    setInterviewServiceOverridesForTests({
+      followUpCompletion: async () => ({ text: JSON.stringify({ needsFollowUp: true, gap: "缺少结果证据" }) }),
+      rubricCompletion: async (request) => {
+        rubricInputs.push(request.messages[0].content);
+        return { text: JSON.stringify({ bands: { structure: 3, specificity: 2, highlight: 3, timing: 2 }, overallBand: 3,
+          evidence: { structure: "负责周报自动化", specificity: "从5小时降到2小时", highlight: "核对结果", timing: "从5小时降到2小时" },
+          review: { effectiveEvidence: "从5小时降到2小时", stateVerdict: "个人贡献清楚", mainGaps: "缺少验收样例", betterStructure: "按背景行动结果展开" } }) };
+      },
+    });
+    const started = await handleInterviewSessionTurnForAgent(principal, { company: "甲公司", role: "AI 产品经理" });
+    await handleInterviewSessionTurnForAgent(principal, {
+      sessionId: started.sessionId, answer: "我负责周报自动化，编写SQL并核对结果，从5小时降到2小时。", requestKey: "finish-pending-answer",
+    });
+    const ended = await handleInterviewSessionTurnForAgent(principal, {
+      sessionId: started.sessionId, answer: "结束面试", requestKey: "finish-pending-control",
+    });
+    const state = (await boundaries.sessions.get(42, principal.userId)).interview_state_json;
+    expect(ended.action).toBe("done");
+    expect(state.answers).toHaveLength(1);
+    expect(state.answers[0].score).toBeGreaterThan(0);
+    expect(state.answers[0].feedback).toContain("有效证据");
+    expect(state.answers[0].rubric.bands.structure).toBe(3);
+    expect(state.pendingAnswer).toBeUndefined();
+    expect(rubricInputs).toHaveLength(1);
+    expect(rubricInputs[0]).toContain("从5小时降到2小时");
+  });
+
+  it("does not replay an old answer when the same requestKey carries different content", async () => {
+    const principal = { userId: "user-1" };
+    setInterviewServiceOverridesForTests({ followUpCompletion: async () => ({ text: JSON.stringify({ needsFollowUp: true, gap: "补充细节" }) }) });
+    const started = await handleInterviewSessionTurnForAgent(principal, { company: "甲公司", role: "AI 产品经理" });
+    await handleInterviewSessionTurnForAgent(principal, { sessionId: started.sessionId, answer: "我负责周报自动化", requestKey: "same-key" });
+    const second = await handleInterviewSessionTurnForAgent(principal, { sessionId: started.sessionId, answer: "我编写SQL并核对结果", requestKey: "same-key" });
+    const state = (await boundaries.sessions.get(42, principal.userId)).interview_state_json;
+    expect(second.recovered).not.toBe(true);
+    expect(state.pendingAnswer).toBe("我负责周报自动化");
+    expect(state.pendingFollowupAnswers).toEqual(["我编写SQL并核对结果"]);
+  });
+
   it("binds each follow-up answer to its own prompt and scores every recorded answer together", async () => {
     const principal = { userId: "user-1" };
     const started = await handleInterviewSessionTurnForAgent(principal, { company: "甲公司", role: "AI 产品经理" });
