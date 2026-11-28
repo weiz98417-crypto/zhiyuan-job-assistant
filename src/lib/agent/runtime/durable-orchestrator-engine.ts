@@ -62,7 +62,7 @@ import { restoreGovernedHandoff } from "@/lib/agent/runtime/governed-handoff";
 import { contextSourceAllowed, isRestrictedContextReadScope, type ContextReadScope } from "@/lib/agent/context-read-scope";
 import { resolveRunReadPolicy } from "@/lib/agent/runtime/run-read-policy";
 import { drainAgentReadAccesses, withAgentReadScope } from "@/lib/server/agent-read-scope";
-import { arithmeticResponse, hasOperationSource, isTaskContinuation, operationAttachmentSource, operationSourceTool } from "@/lib/agent/task-operation";
+import { arithmeticResponse, hasOperationSource, isTaskContinuation, operationAttachmentSource, operationSourceTool, requestsProfileFactSave } from "@/lib/agent/task-operation";
 import { projectSessionPreferences, sessionPreferencesResponse } from "@/lib/agent/runtime/run-session-preferences";
 import { buildResumeEditProposalActionPlan } from "@/lib/agent/resume-save-guard";
 import { readApplicationOfferFollowup } from "@/lib/agent/offer-handoff";
@@ -923,7 +923,9 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
       interviewState: directives?.interviewState,
       interviewRebindAction: directives?.interviewRebindAction || undefined,
       onModelUsage: (report) => { modelUsage = report; },
-      promptContextInjection: [isProfileFieldReadbackRequest(latestInput)
+      promptContextInjection: [requestsProfileFactSave(latestInput)
+        ? "\nProfile fact save (server detected): 用户明确要求保存画像/求职偏好。必须调用 remember_fact，把本会话中用户明确确认的事实逐条写成候选（quote 用用户原文），不得调用 mine_profile complete 或声称已直接写入画像；告知用户候选需在记忆管理逐条确认后生效。"
+        : isProfileFieldReadbackRequest(latestInput)
         ? "\nProfile read-back (server detected): this turn is a read-back of SAVED profile fields. Call get_profile and restate only the fields it returns. Anything that exists only in this conversation must be labeled 仅本会话、未保存 and must never be described as saved."
         : "",
       isBaseResumeDraftRequest(latestInput)

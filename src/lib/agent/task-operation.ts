@@ -46,6 +46,16 @@ export function requestsApplicationEntityWrite(text: string): boolean {
   ));
 }
 
+export function requestsProfileFactSave(text: string): boolean {
+  return text.split(/[，,。；;\n]/).some((clause) => (
+    !/(?:不要|不得|禁止|不允许|不保存|不用|别|仅本会话|仅会话)/.test(clause)
+    && (
+      /(?:保存|写入|更新|记录).{0,8}(?:画像|求职偏好|个人资料)/.test(clause)
+      || /(?:画像|求职偏好|个人资料).{0,8}(?:保存|写入|更新)/.test(clause)
+    )
+  ));
+}
+
 export function resolveTaskOperation(
   taskType: AgentTaskType,
   text: string,
@@ -62,6 +72,7 @@ export function resolveTaskOperation(
   // Ticket 22 F23: an explicit "请记住 X" routes to the memory-candidate channel (remember_fact),
   // not mine_profile mining; grant only memory_candidate scope.
   if (requestsExplicitMemoryRemember(text) && constraints.writePolicy !== "forbidden") return { operation: "request", phase: "await_approval", writeScope: ["memory_candidate"] };
+  if (requestsProfileFactSave(text) && constraints.writePolicy !== "forbidden") return { operation: "request", phase: "await_approval", writeScope: ["memory_candidate"] };
   const applicationWriteRequested = requestsApplicationEntityWrite(text);
   if (constraints.writePolicy === "allowed" && applicationWriteRequested) {
     return { operation: "execute", phase: "execute", writeScope: ["application"] };

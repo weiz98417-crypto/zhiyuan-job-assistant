@@ -170,6 +170,19 @@ describe("Agent Run Admission", () => {
     expect(evaluateToolGovernance({ toolName: "mine_profile", params: { action: "complete" }, taskContract: decision.contract }).allowed).toBe(false);
   });
 
+  it("routes an explicit profile save to per-item memory confirmation instead of silently discarding it", () => {
+    const decision = admitAgentRun({ conversationId: 590, input: { content: "请把刚才的求职偏好保存到画像，逐条确认后生效。" } });
+    expect(decision.contract).toMatchObject({ operation: "request", phase: "await_approval", writeScope: ["memory_candidate"] });
+    expect(decision.contract?.routing?.allowedTools).toContain("remember_fact");
+    expect(evaluateToolGovernance({ toolName: "remember_fact", taskContract: decision.contract }).allowed).toBe(true);
+    expect(evaluateToolGovernance({ toolName: "mine_profile", params: { action: "complete" }, taskContract: decision.contract }).allowed).toBe(false);
+  });
+
+  it("does not authorize profile candidates when the user explicitly forbids saving", () => {
+    const decision = admitAgentRun({ conversationId: 591, input: { content: "不要保存画像，这些求职偏好仅本会话讨论。" } });
+    expect(decision.contract?.writeScope || []).not.toContain("memory_candidate");
+  });
+
   it("answers a supplied JD risk question without requiring a saved evaluation report", () => {
     const decision = admitAgentRun({
       conversationId: 410,
