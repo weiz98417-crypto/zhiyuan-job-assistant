@@ -48,10 +48,10 @@ export function requestsApplicationEntityWrite(text: string): boolean {
 
 export function requestsProfileFactSave(text: string): boolean {
   return text.split(/[，,。；;\n]/).some((clause) => (
-    !/(?:不要|不得|禁止|不允许|不保存|不用|别|仅本会话|仅会话)/.test(clause)
+    !/(?:不要|不得|禁止|不允许|不保存|不用|别|仅本会话|仅会话|允许|授权)/.test(clause)
     && (
-      /(?:保存|写入|更新|记录).{0,8}(?:画像|求职偏好|个人资料)/.test(clause)
-      || /(?:画像|求职偏好|个人资料).{0,8}(?:保存|写入|更新)/.test(clause)
+      /(?:保存|写入|记录).{0,8}(?:画像|求职偏好|个人资料)/.test(clause)
+      || /(?:画像|求职偏好|个人资料).{0,8}(?:保存|写入)/.test(clause)
     )
   ));
 }

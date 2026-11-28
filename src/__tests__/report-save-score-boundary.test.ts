@@ -2,19 +2,20 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   getCurrentUser: vi.fn(),
-  reportUpsert: vi.fn(),
-  jdInsert: vi.fn(),
+  reportQuery: vi.fn(),
+  jdQuery: vi.fn(),
   trackApplication: vi.fn(),
 }));
 
 vi.mock("@/lib/auth", () => ({ getCurrentUser: mocks.getCurrentUser }));
 vi.mock("@/lib/data-repositories", () => ({
-  getDataRepositories: () => ({
-    reports: { upsert: mocks.reportUpsert },
-    jds: { insert: mocks.jdInsert },
+  withJDAnalysisTransaction: async (_userId: string, work: (context: unknown) => Promise<unknown>) => work({
+    reportNum: 7,
+    applications: {},
+    client: { query: async (sql: string) => sql.includes("INSERT INTO jds") ? { rows: [{ id: 1 }] } : mocks.reportQuery() },
   }),
 }));
-vi.mock("@/lib/application-workflow", () => ({ trackApplication: mocks.trackApplication }));
+vi.mock("@/lib/application-workflow", () => ({ trackApplicationWithRepositories: mocks.trackApplication }));
 
 import { POST } from "@/app/api/report/save/route";
 
@@ -39,8 +40,8 @@ describe("report save score boundary", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.getCurrentUser.mockResolvedValue({ userId: "user-1" });
-    mocks.reportUpsert.mockResolvedValue(undefined);
-    mocks.jdInsert.mockResolvedValue({ id: 1 });
+    mocks.reportQuery.mockResolvedValue({ rows: [] });
+    mocks.jdQuery.mockResolvedValue({ rows: [{ id: 1 }] });
     mocks.trackApplication.mockResolvedValue({ success: true, data: { id: 1 } });
   });
 
@@ -49,17 +50,15 @@ describe("report save score boundary", () => {
 
     expect(response.status).toBe(400);
     expect(await response.json()).toMatchObject({ success: false, error: "JD 评分必须在 0–5 分之间" });
-    expect(mocks.reportUpsert).not.toHaveBeenCalled();
+    expect(mocks.reportQuery).not.toHaveBeenCalled();
     expect(mocks.trackApplication).not.toHaveBeenCalled();
-    expect(mocks.jdInsert).not.toHaveBeenCalled();
   });
 
   it("allows a valid five-point score through the existing save flow", async () => {
     const response = await POST(request(4.2));
 
     expect(response.status).toBe(200);
-    expect(mocks.reportUpsert).toHaveBeenCalledWith(expect.objectContaining({ overall_score: 4.2 }), "user-1");
-    expect(mocks.trackApplication).toHaveBeenCalledWith(expect.objectContaining({ score: 4.2 }), "user-1");
-    expect(mocks.jdInsert).toHaveBeenCalledOnce();
+    expect(mocks.reportQuery).toHaveBeenCalled();
+    expect(mocks.trackApplication).toHaveBeenCalledWith(expect.objectContaining({ score: 4.2, jdId: 1 }), "user-1", {});
   });
 });

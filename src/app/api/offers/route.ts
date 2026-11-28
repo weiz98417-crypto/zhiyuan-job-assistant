@@ -25,7 +25,7 @@ export async function POST(request: Request) {
     const user = await getCurrentUser();
     const body = await request.json();
     assertInteractiveWriteRequest(body);
-    validateOfferInput(body);
+    validateOfferInput(body, { requireSalary: true });
     const { company, role } = body;
 
     if (!company || !role) {

@@ -165,7 +165,7 @@ describe("server Agent Loop image compatibility", () => {
     }), { status: 200 })));
     const { agentLoopServer } = await import("@/lib/agent/loop/server-runner");
     const { admitAgentRun } = await import("@/lib/agent/run-admission");
-    const content = "读取 offerId=2、报告3：列出未知和假设，不要改Offer。";
+    const content = "读取 offerId=2、Offer报告3：列出未知和假设，不要改Offer。";
     const contract = admitAgentRun({ conversationId: 65, input: { content } }).contract!;
     const events: Array<Record<string, unknown>> = [];
 

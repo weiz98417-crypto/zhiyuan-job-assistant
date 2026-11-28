@@ -413,6 +413,7 @@ export interface DataRepositories {
     get(id: number, userId: string): Promise<AnyRow | undefined>;
     upsert(input: AnyRow, userId: string): Promise<{ id: number; created?: boolean; updated?: boolean }>;
     insert(input: AnyRow, userId: string): Promise<{ id: number; created: true }>;
+    insertIfAbsent(input: AnyRow, userId: string): Promise<{ id: number; created: boolean }>;
     update(id: number, input: AnyRow, userId: string): Promise<AnyRow | undefined>;
     delete(id: number, userId: string): Promise<{ offerId: number; deletedReports: number } | null>;
   };
@@ -1725,9 +1726,17 @@ function createPostgresJdRepository(): DataRepositories["jds"] {
     },
     async delete(id, userId) {
       return withPostgresClient(async (client) => {
-        await client.query("UPDATE scan_jobs SET jd_id = NULL, status = CASE WHEN status IN ('saved','evaluating') THEN 'viewed' ELSE status END WHERE jd_id = $1", [id]);
-        const result = userId ? await client.query("DELETE FROM jds WHERE id=$1 AND (user_id=$2 OR user_id IS NULL)", [id, userId]) : await client.query("DELETE FROM jds WHERE id=$1", [id]);
-        return Number(result.rowCount || 0);
+        await client.query("BEGIN");
+        try {
+          await client.query("UPDATE applications SET jd_id = NULL WHERE jd_id = $1", [id]);
+          await client.query("UPDATE scan_jobs SET jd_id = NULL, status = CASE WHEN status IN ('saved','evaluating') THEN 'viewed' ELSE status END WHERE jd_id = $1", [id]);
+          const result = userId ? await client.query("DELETE FROM jds WHERE id=$1 AND (user_id=$2 OR user_id IS NULL)", [id, userId]) : await client.query("DELETE FROM jds WHERE id=$1", [id]);
+          await client.query("COMMIT");
+          return Number(result.rowCount || 0);
+        } catch (error) {
+          await client.query("ROLLBACK");
+          throw error;
+        }
       });
     },
   };
@@ -2115,6 +2124,25 @@ function createPostgresOfferRepository(): DataRepositories["offers"] {
           RETURNING id
         `, [userId, input.company, input.role, ...values]);
         return { id: Number(result.rows[0].id), created: true as const };
+      });
+    },
+    async insertIfAbsent(input, userId) {
+      return withOfferTransaction(userId, async (client) => {
+        const existing = one<AnyRow>(await client.query("SELECT id FROM offers WHERE user_id=$1 AND company=$2 AND role=$3", [userId, input.company, input.role]));
+        if (existing) return { id: Number(existing.id), created: false };
+        const monthlySalaryK = normalizeMonthlySalaryK(input.monthly_salary);
+        await validateOfferApplicationBinding(client, input, userId);
+        const values = offerValues(input, monthlySalaryK);
+        const result = await client.query(`
+          INSERT INTO offers (user_id, company, role, monthly_salary, months_per_year, annual_bonus, has_social_insurance,
+            housing_fund_rate, options, probation_months, start_date, other_benefits, location, level, employment_form,
+            employer_name, contract_months, overtime_policy, bonus_guarantee, equity_type, equity_vesting, commute_minutes,
+            city_cost_level, job_nature, benefits_json, application_id, annual_bonus_unit, social_insurance_base_type,
+            social_insurance_base_k, annual_bonus_included_in_salary)
+          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25::jsonb,$26,$27,$28,$29,$30)
+          RETURNING id
+        `, [userId, input.company, input.role, ...values]);
+        return { id: Number(result.rows[0].id), created: true };
       });
     },
     async update(id, input, userId) {

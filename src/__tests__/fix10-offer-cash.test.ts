@@ -8,6 +8,8 @@ function harness() {
   let report: Record<string, unknown> | undefined;
   const repositories = {
     offers: {
+      async list() { return offer ? [offer] : []; },
+      async insertIfAbsent(input: Record<string, unknown>) { if (offer) return { id: 1, created: false }; offer = { ...input, id: 1 }; return { id: 1, created: true }; },
       async upsert(input: Record<string, unknown>) { offer = { ...input, id: 1 }; return { id: 1, created: true }; },
       async get() { return offer; },
     },

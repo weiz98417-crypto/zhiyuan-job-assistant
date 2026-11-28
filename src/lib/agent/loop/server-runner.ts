@@ -645,7 +645,7 @@ export async function* agentLoopServer(opts: {
   const boundJD = taskContract?.taskType === "jd_evaluation" && opts.attachmentMaterial?.intake.documentType === "jd"
     ? opts.attachmentMaterial : null;
   const currentJDText = boundJD?.intake.extractedText.trim()
-    || resolvePastedJDEvaluationText(latestUserMessage?.content || "");
+    || (taskContract?.taskType === "jd_evaluation" ? resolvePastedJDEvaluationText(latestUserMessage?.content || "") : "");
   const currentJDImages = taskContract?.taskType === "jd_evaluation"
     ? (boundJD?.images || latestUserMessage?.images || []).filter((image) => image.startsWith("data:image/")).slice(0, 5)
     : [];

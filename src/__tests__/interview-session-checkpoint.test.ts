@@ -423,6 +423,9 @@ describe("durable interview session checkpoints", () => {
     await handleInterviewSessionTurnForAgent(principal, { sessionId: started.sessionId, answer: "我编写SQL", requestKey: "source-a2" });
     const replay = await handleInterviewSessionTurnForAgent(principal, { sessionId: started.sessionId, answer: "我编写SQL", requestKey: "source-a2" });
     expect(replay.recovered).toBe(true);
+    setInterviewServiceOverridesForTests({ rubricCompletion: async () => ({ text: JSON.stringify({ bands: { structure: 2, specificity: 2, highlight: 2, timing: 2 }, overallBand: 2,
+      evidence: { structure: "我编写SQL", specificity: "我编写SQL", highlight: "我编写SQL", timing: "我编写SQL" },
+      review: { effectiveEvidence: "我编写SQL", mainGaps: "缺少结果", stateVerdict: "部分清楚", betterStructure: "补充结果" } }) }) });
     await handleInterviewSessionTurnForAgent(principal, { sessionId: started.sessionId, answer: "结束面试", requestKey: "source-end" });
     const final = projectDurableInterviewEngineState((await boundaries.sessions.get(42, principal.userId)).interview_state_json)!;
     expect(final.questionGraph[0].answerTurnIds).toEqual(main.answerTurnIds);
@@ -476,6 +479,11 @@ describe("durable interview session checkpoints", () => {
     const principal = { userId: "user-1" };
     const started = await handleInterviewSessionTurnForAgent(principal, { company: "甲公司", role: "AI 产品经理" });
     await handleInterviewSessionTurnForAgent(principal, { sessionId: started.sessionId, answer: "我负责周报自动化", requestKey: "a1" });
+    if (command === "结束面试") {
+      setInterviewServiceOverridesForTests({ rubricCompletion: async () => ({ text: JSON.stringify({ bands: { structure: 2, specificity: 2, highlight: 2, timing: 2 }, overallBand: 2,
+        evidence: { structure: "我负责周报自动化", specificity: "我负责周报自动化", highlight: "我负责周报自动化", timing: "我负责周报自动化" },
+        review: { effectiveEvidence: "我负责周报自动化", mainGaps: "缺少结果", stateVerdict: "部分清楚", betterStructure: "补充结果" } }) }) });
+    }
     const ended = await handleInterviewSessionTurnForAgent(principal, { sessionId: started.sessionId, answer: command, requestKey: "end-1" });
     const row = await boundaries.sessions.get(42, principal.userId);
     const projection = projectDurableInterviewEngineState(row.interview_state_json);

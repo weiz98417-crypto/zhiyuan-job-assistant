@@ -214,7 +214,8 @@ export function useAgentConversation() {
     activeRunNoticeRef.current = activeRunNotice;
   }, [activeRunNotice]);
   const [activeRunAction, setActiveRunAction] = useState<"resume" | "pause" | "cancel" | null>(null);
-  const [pendingRunSwitch, setPendingRunSwitch] = useState<{ runId: string; content: string; images?: string[]; message: string } | null>(null);
+  const [pendingRunSwitch, setPendingRunSwitch] = useState<{ runId: string; conversationId: number | null; content: string; images?: string[]; message: string } | null>(null);
+  const activePendingRunSwitch = pendingRunSwitch?.conversationId === currentSessionId ? pendingRunSwitch : null;
   const [latestRollbackProposal, setLatestRollbackProposal] = useState<ResumeEditProposalDTO | null>(null);
   const [rollbackAction, setRollbackAction] = useState<"rollback" | null>(null);
 
@@ -1226,7 +1227,7 @@ export function useAgentConversation() {
         setStreaming(false);
         setPhase(null);
         setMessages((current) => current.filter((message) => message.timestamp !== userMsg.timestamp));
-        setPendingRunSwitch({ runId: activeRunNotice.id, content: originalContent, images: requestImages,
+        setPendingRunSwitch({ runId: activeRunNotice.id, conversationId: sessionId, content: originalContent, images: requestImages,
           message: `当前「${activeRunNotice.taskType}」尚未结束，确认后先暂停旧任务，再开始新任务。` });
         return;
       }
@@ -1275,7 +1276,7 @@ export function useAgentConversation() {
             setPhase(null);
             setExecutingTool(undefined);
             setMessages((current) => current.filter((message) => message.timestamp !== userMsg.timestamp));
-            setPendingRunSwitch({ runId: activeRunNotice.id, content: originalContent, images: requestImages, message: error.safeMessage });
+            setPendingRunSwitch({ runId: activeRunNotice.id, conversationId: sessionId, content: originalContent, images: requestImages, message: error.safeMessage });
             return;
           }
           if (error instanceof DurableRunRequestError && !error.retryable) {
@@ -1731,9 +1732,13 @@ export function useAgentConversation() {
     [activeRunNotice, messages, currentSessionId, conversationReady, sessionLoadError, makeSessionTitle, renameSessionFromFirstUserMessage, generateMemoryDigestWithStatus, refreshLatestRollbackProposal, refreshSessions, appendAssistantStatusMessage],
   );
 
+  useEffect(() => {
+    if (pendingRunSwitch && pendingRunSwitch.conversationId !== currentSessionId) setPendingRunSwitch(null);
+  }, [pendingRunSwitch, currentSessionId]);
+
   const confirmPendingRunSwitch = useCallback(async () => {
     const pending = pendingRunSwitch;
-    if (!pending) return;
+    if (!pending || pending.conversationId !== currentSessionId) return;
     setPendingRunSwitch(null);
     try {
       const paused = await requestDurableAgentRunPauseClient(pending.runId, createBrowserRequestId());
@@ -1746,7 +1751,7 @@ export function useAgentConversation() {
       await appendAssistantStatusMessage("切换任务暂未成功，旧任务已暂停；可重试本条消息或恢复旧任务。", "error");
       throw error;
     }
-  }, [pendingRunSwitch, sendMessage, appendAssistantStatusMessage]);
+  }, [pendingRunSwitch, currentSessionId, sendMessage, appendAssistantStatusMessage]);
 
   const cancelPendingRunSwitch = useCallback(() => setPendingRunSwitch(null), []);
 
@@ -2135,7 +2140,7 @@ export function useAgentConversation() {
     handleRollbackLatestProposal,
     handleCancelActiveRun,
     sendMessage,
-    pendingRunSwitch,
+    pendingRunSwitch: activePendingRunSwitch,
     confirmPendingRunSwitch,
     cancelPendingRunSwitch,
     handleStopStreaming,

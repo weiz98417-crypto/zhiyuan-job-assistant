@@ -21,7 +21,7 @@ const ENUMS = {
 type NumberRule = { min: number; max: number; integer?: boolean; nullable?: boolean; required?: boolean };
 
 const NUMBER_RULES: Record<string, NumberRule> = {
-  monthly_salary: { min: 0.0001, max: 1_000_000, required: true },
+  monthly_salary: { min: 0.0001, max: 1_000_000 },
   months_per_year: { min: 1, max: 24, integer: true },
   annual_bonus: { min: 0, max: 1_000_000, nullable: true },
   social_insurance_base_k: { min: 0, max: 1_000_000, nullable: true },
@@ -59,7 +59,7 @@ function validateBenefits(value: unknown) {
   if (rate !== undefined && rate !== null) validateNumber(rate, "benefits.probationPayRate", { min: 0, max: 100 });
 }
 
-export function validateOfferInput(input: unknown): asserts input is Record<string, unknown> {
+export function validateOfferInput(input: unknown, options: { requireSalary?: boolean } = {}): asserts input is Record<string, unknown> {
   if (!input || typeof input !== "object" || Array.isArray(input)) throw new ApplicationInputError("Offer 请求体必须是对象");
   const body = input as Record<string, unknown>;
   for (const key of Object.keys(body)) {
@@ -69,6 +69,7 @@ export function validateOfferInput(input: unknown): asserts input is Record<stri
     if (typeof body[field] !== "string" || !body[field].trim()) throw new ApplicationInputError(`${field} 不能为空`);
   }
   for (const [field, rule] of Object.entries(NUMBER_RULES)) validateNumber(body[field], field, rule);
+  if (options.requireSalary && body.monthly_salary === undefined) throw new ApplicationInputError("monthly_salary 是必填项");
   for (const [field, values] of Object.entries(ENUMS)) {
     const value = body[field];
     if (value !== undefined && value !== null && !(values as readonly string[]).includes(String(value))) {
@@ -83,6 +84,9 @@ export function validateOfferInput(input: unknown): asserts input is Record<stri
   for (const field of ["annual_bonus_included_in_salary", "has_social_insurance"] as const) {
     const value = body[field];
     if (value !== undefined && value !== null && typeof value !== "boolean") throw new ApplicationInputError(`${field} 必须是布尔值`);
+  }
+  if (body.annual_bonus_unit === "months" && typeof body.annual_bonus === "number" && body.annual_bonus > 24) {
+    throw new ApplicationInputError("annual_bonus 在 months 单位下必须在 0–24 之间");
   }
   validateBenefits(body.benefits);
   validateBenefits(body.benefits_json);

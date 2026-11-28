@@ -49,7 +49,8 @@ describe("JD report save transaction", () => {
     expect(rows.rows).toHaveLength(2);
     expect(rows.rows.every((row: { application_jd_id: number | null; linked_jd_id: number }) => Number(row.application_jd_id) === Number(row.linked_jd_id))).toBe(true);
     const firstRow = rows.rows[0];
-    await fixture!.database.query("DELETE FROM jds WHERE id=$1", [firstRow.linked_jd_id]);
+    const { getDataRepositories } = await import("@/lib/data-repositories");
+    await getDataRepositories().jds.delete(Number(firstRow.linked_jd_id), "report-owner");
     const detached = await fixture!.database.query("SELECT jd_id FROM applications WHERE user_id='report-owner' AND company=$1", [firstRow.company]);
     expect(detached.rows[0].jd_id).toBeNull();
     const rebuilt = await POST(request(firstRow.company));

@@ -65,7 +65,13 @@ export default function SettingsPage() {
     let cancelled = false;
     void fetch("/api/data/profile").then((res) => res.json()).then((json) => {
       if (cancelled || profileTouchedRef.current) return;
-      setProfile((prev) => mergeServerProfile(prev, json?.data?.data));
+      const server = json?.data?.data;
+      const merged = mergeServerProfile(initial, server);
+      setProfile(merged);
+      const serverSalaryUnset = (!Number(server?.salaryMinK) && !Number(server?.salaryMaxK));
+      if (serverSalaryUnset && (merged.salaryMinK > 0 || merged.salaryMaxK > 0)) {
+        void syncSettingsProfileToServer(merged);
+      }
     }).catch(() => undefined);
     return () => { cancelled = true; };
   }, [browserStorage]);

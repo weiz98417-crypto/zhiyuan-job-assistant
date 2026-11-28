@@ -224,17 +224,23 @@ async function callRubricOnce(
   return parseRubricJson(payload.choices?.[0]?.message?.content || "{}");
 }
 
-async function callRubricCompact(input: RubricScoringInput, completion?: RubricCompletion): Promise<Record<string, unknown> | null> {
+async function callRubricCompact(input: RubricScoringInput, mode: CoachMode, completion?: RubricCompletion): Promise<Record<string, unknown> | null> {
+  const modeInfo = COACH_MODES[mode];
+  const weights = MODE_WEIGHTS[mode];
+  const systemPrompt = `${loadRegistryText("prompt.interview-answer-scoring")
+    .replace("{{MODE_LABEL}}", modeInfo.label)
+    .replace("{{MODE_STRUCTURE}}", modeInfo.structure.join(" → "))
+    .replace("{{WEIGHTS}}", `结构 ${weights.structure}、具体 ${weights.specificity}、亮点 ${weights.highlight}、时间 ${weights.timing}`)}\nReturn only one complete compact JSON object. Do not use Markdown.`;
   const schema = '{"bands":{"structure":0,"specificity":0,"highlight":0,"timing":0},"overallBand":0,"evidence":{"structure":"","specificity":"","highlight":"","timing":""},"review":{"effectiveEvidence":"","mainGaps":"","stateVerdict":"","betterStructure":""}}';
   const userContent = `题目：${input.question}\n回答：${input.answer}\n只输出一个完整 JSON 对象，不要 Markdown。bands 四档为 0-4 整数；evidence 四值必须从回答原文逐字连续摘抄；review 四字段各写一句。结构：${schema}`;
   if (completion) {
-    const result = await completion({ messages: [{ role: "user", content: userContent }], systemPrompt: "You are a strict JSON-only interview rubric scorer.", temperature: 0, maxTokens: 1800 });
+    const result = await completion({ messages: [{ role: "user", content: userContent }], systemPrompt, temperature: 0, maxTokens: 1800 });
     return result.finishReason && result.finishReason !== "stop" ? null : parseRubricJson(result.text);
   }
   const apiKey = process.env.DEEPSEEK_API_KEY?.trim();
   if (!apiKey) throw new Error("未配置 DEEPSEEK_API_KEY");
   const response = await llmRetry("https://api.deepseek.com/chat/completions", apiKey, {
-    model: "deepseek-flash", messages: [{ role: "system", content: "You are a strict JSON-only interview rubric scorer." }, { role: "user", content: userContent }],
+    model: "deepseek-flash", messages: [{ role: "system", content: systemPrompt }, { role: "user", content: userContent }],
     temperature: 0, max_tokens: 1800, response_format: { type: "json_object" }, retries: 1, fallbackModel: "deepseek-flash", signal: input.signal,
   });
   const payload = await response.json() as { choices?: Array<{ message?: { content?: string }; finish_reason?: string }> };
@@ -265,7 +271,7 @@ export async function scoreAnswerWithRubric(
       reevaluated = true;
     }
     if (!parsed) {
-      parsed = await callRubricCompact(input, options.completion);
+      parsed = await callRubricCompact(input, mode, options.completion);
       reevaluated = true;
     }
     if (!parsed) {

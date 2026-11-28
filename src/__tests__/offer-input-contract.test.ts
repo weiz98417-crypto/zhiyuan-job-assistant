@@ -47,6 +47,7 @@ describe("Offer input contract", () => {
       { months_per_year: 0 },
       { months_per_year: 25 },
       { annual_bonus: -5 },
+      { annual_bonus: 25, annual_bonus_unit: "months" },
       { monthlySalary: 20 },
       { months_per_year: "12" },
     ];

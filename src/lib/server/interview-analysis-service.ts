@@ -645,6 +645,9 @@ export async function handleInterviewSessionTurnForAgent(
         const scored = control === "cancel"
           ? { score: null, feedback: "本题未评分，面试已取消。" }
           : await scoreSessionAnswer(principal, session, completeAnswer, options.signal, sessionId);
+        if (control !== "cancel" && scored.score === null) {
+          throw new Error("结束前评分未完成，请重试结束面试；当前答案尚未标记为已完成。");
+        }
         session.answers.push({
           questionId: session.currentQuestion?.id || "", question: session.currentQuestion?.text || "",
           answer: completeAnswer, primaryAnswer: session.pendingAnswer,

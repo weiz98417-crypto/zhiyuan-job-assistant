@@ -129,22 +129,17 @@ export async function evaluateOfferForAgent(
   options.signal?.throwIfAborted();
   let snapshot = resolved.snapshot;
   let offerRow = resolved.offerRow;
-  let saved: { id: number };
+  let saved: { id: number; created?: boolean };
   if (offerRow) {
     saved = { id: Number(offerRow.id) };
   } else {
-    const existing = (await adapters.repositories.offers.list(principal.userId))
-      .find((row) => row.company === snapshot.company && row.role === snapshot.role);
-    if (existing) {
-      offerRow = existing;
-      snapshot = rowToSnapshot(existing);
-      saved = { id: Number(existing.id) };
-    } else {
-      const offerInput = snapshotToRow(snapshot, resolved.offerText);
-      saved = await adapters.repositories.offers.insert(offerInput, principal.userId);
-      if (!offerReadBackMatches(await adapters.repositories.offers.get(saved.id, principal.userId), offerInput, saved.id)) {
-        throw new Error("Offer 持久化后回读校验失败");
-      }
+    const offerInput = snapshotToRow(snapshot, resolved.offerText);
+    saved = await adapters.repositories.offers.insertIfAbsent(offerInput, principal.userId);
+    const stored = await adapters.repositories.offers.get(saved.id, principal.userId);
+    if (!stored) throw new OfferAgentInputError(`未找到 Offer #${saved.id}`);
+    if (!offerReadBackMatches(stored, offerInput, saved.id)) {
+      if (!saved.created) snapshot = rowToSnapshot(stored);
+      else throw new Error("Offer 持久化后回读校验失败");
     }
   }
   const offerId = Number(saved.id);
