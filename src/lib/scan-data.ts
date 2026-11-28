@@ -349,6 +349,7 @@ function formatScanStatus(scan: AnyRow, companies: AnyRow[], sourceRuns: ScanSou
     companyScope: parseObject(scan.company_scope_json),
     companyScopeHash: scan.company_scope_hash ?? null,
     createdAt: normalizeDate(scan.created_at),
+    durationMs: scan.updated_at ? Math.max(0, Date.parse(String(scan.updated_at)) - Date.parse(String(scan.created_at))) : null,
   };
 }
 

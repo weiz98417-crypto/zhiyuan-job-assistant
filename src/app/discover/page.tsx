@@ -73,6 +73,7 @@ interface ScanStatus {
   locationFilter?: string;
   maxResults?: number;
   requiresReconfirmation?: boolean;
+  durationMs?: number | null;
 }
 
 interface ScanHistoryEntry {
@@ -107,6 +108,10 @@ export default function DiscoverPage() {
   const [history, setHistory] = useState<ScanHistoryEntry[]>([]);
   const [historyPage, setHistoryPage] = useState(1);
   const [historyTotal, setHistoryTotal] = useState(0);
+  const [expandedHistoryId, setExpandedHistoryId] = useState<string | null>(null);
+  const [historyDiagnostics, setHistoryDiagnostics] = useState<ScanStatus | null>(null);
+  const [historyDiagnosticsLoading, setHistoryDiagnosticsLoading] = useState(false);
+  const [historyDiagnosticsError, setHistoryDiagnosticsError] = useState("");
   const [showDismissed, setShowDismissed] = useState(false);
   const [evalJob, setEvalJob] = useState<JobItem | null>(null);
   const [detail, setDetail] = useState<DiscoveryJDDetail | null>(null);
@@ -157,6 +162,28 @@ export default function DiscoverPage() {
       return history;
     } catch { return []; }
   }, []);
+
+  const toggleHistoryDiagnostics = async (scanId: string) => {
+    if (expandedHistoryId === scanId) {
+      setExpandedHistoryId(null);
+      setHistoryDiagnostics(null);
+      return;
+    }
+    setExpandedHistoryId(scanId);
+    setHistoryDiagnostics(null);
+    setHistoryDiagnosticsError("");
+    setHistoryDiagnosticsLoading(true);
+    try {
+      const res = await fetch(`/api/scan/status?scanId=${encodeURIComponent(scanId)}`);
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data?.data) throw new Error(data?.error || "扫描诊断读取失败");
+      setHistoryDiagnostics(data.data as ScanStatus);
+    } catch (error) {
+      setHistoryDiagnosticsError(error instanceof Error ? error.message : "扫描诊断读取失败");
+    } finally {
+      setHistoryDiagnosticsLoading(false);
+    }
+  };
 
   const checkActiveScan = useCallback(async () => {
     try {
@@ -837,12 +864,13 @@ export default function DiscoverPage() {
             <>
               {history.map(entry => (
                 <PaperCard key={entry.scanId} padding="md" hover="lift">
-                  <div className="flex items-center justify-between">
+                  <button type="button" className="flex w-full items-center justify-between text-left" aria-expanded={expandedHistoryId === entry.scanId}
+                    onClick={() => { void toggleHistoryDiagnostics(entry.scanId); }}>
                     <div className="space-y-1">
                       <p className="text-sm font-medium text-[var(--color-text)]">
                         {new Date(entry.createdAt).toLocaleString("zh-CN", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })}
                       </p>
-                      <div className="flex items-center gap-4 text-xs text-[var(--color-muted)]">
+                      <div className="flex flex-wrap items-center gap-4 text-xs text-[var(--color-muted)]">
                         <span>发现 {entry.jobsFound} 个（+{entry.jobsNew} 新）</span>
                         <span>{entry.titleFilter?.positive?.join("、") || "未记录关键词"}</span>
                         <span>{entry.locationFilter || "全国"}</span>
@@ -853,8 +881,30 @@ export default function DiscoverPage() {
                         )}
                       </div>
                     </div>
-                    <ChevronRight size={16} className="text-[var(--color-muted)]" />
-                  </div>
+                    <ChevronRight size={16} className={`text-[var(--color-muted)] transition-transform ${expandedHistoryId === entry.scanId ? "rotate-90" : ""}`} />
+                  </button>
+                  {expandedHistoryId === entry.scanId && (
+                    <div className="mt-3 border-t border-[var(--color-border)] pt-3">
+                      {historyDiagnosticsLoading && <p className="text-xs text-[var(--color-muted)]">正在读取来源诊断…</p>}
+                      {historyDiagnosticsError && <p role="alert" className="text-xs text-red-600">{historyDiagnosticsError}</p>}
+                      {historyDiagnostics && (
+                        <div className="space-y-2">
+                          <p className="text-xs text-[var(--color-muted)]">耗时 {historyDiagnostics.durationMs != null ? `${(historyDiagnostics.durationMs / 1000).toFixed(1)}s` : "未知"}</p>
+                          {historyDiagnostics.companies.length === 0 && <p className="text-xs text-amber-700">本次扫描没有可展示的来源明细。</p>}
+                          {historyDiagnostics.companies.map((source) => (
+                            <div key={`${source.name}-${source.sourceType || ""}`} className="rounded-lg bg-[var(--color-bg)] p-3 text-xs">
+                              <div className="flex items-center justify-between gap-2">
+                                <p className="font-medium text-[var(--color-text)]">{source.name}</p>
+                                <span className="text-[var(--color-muted)]">{source.status}</span>
+                              </div>
+                              <p className="mt-1 text-[var(--color-muted)]">尝试 {source.attempted ?? 0} · 解析 {source.parsed ?? 0} · 匹配 {source.matched ?? 0} · 新增 {source.inserted ?? 0}</p>
+                              {source.error && <p className="mt-1 text-amber-700">{source.error}</p>}
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </PaperCard>
               ))}
               {historyTotal > history.length && (
