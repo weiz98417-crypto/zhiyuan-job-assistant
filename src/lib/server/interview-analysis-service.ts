@@ -117,6 +117,17 @@ type DurableInterviewSession = InterviewSession & {
   checkpointVersion?: number;
   pendingAnswer?: string;
   pendingFollowupAnswers?: string[];
+  controlEvents?: Array<{
+    type: "clarify" | "correct";
+    questionId: string;
+    content: string;
+    message: string;
+    previousAnswer?: string;
+    previousFollowupAnswers?: string[];
+    correctedAnswer?: string;
+    createdAt: string;
+    turnFingerprint: string;
+  }>;
   legacyRecovery?: {
     requiresReview: boolean; originalState: Record<string, unknown>; reason: string;
     review?: {
@@ -137,7 +148,7 @@ type VerifiedInterviewResume = {
 
 const INTERVIEW_CHECKPOINT_FIELDS = [
   "phase", "status", "questionIndex", "questions", "answers", "sourceBinding", "currentQuestion",
-  "currentFollowups", "pendingAnswer", "pendingFollowupAnswers", "snapshotId", "legacyRecovery", "pendingMaterialChange",
+  "currentFollowups", "pendingAnswer", "pendingFollowupAnswers", "controlEvents", "snapshotId", "legacyRecovery", "pendingMaterialChange",
   "mode", "difficulty", "focus", "focusAreas", "allowFollowUps",
   "responseStyle",
   "supportingMaterials",
@@ -145,7 +156,7 @@ const INTERVIEW_CHECKPOINT_FIELDS = [
 ] as const;
 
 type InterviewSessionTurnResult = {
-  action?: "followup" | "next" | "done" | "paused" | "resumed" | "cancelled" | "help" | "format" | "meta" | "text_mode" | "material_context";
+  action?: "followup" | "next" | "done" | "paused" | "resumed" | "cancelled" | "help" | "clarified" | "corrected" | "format" | "meta" | "text_mode" | "material_context";
   sessionId: string;
   phase?: InterviewPhase;
   question?: string;
@@ -551,6 +562,7 @@ export async function handleInterviewSessionTurnForAgent(
     }
     if (session.focusAreas?.includes("behavioral")) session.phase = "behavioral";
     else if (session.focusAreas?.some(focus => ["technical", "case"].includes(focus))) session.phase = "tech";
+    else if (session.focusAreas?.includes("reverse")) session.phase = "reverse";
     const question = await generateSessionQuestion(principal, session, options.signal);
     session.currentQuestion = {
       id: createQuestionId(session),
@@ -619,7 +631,7 @@ export async function handleInterviewSessionTurnForAgent(
   }
 
   const control = classifyInterviewControl(answer);
-  if (control && control !== "skip" && control !== "resume") {
+  if (control && control !== "skip" && control !== "resume" && control !== "clarify" && control !== "correct") {
     let action: InterviewSessionTurnResult["action"];
     let message: string;
     if (session.phase === "done" || session.status === "completed" || session.status === "abandoned") {
@@ -817,7 +829,53 @@ export async function handleInterviewSessionTurnForAgent(
     await persistInterviewCheckpoint(principal, sessionId, session, agentState, turnFingerprint, result);
     return result;
   }
-  if (control && control !== "skip") {
+  if (control === "correct" && session.status !== "paused") {
+    const correctedAnswer = answer.trim()
+      .replace(/^(?:请|帮我)?(?:更正|纠正|修正)(?:一下)?(?:该|这|本)?(?:道|个)?(?:题|题目|问题|答案)?[：:]?\s*/, "")
+      .replace(/^(?:上一句|上一句回答|刚才那句|这句|这句话)(?:应该|应|要)?(?:是|为|改成|改为)\s*/, "")
+      .replace(/[。！!]+$/, "")
+      .trim();
+    const previousAnswer = session.pendingAnswer;
+    const previousFollowupAnswers = session.pendingFollowupAnswers ? [...session.pendingFollowupAnswers] : undefined;
+    if (previousAnswer) {
+      session.pendingAnswer = correctedAnswer;
+      session.pendingFollowupAnswers = [];
+    }
+    const message = `已记录本题更正：${correctedAnswer}\n\n${previousAnswer ? "旧误解不再作为评分证据。" : "正式作答时以更正后的内容为准。"}这条消息不会单独评分或进入下一题。当前题目保持不变：${session.currentFollowups.at(-1) || session.currentQuestion?.text || "当前暂无题目"}`;
+    session.controlEvents = [...(session.controlEvents || []), {
+      type: "correct", questionId: session.currentQuestion?.id || "", content: answer, message,
+      previousAnswer, previousFollowupAnswers, correctedAnswer, createdAt: new Date().toISOString(), turnFingerprint,
+    }];
+    const result: InterviewSessionTurnResult = {
+      action: "corrected", sessionId: String(sessionId), phase: session.phase, status: session.status,
+      question: session.currentFollowups.at(-1) || session.currentQuestion?.text,
+      questionIndex: session.questionIndex, sourceBinding: session.sourceBinding, message, readBackVerified: true,
+    };
+    await persistInterviewCheckpoint(principal, sessionId, session, agentState, turnFingerprint, result);
+    return result;
+  }
+  if (control === "clarify" && session.status !== "paused") {
+    const explanation = /验收标准/.test(answer)
+      ? "“验收标准”是判断交付物是否可接受的明确条件；功能验收看功能是否符合约定，业务指标看结果是否达到目标，两者需要分开。"
+      : /口径/.test(answer)
+        ? "“口径”是统计或核对时采用的统一定义、范围、时间点和计算规则。"
+        : /指标/.test(answer)
+          ? "“指标”是用于衡量结果的具体量，题目指标需要结合定义、时间窗口和数据范围理解。"
+          : "这句话用于确认题意，我会围绕当前题目解释，不把它作为你的面试回答。";
+    const message = `题意解释：${explanation}\n\n这条消息不计入回答，也不会评分或进入下一题。当前题目保持不变：${session.currentFollowups.at(-1) || session.currentQuestion?.text || "当前暂无题目"}`;
+    session.controlEvents = [...(session.controlEvents || []), {
+      type: "clarify", questionId: session.currentQuestion?.id || "", content: answer, message,
+      createdAt: new Date().toISOString(), turnFingerprint,
+    }];
+    const result: InterviewSessionTurnResult = {
+      action: "clarified", sessionId: String(sessionId), phase: session.phase, status: session.status,
+      question: session.currentFollowups.at(-1) || session.currentQuestion?.text,
+      questionIndex: session.questionIndex, sourceBinding: session.sourceBinding, message, readBackVerified: true,
+    };
+    await persistInterviewCheckpoint(principal, sessionId, session, agentState, turnFingerprint, result);
+    return result;
+  }
+  if (control && control !== "skip" && control !== "clarify" && control !== "correct") {
     let action: InterviewSessionTurnResult["action"];
     let message: string;
     if (session.phase === "done" || session.status === "completed" || session.status === "abandoned") {
@@ -853,7 +911,7 @@ export async function handleInterviewSessionTurnForAgent(
     && session.currentFollowups.length < 2 && totalFollowups < 8;
   if (control !== "skip") {
     if (!session.pendingAnswer) session.pendingAnswer = answer;
-    else session.pendingFollowupAnswers = [...(session.pendingFollowupAnswers || []), answer];
+    else appendPendingFollowupAnswer(session, answer);
   }
   const gapDecision = followUpAllowed
     ? await decideFollowUp(answer, session.currentFollowups.at(-1) || session.currentQuestion?.text || "", {
@@ -1056,6 +1114,12 @@ async function generateSessionQuestion(
   session: DurableInterviewSession,
   signal?: AbortSignal,
 ): Promise<string> {
+  if (session.phase === "intro") return fallbackSessionQuestion("intro");
+  if (session.phase === "reverse") {
+    return session.questionIndex === 0
+      ? "关于岗位职责、目标或成功标准，你想向面试官了解什么？"
+      : "关于团队协作、交付边界、成长或工作条件，你想向面试官了解什么？";
+  }
   try {
     const generated = await generateInterviewQuestionsForAgent(principal, {
       company: session.company,
@@ -1083,6 +1147,14 @@ async function generateSessionQuestion(
     if (signal?.aborted) throw error;
     return fallbackSessionQuestion(session.phase);
   }
+}
+
+function appendPendingFollowupAnswer(session: DurableInterviewSession, answer: string) {
+  const pending = [...(session.pendingFollowupAnswers || [])];
+  const targetIndex = Math.max(0, session.currentFollowups.length - 1);
+  while (pending.length < targetIndex) pending.push("");
+  pending[targetIndex] = answer;
+  session.pendingFollowupAnswers = pending;
 }
 
 function completePendingInterviewAnswer(session: DurableInterviewSession): string {
@@ -1144,6 +1216,12 @@ async function scoreSessionAnswer(
     }, { signal, deferTrendWriteback: true });
     // Spec 26 复盘固定格式：三态判定/主要缺口/更好结构优先于泛泛建议
     const rubric = result.score as AnswerScore & { review?: RubricScoredAnswer["review"] };
+    if (result.score.scoringStatus === "unscored") {
+      return {
+        score: null,
+        feedback: result.score.suggestions.join("；") || "本题回答已保留，但自动评分未完成；可继续面试。",
+      };
+    }
     const feedback = buildInterviewFeedback(rubric)
       || result.score.suggestions.join("；") || "回答已记录，请继续保持结构化表达。";
     // Spec 30 / WP1：rubric 细节随 score 透传，调用方持久化进 session.answers[].rubric
@@ -1157,9 +1235,11 @@ async function scoreSessionAnswer(
           review: extended.review ?? { effectiveEvidence: "", mainGaps: "", stateVerdict: "", betterStructure: "" },
         }
       : undefined;
+    const overall = Number(result.score.overall);
+    const fallbackScore = Number.isFinite(overall) ? Math.max(0, Math.min(10, Math.round(overall * 10) / 10)) : null;
     return {
-      score: rubricData ? Math.round(result.score.overall * 20) / 10 : null,
-      feedback,
+      score: rubricData ? Math.round(result.score.overall * 20) / 10 : fallbackScore,
+      feedback: rubricData ? feedback : `（评分降级：缺少分维度证据，使用总体分）${feedback}`,
       rubric: rubricData,
     };
   } catch (error) {
@@ -1294,7 +1374,7 @@ async function startReviewedInterviewScene(
   }];
   const question = reviewedQuestion?.text || await generateSessionQuestion(principal, next, signal);
   next.currentQuestion = {
-    id: createQuestionId(next), phase: "intro", text: question, type: "tech", createdAt: next.createdAt,
+    id: createQuestionId(next), phase: "intro", text: question, type: questionTypeForPhase("intro"), createdAt: next.createdAt,
     ...(reviewedQuestion ? { reviewedSource: { legacyQuestionId: reviewedQuestion.legacyQuestionId, legacyTurnIds: reviewedQuestion.legacyTurnIds, confirmationId } } : {}),
   };
   next.questions = [next.currentQuestion];
@@ -1380,6 +1460,7 @@ function parseInterviewSession(value: unknown): DurableInterviewSession | null {
     checkpointVersion: Math.max(0, Number(parsed.checkpointVersion) || 0),
     pendingAnswer: stringValue(parsed.pendingAnswer) || undefined,
     pendingFollowupAnswers: parsed.pendingFollowupAnswers === undefined ? undefined : arrayValue(parsed.pendingFollowupAnswers).map(String),
+    controlEvents: parsed.controlEvents === undefined ? undefined : arrayValue(parsed.controlEvents) as DurableInterviewSession["controlEvents"],
     status: ["active", "paused", "completed", "abandoned"].includes(stringValue(parsed.status))
       ? stringValue(parsed.status) as InterviewSession["status"]
       : phase === "done" ? "completed" : "active",
@@ -1406,13 +1487,13 @@ function createQuestionId(session: DurableInterviewSession): string {
 }
 
 function questionTypeForPhase(phase: InterviewPhase): "tech" | "behavioral" | "reverse" {
-  if (phase === "behavioral") return "behavioral";
+  if (phase === "intro" || phase === "behavioral") return "behavioral";
   if (phase === "reverse") return "reverse";
   return "tech";
 }
 
 function categoriesForPhase(phase: InterviewPhase): InterviewQuestion["category"][] {
-  if (phase === "behavioral") return ["behavioral"];
+  if (phase === "intro" || phase === "behavioral") return ["behavioral"];
   if (phase === "reverse") return ["culture"];
   return ["technical"];
 }
@@ -1426,7 +1507,7 @@ function fallbackSessionQuestion(phase: InterviewPhase): string {
 
 function sessionCoachMode(session: DurableInterviewSession): CoachMode {
   if (session.mode && session.mode in COACH_MODES) return session.mode as CoachMode;
-  return session.phase === "behavioral" ? "behavioral" : "structured-sme";
+  return session.phase === "intro" || session.phase === "behavioral" ? "behavioral" : "structured-sme";
 }
 
 function sessionBankDifficulty(session: DurableInterviewSession): string {
@@ -1459,7 +1540,11 @@ function formatSessionBinding(session: DurableInterviewSession): string {
 }
 
 export function buildInterviewSummary(session: DurableInterviewSession): string {
-  const scored = session.answers.flatMap((answer) => answer.rubric && Number.isFinite(answer.rubric.overallBand) ? [answer.rubric.overallBand] : []);
+  const scored = session.answers.flatMap((answer) => {
+    if (answer.rubric && Number.isFinite(answer.rubric.overallBand)) return [answer.rubric.overallBand];
+    if (typeof answer.score === "number" && Number.isFinite(answer.score)) return [answer.score / 2.5];
+    return [];
+  });
   const unscored = session.answers.length - scored.length;
   const average = scored.length
     ? (scored.reduce((total, band) => total + band, 0) / scored.length).toFixed(1)

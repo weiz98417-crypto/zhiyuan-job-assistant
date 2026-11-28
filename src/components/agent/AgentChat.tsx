@@ -266,6 +266,11 @@ function AgentChatSession({
   useEffect(() => {
     activeRef.current = true;
     let cancelled = false;
+    const unsubscribe = runtime.thread.composer.subscribe(() => {
+      if (cancelled) return;
+      const input = runtime.thread.composer.getState().text;
+      if (input !== draftRef.current.input) updateDraft(draftKey, (current) => ({ ...current, input }));
+    });
     void loadSessionDraft(draftKey, owner).then((saved) => {
       if (cancelled) return;
       draftRef.current = saved;
@@ -273,16 +278,8 @@ function AgentChatSession({
       runtime.thread.composer.setText(saved.input);
       setDraftLoaded(true);
     }).catch(() => { if (!cancelled) setDraftError("无法读取此会话草稿，请刷新重试。"); });
-    return () => { cancelled = true; activeRef.current = false; };
-  }, [draftKey, owner, runtime]);
-
-  useEffect(() => {
-    if (!draftLoaded) return;
-    return runtime.thread.composer.subscribe(() => {
-      const input = runtime.thread.composer.getState().text;
-      if (input !== draftRef.current.input) updateDraft(draftKey, (current) => ({ ...current, input }));
-    });
-  }, [draftLoaded, draftKey, runtime, updateDraft]);
+    return () => { cancelled = true; activeRef.current = false; unsubscribe(); };
+  }, [draftKey, owner, runtime, updateDraft]);
 
   // 票23 (a)：父层（会话层）一次拉取提案最新状态表，按 proposalId 下发，供历史卡回填禁用。
   // 在会话切换与运行结束后刷新；每张卡只读 map、不再各自请求。

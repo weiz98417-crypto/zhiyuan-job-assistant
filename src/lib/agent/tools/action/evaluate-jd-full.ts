@@ -201,8 +201,10 @@ async function handler(
   if (!context) return legacyHandler(params);
   const input = params as EvalJDFullParams;
   try {
+    const requestedJdId = Number(input.jd_id);
     const result = await runDurableJDEvaluation(context.principal, {
       jdText: input.jd_text || "",
+      jdId: Number.isInteger(requestedJdId) && requestedJdId > 0 ? requestedJdId : undefined,
       jdUrl: input.jd_url || "",
       cvVersion: input.cv_version,
       matchResume: input.match_resume,

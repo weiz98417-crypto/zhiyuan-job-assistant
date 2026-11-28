@@ -1,5 +1,5 @@
 import type { ToolDefinition, ToolExecutionContext, ToolResult } from "@/lib/agent/tools/types";
-import { normalizeJobDiscoveryCriteria, jobDiscoveryInputFromCriteria, type JobDiscoveryRunInput } from "@/lib/job-discovery-criteria";
+import { jobDiscoveryCriteriaError, normalizeJobDiscoveryCriteria, jobDiscoveryInputFromCriteria, type JobDiscoveryRunInput } from "@/lib/job-discovery-criteria";
 import { jobDiscoveryCriteriaHash, resolveJobDiscoveryToolInput } from "@/lib/server/job-discovery-confirmation";
 
 type ScanPortalsParams = JobDiscoveryRunInput & {
@@ -14,11 +14,27 @@ export const scanPortals: ToolDefinition<ScanPortalsParams> = {
   name: "scan_portals",
   outcome: {
     terminal: true,
+    // Incomplete criteria must pause the run for the missing fields instead of
+    // ending it as a failed confirmation task.
+    waitsForUser: (result) => result.data !== null && typeof result.data === "object"
+      && (result.data as { needsInput?: boolean }).needsInput === true,
     terminalResponse: (result) => {
       const uiType = result.uiPayload?.type;
       if (uiType === "job_discovery_confirmation") return "已生成岗位发现确认卡，请确认条件后开始扫描。";
       if (uiType === "job_discovery_run") return "岗位发现任务已开始，进度卡会展示当前扫描状态。";
       if (uiType === "job_discovery_batch" || uiType === "job_discovery_detail") return "已返回一批岗位机会，详情可在卡片中打开。";
+      if (uiType === "job_discovery_error") {
+        const criteria = result.uiPayload?.criteria as { titlePositive?: unknown[]; maxResults?: unknown } | undefined;
+        const missing: string[] = [];
+        if (!Array.isArray(criteria?.titlePositive) || criteria.titlePositive.length === 0) {
+          missing.push("岗位关键词（按已确认方向，用什么关键词搜）");
+        }
+        if (criteria?.maxResults === null || criteria?.maxResults === undefined) {
+          missing.push("本轮数量上限（最多想看几个岗位）");
+        }
+        if (!missing.length) return result.llmSummary || "岗位发现条件还不完整，请补充缺少的字段。";
+        return `要生成岗位发现条件确认卡，还差：${missing.join("；")}。其他条件（城市、薪资、雇佣形式、排除项）我会保留。`;
+      }
       return result.llmSummary || "岗位发现已更新。";
     },
   },
@@ -74,6 +90,18 @@ export const scanPortals: ToolDefinition<ScanPortalsParams> = {
     }
 
     if (!confirmed) {
+      // An incomplete criteria set must never masquerade as a complete confirmation card.
+      const criteriaError = jobDiscoveryCriteriaError(criteria);
+      if (criteriaError) {
+        return {
+          success: true,
+          data: { needsInput: true, criteria, criteriaHash, error: criteriaError },
+          errorCategory: "ok",
+          llmSummary: `岗位发现条件还不完整：${criteriaError} 请只向用户询问缺少的字段（岗位关键词、数量上限），已有条件保留；不要展示“完整”确认卡，也不要创建扫描。`,
+          uiPayload: { type: "job_discovery_error", error: criteriaError, criteria },
+          rawData: { criteria, criteriaHash, createdScan: false, needsInput: true },
+        };
+      }
       return {
         success: true,
         data: { needsConfirmation: true, criteria, criteriaHash },

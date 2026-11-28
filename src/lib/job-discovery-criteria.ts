@@ -90,11 +90,39 @@ export function normalizeJobDiscoveryCriteria(input: JobDiscoveryRunInput): JobD
     titleNegative: normalizeExclusions([...keywordList(input.excludeKeywords), ...keywordList(input.excludeKeyword), ...keywordList(explicit.excludeKeywords)]),
     location: (explicit.location ?? input.location ?? "").trim(),
     locations: explicit.locations ?? input.locations ?? extractLocations(input.location || ""),
-    employment: explicit.employment ?? input.employment ?? null,
+    employment: mergeEmployment(explicit.employment, input.employment ?? null),
     operationConstraints: keywordList([...(input.operationConstraints || []), ...(explicit.operationConstraints || [])]),
     maxResults: maxResults === null || maxResults === undefined ? null : Number(maxResults),
-    salary: explicit.salary ?? input.salary ?? null,
+    salary: mergeSalary(explicit.salary, input.salary ?? null),
     requestText: sourceText,
+  };
+}
+
+/** A one-field edit ("只改城市…其余不变") must not erase qualifiers it did not restate. */
+function mergeEmployment(
+  explicit: JobDiscoveryEmployment | null | undefined,
+  prior: JobDiscoveryEmployment | null,
+): JobDiscoveryEmployment | null {
+  if (!explicit) return prior;
+  const sameType = Boolean(explicit.type && prior?.type === explicit.type);
+  return {
+    type: explicit.type ?? prior?.type ?? null,
+    formal: explicit.formal ?? (sameType ? prior?.formal ?? null : null),
+  };
+}
+
+/** New salary bounds replace old ones; currency/period/tax basis fall back to the prior card. */
+function mergeSalary(
+  explicit: JobDiscoverySalary | null | undefined,
+  prior: JobDiscoverySalary | null,
+): JobDiscoverySalary | null {
+  if (!explicit) return prior;
+  return {
+    min: explicit.min,
+    max: explicit.max,
+    currency: explicit.currency ?? prior?.currency ?? null,
+    period: explicit.period ?? prior?.period ?? null,
+    taxBasis: explicit.taxBasis ?? prior?.taxBasis ?? null,
   };
 }
 
@@ -159,10 +187,11 @@ function extractEmployment(text: string): JobDiscoveryEmployment | null {
 }
 
 function extractOperationConstraints(text: string): string[] {
-  const clauses = text.split(/[，。；;\n]/).filter(clause => /不要|禁止|不允许|不可/.test(clause));
+  const clauses = text.split(/[，。；;\n]/).filter(clause => /不要|禁止|不允许|不可|不改|不更新|不保存|不开始|不执行|不动/.test(clause));
   return [...new Set(clauses.flatMap(clause => [
     ...(/投递|申请/.test(clause) ? ["禁止投递"] : []),
-    ...(/(?:保存|写入|更新).{0,12}画像|画像.{0,8}(?:保存|写入|更新)/.test(clause) ? ["禁止保存画像"] : []),
+    ...(/(?:保存|写入|更新|改).{0,12}(?:长期)?画像|(?:长期)?画像.{0,8}(?:保存|写入|更新|不改)/.test(clause) ? ["禁止保存画像"] : []),
+    ...(/(?:不要|不|禁止).{0,6}(?:开始|创建|启动|执行).{0,6}扫描/.test(clause) ? ["禁止开始扫描"] : []),
   ]))];
 }
 
@@ -173,7 +202,9 @@ function extractSalary(text: string): JobDiscoverySalary | null {
   const first = Number(match[2]) * multiplier(match[3] || match[5]);
   const second = match[4] ? Number(match[4]) * multiplier(match[5] || match[3]) : null;
   const upperOnly = /^(?:不高于|不超过|最多|低于)$/.test(match[1] || "");
-  const currency = /美元|USD/i.test(text) ? "USD" : /港币|HKD/i.test(text) ? "HKD" : /欧元|EUR/i.test(text) ? "EUR" : /人民币|CNY|RMB|[¥￥]/i.test(text) || match[3] === "元" ? "CNY" : null;
+  const explicitCurrency = /美元|USD/i.test(text) ? "USD" : /港币|HKD/i.test(text) ? "HKD" : /欧元|EUR/i.test(text) ? "EUR" : /人民币|CNY|RMB|[¥￥]/i.test(text) || match[3] === "元" ? "CNY" : null;
+  // 中文语境里 K/千 是人民币薪资缩写；"万" 未写币种仍保持未指定（既有契约）。
+  const currency = explicitCurrency ?? (/^(?:k|千)$/i.test(match[3] || "") ? "CNY" : null);
   return { min: upperOnly ? null : first, max: second ?? (upperOnly ? first : /不低于|不少于|至少|高于/.test(match[1] || "") ? null : first),
     currency, period: /月薪|每月|\/月/.test(text) ? "month" : /年薪|每年|\/年/.test(text) ? "year" : null,
     taxBasis: /税前/.test(text) ? "pre_tax" : /税后/.test(text) ? "post_tax" : null };

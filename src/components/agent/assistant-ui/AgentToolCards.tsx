@@ -25,6 +25,8 @@ import {
   JobDiscoveryConfirmationCard,
   JobDiscoveryErrorCard,
   JobDiscoveryRunCard,
+  OfferCorrectionCard,
+  OfferDecisionCard,
   OfferResultCard,
   ReportSummaryCard,
   ResumeDocumentCard,
@@ -191,6 +193,12 @@ export function AgentToolCardOverride({ toolName, result }: ToolCallMessagePartP
     || payload?.type === "application_context"
   ) {
     return <ApplicationPipelineCard payload={payload} success={success} onSend={onSend} />;
+  }
+  if (payload?.type === "offer_correction_preview" || payload?.type === "offer_correction_applied") {
+    return <OfferCorrectionCard payload={payload} success={success} />;
+  }
+  if (payload?.type === "offer_decision_preview" || payload?.type === "offer_decision_recorded") {
+    return <OfferDecisionCard payload={payload} success={success} onSend={onSend} />;
   }
   if (payload?.type === "offer_evaluation" || payload?.type === "offer_report") {
     return <OfferResultCard payload={payload} success={success} currentSessionId={currentSessionId} />;

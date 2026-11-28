@@ -24,6 +24,7 @@ import {
 
 export interface DurableJDEvaluationInput {
   jdText?: string;
+  jdId?: number;
   jdUrl?: string;
   cvText?: string;
   cvVersion?: string;
@@ -43,6 +44,7 @@ export interface DurableJDImageResult {
 
 export interface DurableJDEvaluationAdapters {
   getLatestJd(principal: ExecutionPrincipal): Promise<{ body: string; company: string; role: string } | null>;
+  getJdById?(principal: ExecutionPrincipal, id: number): Promise<{ body: string; company: string; role: string } | null>;
   inspectImages(images: string[], signal?: AbortSignal): Promise<DurableJDImageResult>;
   fetchJdUrl(url: string, signal?: AbortSignal): Promise<string>;
   getResumeText(principal: ExecutionPrincipal, versionId?: string): Promise<string | JDResumeEvidence>;
@@ -55,7 +57,7 @@ export interface DurableJDEvaluationAdapters {
 }
 
 export interface DurableJDEvaluationResult extends Omit<JDEvaluationResult, "blocks">, PersistJDEvaluationResult {
-  inputSource: "text" | "image" | "url" | "latest_saved_jd";
+  inputSource: "text" | "image" | "url" | "latest_saved_jd" | "saved_jd";
   matchResume: boolean;
   jdText: string;
   risks: JDRiskSignal[];
@@ -137,6 +139,9 @@ export async function runDurableJDEvaluation(
     }),
   };
   const blocks = toPersistedBlocks(evaluation);
+  // The saved JD/image is the identity source; the model must not rename A as B.
+  if (resolved.company) evaluation.company = resolved.company;
+  if (resolved.role) evaluation.role = resolved.role;
   const persistence = await adapters.persist(principal, {
     company: evaluation.company,
     role: evaluation.role,
@@ -179,6 +184,14 @@ async function resolveJDInput(
   if (input.jdText?.trim()) {
     return { jdText: input.jdText.trim(), company: input.targetCompany?.trim() || "", role: "", source: "text" };
   }
+  if (Number.isInteger(Number(input.jdId)) && Number(input.jdId) > 0) {
+    const id = Number(input.jdId);
+    const saved = await adapters.getJdById?.(principal, id);
+    if (!saved?.body.trim()) {
+      throw new DurableJDEvaluationInputError(`指定的 JD ID ${id} 不存在或不属于当前账号，请重新选择。`);
+    }
+    return { jdText: saved.body.trim(), company: saved.company || input.targetCompany?.trim() || "", role: saved.role || "", source: "saved_jd" };
+  }
   const images = Array.isArray(input.images) ? input.images.filter(Boolean).slice(0, 5) : [];
   if (images.length > 0) {
     const extracted = await adapters.inspectImages(images, signal);
@@ -219,6 +232,10 @@ const defaultAdapters: DurableJDEvaluationAdapters = {
   async getLatestJd(principal) {
     const latest = (await getAgentReadService().listJds(principal))[0];
     return latest ? { body: latest.body, company: latest.company, role: latest.role } : null;
+  },
+  async getJdById(principal, id) {
+    const jd = await getAgentReadService().getJd(principal, id);
+    return jd ? { body: jd.body, company: jd.company, role: jd.role } : null;
   },
   async inspectImages(images, signal) {
     const result = await inspectDocumentImages(images, { preferredDocumentType: "jd", signal });

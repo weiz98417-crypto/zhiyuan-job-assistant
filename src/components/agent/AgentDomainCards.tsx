@@ -988,6 +988,48 @@ export function offerVerdictLabel(verdict: string): string {
   return "谨慎推进";
 }
 
+export function OfferCorrectionCard({ payload, success }: { payload: Record<string, unknown>; success: boolean }) {
+  const current = payload.current && typeof payload.current === "object" ? payload.current as Record<string, unknown> : {};
+  const proposed = payload.proposed && typeof payload.proposed === "object" ? payload.proposed as Record<string, unknown> : {};
+  const changes = Array.isArray(payload.changes) ? payload.changes as Array<Record<string, unknown>> : [];
+  const applied = payload.type === "offer_correction_applied";
+  const rows = [
+    ["税前基本月薪", `${textValue(current.monthlySalaryK)}K`, `${textValue(proposed.monthlySalaryK)}K`],
+    ["试用期薪资比例", current.probationPayRate === null ? "未明确" : `${textValue(current.probationPayRate)}%`, proposed.probationPayRate === null ? "未明确" : `${textValue(proposed.probationPayRate)}%`],
+    ["常态确定年现金", `${textValue(current.guaranteedAnnualK)}K`, `${textValue(proposed.guaranteedAnnualK)}K`],
+    ["首12个月固定", `${textValue(current.firstYearFixedK)}K`, `${textValue(proposed.firstYearFixedK)}K`],
+    ["非保证目标奖金", current.targetBonusK === null ? "未明确" : `${textValue(current.targetBonusK)}K`, proposed.targetBonusK === null ? "未明确" : `${textValue(proposed.targetBonusK)}K`],
+  ];
+  return (
+    <div className={COMPACT_AGENT_CARD_CLASS}>
+      <div className="border-b border-[var(--color-divider)] bg-[var(--color-bg)] px-4 py-3">
+        <div className="flex flex-wrap items-center gap-2">
+          {success ? <CheckCircle size={16} className="text-emerald-500" /> : <X size={16} className="text-red-500" />}
+          <span className="text-sm font-medium text-[var(--color-text)]">{applied ? "Offer 更正已应用" : "Offer 更正预览"}</span>
+          <span className="rounded-[var(--radius-sm)] bg-[var(--color-surface)] px-2 py-0.5 text-[11px] text-[var(--color-muted)]">{textValue(payload.previousVersion)} → {textValue(payload.proposedVersion)}</span>
+          <span className="ml-auto text-xs text-[var(--color-muted)]">Offer #{textValue(payload.offerId)}</span>
+        </div>
+        <p className="mt-2 text-xs text-[var(--color-text-soft)]">{textValue(payload.company)} · {textValue(payload.role)}</p>
+      </div>
+      <div className="space-y-3 px-4 py-3">
+        <div className="overflow-x-auto">
+          <table className="w-full text-xs">
+            <thead><tr className="border-b border-[var(--color-divider)] text-[var(--color-muted)]"><th className="py-2 text-left font-normal">字段</th><th className="py-2 text-left font-normal">更正值</th><th className="py-2 text-left font-normal">更正后</th></tr></thead>
+            <tbody className="divide-y divide-[var(--color-divider)]">{rows.map(([label, before, after]) => <tr key={label}><td className="py-2 text-[var(--color-muted)]">{label}</td><td className="py-2 text-[var(--color-text-soft)]">{before}</td><td className="py-2 font-medium text-[var(--color-text)]">{after}</td></tr>)}</tbody>
+          </table>
+        </div>
+        <div className="rounded-[var(--radius-sm)] border border-[var(--color-divider)] bg-[var(--color-bg)] px-3 py-2 text-xs text-[var(--color-text-soft)]">
+          <div>来源：{textValue(payload.sourceLabel)}</div>
+          <div className="mt-1 break-all">SHA-256：{textValue(payload.sourceHash).slice(0, 24)}…</div>
+          <div className="mt-1">变更：{changes.map((change) => `${textValue(change.label)} ${textValue(change.from)} → ${textValue(change.to)}`).join("；") || "无"}</div>
+          {payload.staleReportId ? <div className="mt-1">旧报告 #{textValue(payload.staleReportId)} 将标陈旧</div> : null}
+        </div>
+        <p className="text-xs text-[var(--color-muted)]">{applied ? "已保留旧版原文与更正来源，并完成读回校验。" : "这是只读预览。确认精确范围后才会写入，旧报告不会覆盖。"}</p>
+      </div>
+    </div>
+  );
+}
+
 export function OfferResultCard({
   payload,
   success,
@@ -1935,6 +1977,68 @@ export function JobDiscoveryErrorCard({ payload }: { payload: Record<string, unk
 
 /* ── Message Bubble ── */
 
+export function OfferDecisionCard({ payload, success, onSend }: { payload: Record<string, unknown>; success: boolean; onSend?: (content: string) => Promise<void> }) {
+  const recorded = textValue(payload.type) === "offer_decision_recorded";
+  const conditions = Array.isArray(payload.pendingConditions)
+    ? payload.pendingConditions.map(textValue).filter(Boolean)
+    : [];
+  const title = recorded ? "Offer 决策已记录" : "Offer 决策预览";
+  const confirmMessage = `确认记录 Offer 决策：record_offer_decision，offerId=${textValue(payload.offerId)}，choice=select，reason=${JSON.stringify(textValue(payload.reason))}，pendingConditions=${JSON.stringify(conditions)}，previewHash=${textValue(payload.previewHash)}，confirmed=true。请调用 record_offer_decision，不得重新预览或改变范围。`;
+  return (
+    <div className={COMPACT_AGENT_CARD_CLASS}>
+      <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }}
+        className={`overflow-hidden rounded-[var(--radius-md)] border ${success ? "border-emerald-200 bg-emerald-50/30" : "border-red-200 bg-red-50/30"}`}>
+        <div className="flex items-center gap-2 border-b border-[var(--color-divider)] bg-[var(--color-bg)] px-3 py-2">
+          {success ? <CheckCircle size={14} className="text-emerald-600" /> : <X size={14} className="text-red-500" />}
+          <span className="text-xs font-medium text-[var(--color-text)]">{title}</span>
+          {payload.readBackVerified === true && <span className="ml-auto text-[11px] text-emerald-600">已读回校验</span>}
+        </div>
+        <div className="space-y-2 px-3 py-3 text-sm">
+          <div>
+            <p className="font-medium text-[var(--color-text)]">{textValue(payload.company)}</p>
+            <p className="text-xs text-[var(--color-muted)]">{textValue(payload.role)}</p>
+          </div>
+          <div className="flex flex-wrap gap-3 text-xs text-[var(--color-muted)]">
+            <span>Offer {textValue(payload.offerVersion)}</span>
+            <span>报告 #{textValue(payload.offerReportId)}</span>
+            {textValue(payload.eventId) && <span>事件 #{textValue(payload.eventId)}</span>}
+          </div>
+          <div className="rounded-[var(--radius-sm)] bg-[var(--color-surface)] px-3 py-2">
+            <p className="text-xs font-medium text-[var(--color-text)]">选择理由</p>
+            <p className="mt-1 text-xs text-[var(--color-text-soft)]">{textValue(payload.reason)}</p>
+          </div>
+          <div>
+            <p className="text-xs font-medium text-[var(--color-text)]">仍需书面核实</p>
+            <ul className="mt-1 list-inside list-disc space-y-0.5 text-xs text-[var(--color-text-soft)]">
+              {conditions.map((condition) => <li key={condition}>{condition}</li>)}
+            </ul>
+          </div>
+          <p className="rounded-[var(--radius-sm)] bg-amber-50 px-3 py-2 text-xs text-amber-800">
+            仅记录选择意向，未接受 Offer、未入职、未联系 HR。
+          </p>
+          <p className="text-[11px] text-[var(--color-muted)]">申请状态仍为 {textValue(payload.applicationStatus)}</p>
+          {!recorded && onSend && textValue(payload.previewHash) && (
+            <button type="button" onClick={() => void onSend(confirmMessage)}
+              className="rounded-[var(--radius-sm)] bg-[var(--color-primary)] px-3 py-1.5 text-xs font-medium text-white hover:opacity-90">
+              确认记录此选择
+            </button>
+          )}
+        </div>
+      </motion.div>
+    </div>
+  );
+}
+
+function formatApplicationTime(value: string): string {
+  if (!value) return "";
+  const date = new Date(value);
+  if (!Number.isFinite(date.getTime())) return value;
+  return `${new Intl.DateTimeFormat("zh-CN", {
+    timeZone: "Asia/Shanghai", year: "numeric", month: "2-digit", day: "2-digit",
+    hour: "2-digit", minute: "2-digit", hour12: false,
+  }).format(date)} UTC+8`;
+}
+
 export function ApplicationPipelineCard({
   payload,
   success,
@@ -1955,8 +2059,25 @@ export function ApplicationPipelineCard({
   const nextActions = Array.isArray(payload.nextActions)
     ? payload.nextActions.filter((item): item is Record<string, unknown> => typeof item === "object" && item !== null)
     : [];
+  const interviews = Array.isArray(data.interviews)
+    ? data.interviews.filter((item): item is Record<string, unknown> => typeof item === "object" && item !== null)
+    : [];
+  const reminders = Array.isArray(data.reminders)
+    ? data.reminders.filter((item): item is Record<string, unknown> => typeof item === "object" && item !== null)
+    : [];
   const type = textValue(payload.type);
-  const title = type === "application_status_updated"
+  const action = textValue(payload.action);
+  const preview = payload.preview === true;
+  const plan = textValue(data.plan) || textValue(payload.plan);
+  const title = action === "preview_save_interview"
+    ? "面试安排待确认"
+    : action === "preview_create_reminder"
+      ? "提醒与计划待确认"
+      : action === "save_interview"
+    ? "面试安排已登记"
+    : action === "create_reminder"
+      ? "提醒已登记"
+      : type === "application_status_updated"
     ? "Pipeline 状态已更新"
     : type === "application_context"
       ? "Pipeline 上下文"
@@ -2000,6 +2121,42 @@ export function ApplicationPipelineCard({
                 {textValue(data.id) && <span>记录ID: {textValue(data.id)}</span>}
                 {textValue(event.id) && <span>事件ID: {textValue(event.id)}</span>}
               </div>
+              {preview && (
+                <div className="space-y-1 rounded-[var(--radius-sm)] bg-[var(--color-bg)] px-2.5 py-2 text-xs">
+                  {textValue(data.round) && <div>轮次：第 {textValue(data.round)} 轮</div>}
+                  {(textValue(data.scheduledAt) || textValue(data.dueAt)) && <div>时间：{formatApplicationTime(textValue(data.scheduledAt) || textValue(data.dueAt))}</div>}
+                  {textValue(data.title) && <div>提醒：{textValue(data.title)}</div>}
+                  {textValue(data.contact) && <div>联系人：{textValue(data.contact)}</div>}
+                  {textValue(data.location) && <div>地点：{textValue(data.location)}</div>}
+                  {plan && <div>跟进计划：{plan}</div>}
+                  <p className="text-[11px] text-[var(--color-muted)]">请审阅以上字段，回复“确认”后才会写入。</p>
+                </div>
+              )}
+              {!preview && plan && <div className="rounded-[var(--radius-sm)] bg-[var(--color-bg)] px-2.5 py-2 text-xs">跟进计划：{plan}</div>}
+              {interviews.length > 0 && (
+                <div className="space-y-1 rounded-[var(--radius-sm)] bg-[var(--color-bg)] px-2.5 py-2 text-xs">
+                  {interviews.map((interview, index) => (
+                    <div key={textValue(interview.id) || index} className="flex flex-wrap gap-x-3 gap-y-1">
+                      <span className="font-medium text-[var(--color-text)]">第 {textValue(interview.round)} 轮</span>
+                      <span>{formatApplicationTime(textValue(interview.date))}</span>
+                      <span>联系人：{textValue(interview.contact) || "未提供"}</span>
+                      <span>地点：{textValue(interview.location) || "未提供"}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
+              {reminders.length > 0 && (
+                <div className="space-y-1 rounded-[var(--radius-sm)] bg-[var(--color-bg)] px-2.5 py-2 text-xs">
+                  {reminders.map((reminder, index) => (
+                    <div key={textValue(reminder.id) || index} className="flex flex-wrap gap-x-3 gap-y-1">
+                      <span className="font-medium text-[var(--color-text)]">{textValue(reminder.title)}</span>
+                      <span>{formatApplicationTime(textValue(reminder.dueAt))}</span>
+                      <span>{textValue(reminder.status) === "pending" ? "待提醒" : textValue(reminder.status)}</span>
+                    </div>
+                  ))}
+                  <p className="text-[11px] text-[var(--color-muted)]">仅登记提醒待办，系统不会自动发送通知。</p>
+                </div>
+              )}
               {nextActions.length > 0 && (
                 <div className="flex flex-wrap gap-2 pt-1">
                   {nextActions.slice(0, 4).map((action, index) => (

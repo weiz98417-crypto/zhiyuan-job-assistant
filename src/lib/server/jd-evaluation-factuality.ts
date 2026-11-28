@@ -48,7 +48,7 @@ export function findJDEvaluationContradictions(report: EvidenceCheckedReport, cv
     const mention = new RegExp(`(?<![a-z0-9])${escaped}(?![a-z0-9])`, "i");
     const sourceLines = sourceClauses.filter((clause) => mention.test(clause));
     const sourceLine = sourceLines.at(-1) || "";
-    const absence = new RegExp(`(?:没有|无|缺乏|缺少|不会|不具备|未掌握|尚未掌握|不掌握)\\s*(?:任何|基本的?|相关的?|使用)?\\s*${escaped}|${escaped}\\s*(?:技能|能力|经验|基础)?\\s*(?:缺失|缺乏|缺少|不会|未掌握|尚未掌握|不具备|没有)|\\b(?:lacks?|no|without|missing|cannot use|does not know)\\s+${escaped}\\b`, "i");
+    const absence = new RegExp(`(?:没有|无|缺乏|缺少|不会|不具备|未掌握|尚未掌握|不掌握|没(?:有)?(?:任何|基本的?|相关的?|实际)?(?:经验|基础|学过|在学|接触过?|掌握|使用))\\s*(?:任何|基本的?|相关的?|使用)?\\s*${escaped}|${escaped}\\s*(?:技能|能力|经验|基础)?\\s*(?:缺失|缺乏|缺少|不会|未掌握|尚未掌握|不具备|没有|没(?:有)?(?:任何|基本的?|相关的?|实际)?(?:经验|基础|学过|在学|接触过?|掌握|使用))|${escaped}[\\s：:，,（(·\\-]*(?:完全|基本|任何|实际|相关|相关地)?[\\s]*(?:没(?:有)?|不会|无|缺乏|缺少|未掌握|尚未掌握|不具备|不掌握)(?:任何|基本的?|相关的?|实际)?(?:经验|基础|学过|在学|接触过?|掌握|使用)?|\\b(?:lacks?|no|without|missing|cannot use|does not know)\\s+${escaped}\\b`, "i");
     const documentAbsence = new RegExp(`未(?:提及|体现|记载|提供|展示|出现).{0,6}${escaped}|${escaped}\\s*(?:技能|能力|经验)?\\s*未(?:提及|体现|记载|提供|出现)|${escaped}\\s*:\\s*(?:missing|absent)`, "i");
     const mastery = new RegExp(`(?:精通|熟练掌握|熟练使用|熟练运用|擅长|掌握|会使用|proficient in|expert in|skilled in|knows)${LEVEL_GAP}${escaped}|${escaped}${LEVEL_GAP}(?:技能|能力)?${LEVEL_GAP}(?:精通|熟练|娴熟|已掌握|proficient|expert)|(?:具备|拥有|丰富).{0,8}${escaped}.{0,8}(?:经验|能力)|${escaped}.{0,8}(?:经验丰富|开发经验|使用经验)`, "i");
     for (const clause of generated.filter((item) => mention.test(item))) {
@@ -61,7 +61,8 @@ export function findJDEvaluationContradictions(report: EvidenceCheckedReport, cv
         errors.add(`${term}：不得把未知、学习中或明确不会升级成掌握。`);
       }
     }
-    if (sourceLines.length && report.keywordCoverage?.items.some((item) => item.keyword.toLowerCase() === term.toLowerCase()
+    const sourceAbsent = sourceLines.some((line) => absence.test(line));
+    if (sourceLines.length && !sourceAbsent && report.keywordCoverage?.items.some((item) => item.keyword.toLowerCase() === term.toLowerCase()
       && /missing|absent|缺失|未提及|未记载/i.test(item.status))) errors.add(`${term}：关键词已经出现在指定简历中，不能标为缺失。`);
     if (sourceLines.length && !absence.test(sourceLine) && !/在学|学习|入门|learning/i.test(sourceLine)
       && report.skillGaps?.some((gap) => gap.skill.toLowerCase() === term.toLowerCase()

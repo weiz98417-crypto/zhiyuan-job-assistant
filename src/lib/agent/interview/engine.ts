@@ -7,7 +7,7 @@
  */
 
 export type InterviewPhase = "intro" | "tech" | "behavioral" | "reverse" | "summary" | "done";
-export type InterviewControl = "pause" | "resume" | "skip" | "finish" | "cancel" | "help" | "format" | "meta" | "text_mode";
+export type InterviewControl = "pause" | "resume" | "skip" | "finish" | "cancel" | "help" | "clarify" | "correct" | "format" | "meta" | "text_mode";
 
 // 票25 F18：自然语言「结束并复盘」此前只被全串锚定短语识别，带上下文的句子会被当成普通答案。
 // 这里按分句识别强结束/复盘指令，并在同一分句内排除否定（先别/不要/继续问…）。
@@ -30,6 +30,10 @@ export function classifyInterviewControl(content: string): InterviewControl | un
   if (/^(?:请|帮我)?(?:结束|结束面试|结束模拟面试|结束模拟|复盘|总结|做个复盘|面试复盘|finish|recap|summary)$/.test(text)) return "finish";
   if (/^(?:请|帮我)?(?:取消|取消面试|取消模拟面试|放弃面试|cancel)$/.test(text)) return "cancel";
   if (/^(?:请|帮我)?(?:提示|给个提示|给我提示|示范|给个示范|给我示范|给个示例|给我示例|给个示范答案|换个问法|换问法|那你给|你给|hint|help)$/.test(text)) return "help";
+  if (/(?:解释|说明|澄清)(?:一下)?(?:这|该|当前)?(?:道|个)?(?:题|题目|问题|术语|词|中的|里)?/.test(text)
+    && /(?:不算|不要算|别把|不当|不计入|不是.*答案|先不要|下一题)/.test(text)) return "clarify";
+  if (/^(?:请|帮我)?(?:更正|纠正|修正)(?:一下)?(?:该|这|本)?(?:道|个)?(?:题|题目|问题|答案)?/.test(text)
+    || /^(?:上一句|上一句回答|刚才那句|这句|这句话)(?:应该|应|要)?(?:是|为|改成|改为)/.test(text)) return "correct";
   if (/^(?:(?:这题|这道题|这个问题)(?:我)?(?:不会(?:回答|答)?|没思路|不知道怎么答)(?:可以|能不能|能否)?)?(?:请|麻烦|能不能|能否|可以|你能|能|帮我|请你)?(?:给(?:我)?(?:一|个|一个)?(?:提示|示例|示范|示范答案|参考答案)|解释(?:一下)?(?:这道题|这题|题目|这个问题)(?:的意思)?|换(?:个|一个)问法)(?:吗|么|吧|一下)?$/.test(text)) return "help";
   if (/^(?:你是|现在是|本场是|这场是)?(?:根据|基于|用的|用)(?:哪份|哪个|什么)(?:jd|简历|材料)(?:(?:和|与)(?:jd|简历))?(?:出题|进行面试)?(?:的|吗)?$/.test(text)
     || /^(?:这场|本场|现在|当前)?(?:面试)?(?:一共|总共)?(?:有)?(?:几|多少)(?:道)?题(?:了|吗)?$/.test(text)) return "meta";

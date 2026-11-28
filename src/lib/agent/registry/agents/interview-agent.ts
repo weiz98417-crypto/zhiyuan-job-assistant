@@ -18,12 +18,16 @@ const inferMode = inferCoachMode;
 // ── Build tools description text (only interview tools) ──
 
 function buildInterviewToolListText(): string {
-  const lines = INTERVIEW_TOOLS.map(
-    (t) =>
-      `- ${t.name}: ${t.description} (${Object.entries(t.parameters)
-        .map(([k, p]) => `${k}${p.required ? "" : "?"}: ${p.description}`)
-        .join(", ")})`,
-  );
+  const lines = [
+    ...INTERVIEW_TOOLS.map(
+      (t) =>
+        `- ${t.name}: ${t.description} (${Object.entries(t.parameters)
+          .map(([k, p]) => `${k}${p.required ? "" : "?"}: ${p.description}`)
+          .join(", ")})`,
+    ),
+    "- delegate_research: 用户明确授权后，把只读研究委派给岗位评估或简历专家的独立持久化 Run；required 结果必须纳入备战计划。",
+    "- get_application_context: 读取指定申请绑定的 JD、报告、事件和投递快照，专家研究前先锁定正确来源。",
+  ];
   return `\n## 可用工具\n\n${lines.join("\n")}`;
 }
 
@@ -72,7 +76,7 @@ export const interviewAgent: AgentDefinition = {
   intentPatterns: INTERVIEW_INTENT_PATTERNS,
   explicitSwitchPatterns: [/用面试教练/, /切换到面试/, /面试模式/],
   tools: INTERVIEW_TOOLS,
-  toolNames: [...INTERVIEW_TOOLS.map(t => t.name), "start_interview_session", "prepare_interview_full", "read_file", "get_reference_detail", "get_recent_jd_context", "search_applications", "get_report_detail"],
+  toolNames: [...INTERVIEW_TOOLS.map(t => t.name), "start_interview_session", "prepare_interview_full", "delegate_research", "get_application_context", "save_interview", "create_reminder", "read_file", "get_reference_detail", "get_recent_jd_context", "search_applications", "get_report_detail"],
   knowledgeSubset: ["interview-styles"],
   priority: 10,
   suggestions: INTERVIEW_SUGGESTIONS,
