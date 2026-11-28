@@ -107,29 +107,35 @@ export function buildCvHtml(input: BuildCvHtmlInput): string {
   if (!fs.existsSync(templatePath)) throw new Error("CV 模板文件未找到");
   let html = fs.readFileSync(templatePath, "utf-8");
 
-  const name = profile.fullName || "Your Name";
+  // The CV page download has no profile object; the personal fields live in the
+  // summary section. Fall back to them so the header never renders "Your Name".
+  const summaryValue = (label: string, pattern: string): string => {
+    const match = summaryText.match(new RegExp(`${label}\\s*[：:]\\s*(${pattern})`));
+    return match?.[1]?.trim() || "";
+  };
+  const name = profile.fullName || summaryValue("姓名", "[^\\n]+") || "个人简历";
   html = html
     .replace(/{{LANG}}/g, "zh-CN")
     .replace(/{{NAME}}/g, name)
-    .replace(/{{PHONE}}/g, profile.phone || "")
-    .replace(/{{EMAIL}}/g, profile.email || "")
-    .replace(/{{LOCATION}}/g, profile.location || "")
+    .replace(/{{PHONE}}/g, profile.phone || summaryValue("手机", "[0-9+\\-\\s]+"))
+    .replace(/{{EMAIL}}/g, profile.email || summaryValue("邮箱", "[^\\s\\u3000\\n]+"))
+    .replace(/{{LOCATION}}/g, profile.location || summaryValue("现居", "[^\\s\\u3000\\n]+"))
     .replace(/{{LINKEDIN_URL}}/g, profile.linkedin ? `https://${profile.linkedin}` : "")
     .replace(/{{LINKEDIN_DISPLAY}}/g, profile.linkedin || "")
     .replace(/{{PORTFOLIO_URL}}/g, profile.portfolioUrl ? `https://${profile.portfolioUrl}` : "")
     .replace(/{{PORTFOLIO_DISPLAY}}/g, profile.portfolioUrl || "")
     .replace(/{{PAGE_WIDTH}}/g, "210mm")
-    .replace(/{{SECTION_SUMMARY}}/g, "Professional Summary")
+    .replace(/{{SECTION_SUMMARY}}/g, "个人概述")
     .replace(/{{SUMMARY_TEXT}}/g, summaryText || " ")
-    .replace(/{{SECTION_COMPETENCIES}}/g, "Skills")
+    .replace(/{{SECTION_COMPETENCIES}}/g, "技能")
     .replace(/{{COMPETENCIES}}/g, skillsText
       ? skillsText.split(/[,，\n]/).filter(Boolean).map((s) => `<span class="competency-tag">${s.trim()}</span>`).join("\n")
       : " ")
-    .replace(/{{SECTION_EXPERIENCE}}/g, "Experience")
+    .replace(/{{SECTION_EXPERIENCE}}/g, "工作经历")
     .replace(/{{EXPERIENCE}}/g, buildJobHtml(getSection(sections, "experience").split(/\n\n+/)))
-    .replace(/{{SECTION_PROJECTS}}/g, "Projects")
+    .replace(/{{SECTION_PROJECTS}}/g, "项目经验")
     .replace(/{{PROJECTS}}/g, buildJobHtml(getSection(sections, "projects").split(/\n\n+/)))
-    .replace(/{{SECTION_EDUCATION}}/g, "Education")
+    .replace(/{{SECTION_EDUCATION}}/g, "教育背景")
     .replace(/{{EDUCATION}}/g, educationText
       ? educationText.split("\n").filter(Boolean).map((l) => `<p>${l}</p>`).join("\n")
       : " ")

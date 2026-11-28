@@ -24,22 +24,22 @@ export interface ATSAnalysisBreakdown extends ATSAnalysisResult {
 
 export async function analyzeATSResume(
   cvText: string,
-  options: { signal?: AbortSignal } = {},
+  options: { signal?: AbortSignal; jdText?: string } = {},
 ): Promise<ATSAnalysisResult> {
   return (await analyzeATSResumeWithBreakdown(cvText, options)) as ATSAnalysisResult;
 }
 
 export async function analyzeATSResumeWithBreakdown(
   cvText: string,
-  options: { signal?: AbortSignal } = {},
+  options: { signal?: AbortSignal; jdText?: string } = {},
 ): Promise<ATSAnalysisBreakdown> {
   if (cvText.trim().length < 50) throw new Error("CV 文本不足 50 字符");
 
   // 确定性规则路：零 LLM、可复现（Spec 24）
   const ruleIssues = runDeterministicAtsRules({ cvText });
 
-  // LLM 路：只判量化覆盖与关键词两个语义维度
-  const llmIssues = await analyzeSemanticDimensions(cvText, options.signal);
+  // LLM 路：只判量化覆盖与关键词两个语义维度（有 JD 时按 JD 关键词覆盖）
+  const llmIssues = await analyzeSemanticDimensions(cvText, options.signal, options.jdText);
   const issues = [...ruleIssues, ...llmIssues];
 
   const ruleScore = Math.max(0, 100 - atsRulesPenalty(ruleIssues));
@@ -50,15 +50,19 @@ export async function analyzeATSResumeWithBreakdown(
   return { issues, score, ruleIssues, llmIssues };
 }
 
-async function analyzeSemanticDimensions(cvText: string, signal?: AbortSignal): Promise<ATSIssue[]> {
+async function analyzeSemanticDimensions(cvText: string, signal?: AbortSignal, jdText?: string): Promise<ATSIssue[]> {
   const apiKey = process.env.DEEPSEEK_API_KEY?.trim();
   if (!apiKey) return []; // 无 key 时规则路仍然有效（本地开发/测试环境）
   try {
+    const jd = String(jdText || "").trim();
+    const userContent = jd
+      ? `目标 JD：\n${jd.slice(0, 4000)}\n\n简历：\n${cvText.slice(0, 6000)}`
+      : cvText.slice(0, 6000);
     const response = await llmRetry("https://api.deepseek.com/chat/completions", apiKey, {
       model: "deepseek-flash",
       messages: [
         { role: "system", content: loadRegistryText("prompt.ats-analysis") },
-        { role: "user", content: cvText.slice(0, 6000) },
+        { role: "user", content: userContent },
       ],
       max_tokens: 1500,
       temperature: 0.1,

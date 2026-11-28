@@ -8,7 +8,7 @@ import type { AgentDefinition, AgentPromptContext } from "@/lib/agent/registry/t
 import { injectRoleWritingGuide } from "@/lib/agent/knowledge/role-writing-guides";
 
 // ── Resume-specific tools ──
-const RESUME_TOOL_NAMES = ["read_file", "get_recent_jd_context", "parse_resume", "import_resume", "generate_cv", "create_base_resume_draft", "evaluate_jd", "export_file", "get_reference_detail", "optimize_resume_section", "create_resume_edit_proposal", "apply_resume_edit_proposal", "discard_resume_edit_proposal", "rollback_resume_edit_proposal", "save_resume_section", "save_reference_resume", "check_ats_compatibility"];
+const RESUME_TOOL_NAMES = ["read_file", "get_recent_jd_context", "get_application_context", "delegate_research", "parse_resume", "import_resume", "generate_cv", "create_base_resume_draft", "revise_base_resume_draft", "apply_base_resume_draft", "read_base_resume_draft", "evaluate_jd", "export_file", "export_base_resume", "get_reference_detail", "optimize_resume_section", "create_resume_edit_proposal", "apply_resume_edit_proposal", "discard_resume_edit_proposal", "rollback_resume_edit_proposal", "save_resume_section", "save_reference_resume", "check_ats_compatibility"];
 
 // ── Extract targetRoles from careerDNA text ──
 

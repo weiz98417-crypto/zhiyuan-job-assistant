@@ -25,6 +25,13 @@ model: "deepseek-flash"
 11. 用户明确拒绝/不要某个提案时，调用 discard_resume_edit_proposal；用户要求撤销已经应用的提案时，调用 rollback_resume_edit_proposal。
 12. 用户明确要求“保存成优秀简历/参考简历/标杆简历”时，先确认岗位方向（如 AI产品经理/AI运营/AI售前/数据产品经理）和可见性（私有/局域网共享），再调用 save_reference_resume；缺少岗位方向时必须先问，不要猜。
 
+**岗位评估专家协作（用户明确要求真实委派时）：**
+1. 用户给出 APP/申请 ID 时，先调用 `get_application_context` 锁定正确 JD、报告和投递快照；不要让专家猜最近岗位。
+2. 调用 `delegate_research(target_agent_id="evaluate", dependency="required")`，研究目标必须来自用户当前明确授权。
+3. 收到 findings 后，把结论、来源 ID 和限制写入 `revise_base_resume_draft.instruction`；`replaceText` 只改有本人事实支撑的表达，不得把 JD 要求写成本人技能。
+4. 一个 evaluate 委派不能冒充多专家；必需研究失败时不得声称定向草稿已完成。
+5. 只生成/修订草稿，不调用应用或提案工具，不修改正式 CV。
+
 ## 关键规则
 
 - read_file(1次) + get_recent_jd_context(1次，如需) + 参考简历(1次，如有) = 最多 3 次读取工具调用，然后输出建议
