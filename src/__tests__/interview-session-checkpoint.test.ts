@@ -170,6 +170,99 @@ describe("durable interview session checkpoints", () => {
     expect(boundaries.recordWeaknessEvent).not.toHaveBeenCalled();
   });
 
+  it("clarifies the current question without recording an answer, scoring or advancing", async () => {
+    const principal = { userId: "user-1" };
+    const started = await handleInterviewSessionTurnForAgent(principal, { company: "甲公司", role: "AI 产品经理" });
+    const original = structuredClone((await boundaries.sessions.get(42, principal.userId)).interview_state_json);
+    const generationCalls = boundaries.llmRetry.mock.calls.length;
+
+    const clarified = await handleInterviewSessionTurnForAgent(principal, {
+      sessionId: started.sessionId,
+      answer: "这里的验收标准指功能验收还是业务指标？请解释，别把这句话当正式答案，先不要进下一题。",
+      requestKey: "lf60-clarify",
+    });
+    const state = (await boundaries.sessions.get(42, principal.userId)).interview_state_json;
+
+    expect(clarified).toMatchObject({ action: "clarified", question: started.question, readBackVerified: true });
+    expect(clarified.message).toContain("验收标准");
+    expect(clarified.message).toContain("功能验收");
+    expect(clarified.message).toContain("业务指标");
+    expect(state.currentQuestion).toEqual(original.currentQuestion);
+    expect(state.questions).toEqual(original.questions);
+    expect(state.answers).toEqual([]);
+    expect(state.pendingAnswer).toBeUndefined();
+    expect(state.controlEvents).toEqual([
+      expect.objectContaining({ type: "clarify", questionId: original.currentQuestion.id, turnFingerprint: expect.any(String) }),
+    ]);
+    expect(boundaries.llmRetry).toHaveBeenCalledTimes(generationCalls);
+  });
+
+  it("corrects a pending answer on the same question and excludes the old misunderstanding from scoring", async () => {
+    const principal = { userId: "user-1" };
+    const started = await handleInterviewSessionTurnForAgent(principal, { company: "甲公司", role: "AI 产品经理" });
+    const original = structuredClone((await boundaries.sessions.get(42, principal.userId)).interview_state_json);
+    setInterviewServiceOverridesForTests({
+      followUpCompletion: async () => ({ text: JSON.stringify({ needsFollowUp: true, gap: "需要核对准确结果" }) }),
+    });
+    await handleInterviewSessionTurnForAgent(principal, {
+      sessionId: started.sessionId, answer: "我负责周报自动化，把整理时间从5小时降到1小时。", requestKey: "lf60-old-answer",
+    });
+    await handleInterviewSessionTurnForAgent(principal, {
+      sessionId: started.sessionId, answer: "我重新核对后还是1小时。", requestKey: "lf60-old-followup",
+    });
+    const pending = (await boundaries.sessions.get(42, principal.userId)).interview_state_json;
+    expect(pending.pendingFollowupAnswers).toEqual(["我重新核对后还是1小时。"]);
+    const generationCalls = boundaries.llmRetry.mock.calls.length;
+
+    const corrected = await handleInterviewSessionTurnForAgent(principal, {
+      sessionId: started.sessionId,
+      answer: "更正该题：是5小时到2小时，不是到1小时，其他保留。",
+      requestKey: "lf60-correct",
+    });
+    const correctedState = (await boundaries.sessions.get(42, principal.userId)).interview_state_json;
+
+    expect(corrected).toMatchObject({ action: "corrected", question: pending.currentFollowups.at(-1), readBackVerified: true });
+    expect(correctedState.currentQuestion).toEqual(original.currentQuestion);
+    expect(correctedState.pendingAnswer).toBe("是5小时到2小时，不是到1小时，其他保留");
+    expect(correctedState.pendingFollowupAnswers).toEqual([]);
+    expect(correctedState.answers).toEqual([]);
+    expect(correctedState.controlEvents).toEqual([
+      expect.objectContaining({
+        type: "correct", questionId: original.currentQuestion.id,
+        previousAnswer: "我负责周报自动化，把整理时间从5小时降到1小时。",
+        previousFollowupAnswers: ["我重新核对后还是1小时。"],
+        correctedAnswer: "是5小时到2小时，不是到1小时，其他保留",
+      }),
+    ]);
+    expect(boundaries.llmRetry).toHaveBeenCalledTimes(generationCalls);
+
+    const rubricInputs: string[] = [];
+    setInterviewServiceOverridesForTests({
+      followUpCompletion: async () => ({ text: JSON.stringify({ needsFollowUp: false }) }),
+      rubricCompletion: async (request) => {
+        rubricInputs.push(request.messages[0].content);
+        return { text: JSON.stringify({ bands: { structure: 2, specificity: 2, highlight: 2, timing: 2 },
+          evidence: { structure: "5小时到2小时", specificity: "编写SQL", highlight: "核对结果", timing: "5小时到2小时" },
+          review: { effectiveEvidence: "5小时到2小时", mainGaps: "需补充验收样例", stateVerdict: "部分证据充分", betterStructure: "按背景行动结果展开" } }) };
+      },
+    });
+    await handleInterviewSessionTurnForAgent(principal, {
+      sessionId: started.sessionId,
+      answer: "我负责梳理需求、编写SQL并核对结果，周报整理从5小时降到2小时。",
+      requestKey: "lf60-final-answer",
+    });
+    const finalState = (await boundaries.sessions.get(42, principal.userId)).interview_state_json;
+    expect(finalState.answers).toHaveLength(1);
+    expect(finalState.answers[0].answer).toContain("5小时到2小时");
+    expect(finalState.answers[0].answer).not.toContain("5小时降到1小时");
+    expect(finalState.answers[0].answer).not.toContain("更正该题");
+    expect(finalState.answers[0].followups.map((followup: { answer: string }) => followup.answer)).toEqual(["", "我负责梳理需求、编写SQL并核对结果，周报整理从5小时降到2小时。"]);
+    const finalProjection = projectDurableInterviewEngineState(finalState)!;
+    expect(finalProjection.questionGraph.filter((question) => question.kind === "follow_up").map((question) => question.answerTurnIds.length)).toEqual([0, 1]);
+    expect(rubricInputs.join("\n")).not.toContain("5小时降到1小时");
+    expect(projectDurableInterviewEngineState(finalState)?.scoreArtifacts).toHaveLength(1);
+  });
+
   it.each(["paused", "pending-material"])("accepts skip and finish while %s without recording controls or rebinding", async (scenario) => {
     const principal = { userId: "user-1" };
     const started = await handleInterviewSessionTurnForAgent(principal, { company: "甲公司", role: "AI 产品经理", jdText: "JD-A" });
@@ -248,6 +341,30 @@ describe("durable interview session checkpoints", () => {
       expect(rubricInputs).toHaveLength(2);
       expect(boundaries.recordWeaknessEvent).not.toHaveBeenCalled();
     } finally { vi.unstubAllEnvs(); }
+  });
+
+  it("preserves an unscored answer and advances without creating a score artifact", async () => {
+    const principal = { userId: "user-1" };
+    const started = await handleInterviewSessionTurnForAgent(principal, { company: "甲公司", role: "AI 产品经理" });
+    setInterviewServiceOverridesForTests({
+      followUpCompletion: async () => ({ text: JSON.stringify({ needsFollowUp: false }) }),
+      rubricCompletion: async () => ({ text: JSON.stringify({ bands: {}, evidence: {}, review: {} }) }),
+    });
+
+    const next = await handleInterviewSessionTurnForAgent(principal, {
+      sessionId: started.sessionId,
+      answer: "我负责SQL自动化，梳理流程后编写脚本并推动上线，周报从5小时降到2小时。",
+      requestKey: "unscored-answer",
+    });
+    const state = (await boundaries.sessions.get(42, principal.userId)).interview_state_json;
+
+    expect(next).toMatchObject({ action: "next", phase: "tech", previousScore: null, readBackVerified: true });
+    expect(state.answers).toHaveLength(1);
+    expect(state.answers[0]).toMatchObject({ answer: "我负责SQL自动化，梳理流程后编写脚本并推动上线，周报从5小时降到2小时。" });
+    expect(state.answers[0].score).toBeUndefined();
+    expect(state.answers[0].rubric).toBeUndefined();
+    expect(projectDurableInterviewEngineState(state)?.scoreArtifacts).toEqual([]);
+    expect(boundaries.recordWeaknessEvent).not.toHaveBeenCalled();
   });
 
   it("keeps question and answer provenance stable across help, replay and projection", async () => {

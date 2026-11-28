@@ -22,6 +22,8 @@ describe("Worker interview domain-state evidence", () => {
     { action: "resumed", status: "active", requiresReview: false, expectedOutcome: "waiting_user" },
     { action: "next", status: "active", requiresReview: false, expectedOutcome: "waiting_user" },
     { action: "help", status: "active", requiresReview: false, expectedOutcome: "waiting_user" },
+    { action: "clarified", status: "active", requiresReview: false, expectedOutcome: "waiting_user" },
+    { action: "corrected", status: "active", requiresReview: false, expectedOutcome: "waiting_user" },
     { action: "meta", status: "active", requiresReview: false, expectedOutcome: "waiting_user" },
     { action: "text_mode", status: "active", requiresReview: false, expectedOutcome: "waiting_user" },
     { action: "done", status: "completed", requiresReview: false, expectedOutcome: "succeeded" },

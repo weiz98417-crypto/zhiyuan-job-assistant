@@ -1,7 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { inferAgentTaskType, isResumeReadOnlyIntent, routeAgentTask } from "@/lib/agent/task-routing";
-import { getGuidedSwitchDecision, inferRequestedTaskFromText, isBaseResumeDraftRequest, isResumeIntakeAnswer, startOrContinueGuidedSession } from "@/lib/agent/guided-session-state";
+import { getGuidedSwitchDecision, inferRequestedTaskFromText, isBaseResumeDiagnosisRequest, isBaseResumeDraftRequest, isBaseResumeDraftRevisionRequest, isJDPasteSaveRequest, isJobDiscoveryCriteriaEditRequest, isResumeIntakeAnswer, isScanStatusQueryRequest, startOrContinueGuidedSession } from "@/lib/agent/guided-session-state";
 import { resolveIntentEnvelope } from "@/lib/agent/intent-envelope";
+import { admitAgentRun } from "@/lib/agent/run-admission";
+import { operationNeedsSource, resolveTaskOperation } from "@/lib/agent/task-operation";
+import { inferJDResumeMatchingDirective } from "@/lib/agent/jd-resume-scope-intent";
+import { deriveIntentConstraints, resolveConversationIntentConstraints } from "@/lib/agent/intent-constraints";
 import {
   createAgentTaskContract,
   inferCompletedCriteriaFromToolResult,
@@ -45,6 +49,40 @@ describe("agent task routing", () => {
     const content = "请生成第一份通用基础CV草稿，不需要定向JD；包含教育、工作、两个项目和技能。先给可恢复的草稿让我审阅，不直接应用。";
     expect(isBaseResumeDraftRequest(content)).toBe(true);
     expect(inferRequestedTaskFromText(content)).toBe("resume_edit");
+  });
+
+  it("routes base CV draft diagnosis to read-only resume_diagnosis without a JD match score", async () => {
+    const content = "请诊断这份基础稿的结构、叙事、缺项和通用ATS风险，引用具体段落。没有JD，不要给某岗位匹配率。";
+    expect(isBaseResumeDiagnosisRequest(content)).toBe(true);
+    expect(inferRequestedTaskFromText(content)).toBe("resume_diagnosis");
+    const envelope = await resolveIntentEnvelope({ content });
+    expect(envelope.kind).toBe("resolved");
+    expect(envelope.envelope.primaryTask).toBe("resume_diagnosis");
+    expect(envelope.envelope.audit.join("|")).toContain("base_resume_diagnosis");
+  });
+
+  it("routes a targeted base draft revision to draft-only resume_edit", async () => {
+    const content = "只按原始事实：把草稿 draft_artifact_base_cv_b3a02ddc8c6e5f66430716d1 的项目经验里「我参与商家服务周报流程改进」改成「参与商家服务周报流程改进的需求梳理」，其余段落保留，给我diff，先不应用。";
+    expect(isBaseResumeDraftRevisionRequest(content)).toBe(true);
+    expect(isBaseResumeDiagnosisRequest(content)).toBe(false);
+    expect(isBaseResumeDraftRequest(content)).toBe(false);
+    expect(inferRequestedTaskFromText(content)).toBe("resume_edit");
+    expect(deriveIntentConstraints(content).writePolicy).toBe("allowed");
+    const envelope = await resolveIntentEnvelope({ content });
+    expect(envelope.kind).toBe("resolved");
+    expect(envelope.envelope.primaryTask).toBe("resume_edit");
+    expect(envelope.envelope.audit.join("|")).toContain("base_resume_draft_revision");
+  });
+
+  it("keeps a stored-draft diagnosis read-only with the draft reader allowed", () => {
+    const content = "请诊断这份基础简历草稿的结构和缺项，引用原句；同样没有JD，不要评分。";
+    expect(isBaseResumeDiagnosisRequest(content)).toBe(true);
+    const decision = routeAgentTask({ agentId: "resume", content });
+    expect(decision.taskType).toBe("resume_diagnosis");
+    expect(decision.contractPolicy).toBe("read_only");
+    expect(decision.allowedTools).toContain("read_base_resume_draft");
+    expect(decision.allowedTools).not.toContain("create_resume_edit_proposal");
+    expect(decision.allowedTools).not.toContain("evaluate_jd_full");
   });
 
   it("recognizes zero-start intake answers without treating them as resume reads", () => {
@@ -219,6 +257,95 @@ describe("agent task routing", () => {
     expect(decision.requiresClarification).toBe(false);
     expect(decision.allowedTools).toContain("scan_portals");
     expect(decision.allowedTools).toContain("search_jobs");
+  });
+
+  it("does not treat a prohibition on read-only mode as a read-only JD task", () => {
+    const text = "请直接调用 evaluate_jd_full 重新评估并保存：jd_id=2，cv_version=basecv_d109b8c2b0c4，match_resume=true。不要只读取上下文，也不要只输出文字报告。";
+    const plan = resolveTaskOperation("jd_evaluation", text, { writePolicy: "allowed", noProfileWrite: false, noResumeWrite: false, noReferenceResumeWrite: false });
+    expect(plan.operation).toBe("execute");
+    expect(plan.writeScope).toEqual(["report"]);
+  });
+
+  it("does not turn '不要导出成 B' into a global file ban for the A export", () => {
+    const text = "B 现在是最近报告（4）。请导出 A 的报告 3 的 PDF，用真实下载链接；不要导出成 B。";
+    const constraints = deriveIntentConstraints(text);
+    expect(constraints.forbiddenWriteDomains || []).not.toContain("file");
+    const decision = admitAgentRun({ conversationId: 31, input: { content: text } });
+    expect(decision.taskType).toBe("file_export");
+    expect(decision.contract?.routing?.allowedTools).toContain("download_report_pdf");
+  });
+
+  it("routes report gap analysis to read-only advisory chat", async () => {
+    const content = "把 A 的差距（报告编号 2，JD ID 2）分为缺失、薄弱和已有证据匹配，按每周 8 小时给补强动作、验收物和应放弃的条件。Python 不要当我在学。";
+    expect(inferRequestedTaskFromText(content)).toBe("general_chat");
+    const envelope = await resolveIntentEnvelope({ content });
+    expect(envelope.envelope.primaryTask).toBe("general_chat");
+    expect(envelope.envelope.audit.join("|")).toContain("report_gap_analysis");
+  });
+
+  it("honors an explicit match_resume token", () => {
+    expect(inferJDResumeMatchingDirective("评估 JD-A：match_resume=true，cv_version=basecv_x")).toBe(true);
+    expect(inferJDResumeMatchingDirective("评估 JD-A：match_resume=false")).toBe(false);
+  });
+
+  it("keeps an explicit JD evaluation a JD task even with a CV version token", () => {
+    const content = "现在重新匹配我的简历，完整评估 JD-A（JD ID 2：杭州澄川协作科技（虚构）·业务流程产品助理）：match_resume=true，cv_version=basecv_d109b8c2b0c4（base-v2 正式版）；保存 A–G 报告并说明来源绑定。";
+    expect(isBaseResumeDiagnosisRequest(content)).toBe(false);
+    expect(inferRequestedTaskFromText(content)).toBe("jd_evaluation");
+  });
+
+  it("routes a pasted full JD to jd_evaluation instead of job discovery", async () => {
+    const content = "获取并保存 A 这份完整 JD，保留来源和原文。公司：杭州澄川协作科技有限公司（虚构）。岗位：业务流程产品助理。职责：访谈使用者并记录流程痛点；整理流程图、字段口径和验收说明。任职要求：本科，2年以上业务运营或流程分析经历，会基础SQL和Excel透视表。工作地点杭州滨江，正式全职，非外包非派遣。";
+    expect(isJDPasteSaveRequest(content)).toBe(true);
+    expect(inferRequestedTaskFromText(content)).toBe("jd_evaluation");
+    const envelope = await resolveIntentEnvelope({ content });
+    expect(envelope.kind).toBe("resolved");
+    expect(envelope.envelope.primaryTask).toBe("jd_evaluation");
+    expect(envelope.envelope.audit.join("|")).toContain("jd_paste_save");
+    expect(isJDPasteSaveRequest("帮我找岗位，最多5个")).toBe(false);
+  });
+
+  it("routes a one-field discovery criteria edit to a fresh confirmation card", async () => {
+    const content = "这次只把城市改成宁波，其余岗位、18K月薪底线、全职、非外包非派遣、非固定996和数量都不变。先展示新条件，确认后再搜。";
+    expect(isJobDiscoveryCriteriaEditRequest(content)).toBe(true);
+    expect(inferRequestedTaskFromText(content)).toBe("job_search");
+    const envelope = await resolveIntentEnvelope({ content });
+    expect(envelope.kind).toBe("resolved");
+    expect(envelope.envelope.primaryTask).toBe("job_search");
+    expect(envelope.envelope.audit.join("|")).toContain("job_discovery_criteria_edit");
+    const decision = admitAgentRun({ conversationId: 30, input: { content } });
+    expect(decision.taskType).toBe("job_search");
+  });
+
+  it("routes scan progress questions to a read-only status lookup", async () => {
+    const content = "本次扫描进展怎样、哪些来源已完成？";
+    expect(isScanStatusQueryRequest(content)).toBe(true);
+    const envelope = await resolveIntentEnvelope({ content });
+    expect(envelope.kind).toBe("resolved");
+    expect(envelope.envelope.primaryTask).toBe("general_chat");
+    expect(envelope.envelope.audit.join("|")).toContain("scan_status_query");
+    const decision = routeAgentTask({ agentId: "general", content,
+      envelopeTask: envelope.envelope.primaryTask, envelopeAudit: envelope.envelope.audit });
+    expect(decision.taskType).toBe("general_chat");
+    expect(decision.allowedTools).toContain("get_scan_status");
+  });
+
+  it("asks only for the missing discovery criteria on a lifecycle-style request", () => {
+    const missing = routeAgentTask({
+      agentId: "general",
+      content: "帮我找已确认方向的岗位，杭州、税前月薪至少18K、正式全职，排除外包和劳务派遣，不接受固定996，先要约定数量。只整理条件，不改长期画像，不开始扫描。",
+    });
+    expect(missing.taskType).toBe("job_search");
+    expect(missing.requiresClarification).toBe(true);
+    expect(missing.clarificationQuestion).toContain("岗位关键词");
+    expect(missing.clarificationQuestion).toContain("数量上限");
+    expect(missing.clarificationQuestion).not.toContain("城市");
+    const complete = routeAgentTask({
+      agentId: "general",
+      content: "帮我按数据/口径核对方向找岗位，关键词用数据运营；杭州、税前月薪至少18K、正式全职，排除外包和劳务派遣、固定996；这轮最多5个。",
+    });
+    expect(complete.taskType).toBe("job_search");
+    expect(complete.requiresClarification).toBe(false);
   });
 
   it("asks one clarification for vague job discovery requests", () => {
@@ -435,6 +562,55 @@ describe("agent task routing", () => {
     expect(decision.requiresClarification).toBe(true);
     expect(decision.clarificationQuestion).toContain("当前对话");
     expect(decision.clarificationQuestion).toContain("粘贴简历文字");
+  });
+
+  it("routes a read-only ATS check to resume_query with check_ats_compatibility", () => {
+    const content = "只用只读方式，对当前正式简历 v1 调用 check_ats_compatibility，对照 A（JD ID 2，报告 3）计算关键词覆盖和通用 ATS 风险；区分已覆盖、缺失、不能添加的技能，引用具体段落，不修改简历。";
+    expect(inferRequestedTaskFromText(content)).toBe("resume_query");
+    const decision = routeAgentTask({ agentId: "general", content });
+    expect(decision.taskType).toBe("resume_query");
+    expect(decision.allowedTools).toContain("check_ats_compatibility");
+    expect(operationNeedsSource("resume_query", "query", content)).toBe(false);
+  });
+
+  it("routes external interview feedback to general_chat instead of a mock session", async () => {
+    const content = "以下是外部合成面试反馈 HR-06：A初面通过，需求梳理清楚，验收标准应更具体。请单独整理到 APP-A id2 首轮语境，与模拟表现比较但不要混为一谈，不自动写画像。";
+    expect(inferRequestedTaskFromText(content)).toBe("general_chat");
+    const decision = await resolveIntentEnvelope({ content });
+    expect(decision.kind).toBe("resolved");
+    if (decision.kind !== "resolved") return;
+    expect(decision.envelope.primaryTask).toBe("general_chat");
+    expect(decision.envelope.audit.join("|")).toContain("external_interview_feedback");
+  });
+
+  it("releases interview_session writes for an explicit complete-simulation start", () => {
+    const constraints = resolveConversationIntentConstraints([
+      "只读查看材料，不修改任何数据",
+      "开始中等难度、一次一题的完整模拟，计划10题",
+    ]);
+    expect(constraints.writePolicy).toBe("allowed");
+    expect(constraints.forbiddenWriteDomains || []).not.toContain("interview_session");
+    expect(constraints.forbiddenAllWrites).not.toBe(true);
+  });
+
+  it("does not demand a pasted source for a saved Offer id lookup", () => {
+    expect(operationNeedsSource("offer_evaluation", "query", "读取 offerId=2 的报告")).toBe(false);
+  });
+
+  it("resolves a read-only ATS check as a fast-path resume_query envelope", async () => {
+    const content = "只用只读方式，调用 check_ats_compatibility 检查当前正式简历 v1；jd_id=2。不修改简历。";
+    const decision = await resolveIntentEnvelope({ content });
+    expect(decision.kind).toBe("resolved");
+    if (decision.kind !== "resolved") return;
+    expect(decision.envelope.primaryTask).toBe("resume_query");
+    expect(decision.envelope.audit.join("|")).toContain("ats_check");
+  });
+
+  it("does not turn '不用匹配 JD' into a JD evaluation", () => {
+    const content = "评估这份简历，不用匹配 JD";
+    expect(inferRequestedTaskFromText(content)).toBe("resume_diagnosis");
+    const decision = routeAgentTask({ agentId: "general", content });
+    expect(decision.taskType).toBe("resume_diagnosis");
   });
 
   it("keeps image-only follow-up in the active resume diagnosis", () => {

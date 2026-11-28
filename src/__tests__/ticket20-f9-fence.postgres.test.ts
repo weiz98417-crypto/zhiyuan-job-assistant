@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { createPostgresFixture, type PostgresFixture } from "./helpers/postgres-fixture";
 import { DurableAgentRunService } from "@/lib/agent/runtime/durable-agent-run";
 import { PostgresAgentRunStore } from "@/lib/agent/runtime/postgres-agent-run-store";
@@ -13,6 +13,7 @@ beforeAll(async () => {
 }, 40_000);
 
 afterAll(async () => { await fixture?.close(); });
+afterEach(() => { vi.useRealTimers(); });
 
 async function claimedRun() {
   const userId = "ticket20-" + randomUUID();
@@ -42,6 +43,14 @@ const gateCommand = (run: { id: string; fencingToken: number }) => ({
 });
 
 describe("ticket 20 F9: last_worker_id fence on real PostgreSQL", () => {
+  it("claims a newly created run when the process clock lags PostgreSQL", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2020-01-01T00:00:00.000Z"));
+    const { run } = await claimedRun();
+    expect(run).toBeTruthy();
+    expect(run.status).toBe("running");
+  });
+
   it("records last_worker_id on waiting_user transition and binds finalization writes", async () => {
     const { userId, run } = await claimedRun();
     await runtime.transitionRun({ runId: run.id, workerId: "worker-1", fencingToken: run.fencingToken, nextStatus: "waiting_user" });

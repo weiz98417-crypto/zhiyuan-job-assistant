@@ -138,6 +138,11 @@ describe("FIX-03 task-scoped private context at the Worker boundary", () => {
     expect(contextToolAllowed(scope, "read_file", { path: "我的简历" })).toBe(true);
     expect(contextToolAllowed(scope, "get_reference_detail")).toBe(false);
   });
+  it("allows governed file export without widening private read scope", () => {
+    const scope = resolveContextReadScope("仅允许读取Offer报告");
+    expect(contextToolAllowed(scope, "export_file", { content: "用户提供的导出内容" })).toBe(true);
+    expect(contextToolAllowed(scope, "read_file", { path: "私人简历" })).toBe(false);
+  });
 
   it("inherits a restriction until the user grants a named source, without reopening other sources", () => {
     const closed = resolveContextReadScope("Do not read my private data. Use only this current input.");

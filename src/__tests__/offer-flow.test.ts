@@ -10,6 +10,7 @@ import { evaluateOffer } from "@/lib/agent/tools/action/evaluate-offer";
 import { generateOfferHRQuestionList } from "@/lib/agent/tools/action/generate-offer-hr-question-list";
 import { generateOfferNegotiationStrategy } from "@/lib/agent/tools/action/generate-offer-negotiation-strategy";
 import { readOfferReport } from "@/lib/agent/tools/query/read-offer-report";
+import { extractCompany as extractServerOfferCompany } from "@/lib/server/offer-agent-service";
 
 const reportRow = {
   id: 7,
@@ -51,6 +52,10 @@ describe("Offer Agent routing and tool contracts", () => {
     expect(offerAgent.toolNames).toContain("read_offer_report");
     expect(offerAgent.toolNames).toContain("generate_offer_negotiation_strategy");
     expect(offerAgent.toolNames).toContain("generate_offer_hr_question_list");
+  });
+
+  it("preserves synthetic employer suffixes during server-side Offer extraction", () => {
+    expect(extractServerOfferCompany("宁波远帆商家服务有限公司（虚构）拟聘林澄为商家数据运营分析专员")).toBe("宁波远帆商家服务有限公司（虚构）");
   });
 
   it("routes negotiation and HR-question language to the Offer Agent tool set", () => {

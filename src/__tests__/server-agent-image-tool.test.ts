@@ -101,6 +101,219 @@ describe("server Agent Loop image compatibility", () => {
     expect(events.some((event) => event.type === "text" && event.content.includes("新 JD"))).toBe(true);
   });
 
+  it("includes complete saved Offer report data in the model follow-up context", async () => {
+    vi.stubEnv("DEEPSEEK_API_KEY", "test-key");
+    vi.stubEnv("ZHIPU_API_KEY", "");
+    const reportSentinel = "OFFER_REPORT_RAW_DATA_SENTINEL：公积金比例未知，签字费无承诺，目标奖金为非保证假设。";
+    executeToolMock.mockResolvedValue({
+      success: true,
+      llmSummary: "已读取 Offer 报告 #3。",
+      rawData: { id: 3, offerId: 2, modules: [{ id: "compensation", content: reportSentinel }] },
+      data: { id: 3, offerId: 2, modules: [{ id: "compensation", content: reportSentinel }] },
+      errorCategory: "ok",
+    });
+    const encoder = new TextEncoder();
+    const responses = [
+      'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call-offer-3","function":{"name":"read_offer_report","arguments":"{\\"offerReportId\\":3}"}}]}}]}\n\ndata: [DONE]\n\n',
+      'data: {"choices":[{"delta":{"content":"报告中的公积金比例仍未知。"}}]}\n\ndata: [DONE]\n\n',
+    ];
+    const requestBodies: Record<string, unknown>[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (_url, init) => {
+      requestBodies.push(JSON.parse(String(init?.body || "{}")) as Record<string, unknown>);
+      return new Response(new ReadableStream({
+        start(controller) {
+          controller.enqueue(encoder.encode(responses.shift() || "data: [DONE]\n\n"));
+          controller.close();
+        },
+      }), { status: 200 });
+    }));
+    const { agentLoopServer } = await import("@/lib/agent/loop/server-runner");
+
+    for await (const _event of agentLoopServer({
+      agent: { id: "offer", toolNames: ["read_offer_report"] } as never,
+      systemPrompt: "读取并解释已有 Offer 报告",
+      messages: [{ role: "user", content: "读取 offerId=2、报告3，列出未知和假设" }],
+      tools: [{ type: "function", function: { name: "read_offer_report" } }],
+      config: { maxIterations: 4 },
+    })) {
+    }
+
+    expect(requestBodies).toHaveLength(2);
+    expect(JSON.stringify(requestBodies[1].messages)).toContain(reportSentinel);
+  });
+
+  it("forces a saved Offer report read before answering when the model skips the tool", async () => {
+    vi.stubEnv("DEEPSEEK_API_KEY", "test-key");
+    vi.stubEnv("ZHIPU_API_KEY", "");
+    executeToolMock.mockResolvedValue({
+      success: true,
+      llmSummary: "已读取 Offer 报告 #3。",
+      rawData: { id: 3, offerId: 2, missingInfo: ["公积金比例未知"] },
+      data: { id: 3, offerId: 2, missingInfo: ["公积金比例未知"] },
+      errorCategory: "ok",
+    });
+    const encoder = new TextEncoder();
+    const responses = [
+      'data: {"choices":[{"delta":{"content":"我先整理已有信息。"}}]}\n\ndata: [DONE]\n\n',
+      'data: {"choices":[{"delta":{"content":"公积金比例仍未知。"}}]}\n\ndata: [DONE]\n\n',
+    ];
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(new ReadableStream({
+      start(controller) {
+        controller.enqueue(encoder.encode(responses.shift() || "data: [DONE]\n\n"));
+        controller.close();
+      },
+    }), { status: 200 })));
+    const { agentLoopServer } = await import("@/lib/agent/loop/server-runner");
+    const { admitAgentRun } = await import("@/lib/agent/run-admission");
+    const content = "读取 offerId=2、报告3：列出未知和假设，不要改Offer。";
+    const contract = admitAgentRun({ conversationId: 65, input: { content } }).contract!;
+    const events: Array<Record<string, unknown>> = [];
+
+    for await (const event of agentLoopServer({
+      agent: { id: "offer", toolNames: ["read_offer_report"] } as never,
+      systemPrompt: "读取并解释已有 Offer 报告",
+      messages: [{ role: "user", content }],
+      tools: [{ type: "function", function: { name: "read_offer_report" } }],
+      taskContract: contract,
+      config: { maxIterations: 4 },
+    })) events.push(event as Record<string, unknown>);
+
+    expect(executeToolMock).toHaveBeenCalledWith("read_offer_report", { offerReportId: 3 }, undefined);
+    expect(events.some((event) => event.type === "tool_result" && event.name === "read_offer_report" && event.success === true)).toBe(true);
+  });
+
+  it("forces a read-only Offer correction preview when the model skips the tool", async () => {
+    vi.stubEnv("DEEPSEEK_API_KEY", "test-key");
+    vi.stubEnv("ZHIPU_API_KEY", "");
+    executeToolMock.mockResolvedValue({
+      success: true,
+      llmSummary: "Offer #2 更正预览：v1 → v2，首12个月固定250.8K → 264K。",
+      rawData: { offerId: 2, previousVersion: "v1", proposedVersion: "v2", previewHash: "preview-hash" },
+      data: { offerId: 2, previousVersion: "v1", proposedVersion: "v2", previewHash: "preview-hash" },
+      uiPayload: { type: "offer_correction_preview", offerId: 2, previousVersion: "v1", proposedVersion: "v2" },
+      errorCategory: "ok",
+    });
+    const encoder = new TextEncoder();
+    const responses = [
+      'data: {"choices":[{"delta":{"content":"我会先整理这次更正。"}}]}\n\ndata: [DONE]\n\n',
+      'data: {"choices":[{"delta":{"content":"试用期比例80%→100%，首12个月固定250.8K→264K。"}}]}\n\ndata: [DONE]\n\n',
+    ];
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(new ReadableStream({
+      start(controller) {
+        controller.enqueue(encoder.encode(responses.shift() || "data: [DONE]\n\n"));
+        controller.close();
+      },
+    }), { status: 200 })));
+    const { agentLoopServer, buildRequiredOfferCorrectionPreviewToolCall } = await import("@/lib/agent/loop/server-runner");
+    const { admitAgentRun } = await import("@/lib/agent/run-admission");
+    const content = "请只预览 offerId=2 的 A-CORRECTION-v2，不要写入。";
+    const contract = admitAgentRun({ conversationId: 66, input: { content } }).contract!;
+    expect(contract.taskType).toBe("offer_evaluation");
+    expect(/preview_offer_correction|预览/i.test(content)).toBe(true);
+    expect(/apply_offer_correction|确认应用|应用这次/i.test(content)).toBe(false);
+    expect(content.match(/\bofferId\s*[=:：]?\s*(\d+)/i)?.[1]).toBe("2");
+    expect(content.match(/A-[A-Z-]+-v\d+/i)?.[0]).toBe("A-CORRECTION-v2");
+    expect(contract.routing?.allowedTools).toContain("preview_offer_correction");
+    expect(buildRequiredOfferCorrectionPreviewToolCall({ contract, userText: content, successfulTools: new Set(), allowedTools: contract.routing?.allowedTools })).toMatchObject({ name: "preview_offer_correction" });
+    expect(buildRequiredOfferCorrectionPreviewToolCall({ contract, userText: content, successfulTools: new Set() })).toMatchObject({ name: "preview_offer_correction" });
+    const events: Array<Record<string, unknown>> = [];
+
+    for await (const event of agentLoopServer({
+      agent: { id: "offer", toolNames: ["preview_offer_correction"] } as never,
+      systemPrompt: "预览 Offer 更正",
+      messages: [{ role: "user", content }],
+      tools: [{ type: "function", function: { name: "preview_offer_correction" } }],
+      taskContract: contract,
+      config: { maxIterations: 4 },
+    })) events.push(event as Record<string, unknown>);
+
+    expect(executeToolMock).toHaveBeenCalledWith("preview_offer_correction", {
+      offerId: 2,
+      sourceLabel: "A-CORRECTION-v2",
+      sourceText: content,
+    }, undefined);
+    expect(events.some((event) => event.type === "tool_result" && event.name === "preview_offer_correction" && event.success === true)).toBe(true);
+  });
+
+  it("forces a confirmed Offer correction write and rejects text-only completion", async () => {
+    vi.stubEnv("DEEPSEEK_API_KEY", "test-key");
+    vi.stubEnv("ZHIPU_API_KEY", "");
+    executeToolMock.mockResolvedValue({
+      success: true,
+      llmSummary: "Offer #2 更正已应用并读回。",
+      rawData: { offerId: 2, readBackVerified: true, previousVersion: "v1", proposedVersion: "v2" },
+      data: { offerId: 2, readBackVerified: true, previousVersion: "v1", proposedVersion: "v2" },
+      uiPayload: { type: "offer_correction_applied", offerId: 2, readBackVerified: true },
+      errorCategory: "ok",
+    });
+    const encoder = new TextEncoder();
+    const responses = [
+      'data: {"choices":[{"delta":{"content":"我会应用这次更正。"}}]}\n\ndata: [DONE]\n\n',
+      'data: {"choices":[{"delta":{"content":"Offer 更正已应用并读回。"}}]}\n\ndata: [DONE]\n\n',
+    ];
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(new ReadableStream({
+      start(controller) {
+        controller.enqueue(encoder.encode(responses.shift() || "data: [DONE]\n\n"));
+        controller.close();
+      },
+    }), { status: 200 })));
+    const { agentLoopServer } = await import("@/lib/agent/loop/server-runner");
+    const { admitAgentRun } = await import("@/lib/agent/run-admission");
+    const sourceText = "请只预览 Offer 更正：offerId=2，sourceLabel=A-CORRECTION-v2，试用期工资比例80%→100%。";
+    const content = `确认应用 Offer 更正：offerId=2，sourceLabel=A-CORRECTION-v2，previewHash=${"a".repeat(64)}，confirmed=true，必须调用 apply_offer_correction；sourceText 必须逐字使用：“${sourceText}”。`;
+    const contract = admitAgentRun({ conversationId: 67, input: { content } }).contract!;
+    expect(contract.routing?.allowedTools).toContain("apply_offer_correction");
+    expect(contract.successCriteria).toContain("offer correction read-back verification passes");
+    const events: Array<Record<string, unknown>> = [];
+
+    for await (const event of agentLoopServer({
+      agent: { id: "offer", toolNames: ["apply_offer_correction"] } as never,
+      systemPrompt: "应用已确认的 Offer 更正",
+      messages: [{ role: "user", content }],
+      tools: [{ type: "function", function: { name: "apply_offer_correction" } }],
+      taskContract: contract,
+      config: { maxIterations: 4 },
+    })) events.push(event as Record<string, unknown>);
+
+    expect(executeToolMock).toHaveBeenCalledWith("apply_offer_correction", {
+      offerId: 2,
+      sourceLabel: "A-CORRECTION-v2",
+      sourceText,
+      previewHash: "a".repeat(64),
+      confirmed: true,
+    }, undefined);
+    expect(events.some((event) => event.type === "tool_result" && event.name === "apply_offer_correction" && event.success === true)).toBe(true);
+  });
+
+  it("forces required Offer research and evaluation tools for a full decision turn", async () => {
+    const { buildRequiredOfferResearchToolCall, buildRequiredOfferEvaluationToolCall } = await import("@/lib/agent/loop/server-runner");
+    const { admitAgentRun } = await import("@/lib/agent/run-admission");
+    const content = "我明确确认写入本次Offer评估数据。我授权委托 evaluate 岗位评估专家研究 A v2 Offer 的合同、社保公积金、绩效与加班风险并返回证据。完整评估 offerId=2、applicationId=2 的最新A v2并生成单Offer报告；必须调用 delegate_research，dependency=required。";
+    const contract = admitAgentRun({ conversationId: 69, input: { content } }).contract!;
+    expect(buildRequiredOfferResearchToolCall({ contract, userText: content, successfulTools: new Set(), allowedTools: contract.routing?.allowedTools })).toMatchObject({ name: "delegate_research", arguments: expect.stringContaining("我授权委托 evaluate 岗位评估专家研究") });
+    expect(buildRequiredOfferEvaluationToolCall({ contract, userText: content, successfulTools: new Set(), allowedTools: contract.routing?.allowedTools })).toMatchObject({ name: "evaluate_offer" });
+    const newOfferContent = "我明确确认写入本次Offer评估数据。保存独立B Offer并生成独立单 Offer 报告，applicationId=8，sourceLabel=B-OFFER-v1。月薪24000元，12个月，试用期3个月100%。";
+    const newOfferContract = admitAgentRun({ conversationId: 71, input: { content: newOfferContent } }).contract!;
+    expect(buildRequiredOfferEvaluationToolCall({ contract: newOfferContract, userText: newOfferContent, successfulTools: new Set(), allowedTools: newOfferContract.routing?.allowedTools })).toMatchObject({ name: "evaluate_offer", arguments: expect.stringContaining('"applicationId":8') });
+    const reviewContent = "只读核验报告5，必须调用 read_offer_report，并引用LF-67真实专家findings。";
+    const reviewContract = admitAgentRun({ conversationId: 72, input: { content: reviewContent } }).contract!;
+    expect(buildRequiredOfferResearchToolCall({ contract: reviewContract, userText: reviewContent, successfulTools: new Set(), allowedTools: reviewContract.routing?.allowedTools })).toBeNull();
+  });
+
+  it("forces read-only comparison, HR-question, and negotiation tools for explicit requests", async () => {
+    const { buildRequiredOfferComparisonToolCall, buildRequiredOfferHRQuestionListToolCall, buildRequiredOfferNegotiationStrategyToolCall } = await import("@/lib/agent/loop/server-runner");
+    const { admitAgentRun } = await import("@/lib/agent/run-admission");
+    const compare = "只读深度比较，必须调用 compare_offers_deep，offerIds=[2,3]。";
+    const compareContract = admitAgentRun({ conversationId: 73, input: { content: compare } }).contract!;
+    expect(buildRequiredOfferComparisonToolCall({ contract: compareContract, userText: compare, successfulTools: new Set(), allowedTools: compareContract.routing?.allowedTools })).toMatchObject({ name: "compare_offers_deep" });
+    const hr = "必须调用 generate_offer_hr_question_list，offerReportId=4。";
+    const hrContract = admitAgentRun({ conversationId: 74, input: { content: hr } }).contract!;
+    expect(buildRequiredOfferHRQuestionListToolCall({ contract: hrContract, userText: hr, successfulTools: new Set(), allowedTools: hrContract.routing?.allowedTools })).toMatchObject({ name: "generate_offer_hr_question_list" });
+    const negotiation = "必须调用 generate_offer_negotiation_strategy，offerReportId=4。";
+    const negotiationContract = admitAgentRun({ conversationId: 75, input: { content: negotiation } }).contract!;
+    expect(buildRequiredOfferNegotiationStrategyToolCall({ contract: negotiationContract, userText: negotiation, successfulTools: new Set(), allowedTools: negotiationContract.routing?.allowedTools })).toMatchObject({ name: "generate_offer_negotiation_strategy" });
+  });
+
   it("serializes verified tool history as ordinary model context", async () => {
     vi.stubEnv("DEEPSEEK_API_KEY", "test-key");
     const requestBodies: Record<string, unknown>[] = [];

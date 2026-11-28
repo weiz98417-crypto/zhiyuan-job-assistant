@@ -21,7 +21,8 @@ vi.mock("@/lib/server/ats-analysis-service", () => ({
 import { analyzeJDRisks } from "@/lib/agent/tools/action/analyze-jd-risks";
 import { decodeBlackMarketTerms } from "@/lib/agent/tools/query/decode-terms";
 import { fetchJDContent } from "@/lib/agent/tools/action/fetch-jd-content";
-import { checkATS } from "@/lib/agent/tools/query/ats-check";
+import { checkATS, keywordCoverage } from "@/lib/agent/tools/query/ats-check";
+import { extractCompany } from "@/lib/agent/tools/action/evaluate-offer";
 
 const context = {
   principal: { userId: "user-1" },
@@ -53,5 +54,23 @@ describe("server analysis adapters", () => {
     expect(fetched).toMatchObject({ success: true, data: { text: "完整 JD 正文" } });
     expect(ats).toMatchObject({ success: true, data: { score: 92 } });
     expect(globalThis.fetch).not.toHaveBeenCalled();
+  });
+
+  it("preserves a synthetic company suffix when extracting Offer identity", () => {
+    expect(extractCompany("杭州澄川协作科技有限公司（虚构）拟聘您为业务流程产品助理")).toBe("杭州澄川协作科技有限公司（虚构）");
+  });
+
+  it("computes deterministic JD keyword coverage with a visible denominator", () => {
+    const result = keywordCoverage("SQL（join、group by）核对；Excel 透视表；Power Query 周报", [
+      "SQL join/group by", "Excel 透视表", "流程图",
+    ]);
+    expect(result.total).toBe(3);
+    expect(result.matched).toBe(2);
+    expect(result.percent).toBe(67);
+    expect(result.items).toEqual([
+      { keyword: "SQL join/group by", matched: true },
+      { keyword: "Excel 透视表", matched: true },
+      { keyword: "流程图", matched: false },
+    ]);
   });
 });

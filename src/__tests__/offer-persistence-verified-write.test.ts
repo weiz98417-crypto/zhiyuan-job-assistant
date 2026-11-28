@@ -140,6 +140,42 @@ describe("offer persistence verified writes", () => {
     expect(JSON.parse(afterEvaluation.data.benefits_json)).toEqual({ meal: true });
   });
 
+  it("previews and applies a versioned Offer correction while preserving source and staling the old report", async () => {
+    const { offersRoute, offerReportsRoute } = await loadRouteHarness();
+    const detailRoute = await import("@/app/api/offers/[id]/route");
+    const sourceV1 = "【合成测试Offer】A月薪22000元，12个月，试用期3个月按基本月薪80%发放，转正100%。";
+    const sourceV2 = "【合成HR书面更正】A试用期仍3个月，工资比例从80%改为100%，即每月税前22000元；其他条件不变。";
+    const created = await (await offersRoute.POST(new Request("http://localhost/api/offers", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ company: "版本更正", role: "PM", monthly_salary: 22, months_per_year: 12,
+        probation_months: 3, benefits: { source: "A-OFFER-v1", version: "v1", rawText: sourceV1, probationPayRate: 80 } }),
+    }))).json();
+    const offerId = Number(created.data.id);
+    const { evaluateOfferForAgent } = await import("@/lib/server/offer-agent-service");
+    const { getDataRepositories } = await import("@/lib/data-repositories");
+    const oldReport = await evaluateOfferForAgent({ userId: TEST_USER_ID }, { offerId }, {
+      adapters: { repositories: getDataRepositories(), inspectImages: async () => ({ offerText: "", structured: {}, errors: [] }), getMemoryContext: async () => ({ structuredFacts: [], semanticSnippets: [], warnings: [] }) },
+    });
+    const { previewOfferCorrectionForUser, applyOfferCorrectionForUser } = await import("@/lib/server/offer-correction-service");
+    const input = { offerId, sourceLabel: "A-CORRECTION-v2", sourceText: sourceV2, probationPayRate: 100 };
+    const preview = await previewOfferCorrectionForUser({ userId: TEST_USER_ID }, input);
+    expect(preview).toMatchObject({ previousVersion: "v1", proposedVersion: "v2", staleReportId: oldReport.id,
+      current: { guaranteedAnnualK: 264, firstYearFixedK: 250.8 }, proposed: { guaranteedAnnualK: 264, firstYearFixedK: 264 } });
+    await expect(applyOfferCorrectionForUser({ userId: TEST_USER_ID }, { ...input, previewHash: preview.previewHash })).rejects.toThrow("明确确认");
+    await expect(applyOfferCorrectionForUser({ userId: TEST_USER_ID }, { ...input, previewHash: "stale", confirmed: true })).rejects.toThrow("预览已过期");
+    const applied = await applyOfferCorrectionForUser({ userId: TEST_USER_ID }, { ...input, previewHash: preview.previewHash, confirmed: true });
+    expect(applied.readBackVerified).toBe(true);
+    const context = { params: Promise.resolve({ id: String(offerId) }) };
+    const reread = await (await detailRoute.GET(new Request("http://localhost/api/offers/1"), context)).json();
+    expect(reread.data).toMatchObject({ monthly_salary: 22, probation_months: 3, latest_report_id: null });
+    const benefits = JSON.parse(reread.data.benefits_json);
+    expect(benefits).toMatchObject({ source: "A-OFFER-v1", version: "v2", activeVersion: "v2", probationPayRate: 100, rawText: sourceV1 });
+    expect(benefits.versions.map((item: { version: string }) => item.version).sort()).toEqual(["v1", "v2"]);
+    expect(benefits.corrections).toHaveLength(1);
+    const reports = (await offerReportsRoute.GET()).json();
+    expect((await reports).data.some((row: { id: number }) => row.id === oldReport.id)).toBe(true);
+  });
+
   it("verifies an offer by reading it back before returning success", async () => {
     const { db, offersRoute } = await loadRouteHarness();
     const offerBody = {

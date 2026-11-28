@@ -19,6 +19,8 @@ describe("Worker tool exposure", () => {
       "read_offer_report",
       "track_application",
       "update_application_status",
+      "save_interview",
+      "create_reminder",
       "scan_portals",
       "export_file",
       "download_report_pdf",

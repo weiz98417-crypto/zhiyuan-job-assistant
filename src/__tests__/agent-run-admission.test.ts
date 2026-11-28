@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { admitAgentRun } from "@/lib/agent/run-admission";
 import { evaluateToolGovernance } from "@/lib/agent/tool-governance";
+import { inferCompletedCriteriaFromToolResult } from "@/lib/agent/task-contract";
+import { deriveIntentConstraints, mergeIntentConstraints } from "@/lib/agent/intent-constraints";
+import { requestedReminderCount } from "@/lib/agent/task-operation";
 
 describe("Agent Run Admission", () => {
   it("accepts a contextual follow-up in an existing conversation for worker-side routing", () => {
@@ -74,6 +77,77 @@ describe("Agent Run Admission", () => {
     expect(decision.contract?.writeScope).toContain("application");
     expect(decision.contract?.routing?.allowedTools).toContain("track_application");
     expect(decision.contract?.routing?.allowedTools).toContain("update_application_status");
+  });
+
+  it("authorizes an explicitly requested interview schedule and reminders without unrelated writes", () => {
+    const decision = admitAgentRun({
+      conversationId: 689,
+      input: { content: "请把APP-A首轮面试登记为2026-12-03 14:00 UTC+8，并创建提前1天和30分钟提醒" },
+    });
+    expect(decision.contract).toMatchObject({ operation: "execute", writeScope: ["application"] });
+    expect(decision.contract?.routing?.allowedTools).toEqual(expect.arrayContaining(["save_interview", "create_reminder", "get_application_context"]));
+    expect(evaluateToolGovernance({ toolName: "save_interview", taskContract: decision.contract }).allowed).toBe(true);
+    expect(evaluateToolGovernance({ toolName: "create_reminder", taskContract: decision.contract }).allowed).toBe(true);
+    expect(evaluateToolGovernance({ toolName: "save_resume_section", taskContract: decision.contract }).allowed).toBe(false);
+    expect(inferCompletedCriteriaFromToolResult(decision.contract!, {
+      toolName: "save_interview", toolSuccess: true,
+      data: { data: { id: 2, interviews: [{ id: 9, round: 1 }] }, entity: { id: 9 } },
+      readBackVerified: true,
+    })).toContain("application write read-back verification passes");
+    expect(inferCompletedCriteriaFromToolResult(decision.contract!, {
+      toolName: "create_reminder", toolSuccess: true,
+      data: { data: { id: 2, reminders: [{ id: 10, status: "pending" }] }, entity: { id: 10 }, allRequestedRemindersPersisted: true },
+      readBackVerified: true,
+    })).toContain("application write read-back verification passes");
+    expect(inferCompletedCriteriaFromToolResult(decision.contract!, {
+      toolName: "create_reminder", toolSuccess: true,
+      data: { data: { id: 2, reminders: [{ id: 10, status: "pending" }] }, entity: { id: 10 }, allRequestedRemindersPersisted: false },
+      readBackVerified: true,
+    })).toEqual([]);
+    expect(inferCompletedCriteriaFromToolResult(decision.contract!, {
+      toolName: "create_reminder", toolSuccess: true,
+      data: { data: { id: 2, reminders: [] }, entity: { id: 10 } },
+      readBackVerified: true,
+    })).toEqual([]);
+  });
+
+  it("requires a persisted follow-up plan when the user asked for one", () => {
+    const decision = admitAgentRun({ conversationId: 691, input: { content: "为申请13登记跟进计划并创建提醒：2026-12-04 10:00 UTC+8" } });
+    const base = { toolName: "create_reminder", toolSuccess: true,
+      data: { data: { id: 13, reminders: [{ id: 3 }] }, entity: { id: 3 }, allRequestedRemindersPersisted: true },
+      readBackVerified: true };
+    expect(inferCompletedCriteriaFromToolResult(decision.contract!, base)).toEqual([]);
+    expect(inferCompletedCriteriaFromToolResult(decision.contract!, {
+      ...base, data: { ...base.data, plan: "确认链接、结果和下一轮安排" },
+    })).toContain("application write read-back verification passes");
+  });
+
+  it("releases an inherited global read-only stance for a direct application schedule write", () => {
+    const text = "只写入申请13：登记首轮面试，时间2026-12-03 14:00 UTC+8，并创建提醒2026-12-02 14:00 UTC+8";
+    const merged = mergeIntentConstraints({
+      writePolicy: "forbidden", forbiddenAllWrites: true,
+      noProfileWrite: false, noResumeWrite: false, noReferenceResumeWrite: false,
+    }, deriveIntentConstraints(text), text);
+    expect(merged.writePolicy).toBe("allowed");
+    expect(merged.forbiddenAllWrites).toBeUndefined();
+    expect(merged.forbiddenWriteDomains || []).not.toContain("application");
+  });
+
+  it("counts explicitly requested reminders without counting the interview time", () => {
+    expect(requestedReminderCount("登记面试2026-12-03 14:00，并创建两个提醒：2026-12-02 14:00、2026-12-03 13:30")).toBe(2);
+    expect(requestedReminderCount("创建提醒2026-12-02 14:00和2026-12-03 13:30")).toBe(2);
+    expect(requestedReminderCount("创建提醒2026-12-02 14:00")).toBe(1);
+    expect(requestedReminderCount("登记面试2026-12-03 14:00，提前1天和30分钟提醒")).toBe(2);
+    expect(requestedReminderCount("登记面试2026-12-03 14:00")).toBe(0);
+  });
+
+  it("keeps a reminder write authorized when the same turn forbids sending the HR draft", () => {
+    const decision = admitAgentRun({
+      conversationId: 690,
+      input: { content: "为申请13登记跟进计划并创建提醒：2026-12-04 10:00 UTC+8；再起草HR跟进消息，不要发送，也不要虚构对方承诺。" },
+    });
+    expect(decision.contract).toMatchObject({ operation: "execute", writeScope: ["application"] });
+    expect(decision.contract?.routing?.allowedTools).toContain("create_reminder");
   });
 
   it("keeps application writes out of a read-only status question", () => {

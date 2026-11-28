@@ -132,6 +132,55 @@ describe("task operations through the durable Worker", () => {
     expect(turn.messages.at(-1)?.content).toContain("未承诺保证发放");
   });
 
+  it.each([
+    ["new run", undefined],
+    ["waiting continuation", createAgentTaskContract({ taskType: "offer_evaluation", target: "帮我评估Offer" })],
+  ])("reads a saved Offer report for unknown/assumption/HR questions without requiring another evaluation: %s", async (_label, priorContract) => {
+    const content = "读取 offerId=2、报告3（A-OFFER-v1）：哪些待遇仍未知，哪些是明确0，哪些只是假设？请列出需要问HR的具体问题，按影响排序，暂时不要补默认福利，不要改Offer。";
+    const turn = await runTurn(content, async function* () {
+      yield { type: "tool_result", name: "read_offer_report", success: true, result: "已读取Offer报告3", data: { id: 3, offerId: 2, summary: "奖金非保证，福利条件存在未知。", modules: [{ id: "compensation", content: "公积金比例未明确，签字费无承诺。" }] } };
+      yield { type: "text", content: "未知：公积金比例与补贴；明确无承诺：签字费；假设：奖金全额情景。HR问题：请确认公积金基数比例。" };
+    }, priorContract);
+    expect(turn.result?.status).toBe("succeeded");
+    expect(turn.messages.at(-1)?.content).toContain("公积金比例");
+    expect(turn.messages.at(-1)?.content).not.toContain("没能读出这份 Offer");
+  });
+
+  it("requires a real Offer correction read-back instead of accepting a text-only claim", async () => {
+    const prior = admitAgentRun({ conversationId: 68, input: { content: "请只预览 offerId=2 的 A-CORRECTION-v2，不要写入。" } }).contract!;
+    const sourceText = "请只预览 offerId=2 的 A-CORRECTION-v2，试用期工资比例80%→100%，不要写入。";
+    const content = `确认应用 Offer 更正：offerId=2，sourceLabel=A-CORRECTION-v2，previewHash=${"b".repeat(64)}，confirmed=true，必须调用 apply_offer_correction；sourceText 必须逐字使用：“${sourceText}”。`;
+    const fake = await runTurn(content, async function* () {
+      yield { type: "text", content: "Offer 更正已应用。" };
+    }, prior);
+    expect(fake.result?.status).not.toBe("succeeded");
+    expect(fake.messages.at(-1)?.content).not.toContain("Offer 更正已应用");
+
+    const verified = await runTurn(content, async function* () {
+      yield { type: "tool_result", name: "apply_offer_correction", success: true, result: "更正已应用", data: { offerId: 2, readBackVerified: true } };
+      yield { type: "text", content: "Offer 更正已应用并读回。" };
+    }, prior);
+    expect(verified.result?.status).toBe("succeeded");
+    expect((verified.result?.contract as AgentTaskContract).routing?.allowedTools).toContain("apply_offer_correction");
+    expect(verified.messages.at(-1)?.content).toContain("读回");
+  });
+
+  it("does not turn a negated application-status clause into an application write during Offer evaluation", () => {
+    const content = "我明确确认写入本次Offer评估数据。保存独立B Offer并生成报告，不得自动接受或改申请状态。applicationId=8，sourceLabel=B-OFFER-v1，月薪24000元，12个月。";
+    const contract = admitAgentRun({ conversationId: 70, input: { content } }).contract!;
+    expect(contract.writeScope).toEqual(["report"]);
+    expect(contract.routing?.allowedTools).toContain("evaluate_offer");
+  });
+
+  it("accepts a saved Offer report as the source for a file export", async () => {
+    const turn = await runTurn("导出文件：必须调用 export_file，将 Offer 报告6导出为Markdown", async function* () {
+      yield { type: "tool_result", name: "read_offer_report", success: true, result: "已读取Offer报告6", data: { id: 6, summary: "A v3 报告正文，固定276K，目标奖金46K非保证。", modules: [{ id: "cash", content: "确定年现金276K" }] } };
+      yield { type: "tool_result", name: "export_file", success: true, result: "文件已导出", data: { filename: "final-A-B-comparison.md", size: 1200, sha256: "a".repeat(64), readBackVerified: true } };
+      yield { type: "text", content: "文件已生成。" };
+    });
+    expect(turn.result?.status).toBe("succeeded");
+  });
+
   it("keeps formal JD persistence incomplete when the independent readback is missing", async () => {
     const turn = await runTurn("完整评估这个JD并保存报告。JD：负责AI产品规划交付，要求三年产品经验。", async function* () {
       yield { type: "tool_result", name: "evaluate_jd_full", success: true, result: "已生成报告", data: { jdText: "负责AI产品规划交付，要求三年产品经验，能够推动产品迭代和跨团队协作。", reportNum: 17 } };

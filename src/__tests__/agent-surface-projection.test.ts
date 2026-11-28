@@ -39,6 +39,93 @@ describe("agent user-safe surface projection", () => {
     expect(JSON.stringify(view.uiPayload)).not.toContain("owner-secret");
   });
 
+  it("keeps interview and reminder details on the application card without leaking owner fields", () => {
+    const view = projectToolResultForUser({
+      toolName: "create_reminder",
+      success: true,
+      uiPayload: {
+        type: "application_context",
+        action: "create_reminder",
+        readBackVerified: true,
+        data: {
+          id: 13,
+          company: "合成公司",
+          role: "运营支持专员",
+          status: "interview",
+          user_id: "owner-secret",
+          interviews: [{ id: 7, round: 1, date: "2026-12-03T06:00:00.000Z", contact: "陈女士", location: "线上" }],
+          reminders: [{ id: 8, title: "准备材料", dueAt: "2026-12-03T05:30:00.000Z", status: "pending" }],
+        },
+      },
+    });
+    expect(view.uiPayload).toMatchObject({
+      action: "create_reminder",
+      data: {
+        interviews: [{ id: 7, round: 1, contact: "陈女士", location: "线上" }],
+        reminders: [{ id: 8, title: "准备材料", dueAt: "2026-12-03T05:30:00.000Z", status: "pending" }],
+      },
+    });
+    expect(JSON.stringify(view.uiPayload)).not.toContain("owner-secret");
+  });
+
+  it("keeps preview fields and follow-up plan on the safe application surface", () => {
+    const view = projectToolResultForUser({
+      toolName: "create_reminder",
+      success: true,
+      uiPayload: {
+        type: "application_context", action: "preview_create_reminder", preview: true, readBackVerified: false,
+        plan: "先确认链接，再确认结果和下一轮",
+        data: { id: 13, dueAt: "2026-12-04T02:00:00.000Z", title: "确认首面链接、面试结果和下一轮安排" },
+      },
+    });
+    expect(view.uiPayload).toMatchObject({
+      action: "preview_create_reminder", preview: true, plan: "先确认链接，再确认结果和下一轮",
+      data: { id: 13, dueAt: "2026-12-04T02:00:00.000Z", title: "确认首面链接、面试结果和下一轮安排" },
+    });
+  });
+
+  it("keeps Offer decision version, conditions, and intent-only semantics on the safe surface", () => {
+    const view = projectToolResultForUser({
+      toolName: "record_offer_decision",
+      success: true,
+      uiPayload: {
+        type: "offer_decision_recorded",
+        decisionKey: "a".repeat(64),
+        previewHash: "b".repeat(64),
+        offerId: 2,
+        applicationId: 2,
+        company: "杭州澄川协作科技有限公司（虚构）",
+        role: "业务流程产品助理",
+        offerVersion: "v3",
+        offerReportId: 6,
+        applicationStatus: "interview",
+        choice: "select",
+        reason: "优先杭州和业务流程方向。",
+        pendingConditions: ["社保基数", "加班补偿"],
+        acceptedOffer: false,
+        onboarded: false,
+        externalContact: false,
+        eventId: 20,
+        readBackVerified: true,
+        rawData: { secret: "must-not-leak" },
+      },
+    });
+    expect(view.kind).toBe("card");
+    expect(view.uiPayload).toMatchObject({
+      type: "offer_decision_recorded",
+      offerVersion: "v3",
+      offerReportId: 6,
+      applicationStatus: "interview",
+      pendingConditions: ["社保基数", "加班补偿"],
+      acceptedOffer: false,
+      onboarded: false,
+      externalContact: false,
+      eventId: 20,
+      readBackVerified: true,
+    });
+    expect(JSON.stringify(view.uiPayload)).not.toContain("must-not-leak");
+  });
+
   it("keeps advisory flagged items on the approval gate card", () => {    const view = projectToolResultForUser({
       toolName: "apply_resume_edit_proposal",
       success: false,
@@ -158,6 +245,29 @@ describe("agent user-safe surface projection", () => {
       uiPayload: { type: "internal_debug", content: "raw json" },
     });
     expect(view.kind).toBe("silent");
+  });
+
+  it("preserves numeric Offer correction facts while excluding raw source text", () => {
+    const view = projectToolResultForUser({
+      toolName: "preview_offer_correction",
+      success: true,
+      uiPayload: {
+        type: "offer_correction_preview",
+        offerId: 2,
+        previousVersion: "v1",
+        proposedVersion: "v2",
+        changes: [{ field: "probationPayRate", label: "试用期薪资比例", from: 80, to: 100 }],
+        current: { monthlySalaryK: 22, probationPayRate: 80, guaranteedAnnualK: 264, firstYearFixedK: 250.8, targetBonusK: 44 },
+        proposed: { monthlySalaryK: 22, probationPayRate: 100, guaranteedAnnualK: 264, firstYearFixedK: 264, targetBonusK: 44 },
+        sourceText: "raw source must stay hidden",
+      },
+    });
+    expect(view.uiPayload).toMatchObject({
+      changes: [{ from: 80, to: 100 }],
+      current: { firstYearFixedK: 250.8 },
+      proposed: { firstYearFixedK: 264 },
+    });
+    expect(JSON.stringify(view.uiPayload)).not.toContain("raw source");
   });
 
   it("normalizes unsafe reasoning summaries to a fixed label", () => {

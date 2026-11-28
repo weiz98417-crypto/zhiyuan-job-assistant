@@ -1429,7 +1429,7 @@ describe("Durable Orchestrator execution engine", () => {
         allowedTools: [
           "check_ats_compatibility", "check_pipeline_health", "delegate_research", "detect_skill_gaps",
           "get_application_context", "get_pipeline_status", "get_profile", "get_recent_activity",
-          "get_reference_detail", "parse_resume", "read_file", "search_applications", "transfer_to_agent",
+          "get_reference_detail", "parse_resume", "read_base_resume_draft", "read_file", "search_applications", "transfer_to_agent",
         ],
         contextReadScope: {
           version: "context-read/v1",

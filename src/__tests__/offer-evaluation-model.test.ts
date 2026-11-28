@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { OfferSnapshot } from "@/types";
-import { calculateOfferCash, evaluateOfferSnapshot, normalizeOfferSnapshot } from "@/lib/offer-evaluation";
+import { calculateOfferCash, calculateOfferFirstYearFixedK, evaluateOfferSnapshot, normalizeOfferSnapshot } from "@/lib/offer-evaluation";
 import { evaluateOffer } from "@/lib/agent/tools/action/evaluate-offer";
-import { offerBonusGuaranteeFromText, offerSocialInsuranceFromText } from "@/lib/offer-conditions";
+import { offerBonusGuaranteeFromText, offerSocialInsuranceFromText, parseProbationPayRate } from "@/lib/offer-conditions";
 
 const completeOffer: OfferSnapshot = {
   offerId: 77,
@@ -44,6 +44,16 @@ afterEach(() => {
 });
 
 describe("China offer evaluation model", () => {
+  it("separates normal fixed cash from first-year fixed cash during probation", () => {
+    const v1 = normalizeOfferSnapshot({ company: "A", role: "PM", monthlySalary: 22, monthsPerYear: 12, annualBonus: 2, annualBonusUnit: "months", bonusGuarantee: "uncertain", hasSocialInsurance: null, housingFundRate: null, probationMonths: 3, probationPayRate: 80 });
+    const v2 = { ...v1, probationPayRate: 100 };
+    expect(calculateOfferCash(v1).guaranteedAnnualK).toBe(264);
+    expect(calculateOfferFirstYearFixedK(v1)).toBe(250.8);
+    expect(calculateOfferFirstYearFixedK(v2)).toBe(264);
+    expect(parseProbationPayRate("试用期3个月按基本月薪80%发放，转正100%")).toBe(80);
+    expect(parseProbationPayRate("工资比例从80%改为100%")).toBe(100);
+  });
+
   it.each(["不保证年终奖", "不保底奖金", "年终奖不保证", "年终奖不是保证收入", "奖金不一定发放", "无保证奖金"])("never treats negated bonus terms as guaranteed cash: %s", (text) => {
     const bonusGuarantee = offerBonusGuaranteeFromText(text);
     expect(bonusGuarantee).toBe("uncertain");

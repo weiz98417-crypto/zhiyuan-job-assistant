@@ -235,7 +235,7 @@ describe("FIX-19 application entities", () => {
   });
   it("creates a separate reminder once, rejects invalid dates and never changes the application stage", async () => {
     const app = await call("POST", { company: "Reminder", role: "PM", status: "applied" });
-    const payload = { action: "create_reminder", id: app.data.id, requestId: randomUUID(), dueAt: "2030-11-03T01:00:00.000Z", title: "Contact HR" };
+    const payload = { action: "create_reminder", id: app.data.id, requestId: randomUUID(), dueAt: "2030-11-03T01:00:00.000Z", title: "Contact HR", plan: "Confirm interview link and next step", source: "agent_chat" };
     const first = await call("PATCH", payload);
     expect(first.success, first.error).toBe(true);
     const replay = await call("PATCH", payload);
@@ -245,6 +245,10 @@ describe("FIX-19 application entities", () => {
     expect(read.data[0]).toMatchObject({ status: "applied", reminders: [{ title: "Contact HR", dueAt: "2030-11-03T01:00:00.000Z", status: "pending" }] });
     expect(read.data[0].reminders).toHaveLength(1);
     expect((await fixture.database.query("SELECT count(*)::int AS count FROM application_events WHERE user_id=$1 AND application_id=$2 AND event_type='reminder_created'", [owner, app.data.id])).rows[0].count).toBe(1);
+    const event = (await fixture.database.query("SELECT source, metadata_json FROM application_events WHERE user_id=$1 AND application_id=$2 AND event_type='reminder_created'", [owner, app.data.id])).rows[0];
+    expect(event.source).toBe("agent_chat");
+    const metadata = typeof event.metadata_json === "string" ? JSON.parse(event.metadata_json) : event.metadata_json;
+    expect(metadata.plan).toBe("Confirm interview link and next step");
   });
   it("persists and edits full interview entities with idempotent replay and scoped readback", async () => {
     const app = await call("POST", { company: "Rounds", role: "PM", status: "applied" });

@@ -24,6 +24,11 @@ describe.each(TASKS)("FIX-04 $taskType admission variants", ({ taskType, prompt,
     expect(decision.taskType).toBe(taskType);
     expect(decision.kind).toBe("start_new_run");
     if (tool) expect(evaluateToolGovernance({ toolName: tool, taskContract: decision.contract, params: tool === "mine_profile" ? { action: "complete" } : tool === "save_reference_resume" ? { roleCategory: "产品经理" } : {} }).allowed).toBe(true);
+    if (taskType === "interview_coaching") {
+      expect(decision.contract?.routing?.allowedTools).toEqual(expect.arrayContaining([
+        "prepare_interview_full", "start_interview_session",
+      ]));
+    }
   });
 
   it.each(["继续", "这个", "还是按刚才的继续", "更正为22K，只在本次对话使用"])("keeps the active goal for continuation, ambiguity, pronoun or correction: %s", (content) => {

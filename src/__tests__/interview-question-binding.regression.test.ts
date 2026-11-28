@@ -13,7 +13,7 @@ vi.mock("@/lib/llm-retry", () => ({ llmRetry: boundaries.llmRetry }));
 vi.mock("@/lib/data-repositories", () => ({ getDataRepositories: () => boundaries }));
 vi.mock("@/lib/server/interview-trend", () => ({ recordWeaknessEvent: vi.fn(), sessionSurrogateFor: (sessionId: string) => sessionId }));
 
-import { handleInterviewSessionTurnForAgent, getCurrentInterviewQuestionForAgent, startInterviewSessionForAgent, setInterviewServiceOverridesForTests } from "@/lib/server/interview-analysis-service";
+import { buildInterviewSummary, handleInterviewSessionTurnForAgent, getCurrentInterviewQuestionForAgent, startInterviewSessionForAgent, setInterviewServiceOverridesForTests } from "@/lib/server/interview-analysis-service";
 import { generateInterviewQuestions } from "@/lib/agent/tools/interview-tools";
 import { projectDurableInterviewEngineState } from "@/lib/agent/interview-session-state";
 import { GovernedToolAttemptExecutor, InMemoryToolAttemptStore } from "@/lib/agent/runtime/governed-tool-attempt";
@@ -63,7 +63,43 @@ describe("interview visible question binding", () => {
     expect((generated.uiPayload as { questions: { question: string }[] }).questions[0].question).toBe(state.currentQuestion.text);
     expect(state.currentQuestion.text).toBe(started.question);
     expect(generated.data).toMatchObject({ sessionId: "42", questionId: state.currentQuestion.id, readBackVerified: true });
-    expect(boundaries.llmRetry).toHaveBeenCalledTimes(1);
+    expect(boundaries.llmRetry).not.toHaveBeenCalled();
+  });
+
+  it("keeps the default intro question in the behavioral/self-introduction lane", async () => {
+    const started = await startInterviewSessionForAgent(principal, {
+      company: "合成公司", role: "业务流程产品助理", conversationId: 42, requestKey: "intro-binding", focus: "all",
+    });
+    const state = (await boundaries.sessions.get(42, principal.userId)).interview_state_json;
+    expect(started.phase).toBe("intro");
+    expect(state.currentQuestion).toMatchObject({ phase: "intro", type: "behavioral" });
+    expect(state.currentQuestion.text).toContain("介绍一下你自己");
+    expect(state.currentQuestion.id).toMatch(/^q_intro_/);
+    expect(boundaries.llmRetry).not.toHaveBeenCalled();
+  });
+
+  it("asks the candidate for a reverse question instead of another behavioral answer", async () => {
+    const started = await startInterviewSessionForAgent(principal, {
+      company: "合成公司", role: "业务流程产品助理", conversationId: 42, requestKey: "reverse-binding", focus: "reverse",
+    });
+    const state = (await boundaries.sessions.get(42, principal.userId)).interview_state_json;
+    expect(started.phase).toBe("reverse");
+    expect(state.currentQuestion).toMatchObject({ phase: "reverse", type: "reverse" });
+    expect(state.currentQuestion.text).toContain("向面试官了解");
+    expect(boundaries.llmRetry).not.toHaveBeenCalled();
+  });
+
+  it("includes fallback numeric scores in the durable recap", () => {
+    const session = {
+      answers: [
+        { question: "Q1", answer: "A1", score: 8, feedback: "F1", followups: [] },
+        { question: "Q2", answer: "A2", score: 6, feedback: "F2", followups: [] },
+      ],
+    } as unknown as Parameters<typeof buildInterviewSummary>[0];
+    const summary = buildInterviewSummary(session);
+    expect(summary).toContain("共记录 2 道回答");
+    expect(summary).toContain("2.8/4");
+    expect(summary).not.toContain("未评分");
   });
 
   it("starts behavioral practice at the requested phase before persisting the first question", async () => {

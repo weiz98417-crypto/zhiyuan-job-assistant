@@ -139,6 +139,15 @@ describe("IntentEnvelope (M2)", () => {
     expect(resolution.envelope.primaryTask).toBe("career_positioning_guidance");
   });
 
+  it("keeps an explicit application reminder request out of LLM clarification", async () => {
+    completeMock.mockResolvedValue({ text: llmReply("general_chat", "low"), modelUsed: "test" });
+    const resolution = await resolveIntentEnvelope({
+      content: "只为申请13创建两个提醒：2026-12-02 14:00 UTC+8、2026-12-03 13:30 UTC+8",
+    });
+    expect(resolution).toMatchObject({ kind: "resolved", source: "fast_path", envelope: { primaryTask: "general_chat", confidence: "high" } });
+    expect(completeMock).not.toHaveBeenCalled();
+  });
+
   it("low model confidence asks one precise question instead of guessing", async () => {
     completeMock.mockResolvedValue({ text: llmReply("jd_evaluation", "low"), modelUsed: "test" });
     const resolution = await resolveIntentEnvelope({ content: "帮我看一下这个" });

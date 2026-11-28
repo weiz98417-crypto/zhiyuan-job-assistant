@@ -2,6 +2,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { scanPortals } from "@/lib/agent/tools/action/scan-portals";
 import { projectToolResultForUser } from "@/lib/agent/surface-projection";
 import { routeAgentTask } from "@/lib/agent/task-routing";
+import { admitAgentRun } from "@/lib/agent/run-admission";
+import { jobDiscoveryInputFromCriteria, normalizeJobDiscoveryCriteria } from "@/lib/job-discovery-criteria";
+import { deriveIntentConstraints, mergeIntentConstraints } from "@/lib/agent/intent-constraints";
+import { createToolGateScope } from "@/lib/agent/runtime/run-gate";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -72,5 +76,93 @@ describe("FIX-12 job discovery criteria", () => {
     expect(replay.uiPayload).toEqual(persisted);
     const changed = await scanPortals.handler({ ...input, query: input.query.replace("20K", "25K") });
     expect(changed.uiPayload?.criteriaHash).not.toBe(persisted.criteriaHash);
+  });
+});
+
+describe("LF-22 discovery criteria completeness", () => {
+  const LIFECYCLE_MESSAGE = "帮我找已确认方向的岗位，杭州、税前月薪至少18K、正式全职，排除外包和劳务派遣，不接受固定996，先要约定数量。只整理条件，不改长期画像，不开始扫描。";
+
+  it("keeps conditions, keeps control phrases out of exclusions, and refuses an incomplete card", async () => {
+    const result = await scanPortals.handler({ query: LIFECYCLE_MESSAGE });
+    expect(result.uiPayload?.type).toBe("job_discovery_error");
+    expect((result.data as { needsInput?: boolean } | null)?.needsInput).toBe(true);
+    const criteria = result.uiPayload?.criteria as Record<string, unknown>;
+    expect(criteria).toMatchObject({
+      location: "杭州",
+      employment: { type: "full_time", formal: true },
+      titleNegative: ["外包", "劳务派遣", "固定996"],
+      operationConstraints: ["禁止保存画像", "禁止开始扫描"],
+      salary: { min: 18_000, max: null, currency: "CNY", period: "month", taxBasis: "pre_tax" },
+      maxResults: null,
+      titlePositive: [],
+    });
+    expect(Array.isArray(criteria.titleNegative) && (criteria.titleNegative as string[]).join("|")).not.toContain("画像");
+    expect(Array.isArray(criteria.titleNegative) && (criteria.titleNegative as string[]).join("|")).not.toContain("扫描");
+  });
+
+
+
+
+
+  it("does not inherit a prior scan approval into a later JD save", () => {
+    const previous = { writePolicy: "allowed" as const, noProfileWrite: false, noResumeWrite: false, noReferenceResumeWrite: false,
+      approvalAllWrites: true, approvalWriteDomains: ["resume" as const, "report" as const],
+      forbiddenWriteDomains: ["reference_resume", "report", "interview_session", "memory_candidate", "application"] as Array<"resume" | "resume_proposal" | "profile" | "reference_resume" | "report" | "file" | "job_search" | "interview_session" | "memory_candidate" | "application"> };
+    const content = "获取并保存 A 这份完整 JD，保留来源和原文。公司：杭州澄川协作科技有限公司（虚构）。岗位：业务流程产品助理。职责：访谈使用者并记录流程痛点；整理流程图和验收说明。任职要求：本科，2年以上业务运营或流程分析经历，会基础SQL。";
+    const merged = mergeIntentConstraints(previous, deriveIntentConstraints(content), content);
+    expect(merged.approvalAllWrites).toBeUndefined();
+    expect(merged.forbiddenWriteDomains || []).not.toContain("report");
+    const decision = admitAgentRun({ conversationId: 30, input: { content }, inheritedIntentConstraints: previous });
+    expect(decision.taskType).toBe("jd_evaluation");
+    expect(decision.contract?.routing?.allowedTools).toContain("evaluate_jd_full");
+  });
+
+  it("hashes gated args like their persisted JSONB shape", () => {
+    const withUndefined = { confirmed: true, titleKeyword: undefined, excludeKeyword: undefined, maxResults: 5 };
+    const persisted = JSON.parse(JSON.stringify(withUndefined));
+    expect(createToolGateScope("scan_portals", withUndefined, "high", { a: 1, b: undefined }))
+      .toBe(createToolGateScope("scan_portals", persisted, "high", { a: 1 }));
+  });
+
+  it("keeps untouched employment and salary qualifiers on a one-field edit", () => {
+    const prior = normalizeJobDiscoveryCriteria({
+      query: "找杭州的数据运营岗位，税前月薪至少18K，正式全职，排除外包和劳务派遣、固定996，最多5个",
+      titleKeywords: ["数据运营"], location: "杭州",
+    });
+    const edited = normalizeJobDiscoveryCriteria({
+      ...jobDiscoveryInputFromCriteria(prior),
+      query: "这次只把城市改成宁波，其余岗位、18K月薪底线、全职、非外包非派遣、非固定996和数量都不变。先展示新条件，确认后再搜。",
+    });
+    expect(edited.location).toBe("宁波");
+    expect(edited.employment).toEqual({ type: "full_time", formal: true });
+    expect(edited.salary).toEqual(prior.salary);
+    expect(edited.maxResults).toBe(5);
+    expect(edited.titlePositive).toEqual(["数据运营"]);
+    expect(edited.titleNegative).toEqual(prior.titleNegative);
+  });
+
+  it("releases an inherited read-only stance for a credential-bound confirmation", () => {
+    const decision = admitAgentRun({
+      conversationId: 600,
+      input: { content: `确认开始岗位发现 [条件凭据:${"a".repeat(64)}]` },
+      inheritedIntentConstraints: {
+        writePolicy: "forbidden",
+        noProfileWrite: false,
+        noResumeWrite: false,
+        noReferenceResumeWrite: false,
+      },
+    });
+    expect(decision.taskType).toBe("job_search");
+    expect(decision.contract?.routing?.intentConstraints?.writePolicy).toBe("allowed");
+    expect(decision.contract?.writeScope).toEqual(["job_search"]);
+    expect(decision.contract?.successCriteria).toEqual(expect.arrayContaining(["job discovery criteria confirmed"]));
+  });
+
+  it("treats 18K as a CNY monthly floor", async () => {
+    const result = await scanPortals.handler({ query: "杭州AI产品经理，税前月薪至少18K，最多5个" });
+    expect(result.uiPayload?.criteria).toMatchObject({
+      salary: { min: 18_000, max: null, currency: "CNY", period: "month", taxBasis: "pre_tax" },
+      maxResults: 5,
+    });
   });
 });
