@@ -56,6 +56,7 @@ dev-server*.log
 lan-dev*.log
 *.tsbuildinfo
 data/backups/
+data/agent-artifacts/
 MinerU-master/
 MinerU-master/.venv/
 MinerU-master/output/
@@ -131,6 +132,7 @@ openspec/changes/*
 # Local production packages and raw QA captures may contain personal content.
 /release-*.tar.gz
 /.private/
+/.scratch/
 
 # promptfoo red-team build artifacts (rebuilt via npm run eval:redteam:build)
 promptfoo/.build/
