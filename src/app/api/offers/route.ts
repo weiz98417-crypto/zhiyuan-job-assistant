@@ -4,6 +4,7 @@ import { getDataRepositories } from "@/lib/data-repositories";
 import { offerReadBackMatches } from "@/lib/offer-persistence-verifier";
 import { AgentWriteAuthorizationError, assertInteractiveWriteRequest } from "@/lib/server/agent-write-authorization";
 import { ApplicationInputError } from "@/lib/application-validation";
+import { validateOfferInput } from "@/lib/offer-input-validation";
 
 export async function GET() {
   try {
@@ -24,6 +25,7 @@ export async function POST(request: Request) {
     const user = await getCurrentUser();
     const body = await request.json();
     assertInteractiveWriteRequest(body);
+    validateOfferInput(body);
     const { company, role } = body;
 
     if (!company || !role) {

@@ -3,6 +3,7 @@ import { getCurrentUser } from "@/lib/auth";
 import { getDataRepositories } from "@/lib/data-repositories";
 import { offerReadBackMatches } from "@/lib/offer-persistence-verifier";
 import { ApplicationInputError } from "@/lib/application-validation";
+import { validateOfferInput } from "@/lib/offer-input-validation";
 
 interface RouteContext {
   params: Promise<{ id: string }>;
@@ -38,6 +39,7 @@ export async function PUT(request: Request, context: RouteContext) {
     }
 
     const body = await request.json();
+    validateOfferInput(body);
     if (!body.company || !body.role) {
       return NextResponse.json({ success: false, error: "company and role are required" }, { status: 400 });
     }
