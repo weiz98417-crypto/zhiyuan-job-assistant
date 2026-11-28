@@ -27,7 +27,7 @@ const MAX_MIN_RATIO = 8;
 /** 命中点附近必须出现薪资语境词，否则视为非薪资数字 */
 const SALARY_CONTEXT_RE = /薪资|月薪|年薪|待遇|薪水|报酬|底薪|salary|薪|元|RMB/i;
 
-const K_RE = /(\d+(?:\.\d+)?)\s*[-~—–至]\s*(\d+(?:\.\d+)?)\s*[kK千]/g;
+const K_RE = /(\d+(?:\.\d+)?)\s*[kK千]?\s*[-~—–至]\s*(\d+(?:\.\d+)?)\s*[kK千]/g;
 const WAN_RE = /(\d+(?:\.\d+)?)\s*[-~—–至]\s*(\d+(?:\.\d+)?)\s*万/g;
 const YUAN_MONTH_RE = /(\d{4,6})\s*[-~—–至]\s*(\d{4,6})\s*元?\s*[\/每]?\s*月/g;
 const SINGLE_K_RE = /(\d+(?:\.\d+)?)\s*[kK千](?:\s*[\/每]?\s*月)?/g;

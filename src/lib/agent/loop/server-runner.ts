@@ -544,6 +544,12 @@ function estimateTokens(messages: { role: string; content: string }[]): number {
 // failure prefixes so the transcript projection keeps them.
 const LOOP_FAILURE_SAFE_REPLY = "这次任务暂时没能完成。请补充更具体的信息或换个方式描述需求，我会继续帮你处理。";
 const LOOP_DENIAL_SAFE_REPLY = "当前操作超出了已授权的范围。请告诉我你希望如何继续，或补充必要的授权信息。";
+export function resolvePastedJDEvaluationText(content: string): string {
+  const text = content.trim();
+  if (text.length < 50 || /^https?:\/\/\S+$/i.test(text)) return "";
+  return text;
+}
+
 export async function* agentLoopServer(opts: {
   agent?: AgentDefinition;
   systemPrompt: string;
@@ -631,11 +637,12 @@ export async function* agentLoopServer(opts: {
   const latestUserMessage = messages.findLast((message) => message.role === "user" && !message.content.trim().startsWith("<!--"));
   const boundJD = taskContract?.taskType === "jd_evaluation" && opts.attachmentMaterial?.intake.documentType === "jd"
     ? opts.attachmentMaterial : null;
-  const currentJDText = boundJD?.intake.extractedText.trim() || "";
+  const currentJDText = boundJD?.intake.extractedText.trim()
+    || resolvePastedJDEvaluationText(latestUserMessage?.content || "");
   const currentJDImages = taskContract?.taskType === "jd_evaluation"
     ? (boundJD?.images || latestUserMessage?.images || []).filter((image) => image.startsWith("data:image/")).slice(0, 5)
     : [];
-  const prioritizeCurrentJDImage = currentJDImages.length > 0
+  const prioritizeCurrentJDInput = (currentJDImages.length > 0 || currentJDText.length >= 50)
     && !messages.some((message) => message.content.includes("[VERIFIED_TOOL_FACT tool=evaluate_jd_full]"));
   const state: LoopState = {
     iteration: 0,
@@ -711,10 +718,10 @@ export async function* agentLoopServer(opts: {
           arguments: JSON.stringify(frozenToolCall.args),
         }];
         frozenToolCall = undefined;
-      } else if (state.iteration === 1 && prioritizeCurrentJDImage) {
+      } else if (state.iteration === 1 && prioritizeCurrentJDInput) {
         thinkText = "";
         toolCalls = [{
-          id: "current-jd-image",
+          id: currentJDImages.length > 0 ? "current-jd-image" : "current-jd-text",
           name: "evaluate_jd_full",
           arguments: JSON.stringify(currentJDText ? { jd_text: currentJDText } : { images: currentJDImages }),
         }];
