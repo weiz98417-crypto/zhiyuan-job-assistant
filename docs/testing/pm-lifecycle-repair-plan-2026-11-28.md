@@ -13,7 +13,7 @@
 |---|---|---|---|
 | Next | 16.4.6（Turbopack 默认构建） | 16.4.6 精确 | 不动 |
 | React | 19.2.4 | 19.2.4 精确 | 不动 |
-| playwright | 1.65.1（要求 Chromium 1243） | ^1.59.1 / lock 1.60.0 / 本机缓存 1255 | **pin 回 1.60.0**（Q8=A1） |
+| playwright | 1.65.1（要求 Chromium 1243） | ^1.59.1 / lock 1.60.0 / 本机旧缓存 1255 | **pin 1.60.0 + 安装其实际要求的 Chromium 1223**（Q8=A1，实测校正） |
 | @ai-sdk/openai-compatible | 3.0.96（幽灵依赖） | 未声明 | 写入 devDependencies 3.0.96 |
 
 关键事实：
@@ -33,8 +33,8 @@
 | Q4 | 校验边界 | 月薪 >0 ≤1,000,000；薪月 1–24 整数；奖金 ≥0、奖金月数 0–24；未知字段严格 400 |
 | Q5 | 节奏 | 按 Wave 批量修→批量验→汇报→确认 commit；F-01/F-11 单独先汇报 |
 | Q6 | 真实模型预算 | 最少 2 次全链：F-05 修复后 10 题面试 1 次；最终新 owner 全生命周期 1 次 |
-| Q7 | F-11 路线 | 迁 `.scratch` + 归档 `.private` 深层历史为 zip；干净 worktree 兜底；**不用 --webpack 回退** |
-| Q8 | 依赖漂移 | playwright pin 1.60.0（配 Chromium 1255）；@ai-sdk/openai-compatible@3.0.96 入 devDep；npm install 对齐 |
+| Q7 | F-11 路线 | 迁 `.scratch` + `.private` 保浅层、深层证据原样迁出根；干净 worktree 兜底；**不用 --webpack 回退** |
+| Q8 | 依赖漂移 | playwright pin 1.60.0（实测要求 Chromium 1223，已安装）；@ai-sdk/openai-compatible@3.0.96 入 devDep；npm install 对齐 |
 | Q9 | 基线粒度 | 4–6 个功能域提交；跨域文件整归主域，不做 hunk 拆分；清单先给用户过目 |
 | Q10 | F-05 上限 | 绑定层修复为限；需重写状态机则停手汇报，不擅自扩大 |
 | Q11 | F-03 链路 | Gate 驱动：授权意图→候选事实入 Gate→逐条确认→既有写域落库→独立读回 |
@@ -64,7 +64,7 @@
 ### 2.2 依赖正式化（Q8=A1，随 F-11 同组提交）
 
 1. package.json：`playwright` 改精确 `1.60.0`；devDependencies 加 `@ai-sdk/openai-compatible: 3.0.96`。
-2. `npm install` 对齐 node_modules 与 lock；验证 chromium-1255 配套（`npx playwright install --dry-run`）。
+2. `npm install` 对齐 node_modules 与 lock；`npx playwright install --dry-run` 实测 1.60.0 要求 Chromium 1223（handoff 的 1255 记录有误），执行 `npx playwright install chromium` 安装配套浏览器。
 3. 跑一次 harness smoke 确认 e2e 可启动。
 
 ### 2.3 F-01 Offer 评估清空数据（P0，第二个单独汇报点）
@@ -500,9 +500,9 @@ Synthesized from this review's findings. Each task derives from a specific findi
   - Files: .scratch/、.private/ 历史子目录（只移动/打包，不读私钥）
   - Verify: npm run build:production 连续两次
 - [ ] **T3 (P1, human: ~30min / CC: ~5min)** — 依赖 — playwright pin 1.60.0 + openai-compatible 3.0.96 devDep
-  - Surfaced by: Q8 + 1243/1255 不匹配取证
+  - Surfaced by: Q8 + 1243/1223 实测配套校正
   - Files: package.json、package-lock.json
-  - Verify: npm install 后 e2e harness smoke + chromium-1255 配套
+  - Verify: npm install 后 e2e harness smoke + Chromium 1223 配套
 - [ ] **T4 (P0, human: ~4h / CC: ~40min)** — offer — F-01 insert-only + 非破坏合并 + compare 非 null 门 + 薪月正则 1–24
   - Surfaced by: AR-1/AR-5/R2（D3）
   - Files: src/lib/server/offer-agent-service.ts、src/lib/data-repositories.ts、src/app/compare/page.tsx、src/lib/offer-conditions.ts

@@ -8,7 +8,7 @@
     "prestart": "node scripts/check-postgres-cutover.mjs --strict",
     "build": "next build",
     "build:worker": "node scripts/build-agent-worker.mjs",
-    "build:production": "npm run build && npm run build:worker",
+    "build:production": "node scripts/check-qa-artifact-depth.mjs && npm run build && npm run build:worker",
     "build:railway": "PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 PUPPETEER_SKIP_CHROMIUM_DOWNLOAD=1 next build",
     "start": "next start",
     "lint": "eslint",
@@ -99,7 +99,7 @@
     "next": "16.4.6",
     "pdf-parse": "^2.4.5",
     "pg": "^8.21.0",
-    "playwright": "^1.59.1",
+    "playwright": "1.60.0",
     "react": "19.2.4",
     "react-dom": "19.2.4",
     "react-markdown": "^10.1.0",
@@ -111,6 +111,7 @@
     "thinking-orbs": "^0.3.1"
   },
   "devDependencies": {
+    "@ai-sdk/openai-compatible": "3.0.96",
     "@e2e-dev/web": "0.14.0",
     "@tailwindcss/postcss": "^4",
     "@testing-library/react": "^16.3.3",

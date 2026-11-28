@@ -33,15 +33,15 @@
 - F：F-11；Wave：W0；依赖：C00；**单独汇报点**
 - Spec：
   - `npm run build:production` 连续两次通过；构建不再扫描测试证据深目录
-  - playwright 精确 1.60.0（配 Chromium 1255）；@ai-sdk/openai-compatible 3.0.96 入 devDep；node_modules 与 lock 一致
+  - playwright 精确 1.60.0（实测要求 Chromium 1223，handoff 的 1255 记录有误）；@ai-sdk/openai-compatible 3.0.96 入 devDep；node_modules 与 lock 一致
   - 活动 harness（qa-pm-lifecycle-20261127）原地可用；fix17-session-auth/fix22-auth-ttl 两测试引用的浅层文件保留
 - Tasks：
   0. **环境恢复**（Q13.6）：pg_ctl 启动 45441 → docker start qa-pm-lifecycle-redis-20261127 → build:worker → launch dev/worker/chrome → preflight（handoff §6）
   1. `.scratch`（853 文件）整体迁出根 → `C:/Users/Admin/Documents/求职/qa-scratch-archive/`（只移动，不读私钥内容）
-  2. `.private` 归档（审计修正 H，统一规则）：**每个历史目录保留浅层 harness 文件（credentials.json/config/脚本），只打包深层证据子目录 zip 移出根**——25 个 scripts、26 个根 e2e config、fix17-session-auth/fix22-auth-ttl 两测试的引用全部存活。深目录病灶：fix01-postgres(46956)、spec40(36996)、fix22(28680)、fix19(10955)、fix21(9007)、fix17(8189)、fix23(7169)、production-rerun-suite(5305)、next-before-0130(4919)、production-rerun-20261015(4922)、fix01-baseline、fix12-baseline、fix14、fix16、fix18、fix20 等；**活动 harness qa-pm-lifecycle-20261127 整体原地不动**
+  2. `.private` 归档（审计修正 H，统一规则）：**每个历史目录保留浅层 harness 文件（credentials.json/config/脚本），深层证据子目录同盘原样 rename 到根外 `qa-private-archives/raw/`（不压缩、可逆）**——25 个 scripts、26 个根 e2e config、fix17-session-auth/fix22-auth-ttl 两测试的引用全部存活。深目录病灶：fix01-postgres(46956)、spec40(36996)、fix22(28680)、fix19(10955)、fix21(9007)、fix17(8189)、fix23(7169)、production-rerun-suite(5305)、next-before-0130(4919)、production-rerun-20261015(4922)、fix01-baseline、fix12-baseline、fix14、fix16、fix18、fix20 等；**活动 harness qa-pm-lifecycle-20261127 整体原地不动**
   3. 归档后跑 fix17-session-auth/fix22-auth-ttl + 抽查一个历史 verify 脚本/根 e2e config 的引用路径确认未断
   4. package.json：playwright `1.60.0` 精确；devDeps 加 `@ai-sdk/openai-compatible: 3.0.96`；`npm install`
-  5. `npx playwright install --dry-run` 核对 chromium-1255；harness smoke
+  5. `npx playwright install --dry-run` 实测核对 Chromium 1223；`npx playwright install chromium` 安装；harness smoke
   6. build:production ×2；失败则兜底干净 worktree（Q7=B）
   7. **回归守卫**（handoff F-11 回归要求）：新增 build 前根内忽略目录深度/文件数阈值检查脚本（或干净 worktree 构建门禁），防深目录复发
 - Tests：`npx vitest run src/__tests__/fix17-session-auth.test.ts src/__tests__/fix22-auth-ttl.test.ts`（文件名以实际为准）；build ×2；守卫脚本自测
@@ -230,7 +230,7 @@
   - 健康评分同口径重算+delta（基线 61/100，Functional 20/100）
   - F-01–F-16 green 证据齐备，首败未覆盖
 - Tasks：
-  1. build:production + **生产模式起服务**（审计补遗 E：launch.mjs 已知仅 dev/worker/chrome；先核实有无 prod 模式，无则扩展或手动 `next start -p 38085` + runtime env 注入，preflight 验证）
+  1. build:production + **生产模式起服务**（审计补遗 E 已核实：`launch.mjs web` 原生支持 `next start`，用其启动 38085；preflight 验证）
   2. 全链真实模型跑通（含面试 10 题+复盘）
   3. 数据审计 SQL + 健康分重算
   4. 汇总 green 证据索引 + 修复报告（delta、遗留、环境噪声清单）
