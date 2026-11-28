@@ -159,6 +159,13 @@ export function buildRequiredOfferComparisonToolCall(input: {
   return { id: `forced-compare-offers-${Date.now()}`, name: "compare_offers_deep", arguments: JSON.stringify({ offerIds: [Number(ids[1]), Number(ids[2])] }) };
 }
 
+function extractOfferReportId(text: string): number | null {
+  const match = text.match(/\bofferReportId\s*[=:：]\s*(\d+)/i)
+    || text.match(/(?:Offer|录用|谈薪)\s*报告\s*#?\s*(\d+)/i);
+  const value = Number(match?.[1]);
+  return Number.isInteger(value) && value > 0 ? value : null;
+}
+
 export function buildRequiredOfferHRQuestionListToolCall(input: {
   contract?: AgentTaskContract | null;
   userText: string;
@@ -171,7 +178,7 @@ export function buildRequiredOfferHRQuestionListToolCall(input: {
   if (!/generate_offer_hr_question_list/i.test(input.userText)) return null;
   if (input.successfulTools.has("generate_offer_hr_question_list")) return null;
   if (Array.isArray(input.allowedTools) && !input.allowedTools.includes("generate_offer_hr_question_list")) return null;
-  const reportId = input.userText.match(/(?:offerReportId|reportId|报告)\s*[=:：]?\s*(\d+)/i)?.[1];
+  const reportId = extractOfferReportId(input.userText);
   if (!reportId) return null;
   return { id: `forced-offer-hr-questions-${Date.now()}`, name: "generate_offer_hr_question_list", arguments: JSON.stringify({ offerReportId: Number(reportId) }) };
 }
@@ -188,7 +195,7 @@ export function buildRequiredOfferNegotiationStrategyToolCall(input: {
   if (!/generate_offer_negotiation_strategy/i.test(input.userText)) return null;
   if (input.successfulTools.has("generate_offer_negotiation_strategy")) return null;
   if (Array.isArray(input.allowedTools) && !input.allowedTools.includes("generate_offer_negotiation_strategy")) return null;
-  const reportId = input.userText.match(/(?:offerReportId|reportId|报告)\s*[=:：]?\s*(\d+)/i)?.[1];
+  const reportId = extractOfferReportId(input.userText);
   if (!reportId) return null;
   return { id: `forced-offer-negotiation-${Date.now()}`, name: "generate_offer_negotiation_strategy", arguments: JSON.stringify({ offerReportId: Number(reportId) }) };
 }
@@ -340,7 +347,7 @@ export function buildRequiredOfferReportToolCall(input: {
   if (!["query", "explain"].includes(input.contract.operation || "")) return null;
   if (input.successfulTools.has("read_offer_report")) return null;
   if (Array.isArray(input.allowedTools) && !input.allowedTools.includes("read_offer_report")) return null;
-  const reportId = input.userText.match(/(?:offerReportId\s*[=:：]\s*|报告\s*#?\s*)(\d+)/i)?.[1];
+  const reportId = extractOfferReportId(input.userText);
   if (!reportId || !Number.isInteger(Number(reportId)) || Number(reportId) <= 0) return null;
   return {
     id: `forced-read-offer-report-${Date.now()}`,

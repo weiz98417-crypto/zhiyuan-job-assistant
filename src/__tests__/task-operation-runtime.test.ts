@@ -146,6 +146,17 @@ describe("task operations through the durable Worker", () => {
     expect(turn.messages.at(-1)?.content).not.toContain("没能读出这份 Offer");
   });
 
+  it("delivers successful negotiation and HR tools without falling back to a missing-Offer error", async () => {
+    const turn = await runTurn("读取 Offer报告3，生成谈薪策略和HR问题清单，不修改Offer。", async function* () {
+      yield { type: "tool_result", name: "generate_offer_negotiation_strategy", success: true, result: "策略已生成", data: { reportId: 3, targetAsks: ["明确奖金保证"], fallbackAsks: ["提高公积金基数"] } };
+      yield { type: "tool_result", name: "generate_offer_hr_question_list", success: true, result: "清单已生成", data: { reportId: 3, questions: ["奖金是否保证发放？"] } };
+      yield { type: "text", content: "优先谈明确奖金保证；HR 请确认奖金是否保证发放。" };
+    });
+    expect(turn.result?.status).toBe("succeeded");
+    expect(turn.messages.at(-1)?.content).toContain("明确奖金保证");
+    expect(turn.messages.at(-1)?.content).not.toContain("没能读出这份 Offer");
+  });
+
   it("requires a real Offer correction read-back instead of accepting a text-only claim", async () => {
     const prior = admitAgentRun({ conversationId: 68, input: { content: "请只预览 offerId=2 的 A-CORRECTION-v2，不要写入。" } }).contract!;
     const sourceText = "请只预览 offerId=2 的 A-CORRECTION-v2，试用期工资比例80%→100%，不要写入。";
