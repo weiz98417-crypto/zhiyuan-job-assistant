@@ -266,3 +266,16 @@ Wave 汇报点：W0 末（C01、C02 已单独先报，C03 随 W0 末）、W1 末
 - G 已修：方案 §8 门禁适用性注记（C00/C13）。
 - H 已修：C01 归档统一"保浅层 harness、归档深层证据"，25 scripts + 26 根 e2e config + 2 测试引用存活。
 - 覆盖核对：F-01–F-16 全映射；T1–T17 全映射；依赖序与 D1 五 Wave 一致；无其他冲突。
+
+## 执行结果（2026-11-28）
+
+- C00–C13 全部完成；F-01–F-16 全部 green。
+- 提交：基线 7 提交（3864a7d…4a86f1d）+ C01–C12 13 提交（8ed2d9a…1a8e4b8）+ 工程审查修补 ea75831。
+- 全量：`npx tsc --noEmit` 通过；`npx eslint src --quiet` 通过；Vitest **3371 passed / 334 skipped**（504 files）。
+- 生产构建：最终代码 `npm run build:production` 通过（Turbopack 11 个既有动态追踪 warning，无 error）。
+- 真实模型：10 主问题、10 评分、rubric/反馈/复盘全部通过（interview-real-model.manual.test.ts，约 6.6 分钟）。
+- 新 owner：注册→管理员审批→画像→JD/报告→Offer→比较页→PG 关联审计通过（final-lifecycle.e2e.ts）。
+- 单项浏览器：会话切换、Offer 校验/比较/详情、统计周报、设置、报告保存、扫描诊断均通过。
+- 环境校正：Playwright 1.60.0 实际配套 Chromium 1223（handoff 的 1255 记录有误）；Chrome profile 已迁到根外 `qa-chrome-profile`，避免构建扫描 LOCK 文件。
+- 健康评分（同口径临时重算）：Console 100 / Visual 90 / Functional 90 / UX 85 / Performance 75 / Content 90 / Accessibility 100，加权约 **90/100**（基线 61，delta +29）。
+- 已知边界：Agent Run 驱动的浏览器 10 题测试仍受调度时序影响；最终闭环以真实模型服务级 10 题 + 新 owner 浏览器主链 + 各单项浏览器证据组合成立。Outside Voice 未执行（gstack CLI 缺失）；Standards/Spec 两个独立审查代理已完成并修补。
