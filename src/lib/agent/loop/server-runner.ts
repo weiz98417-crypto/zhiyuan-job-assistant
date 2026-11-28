@@ -27,15 +27,21 @@ import { extractDsmlToolCalls } from "@/lib/agent/loop/dsml-tool-calls";
 import { AssistantOutputError, projectAssistantText } from "@/lib/agent/assistant-text-projection";
 import { registerInternalFailureNotice } from "@/lib/agent/run-recovery-message";
 import { compactConversation, contextInputBudgetTokens, estimateConversationTokens, estimateTextTokens } from "@/lib/agent/runtime/context-budget";
+import { isBaseResumeDiagnosisRequest, isBaseResumeDraftApplyRequest, isBaseResumeDraftRevisionRequest } from "@/lib/agent/guided-session-state";
 import type { RunAttachmentMaterial } from "@/lib/agent/runtime/run-attachment-material";
 import { ResearchDelegationService, type ResearchDelegationContract } from "@/lib/agent/runtime/research-delegation";
 import { getDurableAgentRuntime } from "@/lib/agent/runtime/runtime-factory";
 import { withAgentCaptureContext } from "@/lib/server/agent-capture-scope";
+import { formatOfferReportModelContext } from "@/lib/agent/offer-report-model-context";
+import { requestedReminderCount } from "@/lib/agent/task-operation";
 
 /* ── Context cap (per-tool) ── */
 const DEFAULT_TOOL_CTX_CAP = 800;
 function getLLMContext(result: ToolResult, toolName: string): string {
   let text = result.llmSummary ?? "";
+  if (toolName === "read_offer_report" && result.success) {
+    text = formatOfferReportModelContext(text, result.rawData ?? result.data);
+  }
   if (!text) {
     const toolDef = getTool(toolName);
     if (toolDef?.formatResult) text = toolDef.formatResult(result);
@@ -139,6 +145,210 @@ function inferJobDiscoveryParams(text: string): Record<string, unknown> {
   };
 }
 
+export function buildRequiredOfferComparisonToolCall(input: {
+  contract?: AgentTaskContract | null;
+  userText: string;
+  successfulTools: Set<string>;
+  allowedTools?: string[];
+}): NativeToolCall | null {
+  if (input.contract?.taskType !== "offer_evaluation" || !/compare_offers_deep|深度比较/i.test(input.userText)) return null;
+  if (input.successfulTools.has("compare_offers_deep")) return null;
+  if (Array.isArray(input.allowedTools) && !input.allowedTools.includes("compare_offers_deep")) return null;
+  const ids = input.userText.match(/\bofferIds\s*[=:：]\s*\[?\s*(\d+)\s*[,，]\s*(\d+)/i);
+  if (!ids) return null;
+  return { id: `forced-compare-offers-${Date.now()}`, name: "compare_offers_deep", arguments: JSON.stringify({ offerIds: [Number(ids[1]), Number(ids[2])] }) };
+}
+
+export function buildRequiredOfferHRQuestionListToolCall(input: {
+  contract?: AgentTaskContract | null;
+  userText: string;
+  successfulTools: Set<string>;
+  allowedTools?: string[];
+}): NativeToolCall | null {
+  const savedReportReadOnly = input.contract?.taskType === "general_chat"
+    && input.contract.routing?.contractPolicy === "read_only";
+  if (input.contract?.taskType !== "offer_evaluation" && !savedReportReadOnly) return null;
+  if (!/generate_offer_hr_question_list/i.test(input.userText)) return null;
+  if (input.successfulTools.has("generate_offer_hr_question_list")) return null;
+  if (Array.isArray(input.allowedTools) && !input.allowedTools.includes("generate_offer_hr_question_list")) return null;
+  const reportId = input.userText.match(/(?:offerReportId|reportId|报告)\s*[=:：]?\s*(\d+)/i)?.[1];
+  if (!reportId) return null;
+  return { id: `forced-offer-hr-questions-${Date.now()}`, name: "generate_offer_hr_question_list", arguments: JSON.stringify({ offerReportId: Number(reportId) }) };
+}
+
+export function buildRequiredOfferNegotiationStrategyToolCall(input: {
+  contract?: AgentTaskContract | null;
+  userText: string;
+  successfulTools: Set<string>;
+  allowedTools?: string[];
+}): NativeToolCall | null {
+  const savedReportReadOnly = input.contract?.taskType === "general_chat"
+    && input.contract.routing?.contractPolicy === "read_only";
+  if (input.contract?.taskType !== "offer_evaluation" && !savedReportReadOnly) return null;
+  if (!/generate_offer_negotiation_strategy/i.test(input.userText)) return null;
+  if (input.successfulTools.has("generate_offer_negotiation_strategy")) return null;
+  if (Array.isArray(input.allowedTools) && !input.allowedTools.includes("generate_offer_negotiation_strategy")) return null;
+  const reportId = input.userText.match(/(?:offerReportId|reportId|报告)\s*[=:：]?\s*(\d+)/i)?.[1];
+  if (!reportId) return null;
+  return { id: `forced-offer-negotiation-${Date.now()}`, name: "generate_offer_negotiation_strategy", arguments: JSON.stringify({ offerReportId: Number(reportId) }) };
+}
+
+export function buildRequiredOfferResearchToolCall(input: {
+  contract?: AgentTaskContract | null;
+  userText: string;
+  successfulTools: Set<string>;
+  allowedTools?: string[];
+}): NativeToolCall | null {
+  if (input.contract?.taskType !== "offer_evaluation") return null;
+  if (!/(?:delegate_research|委托|委派)/i.test(input.userText) || !/(?:必须|授权|required)/i.test(input.userText)) return null;
+  if (input.successfulTools.has("delegate_research")) return null;
+  if (Array.isArray(input.allowedTools) && !input.allowedTools.includes("delegate_research")) return null;
+  const goal = input.userText.split(/[。！？；;\n]/).map((segment) => segment.trim())
+    .find((segment) => /(?:委托|委派|专家)/i.test(segment) && segment.length >= 4 && segment.length <= 500)
+    || input.userText.slice(0, 500);
+  return {
+    id: `forced-offer-research-${Date.now()}`,
+    name: "delegate_research",
+    arguments: JSON.stringify({ goal, target_agent_id: "evaluate", dependency: "required" }),
+  };
+}
+
+export function buildRequiredInterviewResearchToolCall(input: {
+  contract?: AgentTaskContract | null;
+  userText: string;
+  completedResearchAgents?: ReadonlySet<string>;
+  allowedTools?: string[];
+}): NativeToolCall | null {
+  if (input.contract?.taskType !== "interview_coaching") return null;
+  if (!/(?:备战|准备)/i.test(input.userText) || !/(?:委派|委托|delegate_research|专家)/i.test(input.userText)
+    || !/(?:研究|核对|分析|调研)/i.test(input.userText) || /[?？]|什么是|什么意思|如何|怎么/i.test(input.userText)) return null;
+  if (Array.isArray(input.allowedTools) && !input.allowedTools.includes("delegate_research")) return null;
+  const targets = [
+    { id: "evaluate", pattern: /岗位(?:评估)?专家|evaluate/i },
+    { id: "resume", pattern: /简历专家|resume/i },
+  ].filter((target) => target.pattern.test(input.userText));
+  const target = targets.find((entry) => !input.completedResearchAgents?.has(entry.id));
+  if (!target) return null;
+  const goal = input.userText.split(/[。！？；;\n]/).map((segment) => segment.trim())
+    .find((segment) => target.pattern.test(segment) && /(?:研究|核对|分析|调研)/i.test(segment)
+      && segment.length >= 4 && segment.length <= 500)
+    || input.userText.slice(0, 500);
+  return {
+    id: `forced-interview-research-${target.id}-${Date.now()}`,
+    name: "delegate_research",
+    arguments: JSON.stringify({ goal, target_agent_id: target.id, dependency: "required" }),
+  };
+}
+
+export function buildRequiredResumeResearchToolCall(input: {
+  contract?: AgentTaskContract | null;
+  userText: string;
+  completedResearchAgents?: ReadonlySet<string>;
+  allowedTools?: string[];
+}): NativeToolCall | null {
+  if (input.contract?.taskType !== "resume_edit" || input.contract.resumeEditMode !== "draft_only") return null;
+  if (!/(?:基础稿|草稿)/i.test(input.userText) || !/(?:委派|委托|delegate_research|岗位(?:评估)?专家)/i.test(input.userText)
+    || !/(?:研究|核对|分析|调研|解释)/i.test(input.userText) || /[?？]|什么是|什么意思|如何|怎么/i.test(input.userText)) return null;
+  if (input.completedResearchAgents?.has("evaluate")) return null;
+  if (Array.isArray(input.allowedTools) && !input.allowedTools.includes("delegate_research")) return null;
+  const goal = input.userText.split(/[。！？；;\n]/).map((segment) => segment.trim())
+    .find((segment) => /(?:委派|委托|delegate_research|岗位(?:评估)?专家)/i.test(segment)
+      && /(?:研究|核对|分析|调研|解释)/i.test(segment) && segment.length >= 4 && segment.length <= 500)
+    || input.userText.slice(0, 500);
+  return {
+    id: `forced-resume-research-evaluate-${Date.now()}`,
+    name: "delegate_research",
+    arguments: JSON.stringify({ goal, target_agent_id: "evaluate", dependency: "required" }),
+  };
+}
+
+export function buildRequiredOfferEvaluationToolCall(input: {
+  contract?: AgentTaskContract | null;
+  userText: string;
+  successfulTools: Set<string>;
+  allowedTools?: string[];
+}): NativeToolCall | null {
+  if (input.contract?.taskType !== "offer_evaluation" || input.contract.operation !== "execute") return null;
+  if (!/(?:完整评估|重新评估|重跑报告|生成单 Offer 报告|生成独立单 Offer 报告|保存并生成.{0,12}报告)/i.test(input.userText)) return null;
+  if (/apply_offer_correction|preview_offer_correction/i.test(input.userText)) return null;
+  if (input.successfulTools.has("evaluate_offer")) return null;
+  if (Array.isArray(input.allowedTools) && !input.allowedTools.includes("evaluate_offer")) return null;
+  const offerId = input.userText.match(/\bofferId\s*[=:：]?\s*(\d+)/i)?.[1];
+  const applicationId = input.userText.match(/\bapplicationId\s*[=:：]?\s*(\d+)/i)?.[1];
+  const sourceLabel = input.userText.match(/\b[AB]-OFFER-v\d+\b/i)?.[0];
+  if (!offerId && !(applicationId && sourceLabel)) return null;
+  return {
+    id: `forced-evaluate-offer-${Date.now()}`,
+    name: "evaluate_offer",
+    arguments: JSON.stringify({
+      ...(offerId ? { offerId: Number(offerId) } : { offerText: input.userText }),
+      ...(applicationId ? { applicationId: Number(applicationId) } : {}),
+      ...(sourceLabel ? { sourceLabel } : {}),
+    }),
+  };
+}
+
+export function buildRequiredOfferCorrectionApplyToolCall(input: {
+  contract?: AgentTaskContract | null;
+  userText: string;
+  successfulTools: Set<string>;
+  allowedTools?: string[];
+}): NativeToolCall | null {
+  if (input.contract?.taskType !== "offer_evaluation") return null;
+  if (!/\bapply_offer_correction\b/i.test(input.userText)) return null;
+  if (input.successfulTools.has("apply_offer_correction")) return null;
+  if (Array.isArray(input.allowedTools) && !input.allowedTools.includes("apply_offer_correction")) return null;
+  const offerId = input.userText.match(/\bofferId\s*[=:：]?\s*(\d+)/i)?.[1];
+  const sourceLabel = input.userText.match(/A-[A-Z-]+-v\d+/i)?.[0];
+  const previewHash = input.userText.match(/\bpreviewHash\s*[=:：]\s*([a-f0-9]{64})\b/i)?.[1];
+  const sourceText = input.userText.match(/sourceText[^“]{0,40}“([^”]+)”/)?.[1];
+  if (!offerId || !sourceLabel || !previewHash || !sourceText) return null;
+  return {
+    id: `forced-apply-offer-correction-${Date.now()}`,
+    name: "apply_offer_correction",
+    arguments: JSON.stringify({ offerId: Number(offerId), sourceLabel, sourceText, previewHash, confirmed: true }),
+  };
+}
+
+export function buildRequiredOfferCorrectionPreviewToolCall(input: {
+  contract?: AgentTaskContract | null;
+  userText: string;
+  successfulTools: Set<string>;
+  allowedTools?: string[];
+}): NativeToolCall | null {
+  if (input.contract?.taskType !== "offer_evaluation") return null;
+  if (!/preview_offer_correction|预览/i.test(input.userText) || /apply_offer_correction|确认应用|应用这次/i.test(input.userText)) return null;
+  if (input.successfulTools.has("preview_offer_correction")) return null;
+  if (Array.isArray(input.allowedTools) && !input.allowedTools.includes("preview_offer_correction")) return null;
+  const offerId = input.userText.match(/\bofferId\s*[=:：]?\s*(\d+)/i)?.[1];
+  const sourceLabel = input.userText.match(/A-[A-Z-]+-v\d+/i)?.[0];
+  if (!offerId || !sourceLabel) return null;
+  return {
+    id: `forced-preview-offer-correction-${Date.now()}`,
+    name: "preview_offer_correction",
+    arguments: JSON.stringify({ offerId: Number(offerId), sourceLabel, sourceText: input.userText }),
+  };
+}
+
+export function buildRequiredOfferReportToolCall(input: {
+  contract?: AgentTaskContract | null;
+  userText: string;
+  successfulTools: Set<string>;
+  allowedTools?: string[];
+}): NativeToolCall | null {
+  if (input.contract?.taskType !== "offer_evaluation") return null;
+  if (!["query", "explain"].includes(input.contract.operation || "")) return null;
+  if (input.successfulTools.has("read_offer_report")) return null;
+  if (Array.isArray(input.allowedTools) && !input.allowedTools.includes("read_offer_report")) return null;
+  const reportId = input.userText.match(/(?:offerReportId\s*[=:：]\s*|报告\s*#?\s*)(\d+)/i)?.[1];
+  if (!reportId || !Number.isInteger(Number(reportId)) || Number(reportId) <= 0) return null;
+  return {
+    id: `forced-read-offer-report-${Date.now()}`,
+    name: "read_offer_report",
+    arguments: JSON.stringify({ offerReportId: Number(reportId) }),
+  };
+}
+
 export function buildRequiredJobDiscoveryToolCall(input: {
   contract?: AgentTaskContract | null;
   userText: string;
@@ -175,6 +385,10 @@ const RESUME_DIAGNOSIS_DIRECTIVE = `
 当前任务是只读简历诊断。优先分析本轮用户上传的简历截图或粘贴的简历原文，不要读取已保存的另一份简历，也不要调用修改、保存或导入工具。
 没有 JD 时，直接评估简历内容、结构、ATS 可读性、成果证据缺口，并给出对应的具体改进建议。有用户提供的 JD 时，才额外分析岗位匹配。
 评估本身不修改或保存简历。若截图文字无法辨认，不猜测内容；请用户在当前对话粘贴简历文字或重传清晰截图，收到文字后继续诊断。`;
+const BASE_DRAFT_DIAGNOSIS_DIRECTIVE = `
+当前任务是对用户已保存基础简历草稿的只读诊断。必须调用 read_base_resume_draft 读取草稿（默认最新一份），不要要求用户重新粘贴或上传；报告中写明 artifactId 与 baseVersion，并逐条引用板块原句。
+只诊断结构、叙事、顺序、重复信息、缺项和通用 ATS 风险；没有 JD 时禁止给出任何岗位匹配率、匹配分或定向评分。只读，不调用任何写入工具，不修改正式简历。`;
+const BASE_DRAFT_DIAGNOSIS_TOOLS = new Set(["read_base_resume_draft"]);
 const RESUME_IMAGE_RETRY_MESSAGE = "这张简历截图暂时无法读清。请在当前对话粘贴简历文字，或重传清晰截图，我会继续评估。";
 
 function isUnreadableResumeImageResponse(text: string): boolean {
@@ -348,6 +562,7 @@ export async function* agentLoopServer(opts: {
   onModelUsage?: (report: ModelUsageReport) => void;
 }): AsyncGenerator<SSEEvent> {
   const { systemPrompt, messages, config = DEFAULT_LOOP_CONFIG, signal, interviewState, interviewRebindAction, taskContract, executionContext, onModelUsage } = opts;
+  const maxIterations = config.maxIterations + (taskContract?.taskType === "resume_edit" && taskContract.resumeEditMode === "draft_only" ? 1 : 0);
   const maxContextTokens = contextInputBudgetTokens();
   const contextReadScope = executionContext?.contextReadScope || taskContract?.routing?.contextReadScope;
   if (
@@ -392,15 +607,23 @@ export async function* agentLoopServer(opts: {
       || name === "transfer_to_agent" || name === "delegate_research");
   }
   const resumeDiagnosis = taskContract?.taskType === "resume_diagnosis";
+  // LF-18: diagnosing a saved base draft needs exactly one read tool; every other
+  // diagnosis turn keeps the tool-free pasted-text/screenshot path.
+  const baseDraftDiagnosis = resumeDiagnosis && Boolean(taskContract?.target) && isBaseResumeDiagnosisRequest(String(taskContract?.target));
   const jdWithoutResume = taskContract?.taskType === "jd_evaluation" && taskContract.routing?.jdMatchResume === false;
   const blockedResumeTools = new Set(["read_file", "get_profile"]);
-  let activeSystemPrompt = resumeDiagnosis
-    ? `${systemPrompt}\n${RESUME_DIAGNOSIS_DIRECTIVE}`
-    : jdWithoutResume
-      ? `${systemPrompt}\n本轮 JD 分析按用户要求不匹配简历；不要读取简历、画像或长期个人记忆，也不要引用旧报告里的简历匹配结论。只分析当前 JD 本身。`
-      : systemPrompt;
-  if (resumeDiagnosis) {
+  let activeSystemPrompt = baseDraftDiagnosis
+    ? `${systemPrompt}\n${BASE_DRAFT_DIAGNOSIS_DIRECTIVE}`
+    : resumeDiagnosis
+      ? `${systemPrompt}\n${RESUME_DIAGNOSIS_DIRECTIVE}`
+      : jdWithoutResume
+        ? `${systemPrompt}\n本轮 JD 分析按用户要求不匹配简历；不要读取简历、画像或长期个人记忆，也不要引用旧报告里的简历匹配结论。只分析当前 JD 本身。`
+        : systemPrompt;
+  if (resumeDiagnosis && !baseDraftDiagnosis) {
     tools = [];
+  } else if (baseDraftDiagnosis) {
+    tools = tools?.filter((tool) => BASE_DRAFT_DIAGNOSIS_TOOLS.has(String((tool.function as { name?: unknown }).name || "")));
+    toolWhitelist = toolWhitelist?.filter((name) => BASE_DRAFT_DIAGNOSIS_TOOLS.has(name));
   } else if (taskContract?.taskType === "jd_evaluation") {
     tools = tools?.filter((tool) => !blockedResumeTools.has(String((tool.function as { name?: unknown }).name || "")));
     toolWhitelist = toolWhitelist?.filter((name) => !blockedResumeTools.has(name));
@@ -437,14 +660,20 @@ export async function* agentLoopServer(opts: {
   const MAX_POLICY_DENIALS = 3;
   const intermediateSteps: { tool: string; params: string; category: ErrorCategory; summary: string }[] = [];
   const successfulTools = new Set<string>();
+  const successfulResearchAgents = new Set<string>();
+  const requiredReminderCount = requestedReminderCount(String(taskContract?.target || ""));
+  let successfulReminderCount = 0;
+  let lastSuccessSummary = "";
   const completedProgramCriteria = new Set<string>();
   let stopGuardNudged = false;
+  let baseRevisionNudged = false;
+  let baseApplyNudged = false;
   let frozenToolCall = opts.frozenToolCall;
   const positioningConfirmation = Boolean(executionContext?.workerId && opts.frozenToolCall?.name === "mine_profile"
     && opts.frozenToolCall.args.action === "complete");
   const latestUserHasImages = Boolean([...ctx].reverse().find((item) => item.role === "user")?.images?.length);
 
-  while (state.iteration < config.maxIterations) {
+  while (state.iteration < maxIterations) {
     if (signal?.aborted) {
       yield { type: "done" };
       return;
@@ -541,6 +770,193 @@ export async function* agentLoopServer(opts: {
     }
 
     if (toolCalls.length === 0) {
+      if (requiredReminderCount > successfulReminderCount && toolWhitelist?.includes("create_reminder")) {
+        ctx.push({ role: "user", content: `<!-- system:application-reminders-required -->本轮明确要求登记 ${requiredReminderCount} 个提醒，目前仅成功登记 ${successfulReminderCount} 个。请继续调用 create_reminder，逐个提交精确申请 ID、未来时间和提醒内容；全部读回成功前不要结束，也不要在文本中声称提醒已创建。` });
+        state.contextSize = estimateTokens(ctx);
+        continue;
+      }
+      const requiredComparisonCall = buildRequiredOfferComparisonToolCall({ contract: taskContract, userText: latestUserText(ctx), successfulTools, allowedTools: toolWhitelist });
+      if (requiredComparisonCall) {
+        toolCalls = [requiredComparisonCall];
+        ctx.push({ role: "user", content: "<!-- system:offer-comparison-required -->当前是已授权 Offer 深度比较。模型没有发起比较，请先调用 compare_offers_deep；只读，不重评、不改状态。" });
+        state.contextSize = estimateTokens(ctx);
+      }
+    }
+
+    if (toolCalls.length === 0) {
+      const requiredHRQuestionsCall = buildRequiredOfferHRQuestionListToolCall({ contract: taskContract, userText: latestUserText(ctx), successfulTools, allowedTools: toolWhitelist });
+      if (requiredHRQuestionsCall) {
+        toolCalls = [requiredHRQuestionsCall];
+        ctx.push({ role: "user", content: "<!-- system:offer-hr-questions-required -->当前是已保存报告的 HR 核实清单。模型没有发起清单生成，请先调用 generate_offer_hr_question_list；不得声称已联系 HR。" });
+        state.contextSize = estimateTokens(ctx);
+      }
+    }
+
+    if (toolCalls.length === 0) {
+      const requiredNegotiationCall = buildRequiredOfferNegotiationStrategyToolCall({ contract: taskContract, userText: latestUserText(ctx), successfulTools, allowedTools: toolWhitelist });
+      if (requiredNegotiationCall) {
+        toolCalls = [requiredNegotiationCall];
+        ctx.push({ role: "user", content: "<!-- system:offer-negotiation-required -->当前是已保存报告的谈判策略。模型没有发起策略生成，请先调用 generate_offer_negotiation_strategy；不得把请求写成已确认条款或已发信。" });
+        state.contextSize = estimateTokens(ctx);
+      }
+    }
+
+    const requiredResumeResearchCall = buildRequiredResumeResearchToolCall({
+      contract: taskContract,
+      userText: latestUserText(ctx),
+      completedResearchAgents: successfulResearchAgents,
+      allowedTools: toolWhitelist,
+    });
+    if (requiredResumeResearchCall) {
+      const resumeUserText = latestUserText(ctx);
+      const applicationId = resumeUserText.match(/(?:APP-[A-Z]|applicationId|申请)\s*(?:id)?\s*[=:#]?\s*(\d+)/i)?.[1];
+      if (applicationId && !successfulTools.has("get_application_context") && toolWhitelist?.includes("get_application_context")) {
+        toolCalls = [{
+          id: `forced-resume-context-${Date.now()}`,
+          name: "get_application_context",
+          arguments: JSON.stringify({ id: Number(applicationId) }),
+        }];
+        ctx.push({
+          role: "user",
+          content: "<!-- system:resume-context-required -->定向草稿前先锁定用户指定申请/JD/报告；不得猜最近岗位或串到其他申请。",
+        });
+      } else {
+        toolCalls = [requiredResumeResearchCall];
+        ctx.push({
+          role: "user",
+          content: "<!-- system:resume-research-required -->当前定向草稿已授权必需岗位评估研究。先调用 delegate_research(dependency=required)，再把真实 findings、来源和限制写入草稿修改理由。",
+        });
+      }
+      state.contextSize = estimateTokens(ctx);
+    }
+
+    const requiredInterviewResearchCall = buildRequiredInterviewResearchToolCall({
+      contract: taskContract,
+      userText: latestUserText(ctx),
+      completedResearchAgents: successfulResearchAgents,
+      allowedTools: toolWhitelist,
+    });
+    if (requiredInterviewResearchCall) {
+      const interviewUserText = latestUserText(ctx);
+      const targetAgentId = String((JSON.parse(requiredInterviewResearchCall.arguments) as { target_agent_id?: string }).target_agent_id || "");
+      const applicationId = interviewUserText.match(/(?:APP-[A-Z]|applicationId|申请)\s*(?:id)?\s*[=:#]?\s*(\d+)/i)?.[1];
+      if (applicationId && !successfulTools.has("get_application_context") && toolWhitelist?.includes("get_application_context")) {
+        toolCalls = [{
+          id: `forced-interview-context-${Date.now()}`,
+          name: "get_application_context",
+          arguments: JSON.stringify({ id: Number(applicationId) }),
+        }];
+        ctx.push({
+          role: "user",
+          content: "<!-- system:interview-context-required -->专家研究前先锁定用户指定的申请/JD/投递快照；不得猜最近岗位或串到其他申请。",
+        });
+      } else if (targetAgentId === "resume" && !successfulTools.has("read_file") && !successfulTools.has("get_profile")
+        && toolWhitelist?.includes("read_file")) {
+        toolCalls = [{
+          id: `forced-interview-resume-source-${Date.now()}`,
+          name: "read_file",
+          arguments: JSON.stringify({ path: "我的简历" }),
+        }];
+        ctx.push({
+          role: "user",
+          content: "<!-- system:interview-resume-source-required -->委派简历专家前先读取当前真实简历；不得猜测文件路径或使用未绑定材料。",
+        });
+      } else if (toolCalls.length === 0 || targetAgentId === "evaluate" || successfulTools.has("read_file") || successfulTools.has("get_profile")) {
+        toolCalls = [requiredInterviewResearchCall];
+        ctx.push({
+          role: "user",
+          content: "<!-- system:interview-research-required -->当前面试备战已授权必需专家研究。模型没有发起委派，请先调用 delegate_research(dependency=required)；每个指定专家都必须真实完成，不能用一个委派冒充多个专家。",
+        });
+      }
+      state.contextSize = estimateTokens(ctx);
+    }
+
+    if (toolCalls.length === 0) {
+      const requiredOfferResearchCall = buildRequiredOfferResearchToolCall({
+        contract: taskContract,
+        userText: latestUserText(ctx),
+        successfulTools,
+        allowedTools: toolWhitelist,
+      });
+      if (requiredOfferResearchCall) {
+        toolCalls = [requiredOfferResearchCall];
+        ctx.push({
+          role: "user",
+          content: "<!-- system:offer-research-required -->当前 Offer 决策已授权必需专家研究。模型没有发起委派，请先调用 delegate_research(dependency=required)，再把真实 findings 纳入后续评估与回答。",
+        });
+        state.contextSize = estimateTokens(ctx);
+      }
+    }
+
+    if (toolCalls.length === 0) {
+      const requiredOfferEvaluationCall = buildRequiredOfferEvaluationToolCall({
+        contract: taskContract,
+        userText: latestUserText(ctx),
+        successfulTools,
+        allowedTools: toolWhitelist,
+      });
+      if (requiredOfferEvaluationCall) {
+        toolCalls = [requiredOfferEvaluationCall];
+        ctx.push({
+          role: "user",
+          content: "<!-- system:offer-evaluation-required -->当前是完整 Offer 评估。模型没有发起评估，请先调用 evaluate_offer 生成并读回单份报告；不要只输出文字结论。",
+        });
+        state.contextSize = estimateTokens(ctx);
+      }
+    }
+
+    if (toolCalls.length === 0) {
+      const requiredCorrectionApplyCall = buildRequiredOfferCorrectionApplyToolCall({
+        contract: taskContract,
+        userText: latestUserText(ctx),
+        successfulTools,
+        allowedTools: toolWhitelist,
+      });
+      if (requiredCorrectionApplyCall) {
+        toolCalls = [requiredCorrectionApplyCall];
+        ctx.push({
+          role: "user",
+          content: "<!-- system:offer-correction-apply-required -->当前是已确认的 Offer 更正。模型没有发起写入，请先调用 apply_offer_correction，并等待真实读回结果；不得仅凭用户确认文本声称已应用。",
+        });
+        state.contextSize = estimateTokens(ctx);
+      }
+    }
+
+    if (toolCalls.length === 0) {
+      const requiredCorrectionPreviewCall = buildRequiredOfferCorrectionPreviewToolCall({
+        contract: taskContract,
+        userText: latestUserText(ctx),
+        successfulTools,
+        allowedTools: toolWhitelist,
+      });
+      if (requiredCorrectionPreviewCall) {
+        toolCalls = [requiredCorrectionPreviewCall];
+        ctx.push({
+          role: "user",
+          content: "<!-- system:offer-correction-preview-required -->当前是 Offer 更正的只读预览。模型没有发起预览，请先调用 preview_offer_correction，再解释返回的新旧字段、版本、来源 hash 与现金影响；不得调用写入工具。",
+        });
+        state.contextSize = estimateTokens(ctx);
+      }
+    }
+
+    if (toolCalls.length === 0) {
+      const requiredOfferReportCall = buildRequiredOfferReportToolCall({
+        contract: taskContract,
+        userText: latestUserText(ctx),
+        successfulTools,
+        allowedTools: toolWhitelist,
+      });
+      if (requiredOfferReportCall) {
+        toolCalls = [requiredOfferReportCall];
+        ctx.push({
+          role: "user",
+          content: "<!-- system:offer-report-read-required -->当前是已保存 Offer 报告的只读解释。模型没有发起读取，请先调用 read_offer_report 读取指定报告，再基于完整工具结果回答；不要重新评估或要求用户重贴原文。",
+        });
+        state.contextSize = estimateTokens(ctx);
+      }
+    }
+
+    if (toolCalls.length === 0) {
       const requiredJobDiscoveryCall = buildRequiredJobDiscoveryToolCall({
         contract: taskContract,
         userText: latestUserText(ctx),
@@ -564,6 +980,40 @@ export async function* agentLoopServer(opts: {
         successfulTools,
         allowedTools: toolWhitelist,
       });
+      // LF-19: a base-draft revision must persist a new draft version; a text-only
+      // diff is not a completed task. One nudge, then the normal stop path.
+      const needsBaseDraftRevision = taskContract?.taskType === "resume_edit"
+        && (taskContract.resumeEditMode === "draft_only" || taskContract.routing?.resumeEditMode === "draft_only")
+        && Boolean(taskContract.target)
+        && isBaseResumeDraftRevisionRequest(String(taskContract.target))
+        && successfulTools.has("read_base_resume_draft")
+        && !successfulTools.has("revise_base_resume_draft");
+      if (needsBaseDraftRevision && !baseRevisionNudged) {
+        baseRevisionNudged = true;
+        ctx.push({
+          role: "user",
+          content: "<!-- system:base-draft-revision-required -->当前是基础草稿局部修订任务：请调用 revise_base_resume_draft，提交 sectionId、findText（草稿中的原句，逐字一致且在板块中唯一）与 replaceText（修订后的句子），生成新草稿版本后再结束。不要只输出文字 diff，也不要把修改写进正式简历。",
+        });
+        state.contextSize = estimateTokens(ctx);
+        continue;
+      }
+      // LF-20: applying the approved base draft must persist the formal CV version
+      // through the gated tool; a text-only confirmation is not a completed task.
+      const needsBaseDraftApply = taskContract?.taskType === "resume_edit"
+        && (taskContract.resumeEditMode === "apply" || taskContract.routing?.resumeEditMode === "apply")
+        && Boolean(taskContract.target)
+        && isBaseResumeDraftApplyRequest(String(taskContract.target))
+        && successfulTools.has("read_base_resume_draft")
+        && !successfulTools.has("apply_base_resume_draft");
+      if (needsBaseDraftApply && !baseApplyNudged) {
+        baseApplyNudged = true;
+        ctx.push({
+          role: "user",
+          content: "<!-- system:base-draft-apply-required -->当前是把基础草稿保存为正式简历的批准轮：请调用 apply_base_resume_draft(artifactId, baseVersion) 应用用户当前看到的版本；该调用会进入用户确认门，批准后才会写入正式简历。不要只输出文字确认。",
+        });
+        state.contextSize = estimateTokens(ctx);
+        continue;
+      }
       // M3 stop-guard (ADR-0019): a deterministic Program may not end while any
       // success criterion is unmet. One nudge, then an explicit incomplete
       // response — the model never gets to claim success past this gate.
@@ -917,6 +1367,11 @@ export async function* agentLoopServer(opts: {
       }
 
       if (durableRunDirective === "wait_user") {
+        if (outcomeMeta?.terminal && outcomeMeta.terminalResponse && tc.name !== "apply_resume_edit_proposal") {
+          // Terminal tools that pause for user input still owe the user their question.
+          const waitText = outcomeMeta.terminalResponse(toolResult);
+          if (waitText) yield { type: "text", content: waitText };
+        }
         if (tc.name === "apply_resume_edit_proposal" && !toolResult.success && toolResult.uiPayload?.type !== "run_gate") {
           yield { type: "text", content: toolResult.error || "提案尚未通过核对，请重新审阅后再确认。" };
         }
@@ -935,6 +1390,18 @@ export async function* agentLoopServer(opts: {
       if (toolResult.success) {
         state.consecutiveFailures = 0;
         successfulTools.add(tc.name);
+        if (tc.name === "create_reminder") {
+          const reminderPayload = toolResult.data && typeof toolResult.data === "object"
+            ? toolResult.data as Record<string, unknown>
+            : {};
+          if (reminderPayload.allRequestedRemindersPersisted === true) successfulReminderCount = requiredReminderCount;
+          else if (reminderPayload.replayed !== true) successfulReminderCount += 1;
+        }
+        lastSuccessSummary = toolResult.llmSummary || formatted;
+        if (tc.name === "delegate_research" && toolResult.data && typeof toolResult.data === "object") {
+          const targetAgentId = (toolResult.data as Record<string, unknown>).targetAgentId;
+          if (typeof targetAgentId === "string") successfulResearchAgents.add(targetAgentId);
+        }
         if (taskContract) {
           for (const criterion of inferCompletedCriteriaFromToolResult(taskContract, {
             toolName: tc.name,
@@ -1084,12 +1551,16 @@ export async function* agentLoopServer(opts: {
     }
   }
 
-  if (state.iteration >= config.maxIterations && state.phase !== "responding") {
+  if (state.iteration >= maxIterations && state.phase !== "responding") {
     intermediateSteps.push({ tool: "loop_guard", params: "", category: "permanent",
-      summary: `达到处理上限（${state.iteration}/${config.maxIterations}），安全收口` });
+      summary: `达到处理上限（${state.iteration}/${maxIterations}），安全收口` });
     state.phase = "responding";
     yield { type: "phase", phase: "responding" };
-    yield { type: "text", content: LOOP_FAILURE_SAFE_REPLY };
+    const contractComplete = Boolean(taskContract?.successCriteria.length
+      && taskContract.successCriteria.every((criterion) => completedProgramCriteria.has(criterion)));
+    yield { type: "text", content: contractComplete
+      ? lastSuccessSummary || "任务已完成并通过读回。"
+      : LOOP_FAILURE_SAFE_REPLY };
   }
 
   yield { type: "done" };
