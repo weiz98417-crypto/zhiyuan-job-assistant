@@ -1,0 +1,11 @@
+{
+  "manifestVersion": 1,
+  "batch": "browser_20261130104950518_concurrent_1",
+  "databaseName": "qa_pg_empty_auth_browser_20261130104950518_concurrent_1",
+  "appOrigin": "http://127.0.0.1:38088",
+  "databasePort": 45441,
+  "counts": {
+    "users": 0
+  },
+  "sourceSchemaSha256": "9b1bac24fddde53c06eaf5c6d47acf7e2f4fc9cdadd54eb07a63100e4403d82c"
+}

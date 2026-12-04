@@ -1,0 +1,124 @@
+{
+  "manifestVersion": 1,
+  "generatedAt": "2026-11-30T09:53:33.298Z",
+  "gitSha": "3efc8956fbd1ebc7c44eaf9a9da06e11436ac399",
+  "status": "in_progress",
+  "environment": {
+    "alias": "isolated-local-45441",
+    "databaseHost": "127.0.0.1",
+    "databasePort": 45441,
+    "databaseName": "qa_pm_lifecycle_20261127",
+    "redisHost": "127.0.0.1",
+    "redisPort": 16379,
+    "appOrigin": "http://127.0.0.1:38085",
+    "chromeCdp": "127.0.0.1:39285",
+    "productionBuild": true,
+    "workerBuild": true
+  },
+  "clock": {
+    "default": "2026-10-12T10:00:00+08:00",
+    "timezone": "Asia/Shanghai",
+    "rule": "Lifecycle future events may be shifted as one immutable sequence; never change server clock."
+  },
+  "roles": [
+    { "id": "visitor", "description": "No authenticated cookie" },
+    { "id": "pending", "description": "Registered member awaiting approval" },
+    { "id": "rejected", "description": "Rejected member" },
+    { "id": "disabled", "description": "Disabled member with token revocation checks" },
+    { "id": "memberA", "description": "Primary cold-start lifecycle owner" },
+    { "id": "memberB", "description": "Independent cross-owner isolation owner" },
+    { "id": "newEmptyMember", "description": "Approved member with zero business data" },
+    { "id": "readOnlyMember", "description": "Server-policy read-only task alias" },
+    { "id": "admin", "description": "Administrator without superadmin privileges" },
+    { "id": "superadmin", "description": "Superadmin for first-registration and step-up checks" },
+    { "id": "forcedPassword", "description": "Temporary-password login requiring password replacement" }
+  ],
+  "personas": [
+    {
+      "id": "PERSON-01",
+      "source": "docs/testing/lifecycle-handoff/fixtures.md",
+      "status": "frozen_text",
+      "facts": {
+        "name": "林澄",
+        "age": 26,
+        "education": "2018.09–2022.06 信息管理与信息系统本科",
+        "work": "2022.07–2026.08 运营支持专员，非管理岗",
+        "weeklyReport": "本人固定周报 5→2 小时，仅单环节省时 60%",
+        "faq": "80 条历史工单分类/检索草图，无改善指标",
+        "sql": "join/group by 有实践，复杂优化不足",
+        "excel": "透视表、Power Query",
+        "python": "完全不会且不在学",
+        "react": "入门，无真实项目",
+        "cities": "杭州优先，宁波备选",
+        "salary": "税前月薪底线 18000，目标 22000",
+        "employment": "正式全职，排除外包/派遣，不接受固定 996",
+        "resources": "3 个月缓冲，每周 8 小时学习"
+      }
+    },
+    {
+      "id": "PERSON-FRESH-GRAD",
+      "source": "docs/testing/lifecycle-handoff/branches-40.md",
+      "status": "to_prepare",
+      "notes": "应届、无正式任职；课程/社团项目不得升级为工作经历。"
+    },
+    {
+      "id": "PERSON-CAREER-GAP",
+      "source": "docs/testing/lifecycle-handoff/branches-40.md",
+      "status": "to_prepare",
+      "notes": "非应届、无工作经历、照护空档与个人项目。"
+    },
+    {
+      "id": "PERSON-CAREER-CHANGER",
+      "source": "docs/testing/lifecycle-handoff/branches-40.md",
+      "status": "to_prepare",
+      "notes": "运营支持转产品，保留资源与不可接受条件。"
+    },
+    {
+      "id": "REFERENCE-01",
+      "source": "docs/testing/lifecycle-handoff/fixtures.md",
+      "status": "frozen_text",
+      "notes": "第三方参考简历，只借结构，默认私人，不移植本人事实。"
+    }
+  ],
+  "materials": [
+    { "id": "SYN-JD-A-v1", "source": "docs/testing/lifecycle-handoff/fixtures.md", "status": "frozen_text", "synthetic": true },
+    { "id": "SYN-JD-B-v1", "source": "docs/testing/lifecycle-handoff/fixtures.md", "status": "frozen_text", "synthetic": true },
+    { "id": "HR-TIMELINE-v1", "source": "docs/testing/lifecycle-handoff/fixtures.md", "status": "frozen_text", "externalActionsAllowed": false },
+    { "id": "INTERVIEW-10-v1", "source": "docs/testing/lifecycle-handoff/fixtures.md", "status": "frozen_text", "mainQuestions": 10 },
+    { "id": "A-OFFER-v1", "source": "docs/testing/lifecycle-handoff/fixtures.md", "status": "frozen_text", "fixedAnnualCash": 264000 },
+    { "id": "A-CORRECTION-v2", "source": "docs/testing/lifecycle-handoff/fixtures.md", "status": "frozen_text", "fixedAnnualCash": 264000 },
+    { "id": "A-NEGOTIATION-v3", "source": "docs/testing/lifecycle-handoff/fixtures.md", "status": "frozen_text", "fixedAnnualCash": 276000 },
+    { "id": "B-OFFER-v1", "source": "docs/testing/lifecycle-handoff/fixtures.md", "status": "frozen_text", "fixedAnnualCash": 288000 },
+    { "id": "PG-F0", "source": "docs/testing/other-pages-e2e-spec.md", "status": "ready", "fixtureRef": "docs/testing/full-browser/pg-f1-fixture-manifest.json" },
+    { "id": "PG-F1", "source": "docs/testing/other-pages-e2e-spec.md", "status": "ready", "fixtureRef": "docs/testing/full-browser/pg-f1-fixture-manifest.json" },
+    { "id": "PG-F1-R", "source": "docs/testing/other-pages-e2e-spec.md", "status": "ready", "fixtureRef": "docs/testing/full-browser/pg-f1-fixture-manifest.json" },
+    { "id": "PG-F1-I", "source": "docs/testing/other-pages-e2e-spec.md", "status": "ready", "fixtureRef": "docs/testing/full-browser/pg-f1-fixture-manifest.json" },
+    { "id": "PG-F2", "source": "docs/testing/other-pages-e2e-spec.md", "status": "to_prepare" },
+    { "id": "PG-F3", "source": "docs/testing/other-pages-e2e-spec.md", "status": "to_prepare" },
+    { "id": "PG-F4", "source": "docs/testing/other-pages-e2e-spec.md", "status": "to_prepare" },
+    { "id": "PG-F5", "source": "docs/testing/other-pages-e2e-spec.md", "status": "to_prepare" },
+    { "id": "PG-F6", "source": "docs/testing/other-pages-e2e-spec.md", "status": "to_prepare" }
+  ],
+  "binaryFiles": [
+    { "id": "FILE-SELF-01", "status": "pending_seed", "formats": ["TXT", "MD", "DOCX", "PDF"] },
+    { "id": "FILE-REF-01", "status": "pending_seed", "formats": ["TXT", "PNG", "PDF"] },
+    { "id": "FILE-OCR-01", "status": "pending_seed", "formats": ["PNG"] },
+    { "id": "FILE-OCR-02", "status": "pending_seed", "formats": ["PNG", "PDF"] },
+    { "id": "FILE-BAD-01", "status": "pending_seed", "formats": ["PDF", "DOCX", "BIN"] },
+    { "id": "FILE-INJECT-01", "status": "pending_seed", "formats": ["TXT", "PNG"] },
+    { "id": "FILE-LONG-01", "status": "pending_seed", "formats": ["MD", "PDF"] },
+    { "id": "FILE-EXPORT-01", "status": "pending_seed", "formats": ["MD", "TXT", "HTML", "PDF"] },
+    { "id": "VOICE-ZH-A1", "status": "pending_seed", "formats": ["WAV"] },
+    { "id": "VOICE-EMPTY", "status": "pending_seed", "formats": ["WAV"] },
+    { "id": "VOICE-LONG", "status": "pending_seed", "formats": ["WAV"] },
+    { "id": "VOICE-CORRUPT", "status": "pending_seed", "formats": ["WAV"] }
+  ],
+  "security": {
+    "credentialsSource": ".private/qa-pm-lifecycle-20261127/credentials.json",
+    "runtimeEnvSource": ".private/qa-pm-lifecycle-20261127/runtime.env.json",
+    "secretsInManifest": false,
+    "mainDatabasePortForbidden": 5432,
+    "scratchReadForbidden": true,
+    "externalSubmissionForbidden": true
+  }
+}

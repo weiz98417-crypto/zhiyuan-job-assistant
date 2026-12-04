@@ -1,0 +1,278 @@
+{
+  "verifiedAt": "2026-12-04T08:01:24.679Z",
+  "batch": "continuation_b23",
+  "databaseName": "qa_pg_f1_continuation_b23",
+  "status": "passed",
+  "checks": [
+    {
+      "name": "PG-AUTH fixture users",
+      "ok": true,
+      "actual": [
+        {
+          "role": "superadmin",
+          "status": "active",
+          "mustChangePassword": false
+        },
+        {
+          "role": "member",
+          "status": "active",
+          "mustChangePassword": false
+        },
+        {
+          "role": "member",
+          "status": "pending",
+          "mustChangePassword": false
+        },
+        {
+          "role": "member",
+          "status": "rejected",
+          "mustChangePassword": false
+        },
+        {
+          "role": "member",
+          "status": "disabled",
+          "mustChangePassword": false
+        },
+        {
+          "role": "member",
+          "status": "active",
+          "mustChangePassword": true
+        },
+        {
+          "role": "member",
+          "status": "active",
+          "mustChangePassword": false
+        }
+      ],
+      "expected": [
+        {
+          "role": "superadmin",
+          "status": "active",
+          "mustChangePassword": false
+        },
+        {
+          "role": "member",
+          "status": "active",
+          "mustChangePassword": false
+        },
+        {
+          "role": "member",
+          "status": "pending",
+          "mustChangePassword": false
+        },
+        {
+          "role": "member",
+          "status": "rejected",
+          "mustChangePassword": false
+        },
+        {
+          "role": "member",
+          "status": "disabled",
+          "mustChangePassword": false
+        },
+        {
+          "role": "member",
+          "status": "active",
+          "mustChangePassword": true
+        },
+        {
+          "role": "member",
+          "status": "active",
+          "mustChangePassword": false
+        }
+      ]
+    },
+    {
+      "name": "PG-F0 empty business state",
+      "ok": true,
+      "actual": {
+        "applications": 0,
+        "reports": 0,
+        "offers": 0
+      },
+      "expected": {
+        "applications": 0,
+        "reports": 0,
+        "offers": 0
+      }
+    },
+    {
+      "name": "PG-F1 application count",
+      "ok": true,
+      "actual": 16,
+      "expected": 16
+    },
+    {
+      "name": "PG-F1 two per canonical status",
+      "ok": true,
+      "actual": [
+        {
+          "status": "evaluated",
+          "count": 2
+        },
+        {
+          "status": "applied",
+          "count": 2
+        },
+        {
+          "status": "responded",
+          "count": 2
+        },
+        {
+          "status": "interview",
+          "count": 2
+        },
+        {
+          "status": "offer",
+          "count": 2
+        },
+        {
+          "status": "rejected",
+          "count": 2
+        },
+        {
+          "status": "discarded",
+          "count": 2
+        },
+        {
+          "status": "skip",
+          "count": 2
+        }
+      ],
+      "expected": [
+        {
+          "status": "evaluated",
+          "count": 2
+        },
+        {
+          "status": "applied",
+          "count": 2
+        },
+        {
+          "status": "responded",
+          "count": 2
+        },
+        {
+          "status": "interview",
+          "count": 2
+        },
+        {
+          "status": "offer",
+          "count": 2
+        },
+        {
+          "status": "rejected",
+          "count": 2
+        },
+        {
+          "status": "discarded",
+          "count": 2
+        },
+        {
+          "status": "skip",
+          "count": 2
+        }
+      ]
+    },
+    {
+      "name": "PG-F1 all scores are 4",
+      "ok": true,
+      "actual": 16,
+      "expected": 16
+    },
+    {
+      "name": "PG-F1 evaluated old date",
+      "ok": true,
+      "actual": [
+        "2026-11-30",
+        "2026-11-22"
+      ],
+      "expected": [
+        "2026-11-30",
+        "2026-11-22"
+      ]
+    },
+    {
+      "name": "PG-F1-R report count",
+      "ok": true,
+      "actual": 10,
+      "expected": 10
+    },
+    {
+      "name": "PG-F1-R score sequence",
+      "ok": true,
+      "actual": [
+        0,
+        3.49,
+        3.5,
+        3.99,
+        4,
+        4.49,
+        4.5,
+        4.99,
+        5,
+        null
+      ],
+      "expected": [
+        0,
+        3.49,
+        3.5,
+        3.99,
+        4,
+        4.49,
+        4.5,
+        4.99,
+        5,
+        null
+      ]
+    },
+    {
+      "name": "PG-F1-R offer count",
+      "ok": true,
+      "actual": 4,
+      "expected": 4
+    },
+    {
+      "name": "PG-F1-I interview count",
+      "ok": true,
+      "actual": 4,
+      "expected": 4
+    },
+    {
+      "name": "PG-F1-I interview dates",
+      "ok": true,
+      "actual": [
+        "2026-11-30",
+        "2026-12-01",
+        "2026-12-07",
+        "2026-12-08"
+      ],
+      "expected": [
+        "2026-11-30",
+        "2026-12-01",
+        "2026-12-07",
+        "2026-12-08"
+      ]
+    },
+    {
+      "name": "PG-F1-I stale interview",
+      "ok": true,
+      "actual": [
+        "PG-F1-I Interview A"
+      ],
+      "expected": [
+        "PG-F1-I Interview A"
+      ]
+    },
+    {
+      "name": "PG-F1-I stale evaluated",
+      "ok": true,
+      "actual": [
+        "PG-F1-I Evaluated E"
+      ],
+      "expected": [
+        "PG-F1-I Evaluated E"
+      ]
+    }
+  ]
+}

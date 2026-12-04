@@ -1,0 +1,32 @@
+{
+  "generatedAt": "2026-11-30T15:53:27.022Z",
+  "gitSha": "3efc8956fbd1ebc7c44eaf9a9da06e11436ac399",
+  "totalUniqueIds": 926,
+  "runDirs": [
+    ".private/full-browser-20261130/continuation-b14-w2-r1",
+    ".private/full-browser-20261130/continuation-b14-w2-r2",
+    ".private/full-browser-20261130/continuation-b14-w2-r3",
+    ".private/full-browser-20261130/continuation-b15-w2-r1",
+    ".private/full-browser-20261130/continuation-b16-w2-r1",
+    ".private/full-browser-20261130/continuation-b16-agent-debug",
+    ".private/full-browser-20261130/continuation-b16-w2-r2",
+    ".private/full-browser-20261130/continuation-b17-w2-r1",
+    ".private/full-browser-20261130/continuation-b17-interview-r2",
+    ".private/full-browser-20261130/continuation-b17-tracker-r2",
+    ".private/full-browser-20261130/continuation-b18-w2-r1",
+    ".private/full-browser-20261130/continuation-b18-tracker-offer-r3",
+    ".private/full-browser-20261130/continuation-b19-w2-r1",
+    ".private/full-browser-20261130/continuation-b20-security-r1",
+    ".private/full-browser-20261130/continuation-b21-security-isolation-r1",
+    ".private/full-browser-20261130/continuation-b21-security-isolation-r2"
+  ],
+  "mappedTestEvents": 1065,
+  "executionStatusCounts": {
+    "not_run": 736,
+    "pass": 85,
+    "blocked": 94,
+    "fail": 11
+  },
+  "status": "partially_executed",
+  "notes": "Counts are unique IDs, not variant/layer/repeat closure. Pass does not imply all variants or required layers completed."
+}

@@ -69,7 +69,13 @@
     "verify:resume-visual": "node scripts/verify-resume-visual.mjs",
     "smoke:voice": "node scripts/smoke-voice-mimo.mjs",
     "test:e2e": "e2e run",
-    "test:e2e:spec40": "e2e run --config e2e.spec40.config.ts"
+    "test:e2e:spec40": "e2e run --config e2e.spec40.config.ts",
+    "e2e:full-browser:manifest": "node scripts/build-full-browser-manifest.mjs",
+    "e2e:pg-f1:seed": "node scripts/seed-pg-f1-fixture.mjs",
+    "e2e:pg-f1:verify": "node scripts/verify-pg-f1-fixture.mjs",
+    "test:e2e:browser": "e2e run --config e2e.browser.config.ts",
+    "test:e2e:browser:smoke": "node scripts/run-full-browser-smoke.mjs",
+    "test:e2e:browser:pg-f1": "node scripts/run-pg-f1-browser.mjs"
   },
   "dependencies": {
     "@assistant-ui/react": "^0.15.22",

@@ -1,0 +1,39 @@
+{
+  "runId": "continuation-2026-11-30",
+  "timestamp": "2026-11-30T18:20:00+08:00",
+  "repository": "zhiyuan-job-assistant-recovered",
+  "branch": "fix/agent-runtime-reliability",
+  "head": "3efc8956fbd1ebc7c44eaf9a9da06e11436ac399",
+  "node": "v24.22.1",
+  "next": "16.4.6",
+  "playwright": "1.60.0",
+  "fixtureBatch": "20261130_13",
+  "fixtureCalendarDate": "2026-11-30",
+  "database": {
+    "host": "127.0.0.1",
+    "port": 45441,
+    "name": "qa_pg_f1_20261130_13",
+    "forbiddenMainPort": 5432,
+    "oracle": "13/13 passed at seed time"
+  },
+  "redis": { "host": "127.0.0.1", "port": 16379 },
+  "web": "http://127.0.0.1:38086",
+  "processMode": "detached Start-Process; stdout/stderr under .private/full-browser-20261130/pg-f1-{web,worker}.*.log",
+  "chrome": { "cdp": "127.0.0.1:39285", "version": "Chrome/160.0.8171.0" },
+  "baseline": {
+    "command": "npm run test:e2e:browser:pg-f1 -- --trace on --output .private/full-browser-20261130/continuation-baseline-b08",
+    "files": 3,
+    "tests": 26,
+    "passed": 26,
+    "failed": 0,
+    "durationSeconds": 61.21
+  },
+  "safety": {
+    "productionAccessed": false,
+    "mainDatabaseTouched": false,
+    "externalApplicationsOrMessagesSent": false,
+    "productSourceModified": false,
+    "committedOrPushed": false,
+    "deployed": false
+  }
+}

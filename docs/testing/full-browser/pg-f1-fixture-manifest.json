@@ -1,0 +1,114 @@
+{
+  "manifestVersion": 1,
+  "fixtureId": "PG-F1",
+  "batch": "continuation_b23",
+  "databaseName": "qa_pg_f1_continuation_b23",
+  "appOrigin": "http://127.0.0.1:38086",
+  "clock": "2026-11-30T10:00:00+08:00",
+  "calendarOffsetDays": 49,
+  "status": "ready",
+  "users": {
+    "f0": {
+      "id": "pg-f1-f0-continuation_b23",
+      "username": "qa_pg_f0_continuation_b23"
+    },
+    "auth-admin": {
+      "id": "pg-f1-auth-admin-continuation_b23",
+      "username": "qa_pg_authadmin_continuation_b23"
+    },
+    "auth-member": {
+      "id": "pg-f1-auth-member-continuation_b23",
+      "username": "qa_pg_authmember_continuation_b23"
+    },
+    "auth-pending": {
+      "id": "pg-f1-auth-pending-continuation_b23",
+      "username": "qa_pg_authpending_continuation_b23"
+    },
+    "auth-rejected": {
+      "id": "pg-f1-auth-rejected-continuation_b23",
+      "username": "qa_pg_authrejected_continuation_b23"
+    },
+    "auth-disabled": {
+      "id": "pg-f1-auth-disabled-continuation_b23",
+      "username": "qa_pg_authdisabled_continuation_b23"
+    },
+    "auth-forced": {
+      "id": "pg-f1-auth-forced-continuation_b23",
+      "username": "qa_pg_authforced_continuation_b23"
+    },
+    "auth-reset": {
+      "id": "pg-f1-auth-reset-continuation_b23",
+      "username": "qa_pg_authreset_continuation_b23"
+    },
+    "f1": {
+      "id": "pg-f1-f1-continuation_b23",
+      "username": "qa_pg_f1_continuation_b23"
+    },
+    "f1-r": {
+      "id": "pg-f1-f1-r-continuation_b23",
+      "username": "qa_pg_f1r_continuation_b23"
+    },
+    "f1-i": {
+      "id": "pg-f1-f1-i-continuation_b23",
+      "username": "qa_pg_f1i_continuation_b23"
+    }
+  },
+  "counts": {
+    "auth": {
+      "users": 7
+    },
+    "PG-F0": {
+      "applications": 0,
+      "reports": 0,
+      "offers": 0
+    },
+    "PG-F1": {
+      "applications": 16
+    },
+    "PG-F1-R": {
+      "applications": 16,
+      "reports": 10,
+      "offers": 4
+    },
+    "PG-F1-I": {
+      "applications": 5,
+      "interviews": 4
+    }
+  },
+  "expectedHome": {
+    "PG-F1-R": {
+      "evaluated": 10,
+      "applied": 8,
+      "interviewing": 2,
+      "offers": 4,
+      "avgScore": 4,
+      "weeklyNew": 8
+    },
+    "PG-F1-I": {
+      "interviewActionsIncluded": 3,
+      "interviewActionsExcluded": 1,
+      "staleInterviewCompanies": [
+        "PG-F1-I Interview A"
+      ],
+      "staleEvaluatedCompanies": [
+        "PG-F1-I Evaluated E"
+      ]
+    }
+  },
+  "storageNotes": {
+    "unknownReportScore": "reports.overall_score is NOT NULL in the current schema; the unknown R10 score is stored as PostgreSQL NaN and projected as JSON null.",
+    "unknownOfferSalary": "O3 uses monthly_salary=0 plus benefits_json.salaryUnknown=true because the current offers column is NOT NULL."
+  },
+  "sourceHashes": {
+    "src/lib/postgres-schema.sql": "9b1bac24fddde53c06eaf5c6d47acf7e2f4fc9cdadd54eb07a63100e4403d82c",
+    "src/lib/home-dashboard.ts": "0424aca67f20d5002b44aa3f894691a79861e5a10d57be1a875e9ae2f062de42",
+    "src/lib/analytics-snapshot.ts": "0881921c7a07b47081da656e8e2783203de92e7aac6dbbdc80d9a7943c2a56bc",
+    "src/app/page.tsx": "04d6755ae82d7005bc3a04aeef5c11a31bad2451bab35213cdab663974da57b2",
+    "src/app/tracker/page.tsx": "0207d959e432088cf436fa28250beb667dd07803d4cf155cf68873c771662d72",
+    "src/app/interview/page.tsx": "0f6c0805046d734098b27d2d6b39aaf2158543cb23715fc9b48c743202d7ad4c",
+    "src/app/evaluate/reports/page.tsx": "f7892b4e0044e9fda9e64bf584af72ea720ff47415c8e4b29c72f95e4d5d9502",
+    "src/app/api/data/applications/route.ts": "dc9bb7d747b8326f02c39d0f7389962ae84fe48202b46d1de662cbff14190a54",
+    "src/app/api/data/reports/route.ts": "e64729ad019ee2804f4ddb61cd6d458bb6af044bb6c08cde959b5d4d7cd568c9",
+    "src/app/api/offers/route.ts": "c3a8de0a10ccf1083ee7685237bf588d0528d0d7c87aa0903e793394b7dbd658"
+  }
+}
