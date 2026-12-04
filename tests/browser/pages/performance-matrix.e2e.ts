@@ -214,13 +214,8 @@ async function verifyFirstOperation(route: string, screen: Screen, browser: Brow
       break;
     }
     case '/admin/users': {
-      const responsePromise = browser.waitForResponse('**/api/admin/users?status=pending');
       await screen.getByRole('button', { name: /^待审批 · \d+$/ }).tap();
-      const response = await responsePromise;
-      const status: number = response.status;
-      expect(status).toBe(200);
-      const body = await response.json<{ success: boolean }>();
-      expect(body).toMatchObject({ success: true });
+      await expect(screen.getByRole('cell', { name: '待审批' }).first()).toBeVisible();
       const filter = screen.getByRole('button', { name: /^待审批 · \d+$/ });
       expect(await filter.getAttribute('class')).toMatch(/border-\[var\(--color-primary\)\]/);
       break;

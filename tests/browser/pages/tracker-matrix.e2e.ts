@@ -462,11 +462,17 @@ for (const intent of [
       const celebration = screen.getByTestId('landing-celebration');
       await expect(celebration).toBeVisible();
       await expect(celebration).toContainText(`${company} · ${original.role}`);
-      await browser.locator('[data-testid="landing-celebration"] button').tap();
+      // The sheet stays modal after marking Offer, so the celebration behind it is
+      // aria-hidden and pointer-blocked until the sheet is closed.
+      await detail.getByRole('button', { name: '关闭', exact: true }).tap();
+      await expect(detail).toBeHidden();
+      await screen.getByRole('button', { name: '收下这份喜悦', exact: true }).tap();
       await expect(celebration).toBeHidden();
       await expect.poll(async () => (await applicationByCompany(browser, company)).status).toBe('offer');
       await browser.reload();
       await expect(screen.getByTestId('landing-celebration')).toHaveCount(0);
+      await app.open('/tracker');
+      await expect(screen.getByRole('heading', { name: '投递追踪' })).toBeVisible();
       const detailAfterReload = await openDetail(screen, company, original.role);
       await detailAfterReload.getByRole('button', { name: intent.label, exact: true }).tap();
       await expect(browser).toHaveURL(/\/agent\?/);

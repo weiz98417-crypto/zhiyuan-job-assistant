@@ -15,23 +15,26 @@ if (database.hostname !== "127.0.0.1" || database.port !== "45441" || !database.
 if (fixture.appOrigin !== "http://127.0.0.1:38086") throw new Error("PG-F1 origin mismatch.");
 
 const runtime = JSON.parse(fs.readFileSync(path.join(fixtureDir, "runtime.env.json"), "utf8"));
-const redisUrl = new URL(runtime.REDIS_URL);
-if (redisUrl.hostname !== "127.0.0.1" || redisUrl.port !== "16379") {
-  throw new Error("Refusing to reset auth limits outside the dedicated QA Redis.");
-}
-const redis = createClient({ url: runtime.REDIS_URL });
-await redis.connect();
-try {
-  for (const pattern of ["auth:login:*", "auth:password-recovery:*", "auth:step-up:failure:*"]) {
-    let cursor = "0";
-    do {
-      const reply = await redis.scan(cursor, { MATCH: pattern, COUNT: 100 });
-      cursor = reply.cursor;
-      if (reply.keys.length > 0) await redis.del(reply.keys);
-    } while (cursor !== "0");
+const skipAuthReset = process.argv.includes("--skip-auth-reset");
+if (!skipAuthReset) {
+  const redisUrl = new URL(runtime.REDIS_URL);
+  if (redisUrl.hostname !== "127.0.0.1" || redisUrl.port !== "16379") {
+    throw new Error("Refusing to reset auth limits outside the dedicated QA Redis.");
   }
-} finally {
-  await redis.quit();
+  const redis = createClient({ url: runtime.REDIS_URL });
+  await redis.connect();
+  try {
+    for (const pattern of ["auth:login:*", "auth:password-recovery:*", "auth:step-up:failure:*"]) {
+      let cursor = "0";
+      do {
+        const reply = await redis.scan(cursor, { MATCH: pattern, COUNT: 100 });
+        cursor = reply.cursor;
+        if (reply.keys.length > 0) await redis.del(reply.keys);
+      } while (cursor !== "0");
+    }
+  } finally {
+    await redis.quit();
+  }
 }
 
 const env = {
@@ -66,7 +69,7 @@ const env = {
   E2E_USER_AUTHRESET_PASSWORD: fixture.users["auth-reset"].password,
 };
 const filesArgument = process.argv.find((arg) => arg.startsWith("--files="))?.slice("--files=".length);
-const forwardedArgs = process.argv.slice(2).filter((arg) => !arg.startsWith("--files="));
+const forwardedArgs = process.argv.slice(2).filter((arg) => !arg.startsWith("--files=") && arg !== "--skip-auth-reset");
 const testFiles = filesArgument
   ? filesArgument.split(",").map((file) => file.trim()).filter(Boolean)
   : ["tests/browser/pages/pg-f1-fixture.e2e.ts", "tests/browser/pages/nav-matrix.e2e.ts", "tests/browser/pages/pg-auth-matrix.e2e.ts"];

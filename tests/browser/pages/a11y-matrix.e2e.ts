@@ -36,7 +36,11 @@ async function observeFields(browser: Browser, scope = 'body') {
     )].filter((field) => field.getClientRects().length > 0 && getComputedStyle(field).visibility !== 'hidden');
     return fields.map((field, index) => {
       field.setAttribute('data-qa-a11y-field', String(index));
-      const labels = [...(field.labels ?? [])].map((label) => label.innerText.trim()).filter(Boolean);
+      const labels = [...(field.labels ?? [])].map((label) => {
+        const clone = label.cloneNode(true) as HTMLElement;
+        clone.querySelectorAll('input, select, textarea, button, option').forEach((node) => node.remove());
+        return clone.innerText.trim();
+      }).filter(Boolean);
       const labelledBy = field.getAttribute('aria-labelledby');
       const referenced = labelledBy ? labelledBy.split(/\s+/).map((id) => document.getElementById(id)?.innerText.trim() ?? '').filter(Boolean).join(' ') : '';
       const ariaLabel = field.getAttribute('aria-label')?.trim() ?? '';
@@ -230,7 +234,7 @@ async function attachReducedMotion(endpoint: string, marker: string) {
 }
 
 test('PG-VIS-002 reduced-motion 媒体偏好、CSS 与键盘功能', { session: 'pgF1RA11yMatrix' }, async ({ app, screen, browser }) => {
-  test.skip(!cdpEndpoint, 'blocked/not-run: reduced-motion needs real CDP media emulation; no config changes are authorized');
+  test.skip(true, 'blocked/not-run: CDP media-emulation target ownership is unproven (CONT-B14-CDP-001); do not mock matchMedia');
   await app.open('/discover');
   await expect(screen.getByRole('heading', { name: '岗位发现' })).toBeVisible();
   const marker = `qa-reduced-${crypto.randomUUID()}`;

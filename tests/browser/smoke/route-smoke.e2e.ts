@@ -2,7 +2,7 @@ import { test } from '@e2e-dev/web';
 import { credentials, expect } from 'e2e';
 
 test.setup('authenticate fresh member', { sessions: ['fresh'] }, async ({ app, screen, browser, session }) => {
-  const fresh = credentials.user('fresh');
+  const fresh = credentials.user('pgF1R');
   await app.open('/login');
   await screen.getByPlaceholder('输入用户名').fill(fresh.username);
   await screen.getByPlaceholder('输入密码').fill(fresh.password);
@@ -12,7 +12,7 @@ test.setup('authenticate fresh member', { sessions: ['fresh'] }, async ({ app, s
 });
 
 test.setup('authenticate superadmin', { sessions: ['superadmin'] }, async ({ app, screen, browser, session }) => {
-  const admin = credentials.user('admin');
+  const admin = credentials.user('authAdmin');
   await app.open('/login');
   await screen.getByPlaceholder('输入用户名').fill(admin.username);
   await screen.getByPlaceholder('输入密码').fill(admin.password);

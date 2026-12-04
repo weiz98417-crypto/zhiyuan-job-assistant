@@ -359,6 +359,7 @@ test('PG-JD-008 history 点击必须呈现目标报告而非总览', { session: 
 });
 
 test('PG-JD-009 所选报告 PDF 可解析且中文、A–G 与 API 一致', { session: 'jdMatrixR' }, async ({ app, screen, browser }) => {
+  await expect(screen.getByRole('heading', { name: 'JD 管理' })).toBeVisible();
   const report = (await readReports(browser)).find((item) => item.report_num === 5)!;
   await app.open('/evaluate/reports?report=5');
   const sheet = screen.getByRole('dialog').filter({ hasText: report.company });

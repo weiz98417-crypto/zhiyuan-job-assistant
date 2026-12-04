@@ -40,7 +40,7 @@ test('W1-AUTH-003 注册非法显示名与弱密码不进入审批', async ({ ap
 
 test('W1-AUTH-004 管理员真实登录并读回身份', async ({ app, screen, browser }) => {
   if (!hasCredentials) test.skip('QA credentials are not configured');
-  const admin = credentials.user('admin');
+  const admin = credentials.user('authAdmin');
   await app.open('/login');
   await screen.getByPlaceholder('输入用户名').fill(admin.username);
   await screen.getByPlaceholder('输入密码').fill(admin.password);
@@ -56,7 +56,7 @@ test('W1-AUTH-004 管理员真实登录并读回身份', async ({ app, screen, b
 
 test('W1-AUTH-005 成员真实登录并读回身份', async ({ app, screen, browser }) => {
   if (!hasCredentials) test.skip('QA credentials are not configured');
-  const fresh = credentials.user('fresh');
+  const fresh = credentials.user('pgF1R');
   await app.open('/login');
   await screen.getByPlaceholder('输入用户名').fill(fresh.username);
   await screen.getByPlaceholder('输入密码').fill(fresh.password);

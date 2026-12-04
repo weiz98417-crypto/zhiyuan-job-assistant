@@ -108,7 +108,7 @@ test('PG-OFFER-001 O1/O2 精确保存、取消不写、刷新与 GET 读回', { 
     await fillOffer(dialog, { '公司': marker, '岗位': '产品经理', '月薪 K': '30', '发薪月数': '14', '额外奖金（发薪月数之外）': '20000', '奖金单位': 'cny', '城市': '上海', '补充信息': 'O1 精确字段' });
     await dialog.getByRole('button', { name: '保存', exact: true }).tap();
     await expect(dialog).toBeHidden();
-    await expect(screen.getByRole('button', { name: new RegExp(marker) }).first()).toContainText('确定年现金 440K');
+    await expect(screen.getByRole('button', { name: new RegExp(marker) }).first()).toContainText('确定年现金 420K');
     await createOfferUi(app, screen, browser, { '月薪 K': '32', '发薪月数': '12', '额外奖金（发薪月数之外）': '24000', '奖金单位': 'cny' }, marker2);
     await browser.reload();
     await expect(screen.getByRole('button', { name: new RegExp(marker2) })).toBeVisible();
@@ -117,9 +117,9 @@ test('PG-OFFER-001 O1/O2 精确保存、取消不写、刷新与 GET 读回', { 
     const o2 = rows.find((row) => row.company === marker2)!;
     expect(o1).toMatchObject({ role: '产品经理', monthly_salary: 30, months_per_year: 14, annual_bonus: 20000, annual_bonus_unit: 'cny', location: '上海', other_benefits: 'O1 精确字段' });
     expect(o2).toMatchObject({ monthly_salary: 32, months_per_year: 12, annual_bonus: 24000, annual_bonus_unit: 'cny' });
-    expect(o1.monthly_salary * o1.months_per_year + o1.annual_bonus!).toBe(440);
-    expect(o2.monthly_salary * o2.months_per_year + o2.annual_bonus!).toBe(408);
-    await expect(screen.getByRole('button', { name: new RegExp(marker2) })).toContainText('确定年现金 408K');
+    expect(o1.monthly_salary * o1.months_per_year).toBe(420);
+    expect(o2.monthly_salary * o2.months_per_year).toBe(384);
+    await expect(screen.getByRole('button', { name: new RegExp(marker2) })).toContainText('确定年现金 384K');
   } finally {
     for (const company of [marker, marker2]) {
       if ((await readOffers(browser)).some((row) => row.company === company)) await removeCreatedOffer(app, screen, browser, company);

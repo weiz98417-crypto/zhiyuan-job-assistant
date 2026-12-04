@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { execSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -53,14 +54,21 @@ const records = manifest.rows;
 const known = new Set(records.map((row) => row.case_id));
 const issueMap = {
   "PG-JD-008": "CONT-JD-IDENTITY-001",
+  "PG-AUTH-005": "CONT-AUTH-RACE-001",
   "PG-SEC-003": "CONT-SEC-HEADERS-001",
   "PG-SEC-005": "CONT-JD-XSS-001",
+  "PG-CV-010": "CONT-CV-XSS-001",
   "PG-OFFER-001": "CONT-OFFER-BONUS-001",
   "PG-PROFILE-007": "CONT-PROFILE-RESET-001",
+  "PG-SET-004": "CONT-SET-EXPORT-001",
   "PG-TRACK-007": "CONT-TRACK-FOCUS-001",
   "PG-TRACK-009": "CONT-TRACK-CELEBRATION-001",
   "PG-VIS-002": "CONT-B14-CDP-001",
-  "XCR-ISO-013": "CONT-W3-HANDOFF-001",
+  "PG-VIS-005": "CONT-A11Y-LABELS-001",
+  "PG-VIS-006": "CONT-A11Y-LABELS-001,CONT-A11Y-COMPARE-001",
+  "PG-PERF-003": "CONT-PERF-SESSIONS-001",
+  "XPG-SEC-001": "CONT-SEC-HEADERS-001",
+  "XPG-SEC-003": "CONT-JD-XSS-001",
 };
 const events = [];
 for (const dir of runDirs) {
@@ -78,6 +86,23 @@ for (const dir of runDirs) {
     }
   }
 }
+const grouped = new Map();
+for (const event of events) {
+  const key = `${event.evidence}\u0000${event.id}`;
+  const existing = grouped.get(key);
+  if (!existing) {
+    grouped.set(key, event);
+    continue;
+  }
+  const rank = { pass: 1, blocked: 2, fail: 3 };
+  if (rank[event.status] > rank[existing.status]) {
+    existing.status = event.status;
+    existing.title = event.title;
+    existing.reason = event.reason;
+  }
+  if (event.startedAt < existing.startedAt) existing.startedAt = event.startedAt;
+}
+events.splice(0, events.length, ...grouped.values());
 events.sort((a, b) => a.startedAt.localeCompare(b.startedAt));
 for (const event of events) {
   const row = records.find((candidate) => candidate.case_id === event.id);
@@ -106,13 +131,16 @@ const counts = records.reduce((summary, row) => {
 }, {});
 const summary = {
   generatedAt: new Date().toISOString(),
-  gitSha: "3efc8956fbd1ebc7c44eaf9a9da06e11436ac399",
+  gitSha: (() => {
+    try { return execSync("git rev-parse HEAD", { cwd: root, encoding: "utf8" }).trim(); }
+    catch { return ""; }
+  })(),
   totalUniqueIds: records.length,
   runDirs,
   mappedTestEvents: events.length,
   executionStatusCounts: counts,
   status: "partially_executed",
-  notes: "Counts are unique IDs, not variant/layer/repeat closure. Pass does not imply all variants or required layers completed.",
+  notes: "Counts are unique IDs, not variant/layer/repeat closure. Within one evidence run, any failing variant marks that ID failed; pass does not imply all variants or required layers completed.",
 };
 fs.writeFileSync(path.join(root, "docs/testing/full-browser/coverage-summary.json"), JSON.stringify(summary, null, 2) + "\n", "utf8");
 console.log(JSON.stringify(summary, null, 2));

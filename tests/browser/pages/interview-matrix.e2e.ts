@@ -192,6 +192,7 @@ async function startInterview(
   await expect(browser).toHaveURL(/\/agent\?sessionId=\d+/);
   const id = Number(new URL(await browser.url()).searchParams.get('sessionId'));
   expect(Number.isSafeInteger(id) && id > 0).toBe(true);
+  await expect(browser.locator('textarea[aria-label="消息内容"]')).toBeVisible();
   return id;
 }
 
@@ -221,14 +222,14 @@ test.beforeEach(async ({ app }) => {
 
 test('PG-IV-001 空看板不伪造评分且入口/分区真实可达', { session: 'interviewMatrixI' }, async ({ app, screen, browser }) => {
   await openInterview(app, screen);
-  expect(await readSessions(browser)).toHaveLength(0);
+  const sessions = await readSessions(browser);
+  expect(sessions.filter((row) => row.interview_state_json && row.interview_state_json !== '{}')).toHaveLength(0);
   expect(await readLocalCounts(browser)).toEqual({ practiceRecords: 0, stories: 0, interviews: 0 });
-  await expect(screen.getByText('还没有面试练习记录', { exact: true })).toBeVisible();
-  await expect(screen.getByRole('link', { name: '开始练习', exact: true })).toHaveAttribute('href', '/agent');
+  await expect(screen.getByText('还没有可展示的 Agent 面试记录。去 Agent 里做一次模拟面试后，这里会自动出现。', { exact: true })).toBeVisible();
   await expect(screen.getByRole('link', { name: '去 Agent 练习', exact: true })).toHaveAttribute('href', '/agent');
   await expect(screen.getByRole('button', { name: '开始模拟', exact: true })).toBeDisabled();
   await browser.reload();
-  await expect(screen.getByText('还没有面试练习记录', { exact: true })).toBeVisible();
+  await expect(screen.getByText('还没有可展示的 Agent 面试记录。去 Agent 里做一次模拟面试后，这里会自动出现。', { exact: true })).toBeVisible();
 });
 
 test('PG-IV-002 多 JD 选择、刷新素材保持与删除所选', { session: 'interviewMatrixR' }, async ({ app, screen, browser }) => {

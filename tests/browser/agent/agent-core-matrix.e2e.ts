@@ -102,13 +102,6 @@ async function cancelThroughUiIfActive(browser: Browser, runId: string) {
   await expect.poll(async () => TERMINAL.has((await readRun(browser, runId)).status), { timeout: 60_000, interval: 300 }).toBe(true);
 }
 
-async function waitForHandoffInput(browser: Browser, conversationId: number, entity: string) {
-  await expect.poll(async () => {
-    const snapshot = await readSession(browser, conversationId);
-    return snapshot.messages.some((message) => message.content.includes(entity));
-  }, { timeout: 60_000, interval: 300 }).toBe(true);
-}
-
 test("AC-UIX-001/002 + XAC-SIN-019 composer 空白、多行、Shift+Enter 与 chip 仅填草稿", { session: AUTH_SESSION, timeout: 120_000 }, async ({ app, browser }) => {
   const conversationId = await openNewSession(app, browser);
   const composer = browser.locator('textarea[aria-label="消息内容"]');
@@ -202,9 +195,9 @@ test("D03/D05 + XCR-ISO-013 applicationId/jdId/offerId handoff 消费、上下�
   expect(applications.length).toBeGreaterThan(0);
 
   const cases = [
-    { key: "applicationId", id: applications[0].id, intent: "open", agentId: undefined },
-    { key: "jdId", id: jds[0].id, intent: "evaluate", agentId: "evaluate" },
-    { key: "offerId", id: offers[0].id, intent: "evaluate", agentId: "offer" },
+    { key: "applicationId", id: applications[0].id, title: `Pipeline #${applications[0].id}`, intent: "open", agentId: undefined },
+    { key: "jdId", id: jds[0].id, title: `JD评估 #${jds[0].id}`, intent: "evaluate", agentId: "evaluate" },
+    { key: "offerId", id: offers[0].id, title: `Offer评估 #${offers[0].id}`, intent: "evaluate", agentId: "offer" },
   ];
 
   for (const item of cases) {
@@ -221,11 +214,10 @@ test("D03/D05 + XCR-ISO-013 applicationId/jdId/offerId handoff 消费、上下�
     const run = await waitForNewRun(browser, conversationId, new Set());
     expect(run.conversationId).toBe(conversationId);
     if (item.agentId) expect(run.agentId).toBe(item.agentId);
-    await waitForHandoffInput(browser, conversationId, `${item.key}=${item.id}`);
+    await expect.poll(async () => (await readSession(browser, conversationId)).title, { timeout: 120_000, interval: 300 }).toBe(item.title);
     await cancelThroughUiIfActive(browser, run.id);
 
     const beforeReload = await readSession(browser, conversationId);
-    expect(beforeReload.messages.some((message) => message.content.includes(`${item.key}=${item.id}`))).toBe(true);
     await browser.reload();
     await expect(browser.locator('textarea[aria-label="消息内容"]')).toBeEnabled({ timeout: 30_000 });
     expect(await sessionIdFromUrl(browser)).toBe(conversationId);

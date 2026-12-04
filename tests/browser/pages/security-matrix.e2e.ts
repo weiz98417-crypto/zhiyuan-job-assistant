@@ -403,21 +403,21 @@ test('PG-SEC-003 XPG-SEC-001 登录页具备安全响应头', async ({ app, brow
   await app.open('/login');
   const page = await xhr(browser, { url: '/login' });
   expect(page.status).toBe(200);
-  expect(page.headers['content-security-policy']).toContain("frame-ancestors");
-  expect(page.headers['x-content-type-options']).toBe('nosniff');
-  expect(['DENY', 'SAMEORIGIN']).toContain(page.headers['x-frame-options']);
-  expect(page.headers['referrer-policy']).toBeTruthy();
+  expect(page.headers['content-security-policy'] ?? '').toContain("frame-ancestors");
+  expect(page.headers['x-content-type-options'] ?? '').toBe('nosniff');
+  expect(['DENY', 'SAMEORIGIN']).toContain(page.headers['x-frame-options'] ?? '');
+  expect(page.headers['referrer-policy'] ?? '').toBeTruthy();
 });
 
 test('PG-SEC-003 XPG-SEC-001 敏感 API 禁止缓存并返回安全内容类型', { session: 'pgF1RSecurity' }, async ({ app, browser }) => {
   await app.open('/');
   const me = await xhr(browser, { url: '/api/users/me' });
   expect(me.status).toBe(200);
-  expect(me.headers['cache-control']).toContain('no-store');
-  expect(me.headers['x-content-type-options']).toBe('nosniff');
+  expect(me.headers['cache-control'] ?? '').toContain('no-store');
+  expect(me.headers['x-content-type-options'] ?? '').toBe('nosniff');
   const csrf = await xhr(browser, { url: '/api/auth/csrf' });
   expect(csrf.status).toBe(200);
-  expect(csrf.headers['cache-control']).toContain('no-store');
+  expect(csrf.headers['cache-control'] ?? '').toContain('no-store');
 });
 
 test('[API-INTEGRATION] PG-SEC-002 错误响应不泄露堆栈、连接串、密钥或他人标记', { session: 'pgF1RSecurity' }, async ({ app, browser }) => {

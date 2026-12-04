@@ -2,7 +2,7 @@ import { test } from '@e2e-dev/web';
 import { credentials, expect } from 'e2e';
 
 test('W2-AUTH-001 注册、待审批、批准、登录、拒绝与拒绝登录', async ({ app, screen, browser }) => {
-  const admin = credentials.user('admin');
+  const admin = credentials.user('authAdmin');
   const username = `qa_w2_${Date.now().toString().slice(-10)}`;
   const password = `Qa!${Date.now().toString(36)}Ab9`;
 
