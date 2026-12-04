@@ -36,8 +36,8 @@
 | JD | 23 pass / 2 fail / 10 blocked；PDF 已通过，剩余 2 项为 report 身份 P0 | `continuation-b23-jd-r3-cdp2` |
 | Tracker | 26 pass / 2 fail / 7 blocked；1 个焦点 P2，1 个已知 fixture 重跑状态冲突；庆祝两项已通过 | `continuation-b23-tracker-r2-cdp2`、`continuation-b23-tracker009-r4` |
 | Interview | 19 pass / 8 blocked（9 个 harness 失败逐项修正） | `continuation-b23-interview-r1`、`continuation-b23-interview-r2`、`continuation-b23-iv001-r3` |
-| Offer | 9 pass / 5 blocked | `continuation-b23-offer-r1`、`continuation-b23-offer001-r2` |
-| Settings | 6 pass / 1 fail / 6 blocked | `continuation-b23-settings-r1` |
+| Offer | 10 pass / 5 blocked | `continuation-b23-offer-r1`、`continuation-b23-offer001-r2` |
+| Settings | 5 pass / 1 fail / 6 blocked | `continuation-b23-settings-r1` |
 | Security | 11 pass / 3 fail / 4 blocked | `continuation-b23-security-r1`、`continuation-b23-security003-r2` |
 | A11y | 24 pass / 8 fail / 3 blocked（标签审计修正后；reduced-motion 保留 blocked） | `continuation-b23-a11y-performance-r1`、`continuation-b23-a11y006-r2` |
 | Performance | 7 pass / 1 fail / 2 blocked | `continuation-b23-a11y-performance-r1`、`continuation-b23-perf-admin-users-r2` |
