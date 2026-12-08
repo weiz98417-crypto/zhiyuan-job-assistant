@@ -97,6 +97,22 @@ describe("terminal Agent Run feedback", () => {
     expect(result.at(-1)?.itemId).toBe("run-terminal:run-1");
   });
 
+  it("shows a stopped message for a cancelled run and keeps it idempotent", () => {
+    const input = [
+      user("写一段长文", "2026-09-29T10:00:01Z"),
+      assistant("写到一半", "2026-09-29T10:00:03Z"),
+    ];
+    const first = ensureTerminalRunFeedback(input, { ...run, status: "cancelled" }, "2026-09-29T10:00:05Z");
+    expect(first.at(-1)).toMatchObject({ itemId: "run-terminal:run-1", content: "已停止生成。" });
+    const second = ensureTerminalRunFeedback(first, { ...run, status: "cancelled" }, "2026-09-29T10:00:06Z");
+    expect(second.filter((message) => message.itemId === "run-terminal:run-1")).toHaveLength(1);
+  });
+
+  it("ignores non-terminal statuses", () => {
+    const input = [user("你好", "2026-09-29T10:00:01Z")];
+    expect(ensureTerminalRunFeedback(input, { ...run, status: "cancel_requested" }, "2026-09-29T10:00:02Z")).toBe(input);
+  });
+
   it("shows missing-reply feedback when local error notices are the only assistant messages", () => {
     const result = ensureTerminalRunFeedback([
       user("你好", "2026-09-29T10:00:01Z"),

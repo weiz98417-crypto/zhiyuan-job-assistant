@@ -1,4 +1,8 @@
-## ADDED Requirements
+## Purpose
+
+规定自我定位的多轮引导、用户确认与画像写入边界：引导过程只提问不写入、用户确认后才落库并读回，引导状态可被用户显式退出。
+
+## Requirements
 
 ### Requirement: 初次定位——结构化渐进式对话
 

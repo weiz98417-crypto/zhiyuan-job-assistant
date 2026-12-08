@@ -1,6 +1,9 @@
 # Spec: Offer Comparison UI
+## Purpose
 
-## ADDED Requirements
+规定 Offer 录入、对比选择与对比结果展示，确保对比成员可持久、算式可复算、未知与零可区分；页面状态以服务端数据为准，空态与失败态分开表达。
+
+## Requirements
 
 ### Requirement: Offer 录入
 

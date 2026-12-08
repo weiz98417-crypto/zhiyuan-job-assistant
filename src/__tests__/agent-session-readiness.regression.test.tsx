@@ -14,13 +14,15 @@ const mocks = vi.hoisted(() => ({
   createRun: vi.fn(),
   softDeleteSession: vi.fn(),
   pinSession: vi.fn(),
+  triggerProfileUpdate: vi.fn(async () => undefined),
+  triggerProfileUpdateAfterSubstantiveTurn: vi.fn(async () => undefined),
 }));
 
 vi.mock("next/navigation", () => ({
   useSearchParams: () => new URLSearchParams(mocks.search),
 }));
 vi.mock("@/lib/agent/migrate", () => ({ migrateExploreToAgent: mocks.migrate }));
-vi.mock("@/lib/profile-update", () => ({ triggerProfileUpdate: vi.fn(async () => undefined) }));
+vi.mock("@/lib/profile-update", () => ({ triggerProfileUpdate: mocks.triggerProfileUpdate, triggerProfileUpdateAfterSubstantiveTurn: mocks.triggerProfileUpdateAfterSubstantiveTurn, isSubstantiveProfileInput: (content: string) => content.trim().length >= 8 }));
 vi.mock("@/lib/agent/sessions", async (importOriginal) => ({
   ...await importOriginal<typeof import("@/lib/agent/sessions")>(),
   listSessions: mocks.listSessions,
@@ -183,16 +185,19 @@ describe("Agent session readiness regression", () => {
     expect(result.current.messages[0].content).toBe("Previous message 383");
   });
 
-  it("fails closed when the requested session is absent and does not fall back to another conversation", async () => {
+  it("explains an inaccessible requested conversation and opens a usable new one", async () => {
     mocks.getSession.mockResolvedValue(undefined);
-    const { result } = renderHook(() => useAgentConversation());
-    await waitFor(() => expect(result.current.sessionLoadError).toContain("无法加载该对话"));
+    const { result, rerender } = renderHook(() => useAgentConversation());
+    await waitFor(() => expect(result.current.sessionNotice).toContain("不存在"));
+    expect(result.current.sessionLoadError).toBeNull();
+    expect(mocks.createSession).toHaveBeenCalledWith([]);
+    expect(result.current.currentSessionId).toBe(1000);
 
-    expect(result.current.conversationReady).toBe(false);
-    expect(result.current.currentSessionId).toBeNull();
-    await expect(result.current.sendMessage("Hello")).rejects.toThrow("无法加载该对话");
-    expect(mocks.createRun).not.toHaveBeenCalled();
-    expect(mocks.createSession).not.toHaveBeenCalled();
+    mocks.search = "sessionId=1000";
+    rerender();
+    await waitFor(() => expect(result.current.conversationReady).toBe(true));
+    await act(async () => { await result.current.sendMessage("Hello"); });
+    expect(mocks.createRun).toHaveBeenCalledWith(expect.objectContaining({ conversationId: 1000 }));
   });
 
   it("rejects a stale sender immediately after browser navigation before the next render", async () => {
@@ -217,20 +222,24 @@ describe("Agent session readiness regression", () => {
     await expect(result.current.sendMessage("Hello")).rejects.toThrow("对话尚未加载完成");
     expect(mocks.createRun).not.toHaveBeenCalled();
     await act(async () => { hydration.resolve(undefined); await selection; });
-    expect(result.current.sessionLoadError).toContain("无法加载该对话");
-    expect(result.current.conversationReady).toBe(false);
-    await expect(result.current.sendMessage("Hello")).rejects.toThrow("无法加载该对话");
+    expect(result.current.sessionNotice).toContain("不存在");
+    expect(result.current.sessionLoadError).toBeNull();
+    expect(result.current.currentSessionId).toBe(382);
+    expect(result.current.conversationReady).toBe(true);
+    expect(result.current.messages).toEqual(session(382).messages);
   });
 
-  it("surfaces initialization failure and never creates an unassociated run", async () => {
+  it("surfaces initialization failure with safe copy and never creates an unassociated run", async () => {
     mocks.search = "";
     window.history.replaceState(null, "", "/agent");
     mocks.listSessions.mockRejectedValue(new Error("Session list unavailable"));
     const { result } = renderHook(() => useAgentConversation());
     await waitFor(() => expect(result.current.mounted).toBe(true));
-    expect(result.current.sessionLoadError).toBe("Session list unavailable");
+    expect(result.current.sessionLoadError).toBe("对话加载失败，请重试。");
+    expect(result.current.sessionLoadError).not.toContain("Session list unavailable");
+    expect(result.current.sessionListError).toBe("对话列表加载失败，请重试。");
     expect(result.current.conversationReady).toBe(false);
-    await expect(result.current.sendMessage("Hello")).rejects.toThrow("Session list unavailable");
+    await expect(result.current.sendMessage("Hello")).rejects.toThrow("对话加载失败，请重试。");
     expect(mocks.createRun).not.toHaveBeenCalled();
   });
 
@@ -262,7 +271,7 @@ describe("Agent session readiness regression", () => {
     mocks.search = "sessionId=383";
     window.history.replaceState(null, "", "/agent?sessionId=383");
     rerender();
-    await waitFor(() => expect(result.current.sessionLoadError).toContain("无法加载该对话"));
+    await waitFor(() => expect(result.current.sessionNotice).toContain("不存在"));
 
     mocks.search = returnSearch;
     window.history.replaceState(null, "", returnSearch ? "/agent?" + returnSearch : "/agent");
@@ -270,6 +279,7 @@ describe("Agent session readiness regression", () => {
     await waitFor(() => expect(result.current.conversationReady).toBe(true));
     expect(result.current.currentSessionId).toBe(382);
     expect(result.current.sessionLoadError).toBeNull();
+    expect(result.current.sessionNotice).toBeNull();
     expect(result.current.messages).toEqual(session(382).messages);
   });
 
@@ -289,5 +299,23 @@ describe("Agent session readiness regression", () => {
     expect(result.current.currentSessionId).toBe(1000);
     expect(result.current.conversationReady).toBe(true);
     expect(result.current.messages).toEqual([]);
+  });
+
+  it("refreshes the current conversation when the tab regains focus", async () => {
+    const { result } = renderHook(() => useAgentConversation());
+    await waitFor(() => expect(result.current.conversationReady).toBe(true));
+    const before = mocks.getSession.mock.calls.length;
+    await act(async () => { window.dispatchEvent(new Event("focus")); });
+    await waitFor(() => expect(mocks.getSession.mock.calls.length).toBeGreaterThan(before));
+    expect(mocks.listSessions.mock.calls.length).toBeGreaterThan(1);
+  });
+
+  it("does not analyze the profile when a conversation is created, switched or deleted", async () => {
+    const { result } = renderHook(() => useAgentConversation());
+    await waitFor(() => expect(result.current.conversationReady).toBe(true));
+    await act(async () => { await result.current.handleNewSession(); });
+    await act(async () => { await result.current.handleSelectSession(999); });
+    await act(async () => { await result.current.handleDeleteSession(382); });
+    expect(mocks.triggerProfileUpdate).not.toHaveBeenCalled();
   });
 });

@@ -103,15 +103,15 @@ export function AgentComposer({
           onClick={() => fileInputRef.current?.click()}
           disabled={disabled || isRunning || attachments.length >= maxAttachments}
           className="flex-shrink-0 w-7 h-7 rounded-[var(--radius-sm)] border border-dashed flex items-center justify-center transition-all border-[var(--color-divider)] hover:border-[var(--color-primary)] disabled:opacity-30 disabled:cursor-not-allowed"
-          title="上传截图或PDF简历"
-          aria-label="上传截图或PDF简历"
+          title="上传截图或文档（PDF/DOCX/TXT/MD）"
+          aria-label="上传截图或文档（PDF/DOCX/TXT/MD）"
         >
           <Plus size={14} className="text-[var(--color-muted)]" />
         </button>
         <input
           ref={fileInputRef}
           type="file"
-          accept="image/png,image/jpeg,image/webp,.pdf"
+          accept="image/png,image/jpeg,image/webp,.pdf,.docx,.txt,.md"
           multiple
           disabled={disabled}
           onChange={(event) => {

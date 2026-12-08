@@ -5,16 +5,33 @@ export function shortRunId(id: string): string {
   return id.length <= 8 ? id : id.slice(0, 8);
 }
 
+const STATUS_LABELS: Record<string, string> = {
+  queued: "排队中",
+  planned: "已计划",
+  running: "运行中",
+  waiting_user: "等待你的补充",
+  paused: "已暂停",
+  recovering: "恢复中",
+  cancel_requested: "正在停止",
+  verifying: "自检中",
+  repairing: "自愈中",
+  recovered: "已恢复",
+  needs_engineering: "需要人工处理",
+  succeeded: "已完成",
+  failed: "未成功",
+  rolled_back: "已回滚",
+  cancelled: "已停止",
+};
+
 export function buildRunRecoveryMessage(run: AgentRunSnapshot): string {
   const continuation = ["queued", "running", "recovering", "verifying", "cancel_requested"].includes(run.status)
-    ? "Worker 会从最近的安全检查点继续；查看状态或关闭页面都不会重跑或取消它。"
+    ? "任务会从最近的安全检查点继续；查看状态或关闭页面都不会重跑或取消它。"
     : run.status === "waiting_user"
-      ? "这次运行正在等待你的补充信息或精确批准，提交后会继续同一个 Run。"
-      : "这次运行已经进入终态，不会重复执行历史写入动作。";
+      ? "这次任务正在等待你的补充信息或精确批准，提交后会继续。"
+      : "这次任务已经结束，不会重复执行历史写入动作。";
   return [
-    `已查看 Agent run #${shortRunId(run.id)} 的运行状态。`,
-    `任务：${run.taskType || "unknown"}，状态：${run.status}。`,
-    `快照版本：${run.snapshotVersion}，事件游标：${run.eventCursor}。`,
+    "已查看当前任务状态。",
+    `状态：${STATUS_LABELS[run.status] || "处理中"}。`,
     continuation,
   ].join("\n");
 }
@@ -53,7 +70,7 @@ export function ensureTerminalRunFeedback(
   run: { id: string; status: string; createdAt?: string; updatedAt?: string },
   timestamp: string,
 ): AgentMessage[] {
-  if (run.status !== "failed" && run.status !== "succeeded") return messages;
+  if (run.status !== "failed" && run.status !== "succeeded" && run.status !== "cancelled") return messages;
 
   const itemId = `run-terminal:${run.id}`;
   const runStart = Date.parse(run.createdAt || "");
@@ -78,9 +95,11 @@ export function ensureTerminalRunFeedback(
   const withoutFeedback = messages.filter((message) => message.itemId !== itemId);
   if (run.status === "succeeded" && hasReply) return withoutFeedback;
 
-  const content = run.status === "failed"
-    ? "本次任务未成功完成。请检查已有结果后再重试；涉及保存或提交的操作，请先核对状态，避免重复执行。"
-    : "本次任务已结束，但没有收到可展示的回复。请重试；涉及保存或提交的操作，请先核对状态，避免重复执行。";
+  const content = run.status === "cancelled"
+    ? "已停止生成。"
+    : run.status === "failed"
+      ? "本次任务未成功完成。请检查已有结果后再重试；涉及保存或提交的操作，请先核对状态，避免重复执行。"
+      : "本次任务已结束，但没有收到可展示的回复。请重试；涉及保存或提交的操作，请先核对状态，避免重复执行。";
   const feedbackTimestamp = messages.find((message) => message.itemId === itemId)?.timestamp || timestamp;
   const nextMessage: AgentMessage = { role: "assistant", itemId, content, timestamp: feedbackTimestamp };
   const nextUserIndex = withoutFeedback.findIndex((message) =>

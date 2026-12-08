@@ -606,7 +606,7 @@ export async function POST(request: Request) {
           try {
             const checked = await completeEvidenceBoundEvaluation(async (feedback) => ({ blocks: {
               [bk]: await streamLLM(`${bp.sys}\n\n${JD_FACTUALITY_INSTRUCTION}`, [bp.user, feedback].filter(Boolean).join("\n\n"), signal, bk),
-            } }), cvTextEffective);
+            } }), cvTextEffective, state.jdText);
             const content = checked.blocks[bk] + (bk === "b" && resumeEvidence.text
               ? `\n\n[材料来源，未经独立核实] 本人简历 ${resumeEvidence.versionId} · ${resumeEvidence.contentHash}` : "");
             const score = extractEvaluationBlockScore(content, bk);

@@ -1,5 +1,6 @@
 import {
   detectNegatedWriteIntent,
+  hasProfileRetractIntent,
   hasProfileWriteIntent,
   hasResumeWriteIntent,
   hasReferenceResumeSaveIntent,
@@ -18,6 +19,8 @@ export interface IntentConstraints {
   approvalWriteDomains?: TaskWriteDomain[];
   approvalAllWrites?: boolean;
   forbiddenWriteDomains?: TaskWriteDomain[];
+  /** 用户明确要求撤回已长期保存的画像事实：只豁免撤回写入，不放开新增。 */
+  profileRetractAllowed?: boolean;
 }
 
 export function deriveIntentConstraints(content: string): IntentConstraints {
@@ -28,6 +31,7 @@ export function deriveIntentConstraints(content: string): IntentConstraints {
     noResumeWrite: false,
     noReferenceResumeWrite: false,
   };
+  if (hasProfileRetractIntent(content)) constraints.profileRetractAllowed = true;
   const negated = detectNegatedWriteIntent(content);
   if (negated === "profile") constraints.noProfileWrite = true;
   if (negated === "resume") constraints.noResumeWrite = true;
@@ -44,7 +48,7 @@ export function deriveIntentConstraints(content: string): IntentConstraints {
   if (/(?:只|仅)(?:需|需要)?(?:做|帮我|给我)?(?:整理|解释|查看|阅读|分析|讨论|咨询).{0,30}(?:事实|信息|内容|条件|材料)|(?:不要|禁止|不允许).{0,8}(?:入库|任何写入)/i.test(content)) {
     constraints.writePolicy = "forbidden";
   }
-  if (hasSessionOnlyIntent(content) || /不保存任何数据/.test(content)) constraints.writePolicy = "forbidden";
+  if (hasSessionOnlyIntent(content) || /不(?:要)?保存(?:任何|所有)(?:数据|内容)?/.test(content)) constraints.writePolicy = "forbidden";
   const forbiddenClauses = content.split(/[，,。；;\n]/).filter((clause) => (
     /(?:不要|禁止|不允许|不得|请勿).{0,10}(?:保存|生成|写入|修改|更新|导入|导出|下载|记录)/.test(clause)
     && !/(?:之前|前|直到|确认后|批准后|审批后)/.test(clause)

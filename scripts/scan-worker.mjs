@@ -11,6 +11,8 @@ import { classifyJobMatch } from '../lib/scan/query-expansion.mjs';
 import { readScanCriteriaSnapshot } from '../lib/scan/criteria-snapshot.mjs';
 import { readCompanyScope, resolveCompany } from '../lib/scan/company-scope.mjs';
 import { createScanStore as openScanStore } from '../lib/scan/worker-store.mjs';
+import { fallbackTimeoutMessage, isFallbackTimeoutError, resolveFallbackTimeoutMs } from '../lib/scan/fallback-timeout.mjs';
+import { applyEmploymentFormFilter } from '../lib/scan/employment-form-filter.mjs';
 
 const PROJECT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const DATA_DIR = process.env.DATA_DIR || path.join(PROJECT_ROOT, 'data');
@@ -31,11 +33,12 @@ async function bounded(operation, timeoutMs, onTimeout) {
   } finally { clearTimeout(timer); }
 }
 
-async function scanCompany(company, page, saveHtml) {
+async function scanCompany(company, page, saveHtml, searchContext) {
   const adapter = getAdapter(company.ats_type);
   try {
     return adapter.supportsAPI && adapter.fetchJobsAPI
-      ? await adapter.fetchJobsAPI(company) : await adapter.fetchJobsPlaywright(company, page);
+      ? await adapter.fetchJobsAPI(company, searchContext)
+      : await adapter.fetchJobsPlaywright(company, page);
   } finally {
     if (saveHtml && page) {
       const html = await page.content().catch(() => '');
@@ -61,7 +64,7 @@ async function browserContext(browser) {
 
 export async function executeScan(scanId, { store, companyFilter = null,
   companyTimeoutMs = Number(process.env.SCAN_COMPANY_TIMEOUT_MS || 20_000),
-  fallbackTimeoutMs = Number(process.env.SCAN_FALLBACK_TIMEOUT_MS || 180_000),
+  fallbackTimeoutMs = resolveFallbackTimeoutMs(),
   minResultsBeforeFallback = Number(process.env.SCAN_MIN_RESULTS_BEFORE_FALLBACK ?? 3),
   saveHtml = false } = {}) {
   const token = randomUUID();
@@ -90,16 +93,30 @@ export async function executeScan(scanId, { store, companyFilter = null,
     };
     const scanScope = { location: criteria?.location ?? config.location_filter ?? '',
       maxResults: criteria?.maxResults ?? Number(config.max_results || 50) };
+    const employmentForm = config.employment_form ?? criteria?.employmentForm ?? null;
     const selectedCompany = companyFilter ? resolveCompany(scope.companies, companyFilter) : null;
     if (companyFilter && !selectedCompany) throw new Error('命令行公司不在本次授权范围内，请重新确认。');
     const companies = selectedCompany ? [selectedCompany] : scope.companies;
     log(`scan ${scanId}: ${companies.map((company) => company.name).join(', ')}`);
     heartbeat = setInterval(() => { void heartbeatTick(); }, 1000);
-    browser = await chromium.launch({ headless: true, args: ['--disable-dev-shm-usage', '--no-sandbox'],
-      ...(process.env.SCAN_BROWSER_CHANNEL ? { channel: process.env.SCAN_BROWSER_CHANNEL } : {}) });
-    const context = await browserContext(browser);
+    let context = null;
+    const ensureBrowser = async () => {
+      if (!browser) {
+        browser = await chromium.launch({ headless: true, args: ['--disable-dev-shm-usage', '--no-sandbox'],
+          ...(process.env.SCAN_BROWSER_CHANNEL ? { channel: process.env.SCAN_BROWSER_CHANNEL } : {}) });
+      }
+      return browser;
+    };
+    const ensureBrowserContext = async () => {
+      if (!context) context = await browserContext(await ensureBrowser());
+      return context;
+    };
+    const searchContext = { titleFilter, location: scanScope.location, maxResults: scanScope.maxResults };
 
-    const matchingJobs = (jobs) => applyLocationFilter(applyDomesticLocationGuard(applyTitleFilter(jobs, titleFilter)), scanScope.location);
+    const matchingJobs = (jobs) => applyEmploymentFormFilter(
+      applyLocationFilter(applyDomesticLocationGuard(applyTitleFilter(jobs, titleFilter)), scanScope.location),
+      employmentForm,
+    );
     const insertJobs = async (jobs) => {
       const stats = { inserted: 0, deduped: 0 };
       for (const job of jobs) {
@@ -118,9 +135,15 @@ export async function executeScan(scanId, { store, companyFilter = null,
     const completedCompanies = new Set();
     for (const company of companies) {
       if (!await active()) return;
-      const page = await context.newPage();
+      const adapter = getAdapter(company.ats_type);
+      const usesApi = Boolean(adapter.supportsAPI && adapter.fetchJobsAPI);
+      const page = usesApi ? null : await (await ensureBrowserContext()).newPage();
       try {
-        const jobs = await bounded(() => scanCompany(company, page, saveHtml), companyTimeoutMs, () => page.close().catch(() => {}));
+        const jobs = await bounded(
+          () => scanCompany(company, page, saveHtml, searchContext),
+          companyTimeoutMs,
+          () => page?.close().catch(() => {}),
+        );
         if (!await active()) return;
         const authorizedJobs = jobs.filter((job) => !job.company || resolveCompany([company], job.company));
         const matched = matchingJobs(authorizedJobs).map((job) => ({ ...job, company: company.name,
@@ -137,9 +160,10 @@ export async function executeScan(scanId, { store, companyFilter = null,
         const message = error instanceof Error ? error.message : String(error);
         progress.errorLog.push({ company: company.name, error: message, level: 'ERROR' });
         await store.recordSourceRun(scanId, token, config.user_id, { sourceName: company.name,
-          sourceType: 'company_portal', status: isBlocked(message) ? 'blocked' : 'failed', error: message,
+          sourceType: company.ats_type === 'custom' ? 'company_portal' : `ats_${company.ats_type}`,
+          status: isBlocked(message) ? 'blocked' : 'failed', error: message,
           blockedReason: isBlocked(message) ? message : '' });
-      } finally { await page.close().catch(() => {}); }
+      } finally { await page?.close().catch(() => {}); }
       progress.companiesDone++;
       completedCompanies.add(company.name);
       await store.updateProgress(scanId, token, progress);
@@ -153,7 +177,7 @@ export async function executeScan(scanId, { store, companyFilter = null,
     }
 
     if (await active() && progress.jobsNew < minResultsBeforeFallback && progress.jobsNew < scanScope.maxResults) {
-      const fallbackContext = await browserContext(browser);
+      const fallbackContext = await browserContext(await ensureBrowser());
       try {
         const fallback = await bounded(() => scanJobBoards(fallbackContext, titleFilter, {
           ...scanScope, companies, shouldContinue: active }), fallbackTimeoutMs, () => fallbackContext.close().catch(() => {}));
@@ -173,9 +197,11 @@ export async function executeScan(scanId, { store, companyFilter = null,
         progress.errorLog.push(...fallback.errors);
       } catch (error) {
         if (!await active()) return;
-        const message = error instanceof Error ? error.message : String(error);
-        progress.errorLog.push({ company: '招聘平台', error: message, level: 'ERROR' });
-        await store.recordSourceRun(scanId, token, config.user_id, { sourceName: '招聘平台', sourceType: 'job_board', status: 'failed', error: message });
+        const raw = error instanceof Error ? error.message : String(error);
+        const timedOut = isFallbackTimeoutError(error);
+        const message = timedOut ? fallbackTimeoutMessage(fallbackTimeoutMs) : raw;
+        progress.errorLog.push({ company: '招聘平台', error: message, level: timedOut ? 'WARN' : 'ERROR' });
+        await store.recordSourceRun(scanId, token, config.user_id, { sourceName: '招聘平台', sourceType: 'job_board', status: timedOut ? 'timeout' : 'failed', error: message });
       } finally { await fallbackContext.close().catch(() => {}); }
     }
     if (progress.jobsNew === 0) progress.errorLog.push({ company: 'zero_result_strategy', level: 'INFO',

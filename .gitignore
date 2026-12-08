@@ -125,6 +125,8 @@ openspec/changes/*
 !openspec/changes/wire-agents-to-long-term-memory/**
 !openspec/changes/harden-authentication-and-admin-security/
 !openspec/changes/harden-authentication-and-admin-security/**
+!openspec/changes/remediate-walkthrough-2026-12/
+!openspec/changes/remediate-walkthrough-2026-12/**
 /auth
 /auth-wal
 

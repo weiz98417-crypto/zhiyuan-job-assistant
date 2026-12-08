@@ -60,9 +60,11 @@ describe("agent run recovery status messages", () => {
       updatedAt: "2026-06-16T00:00:01.000Z",
     });
 
-    expect(content).toContain("已查看 Agent run #1ce2be63 的运行状态");
-    expect(content).toContain("事件游标：9");
-    expect(content).toContain("Worker 会从最近的安全检查点继续");
-    expect(content).not.toContain("已恢复 Agent run");
+    expect(content).toContain("已查看当前任务状态");
+    expect(content).toContain("状态：恢复中");
+    expect(content).toContain("从最近的安全检查点继续");
+    expect(content).not.toContain("1ce2be63");
+    expect(content).not.toContain("事件游标");
+    expect(content).not.toContain("Worker");
   });
 });

@@ -1,4 +1,8 @@
-## ADDED Requirements
+## Purpose
+
+规定 JD 自动评估的触发条件、输入绑定与结果落库方式，确保评估对象就是用户明确指定的那一份 JD。
+
+## Requirements
 
 ### Requirement: JD 自动评估
 

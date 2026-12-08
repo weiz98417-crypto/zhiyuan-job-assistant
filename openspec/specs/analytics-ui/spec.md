@@ -1,6 +1,9 @@
 # Spec: Analytics UI
+## Purpose
 
-## ADDED Requirements
+规定转化漏斗、拒绝模式分析与跟进提醒的统计口径，确保各项数字可追溯到投递事件而不是估算；页面状态以服务端数据为准，空态与失败态分开表达。
+
+## Requirements
 
 ### Requirement: 转化漏斗
 

@@ -1,4 +1,8 @@
-## ADDED Requirements
+## Purpose
+
+规定自我定位 Skill 的结构化渐进式对话与 mine_profile 调用方式，确保引导过程可继续、可退出，写入只在用户确认后发生。
+
+## Requirements
 
 ### Requirement: 自我定位 Skill 文件
 

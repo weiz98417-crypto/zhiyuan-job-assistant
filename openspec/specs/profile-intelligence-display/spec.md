@@ -1,4 +1,8 @@
-## ADDED Requirements
+## Purpose
+
+规定情报摘要布局、竞争力分数解释与可视化降门槛，确保用户理解分数含义而不是只看到一个数字；页面状态以服务端数据为准，空态与失败态分开表达。
+
+## Requirements
 
 ### Requirement: 情报摘要布局
 

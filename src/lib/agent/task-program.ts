@@ -26,7 +26,7 @@ const DETERMINISTIC_STAGES = ["preflight", "clarify_or_gate", "execute", "verify
 export const TASK_PROGRAM_REGISTRY: Record<AgentTaskType, TaskProgram> = {
   general_chat: { ...program("general_chat", "conversational", CONVERSATIONAL_STAGES, ["answer generated"], ["assistant_response"]),
     researchDependency: "supporting" },
-  career_positioning_guidance: program("career_positioning_guidance", "conversational", CONVERSATIONAL_STAGES, ["guidance framework loaded", "next question or guidance response generated"], ["guidance_response"]),
+  career_positioning_guidance: program("career_positioning_guidance", "conversational", CONVERSATIONAL_STAGES, ["next question or guidance response generated"], ["guidance_response"]),
   resume_query: program("resume_query", "conversational", CONVERSATIONAL_STAGES, ["resume context read", "answer generated"], ["read_only_resume_response"]),
   resume_diagnosis: program("resume_diagnosis", "conversational", CONVERSATIONAL_STAGES, ["answer generated"], ["read_only_resume_diagnosis"]),
   resume_edit: program("resume_edit", "deterministic", DETERMINISTIC_STAGES, ["draft generated", "user approved draft", "target section read-back hash matches applied content", "content validator passes", "version snapshot created"], ["base_hash", "document_field", "read_back_match", "no_placeholder_content"]),

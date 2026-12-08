@@ -1,4 +1,8 @@
-## ADDED Requirements
+## Purpose
+
+规定核心技能的编辑入口、熟练度调整与增删规则，确保技能分级不被系统擅自升级；调用受白名单与治理约束，失败时保留可诊断字段与用户可读的下一步。
+
+## Requirements
 
 ### Requirement: 核心技能卡片编辑入口
 

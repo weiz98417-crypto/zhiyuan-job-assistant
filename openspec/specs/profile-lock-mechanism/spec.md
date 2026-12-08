@@ -1,4 +1,8 @@
-## ADDED Requirements
+## Purpose
+
+规定字段锁定标记、可视化与锁定状态的接口支持，确保用户锁定的字段不被自动更新改写；调用受白名单与治理约束，失败时保留可诊断字段与用户可读的下一步。
+
+## Requirements
 
 ### Requirement: 字段锁定标记
 

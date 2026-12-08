@@ -1,4 +1,8 @@
-## ADDED Requirements
+## Purpose
+
+规定前端与 CLI 共享同一数据层的读写约定，确保两侧看到一致的数据且写入互不覆盖；写入路径唯一且幂等，每笔变更都可独立读回核对。
+
+## Requirements
 
 ### Requirement: 前端和 CLI 共享 SQLite
 

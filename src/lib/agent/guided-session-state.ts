@@ -5,6 +5,7 @@ import {
   hasReferenceResumeSaveIntent,
   hasResumeWriteIntent,
 } from "@/lib/agent/write-intent";
+import { buildResumeEditProposalActionPlan } from "@/lib/agent/resume-save-guard";
 
 export type GuidedSessionStatus =
   | "active"
@@ -276,6 +277,14 @@ export function buildGuidedSessionRuntimeDirective(input: {
 - 规则：这轮必须继续当前任务，除非用户明确确认取消或切换；短回复、编号回答、“继续/下一题/不知道/那你给”都视为当前任务的输入。${sourceExcerpt}${switchLine}`;
 }
 
+/** A short "stop this flow" utterance, not a domain command like "取消这个投递". */
+export function isActiveRunCancelIntent(content: string): boolean {
+  const text = content.trim();
+  if (!text) return false;
+  if (/^(?:取消|不做了|先不做|退出|结束|停止|别继续了)(?:吧|了|当前|这个)?[。.!！\s]*$/.test(text)) return true;
+  return isExplicitGuidedTaskCancel(text) && !/(投递|申请|offer|报告|文件|简历|岗位|面试|提醒)/i.test(text);
+}
+
 export function isExplicitGuidedTaskCancel(content: string): boolean {
   const text = content.trim();
   return /(取消|结束|退出|停止|先不做|不做了|暂停).{0,8}(当前|这个|自我定位|面试|引导|任务)?/.test(text);
@@ -289,7 +298,19 @@ export function isConfirmedGuidedTaskSwitch(content: string): boolean {
 export function inferRequestedTaskFromText(content: string): AgentTaskType | null {
   const text = content.trim();
   if (!text) return null;
-  if (inferJDResumeMatchingDirective(text) !== undefined
+  if (buildResumeEditProposalActionPlan([{ role: "user", content: text }])) {
+    return "resume_edit";
+  }
+  const referencesSavedJdForResumeOrMaterial = /(?:JD\s*#\d+|报告\s*#\d+|机会\s*[AB])/i.test(text)
+    && /(?:简历|履历|\bcv\b|\bresume\b|草稿|提案|ATS|关键词覆盖|保守表达|改写建议|补.*材料|开场白|求职信|打招呼|提交检查单)/i.test(text)
+    && !/(?:重新|再|跑一次|做一次|帮我)?(?:完整)?评估.{0,10}(?:JD|岗位|职位)/i.test(text);
+  if (referencesSavedJdForResumeOrMaterial
+    && /(?:ATS|关键词覆盖|保守表达|改写建议|补.*材料)/i.test(text)
+    && !hasResumeWriteIntent(text)) {
+    return "resume_query";
+  }
+  if (!referencesSavedJdForResumeOrMaterial
+    && inferJDResumeMatchingDirective(text) !== undefined
     && !/(?:评估|分析|诊断).{0,8}(?:简历|履历|CV|resume)/i.test(text)) {
     return "jd_evaluation";
   }
@@ -299,14 +320,18 @@ export function inferRequestedTaskFromText(content: string): AgentTaskType | nul
     && (jdMentionIndex < 0 || resumeMentionIndex < jdMentionIndex)
     && /(评估|分析|诊断|评价|测评|检查|审阅|看看|看下|看一下|给.*建议|提.*建议)/i.test(text)
     && !hasResumeWriteIntent(text);
+  const isScanResultQuery = /(?:汇报|查看|看看|查一下|报告|告诉我).{0,20}(?:刚才|刚刚|上次|那次|这次|当前|最新)?.{0,12}(?:岗位)?扫描.{0,12}(?:结果|进度|状态|来源|明细)|(?:扫描|scan).{0,16}(?:最终结果|进度|状态|来源明细|零结果|超时|失败)/i.test(text)
+    && !/(?:重新|再|换一个|改一下|调整).{0,10}(?:搜|扫|搜索|扫描)/.test(text);
   if (
-    (/(换一批|再来一批|下一批|岗位发现|职位搜索|找岗位|找职位|搜岗位|搜职位|搜索岗位|搜索职位|扫一批\s*JD|扫描\s*JD)/i.test(text)
+    !isScanResultQuery
+    && (/(换一批|再来一批|下一批|岗位发现|职位搜索|找岗位|找职位|搜岗位|搜职位|搜索岗位|搜索职位|扫一批\s*JD|扫描\s*JD)/i.test(text)
       || /(找|搜|搜索|推荐|发现|扫描|扫).{0,16}(岗位|职位|工作|JD|jd|招聘|机会)/i.test(text))
     && !/(评估|分析|看看|看下|评价|打分|匹配).{0,16}(JD|jd|职位|岗位|招聘|这个)/i.test(text)
   ) return "job_search";
   if (/(评估|分析|看看|看下).{0,16}(offer|录用|薪资|合同|待遇)|\boffer\b/i.test(text)) return "offer_evaluation";
   if (resumeDiagnosisIntent) return "resume_diagnosis";
-  if (/(评估|分析|看看|看下).{0,16}(JD|jd|职位|岗位|招聘|job description)|\bjd\b/i.test(text)) return "jd_evaluation";
+  const negatedJd = /(?:不提供|不要|无需|没有|不用|不依赖).{0,8}\bjd\b/i.test(text);
+  if (!negatedJd && !referencesSavedJdForResumeOrMaterial && (/(评估|分析|看看|看下|打分|测评).{0,16}(JD|jd|职位|岗位|招聘|job description)|(JD|jd|职位描述|岗位描述).{0,12}(评估|分析|打分|怎么样)/i.test(text) || (/^\s*(?:帮我)?(?:看|分析|评)?.*?\bjd\b/i.test(text) && !/(?:简历|草稿|提案|开场白|求职信|打招呼|ATS)/i.test(text)))) return "jd_evaluation";
   if (/(模拟|练习|准备|继续).{0,10}(面试)|下一题|追问/.test(text)) return "interview_coaching";
   if (/(导出|下载).{0,16}(报告|PDF|文件|简历|履历|resume|cv)|(报告|PDF|文件|简历|履历|resume|cv).{0,16}(导出|下载)/i.test(text)) return "file_export";
   if (hasReferenceResumeSaveIntent(text)) {

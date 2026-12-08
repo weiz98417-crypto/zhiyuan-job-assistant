@@ -319,7 +319,9 @@ export interface DataRepositories {
     createArtifact(inputs: ResumeDraftRecord[], userId: string): Promise<ResumeDraftRecord[]>;
     get(id: string, userId: string): Promise<ResumeDraftRecord | undefined>;
     listByArtifact(artifactId: string, userId: string): Promise<ResumeDraftRecord[]>;
+    listLatestByUser(userId: string, options?: { status?: ResumeDraftRecord["status"]; approach?: string }): Promise<ResumeDraftRecord[]>;
     updateStatus(id: string, status: ResumeDraftRecord["status"], userId: string): Promise<ResumeDraftRecord | undefined>;
+    updateStatusByArtifact(artifactId: string, status: ResumeDraftRecord["status"], userId: string): Promise<ResumeDraftRecord[]>;
   };
   resumeEditProposals: {
     create(input: ResumeEditProposalInput, userId: string): Promise<ResumeEditProposalRecord>;
@@ -411,6 +413,10 @@ export interface DataRepositories {
     upsert(input: AnyRow, userId: string): Promise<{ id: number; created?: boolean; updated?: boolean }>;
     update(id: number, input: AnyRow, userId: string): Promise<AnyRow | undefined>;
     delete(id: number, userId: string): Promise<{ offerId: number; deletedReports: number } | null>;
+  };
+  offerComparisonMembers: {
+    list(userId: string): Promise<number[]>;
+    replace(userId: string, offerIds: number[]): Promise<number[]>;
   };
   offerReports: {
     list(userId: string): Promise<AnyRow[]>;
@@ -541,6 +547,7 @@ function createPostgresRepositories(): DataRepositories {
     sessions: createPostgresSessionRepository(),
     stories: createPostgresStoryRepository(),
     offers: createPostgresOfferRepository(),
+    offerComparisonMembers: createPostgresOfferComparisonMemberRepository(),
     offerReports: createPostgresOfferReportRepository(),
     news: createPostgresNewsRepository(),
     preferences: {
@@ -1214,10 +1221,42 @@ function createPostgresResumeDraftRepository(): DataRepositories["resumeDrafts"]
         SELECT * FROM resume_drafts WHERE artifact_id = $1 AND user_id = $2 ORDER BY created_at ASC
       `, [artifactId, userId])).rows));
     },
+    async listLatestByUser(userId, options = {}) {
+      return withPostgresClient(async (client) => {
+        const params: unknown[] = [userId];
+        const clauses = ["user_id = $1"];
+        if (options.status) {
+          params.push(options.status);
+          clauses.push(`status = $${params.length}`);
+        }
+        if (options.approach) {
+          params.push(options.approach);
+          clauses.push(`content_json->>'approach' = $${params.length}`);
+        }
+        const latest = one<{ artifact_id: string }>(await client.query(`
+          SELECT artifact_id
+          FROM resume_drafts
+          WHERE ${clauses.join(" AND ")}
+          ORDER BY updated_at DESC, created_at DESC
+          LIMIT 1
+        `, params));
+        if (!latest?.artifact_id) return [];
+        return rows<ResumeDraftRecord>((await client.query(`
+          SELECT * FROM resume_drafts
+          WHERE artifact_id = $1 AND user_id = $2
+          ORDER BY created_at ASC
+        `, [latest.artifact_id, userId])).rows);
+      });
+    },
     async updateStatus(id, status, userId) {
       return withPostgresClient(async (client) => one<ResumeDraftRecord>(await client.query(`
         UPDATE resume_drafts SET status = $1, updated_at = now() WHERE id = $2 AND user_id = $3 RETURNING *
       `, [status, id, userId])));
+    },
+    async updateStatusByArtifact(artifactId, status, userId) {
+      return withPostgresClient(async (client) => rows<ResumeDraftRecord>((await client.query(`
+        UPDATE resume_drafts SET status = $1, updated_at = now() WHERE artifact_id = $2 AND user_id = $3 RETURNING *
+      `, [status, artifactId, userId])).rows));
     },
   };
 }
@@ -1999,6 +2038,49 @@ async function validateOfferApplicationBinding(client: PoolClient, input: AnyRow
   const app = (await client.query("SELECT company,role FROM applications WHERE user_id=$1 AND id=$2 FOR UPDATE", [userId, applicationId])).rows[0];
   if (!app) throw new ApplicationInputError("投递记录不存在", 404);
   if (String(input.company).trim().toLowerCase() !== app.company.trim().toLowerCase() || String(input.role).trim().toLowerCase() !== app.role.trim().toLowerCase()) throw new ApplicationInputError("录用公司和岗位必须与目标申请一致", 409);
+}
+
+function createPostgresOfferComparisonMemberRepository(): DataRepositories["offerComparisonMembers"] {
+  return {
+    async list(userId) {
+      return withPostgresClient(async (client) => (await client.query(
+        "SELECT offer_id FROM offer_comparison_members WHERE user_id=$1 AND offer_id IS NOT NULL ORDER BY created_at, offer_id",
+        [userId],
+      )).rows.map((row) => Number(row.offer_id)));
+    },
+    async replace(userId, offerIds) {
+      const unique = [...new Set(offerIds.filter((id) => Number.isSafeInteger(id) && id > 0))].slice(0, 4);
+      return withPostgresClient(async (client) => {
+        const owned = unique.length
+          ? (await client.query("SELECT id FROM offers WHERE user_id=$1 AND id = ANY($2::bigint[])", [userId, unique])).rows.map((row) => Number(row.id))
+          : [];
+        await client.query("BEGIN");
+        try {
+          await client.query(
+            "DELETE FROM offer_comparison_members WHERE user_id=$1 AND offer_id IS NOT NULL AND NOT (offer_id = ANY($2::bigint[]))",
+            [userId, owned],
+          );
+          if (owned.length > 0) {
+            await client.query(
+              `INSERT INTO offer_comparison_members (user_id, application_id, offer_id)
+               SELECT $1, NULL, unnest($2::bigint[])
+               ON CONFLICT (user_id, offer_id) WHERE offer_id IS NOT NULL DO NOTHING`,
+              [userId, owned],
+            );
+          }
+          const result = await client.query(
+            "SELECT offer_id FROM offer_comparison_members WHERE user_id=$1 AND offer_id IS NOT NULL ORDER BY created_at, offer_id",
+            [userId],
+          );
+          await client.query("COMMIT");
+          return result.rows.map((row) => Number(row.offer_id));
+        } catch (error) {
+          await client.query("ROLLBACK");
+          throw error;
+        }
+      });
+    },
+  };
 }
 
 function createPostgresOfferRepository(): DataRepositories["offers"] {

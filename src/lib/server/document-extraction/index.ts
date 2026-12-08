@@ -1,7 +1,7 @@
 export { extractResumeDocument, type ExtractResumeDocumentInput } from "./extract-resume-document";
 export { extractPdfText, normalizeExtractedText } from "./pdf-text";
 export { extractDocxText } from "./docx-text";
-export { getMinerUHealth, getMinerUTimeoutMs, runMinerU, type MinerUHealth } from "./mineru";
+export { getOcrArgs, getOcrHealth, getOcrTimeoutMs, runOcr, textFromJson, type OcrHealth } from "./paddle-ocr";
 export {
   DocumentExtractionError,
   defaultUserMessage,
@@ -12,5 +12,5 @@ export {
   type DocumentExtractionMethod,
   type DocumentExtractionResult,
   type LegacyDocConversionResult,
-  type MinerUInput,
+  type OcrInput,
 } from "./types";

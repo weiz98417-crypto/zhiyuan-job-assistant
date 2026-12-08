@@ -1,4 +1,8 @@
-## ADDED Requirements
+## Purpose
+
+规定快捷操作卡片的文案、可选集合与点击行为，确保建议与当前任务类型匹配而不是通用废话；页面状态以服务端数据为准，空态与失败态分开表达。
+
+## Requirements
 
 ### Requirement: 快捷操作卡片
 

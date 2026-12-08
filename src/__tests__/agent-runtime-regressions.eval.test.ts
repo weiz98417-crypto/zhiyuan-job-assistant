@@ -323,6 +323,18 @@ describe("agent runtime regression evals", () => {
     });
   });
 
+  it("regression: zero-start resume requests are not forced into optimizing an empty CV", () => {
+    const zeroStart = "我要开始做第一份简历，但我没有旧 CV。请直接用我们已经聊过的经历和技能开始，逐段帮我补齐必要信息；不要让我先去别的页面手工建 CV。";
+    const contract = createAgentTaskContract({ taskType: "resume_edit", target: zeroStart });
+
+    expect(buildRequiredResumeDraftToolCall({
+      contract,
+      userText: zeroStart,
+      successfulTools: new Set(["read_file"]),
+      allowedTools: ["read_file", "optimize_resume_section"],
+    })).toBeNull();
+  });
+
   it("baseline: blocks placeholder and half-written resume saves", () => {
     const placeholder = "**Projects** -> replace with:";
     const halfWritten = "Work Experience: keep original details\n\nProjects: replace with:\n";

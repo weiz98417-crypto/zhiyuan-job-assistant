@@ -1,0 +1,213 @@
+import type { AgentTaskType } from "@/lib/agent/task-contract";
+import type { TaskWriteDomain } from "@/lib/agent/task-operation";
+import { hasProfileWriteIntent, hasReferenceResumeSaveIntent } from "@/lib/agent/write-intent";
+import { extractJobDiscoveryConditions } from "@/lib/job-discovery-criteria";
+
+export type ExplicitWriteCommandKind =
+  | "track_application"
+  | "update_application_status"
+  | "manage_application_lifecycle"
+  | "save_jd"
+  | "save_profile"
+  | "save_reference_resume";
+
+export interface ExplicitWriteCommand {
+  kind: ExplicitWriteCommandKind;
+  taskType: AgentTaskType;
+  toolName: string;
+  writeScope: TaskWriteDomain[];
+  /** Deterministic args parsed from the user's sentence; the model may not rewrite these. */
+  args: Record<string, unknown>;
+}
+
+/**
+ * Turns an unambiguous write instruction into a command. The admission layer owns
+ * write permission, so "帮我登记这条投递" cannot fall back to a read-only answer.
+ */
+export function detectExplicitWriteCommand(text: string): ExplicitWriteCommand | null {
+  // Text after a material marker (JD/拒信/简历原文) quotes the source; it must not
+  // be read as the user's own instruction.
+  const source = text
+    .replace(/\s+/g, " ")
+    .split(/(?:\bJD|\bOffer|岗位描述|候选岗位原文|岗位原文|职位原文|简历原文|拒信原文|offer\s*原文)\s*[：:]/i)[0]
+    .trim();
+  if (!source) return null;
+
+  const statusUpdate = matchStatusUpdate(source);
+  if (statusUpdate) {
+    return {
+      kind: "update_application_status",
+      taskType: "general_chat",
+      toolName: "update_application_status",
+      writeScope: ["application"],
+      args: statusUpdate,
+    };
+  }
+
+  if (isApplicationInterviewOrReminderCommand(source) || isRichApplicationStatusUpdate(source)) {
+    return {
+      kind: "manage_application_lifecycle",
+      taskType: "general_chat",
+      toolName: "",
+      writeScope: ["application"],
+      args: {},
+    };
+  }
+
+  if (isApplicationRegistration(source)) {
+    const args: Record<string, unknown> = {};
+    const simpleDirect = !/(?:JD\s*#|报告\s*#|简历|草稿|机会\s*[AB]|合并|关联|备注|另外我也)/i.test(source);
+    const pair = simpleDirect ? /([^\s，。；、（）()的]{2,40})的\s*([^\s，。；、（）()]{2,24})/.exec(source) : null;
+    if (pair) {
+      const company = pair[1].replace(/^(?:我|昨天|今天|前天|刚才|之前|自己|已经|已|帮我|请|麻烦|投了|投递了|申请了|投过|投给|登记|记录)+/g, "").trim();
+      if (company.length >= 2) args.company = company;
+      args.role = pair[2];
+    }
+    const status = /状态(?:是|为|[:：])?\s*([^\s，。；、（）()]{1,12})/.exec(source)?.[1]
+      ?? /(已投递|已投|面试中|已面试|已拒绝|已录用|待投递|已offer)/.exec(source)?.[1];
+    if (status) args.status = normalizeApplicationStatus(status);
+    const appliedAt = /(\d{4}[-/年]\d{1,2}[-/月]\d{1,2}日?)/.exec(source)?.[1];
+    if (appliedAt) args.date = appliedAt;
+    const hasDeterministicIdentity = Boolean(args.company && args.role);
+    return {
+      kind: "track_application",
+      taskType: "general_chat",
+      toolName: hasDeterministicIdentity ? "track_application" : "",
+      writeScope: ["application"],
+      args: hasDeterministicIdentity ? args : {},
+    };
+  }
+
+  if (isSaveJdOnlyIntent(source)) {
+    const args: Record<string, unknown> = {};
+    const body = extractEmbeddedJdBody(source);
+    if (body) args.jd_text = body;
+    const url = /https?:\/\/[^\s，。；）)]+/.exec(source)?.[0];
+    if (url) args.source_url = url;
+    return {
+      kind: "save_jd",
+      taskType: "general_chat",
+      toolName: "save_jd",
+      writeScope: ["report"],
+      args,
+    };
+  }
+
+  if (hasProfileWriteIntent(source)) {
+    // 底线类陈述仍可由确定性工具保存；其余画像事实由模型用 save_profile_facts 逐条引用原话记录，
+    // 这里只决定任务类型，不冻结具体工具（否则技能/经历会被硬绑到只解析底线的工具上）。
+    const conditions = extractJobDiscoveryConditions(source);
+    // 仅凭“我在杭州工作”不能判定为求职底线；必须有明确的底线语言才走确定性底线工具。
+    const bottomLineIntent = /(底线|不接受|不能接受|不考虑|必须全职|只考虑|工作制|大小周|外包派遣|薪资要求|期望薪资|最低薪资|薪资范围|不谈外包)/.test(source);
+    const hasConstraints = bottomLineIntent && Boolean(conditions.location || conditions.salary?.min || conditions.salary?.max
+      || conditions.excludeKeywords?.length || conditions.employmentForm);
+    return {
+      kind: "save_profile",
+      taskType: "profile_update",
+      toolName: hasConstraints ? "save_profile_constraints" : "",
+      writeScope: ["profile"],
+      args: {},
+    };
+  }
+  if (hasReferenceResumeSaveIntent(source)) {
+    return {
+      kind: "save_reference_resume",
+      taskType: "reference_resume_save",
+      toolName: "save_reference_resume",
+      writeScope: ["reference_resume"],
+      args: {},
+    };
+  }
+  return null;
+}
+
+function matchStatusUpdate(source: string): Record<string, unknown> | null {
+  const verb = "(?:更新为|改为|改成|标记为|设为|变为)";
+  const withStatusWord = new RegExp(`(?:投递|申请|记录)\\s*#?(\\d+)?[^。；\\n]{0,24}?状态[^。；\\n]{0,8}?${verb}\\s*[「“"']?([^\\s，。；、」”"']{1,12})`).exec(source);
+  if (withStatusWord) {
+    return {
+      ...(withStatusWord[1] ? { id: Number(withStatusWord[1]) } : {}),
+      status: normalizeApplicationStatus(withStatusWord[2]),
+    };
+  }
+  const generic = new RegExp(`(?:把|将)\\s*([^\\s，。；]{1,30}?)\\s*(?:的)?状态[^。；\\n]{0,8}?${verb}\\s*[「“"']?([^\\s，。；、」”"']{1,12})`).exec(source);
+  if (generic) {
+    const target = generic[1].trim();
+    const cleaned = target.replace(/^(?:投递|申请|记录|application)\s*#?/i, "").trim();
+    const selector = /^\d+$/.test(cleaned) ? { id: Number(cleaned) }
+      : /公司|科技|网络|集团|银行|证券|有限/.test(cleaned) ? { company: cleaned }
+        : { role: cleaned };
+    return { ...selector, status: normalizeApplicationStatus(generic[2]) };
+  }
+  return null;
+}
+
+function isSaveJdOnlyIntent(source: string): boolean {
+  const mentionsJd = /JD|职位描述|岗位描述|招聘信息/i.test(source);
+  if (!mentionsJd) return false;
+  const saveOnly = /(?:只|先|仅)\s*(?:保存|存|录入|入库|收录)/.test(source)
+    || /(?:保存|存|录入|入库|收录)[^。；]{0,20}(?:不要|不|先不|暂不)\s*(?:评估|分析)/.test(source)
+    || /(?:不要|不|先不|暂不)\s*(?:评估|分析)[^。；]{0,20}(?:只|先|仅)?\s*(?:保存|存|入库)/.test(source)
+    || /(?:保存|存|放入|加入|录入)(?:到|进|入)\s*JD\s*库/i.test(source);
+  if (!saveOnly) return false;
+  // "保存并评估" is not a save-only request.
+  return !/(?:保存|存|入库)[^。；]{0,12}(?:并|然后|再|同时)\s*(?:评估|分析)/.test(source);
+}
+
+function extractEmbeddedJdBody(source: string): string | null {
+  const labeled = /(?:JD\s*原文|JD\s*正文|岗位描述|职位描述|JD)\s*[：:]/i.exec(source);
+  if (labeled) {
+    const body = source.slice((labeled.index || 0) + labeled[0].length).trim();
+    if (body.length >= 50) return body;
+  }
+  const colon = source.search(/[：:]/);
+  if (colon >= 0) {
+    const body = source.slice(colon + 1).trim();
+    if (body.length >= 50) return body;
+  }
+  const bracket = source.search(/【[^】]{2,40}】/);
+  if (bracket >= 0) {
+    const body = source.slice(bracket).trim();
+    if (body.length >= 50) return body;
+  }
+  return null;
+}
+
+function isApplicationQueryOnly(source: string): boolean {
+  const hasQueryVerb = /(?:查一下|查询|查看|列出|看看|汇总|统计|目前所有|有哪些|哪些申请|陈旧申请|进展)/.test(source);
+  const hasExplicitWrite = /(?:帮我|请|麻烦)?(?:登记|录入|新增|添加|建一条|更新.*状态|改为|改成|标记为|设为|设置.*提醒|创建.*提醒|取消.*提醒|保存.*面试|推进到)/.test(source);
+  return hasQueryVerb && !hasExplicitWrite;
+}
+
+function isApplicationInterviewOrReminderCommand(source: string): boolean {
+  if (isApplicationQueryOnly(source)) return false;
+  const interviewWrite = /(?:登记|记录|保存|安排|更新|录入|推进).{0,16}(?:面试|一面|二面|三面|终面|首轮|复试|反馈|轮次)|(?:一面|二面|三面|终面).{0,12}(?:时间定了|安排在|反馈|结果)/i.test(source);
+  const reminderWrite = /(?:设置|创建|新建|添加|建一个|取消).{0,16}(?:提醒|跟进提醒|面试前.{0,6}提醒)/i.test(source);
+  return interviewWrite || reminderWrite;
+}
+
+function isRichApplicationStatusUpdate(source: string): boolean {
+  if (isApplicationQueryOnly(source)) return false;
+  return /(?:更新|改为|改成|标记为|推进到|推进).{0,20}(?:状态|已回复|responded|面试中|interview|二面|终面|已拒绝|已放弃|offer)/i.test(source)
+    || /(?:收到|录入|记录).{0,16}(?:HR|面试官).{0,12}(?:回复|回应|反馈)/i.test(source);
+}
+
+function isApplicationRegistration(source: string): boolean {
+  if (isApplicationQueryOnly(source)) return false;
+  // 排除把名词“投递记录/申请记录”误当成动词“记录”
+  const stripped = source.replace(/(?:投递|申请|跟踪|追踪|历史)记录/g, "投递条目");
+  const hasRegisterVerb = /登记|记录|录入|新增|添加|记一下|建一条/.test(stripped);
+  const mentionsApplication = /投递|申请|投了|投过|已投/.test(stripped);
+  return hasRegisterVerb && mentionsApplication;
+}
+
+function normalizeApplicationStatus(value: string): string {
+  const status = value.replace(/[。.\s]+$/, "");
+  if (/已投|投递|投了/.test(status)) return "applied";
+  if (/面试|在面/.test(status)) return "interview";
+  if (/拒绝|挂了/.test(status)) return "rejected";
+  if (/录用|offer/i.test(status)) return "offer";
+  if (/回复/.test(status)) return "responded";
+  if (/放弃/.test(status)) return "discarded";
+  return status;
+}

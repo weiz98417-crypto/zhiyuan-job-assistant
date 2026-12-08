@@ -1,6 +1,6 @@
 import type { JDEvaluationResult } from "./jd-evaluation-service";
 
-export const JD_FACTUALITY_INSTRUCTION = "Separate user statements, independently verified facts, inferences, examples, and unknowns. The selected CV is the source for personal history; background memory cannot replace it. Unrecorded education or skills do not prove real-world absence. Do not promote learning or explicit inability into proficiency, assistance into ownership, or team outcomes into personal leadership. Preserve all known fields consistently. An already mentioned skill is present; any gap must name the specific missing depth or evidence. Never invent precise market statistics outside the server-sourced salary block. Label examples as examples and recommendations as recommendations, without inventing achievements.";
+export const JD_FACTUALITY_INSTRUCTION = "Separate user statements, independently verified facts, inferences, examples, and unknowns. The selected CV is the source for personal history; background memory cannot replace it. Unrecorded education or skills do not prove real-world absence. Do not promote learning or explicit inability into proficiency, assistance into ownership, or team outcomes into personal leadership. Preserve all known fields consistently. An already mentioned skill is present; any gap must name the specific missing depth or evidence. Never invent precise market statistics outside the server-sourced salary block. Label examples as examples and recommendations as recommendations, without inventing achievements. Hard rules: (1) never write that the candidate masters, knows, or holds a skill/degree the CV does not record; write 材料未记载/需核实 instead. (2) A degree in the JD is a requirement to quote, never the candidate's degree. (3) Never write 没有硕士/不具备某学历 for a gap; write 材料未记载. (4) Market salary numbers belong only to block D.";
 
 type EvidenceCheckedReport = Pick<JDEvaluationResult, "blocks" | "skillGaps" | "differentiationTips" | "levelMatch" | "keywordCoverage">;
 
@@ -12,23 +12,38 @@ export class JDEvaluationFactualityError extends Error {
 }
 
 export async function completeEvidenceBoundEvaluation<Report extends EvidenceCheckedReport>(
-  complete: (feedback: string) => Promise<Report>, cvText?: string,
+  complete: (feedback: string) => Promise<Report>, cvText?: string, jdText?: string,
 ): Promise<Report> {
-  let report = await complete("");
-  let errors = findJDEvaluationContradictions(report, cvText);
-  if (errors.length) {
-    report = await complete(`事实核对未通过，请依据同一份材料重新生成完整结果：\n${errors.join("\n")}`);
-    errors = findJDEvaluationContradictions(report, cvText);
-    if (errors.length) throw new JDEvaluationFactualityError(errors);
-  }
-  return report;
+  const report = await complete("");
+  const errors = findJDEvaluationContradictions(report, cvText, jdText);
+  if (!errors.length) return report;
+  const corrected = await complete([
+    `事实核对未通过，请依据同一份材料重新生成完整结果：\n${errors.join("\n")}`,
+    "特别注意：A/B/C/E/F/G 板块不得出现任何市场薪资数字（区间、中位数、均值）；薪资数字只能来自 D 板块的服务端数据，其余板块只写“需核实/未提供”。",
+  ].join("\n\n"));
+  const remaining = findJDEvaluationContradictions(corrected, cvText, jdText);
+  if (remaining.length) throw new JDEvaluationFactualityError(remaining);
+  return corrected;
 }
 
-export function findJDEvaluationContradictions(report: EvidenceCheckedReport, cvText?: string): string[] {
+export function findJDEvaluationContradictions(report: EvidenceCheckedReport, cvText?: string, jdText?: string): string[] {
   const marketErrors = Object.entries(report.blocks).filter(([key]) => key !== "d").flatMap(([, content]) => clauses(content))
     .some((clause) => /市场|行业|market/i.test(clause) && /\d/.test(clause) && /中位|均值|平均|薪资|薪酬|median|salary|compensation/i.test(clause))
     ? ["市场数字须在 D 板块引用服务端核对的来源与口径，不能在其他板块生成无依据的市场统计。"] : [];
   if (cvText === undefined) return marketErrors;
+  const jdClauses = jdText ? clauses(jdText) : [];
+  const normalizedJd = normalizeClause(jdClauses.join(""));
+  // A clause that restates the JD is a requirement quote, not a claim about the
+  // candidate; checking it against the CV produced the "硕士/Python" false alarms.
+  const restatesJd = (clause: string): boolean => {
+    const key = normalizeClause(clause);
+    if (key.length < 6) return false;
+    if (normalizedJd.includes(key)) return true;
+    return jdClauses.some((jdClause) => {
+      const jdKey = normalizeClause(jdClause);
+      return jdKey.length >= 6 && (key.includes(jdKey) || jdKey.includes(key));
+    });
+  };
   const sourceClauses = clauses(cvText).filter((clause) => !/朋友|同事|参考简历|示例|假设|third.party|example/i.test(clause));
   const source = sourceClauses.join("\n");
   const generated = [
@@ -37,24 +52,33 @@ export function findJDEvaluationContradictions(report: EvidenceCheckedReport, cv
     ...(report.differentiationTips || []).map((item) => `${item.resumeWeakness} ${item.tip}`),
     report.levelMatch?.note || "",
   ].flatMap(clauses).filter((clause) => !/^(?:JD|岗位|职位|任职|该职位|该岗位|the role|job description).{0,15}(?:要求|需要|requires?)/i.test(clause))
-    .filter((clause) => !/^(?:不代表|不等于|不能(?:据此)?(?:断言|认定)|(?:不要|不得|不应|不能)(?:把|将|写|称|说))/.test(clause));
+    .filter((clause) => !/^(?:不代表|不等于|不能(?:据此)?(?:断言|认定)|(?:不要|不得|不应|不能)(?:把|将|写|称|说))/.test(clause))
+    .filter((clause) => !restatesJd(clause));
   const terms = new Set(["SQL", "Python", "React", ...(source.match(/[A-Za-z][A-Za-z0-9+#.]{1,25}/g) || [])]);
   const errors = new Set<string>(marketErrors);
   for (const term of terms) {
     const escaped = term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
     const mention = new RegExp(`(?<![a-z0-9])${escaped}(?![a-z0-9])`, "i");
     const sourceLines = sourceClauses.filter((clause) => mention.test(clause));
-    const sourceLine = sourceLines.at(-1) || "";
+    // CV skill lines put several tools on one line (Excel（透视表/VLOOKUP）：熟练).
+    // A mastery word anywhere on a line that names the term is enough.
+    const sourceForTerm = sourceLines.join("\n");
+    const sourceLine = sourceForTerm;
+    const sourceMastery = /(?:精通|熟练|擅长|掌握|会使用|proficient|expert|skilled|familiar)/i.test(sourceForTerm);
     const absence = new RegExp(`(?:没有|无|缺乏|缺少|不会|不具备|未掌握|尚未掌握|不掌握)\\s*(?:任何|基本的?|相关的?|使用)?\\s*${escaped}|${escaped}\\s*(?:技能|能力|经验|基础)?\\s*(?:缺失|缺乏|缺少|不会|未掌握|尚未掌握|不具备|没有)|\\b(?:lacks?|no|without|missing|cannot use|does not know)\\s+${escaped}\\b`, "i");
+    const hardAbsence = new RegExp(`(?:不会|不具备|未掌握|尚未掌握|不掌握|没有(?:使用|掌握|接触)?过)\\s*(?:任何|基本的?|相关的?|使用)?\\s*${escaped}|${escaped}\\s*(?:技能|能力|经验|基础)?\\s*(?:不会|未掌握|尚未掌握|不具备)|\\b(?:cannot use|does not know|lacks?)\\s+${escaped}\\b`, "i");
     const documentAbsence = new RegExp(`未(?:提及|体现|记载|提供|展示|出现).{0,6}${escaped}|${escaped}\\s*(?:技能|能力|经验)?\\s*未(?:提及|体现|记载|提供|出现)|${escaped}\\s*:\\s*(?:missing|absent)`, "i");
     const mastery = new RegExp(`(?:精通|熟练掌握|熟练使用|擅长|掌握|会使用|proficient in|expert in|skilled in|knows)\\s*${escaped}|${escaped}\\s*(?:技能|能力)?\\s*(?:精通|熟练|娴熟|已掌握|proficient|expert)|(?:具备|拥有|丰富).{0,8}${escaped}.{0,8}(?:经验|能力)|${escaped}.{0,8}(?:经验丰富|开发经验|使用经验)`, "i");
     for (const clause of generated.filter((item) => mention.test(item))) {
       const explicitlyAbsent = absence.test(sourceLine);
-      if ((absence.test(clause) && !explicitlyAbsent) || (documentAbsence.test(clause) && sourceLines.length > 0)) {
+      // "Python 缺失（需核实）" is a legitimate gap for a term the CV never records;
+      // only explicit personal inability, or contradiction with the CV, is rejected.
+      const absenceClaim = hardAbsence.test(clause) || (absence.test(clause) && sourceLines.length > 0);
+      if ((absenceClaim && !explicitlyAbsent) || (documentAbsence.test(clause) && sourceLines.length > 0)) {
         errors.add(`${term}：材料未记载不等于本人没有；已记载的技能不得判为缺失，可指出具体深度证据不足。`);
       }
       const assertion = clause.replace(/(?:不|未|并非|尚未)(?:精通|熟练掌握|熟练使用|掌握)/g, "");
-      if (mastery.test(assertion) && (!mastery.test(sourceLine) || explicitlyAbsent || /在学|学习|入门|learning|(?:不|未|并非|尚未)(?:精通|熟练掌握|掌握)/i.test(sourceLine))) {
+      if (mastery.test(assertion) && (!sourceMastery || explicitlyAbsent || /在学|学习|入门|learning|(?:不|未|并非|尚未)(?:精通|熟练掌握|掌握)/i.test(sourceLine))) {
         errors.add(`${term}：不得把未知、学习中或明确不会升级成掌握。`);
       }
     }
@@ -67,7 +91,11 @@ export function findJDEvaluationContradictions(report: EvidenceCheckedReport, cv
     }
   }
   for (const clause of generated) {
-    if (/没有硕博|无硕博|没有硕士|没有博士|无硕士|无博士|不具备.{0,4}(?:硕士|博士)|no (?:master|doctor|phd)/i.test(clause)
+    // "没有硕士" is only a guess when the CV records no degree at all; with a
+    // recorded 本科/专科 it is a known fact, not an invention.
+    const sourceHasDegree = /本科|专科|高中|中专|bachelor|associate/i.test(source);
+    if (!sourceHasDegree
+      && /没有硕博|无硕博|没有硕士|没有博士|无硕士|无博士|不具备.{0,4}(?:硕士|博士)|no (?:master|doctor|phd)/i.test(clause)
       && !sourceClauses.some((item) => /没有硕博|无硕博|没有硕士|没有博士|无硕士|无博士|no (?:master|doctor|phd)/i.test(item))) {
       errors.add("学历：未提供其他学历不等于现实不存在。请写材料未记载。 ");
     }
@@ -77,7 +105,7 @@ export function findJDEvaluationContradictions(report: EvidenceCheckedReport, cv
     }
     for (const degree of ["本科", "专科", "硕士", "博士", "高中", "中专"]) {
       if (new RegExp(`(?:你|候选人|本人|学历).{0,8}(?:是|为|拥有|具备|：|:)?\\s*${degree}|${degree}(?:毕业|学历|学位)`).test(clause)
-        && !/未提供|未记载|未确认|待核对|不足|不确定|没有|不具备|要求|需要/.test(clause)
+        && !/未提供|未记载|未确认|待核对|不足|不确定|没有|不具备|要求|需要|门槛|优先|加分|目标|岗位|职位|招聘/.test(clause)
         && !source.includes(degree)) errors.add(`学历：${degree}没有本人材料支持。`);
     }
     const assertedLeadership = source.replace(/(?:没(?:有)?|未|不曾|并非|不是)(?:独立)?(?:主导|负责)(?:过)?/g, "");
@@ -91,4 +119,8 @@ export function findJDEvaluationContradictions(report: EvidenceCheckedReport, cv
 
 function clauses(text: string): string[] {
   return text.split(/[，,。；;\n]/).map((clause) => clause.trim()).filter(Boolean);
+}
+
+function normalizeClause(text: string): string {
+  return text.replace(/[\s，,。；;：:、·\-—_/\\()（）\[\]【】"'“”‘’]/g, "").toLowerCase();
 }

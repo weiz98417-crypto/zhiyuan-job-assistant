@@ -1,4 +1,8 @@
-## ADDED Requirements
+## Purpose
+
+规定 MCP 服务器的连接、工具挂载与代理调用方式，确保外部能力接入后仍受工具白名单与治理约束；调用受白名单与治理约束，失败时保留可诊断字段与用户可读的下一步。
+
+## Requirements
 
 ### Requirement: MCP Manager SHALL connect to configured MCP servers
 

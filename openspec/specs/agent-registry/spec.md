@@ -1,4 +1,8 @@
-## ADDED Requirements
+## Purpose
+
+规定 Agent 注册中心的 Agent 定义、能力声明与 Prompt 管理方式，确保新增或调整 Agent 时不改动调用方。
+
+## Requirements
 
 ### Requirement: Agent 注册中心
 

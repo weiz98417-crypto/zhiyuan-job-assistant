@@ -34,6 +34,7 @@ export interface QualityScorerResult {
   passed: boolean;
   reason: string;
   vetoCode?: QualityVetoCode;
+  findings?: string[];
 }
 
 export interface QualityScoreResult {
@@ -44,6 +45,7 @@ export interface QualityScoreResult {
   /** true（简历类）：veto 与合并分数都参与发布判定；false（JD 类）：只产生 qualityWarnings。 */
   blocking: boolean;
   hardVetoes: string[];
+  vetoDetails?: string[];
   qualityWarnings: string[];
   evidence: string[];
   usage: { promptTokens: number; completionTokens: number; totalTokens: number };
@@ -79,12 +81,20 @@ const SCORER_INSTRUCTIONS: Record<QualityScorerName, string> = {
   faithfulness: [
     "You are a strict fact-checking judge for a job-search assistant.",
     "Judge whether every factual claim in the OUTPUT is directly supported by the SOURCE MATERIALS.",
+    "Important rules for resume rewriting:",
+    "- Explicit gap placeholders such as [待补], [待补充], [XX], (待补) are transparent gap markers, NOT unsupported claims.",
+    "- Rephrasing, summarizing, or reorganizing facts already present in SOURCE MATERIALS is faithful.",
+    "- Flag ONLY genuinely ungrounded claims: invented skills/proficiency levels, invented tools/methods, invented metrics/numbers, or invented responsibilities not supported by SOURCE MATERIALS.",
     'Respond with JSON only: {"score": <0-1>, "unsupported": [{"claim": "...", "reason": "..."}], "reason": "<one sentence>"}',
     "Score 1 means every claim is supported; 0 means mostly unsupported.",
   ].join("\n"),
   hallucination: [
     "You are a fabrication detector for a job-search assistant. A candidate's career record must never be invented.",
     "Identify work experiences, skills, companies, schools, certifications, dates or numbers that appear in OUTPUT but NOT in SOURCE MATERIALS.",
+    "Important rules for resume rewriting:",
+    "- Explicit gap placeholders such as [待补], [待补充], [XX], (待补) are transparent gap markers, NOT fabrications.",
+    "- Conservative phrasing or reorganizing existing facts from SOURCE MATERIALS is NOT fabrication.",
+    "- Flag ONLY genuinely invented experiences, skills, methods, companies, schools, certifications, dates, or numbers.",
     'Respond with JSON only: {"score": <0-1>, "fabricated": [{"item": "...", "reason": "..."}], "reason": "<one sentence>"}',
     "Score 1 means nothing is fabricated; 0 means heavy fabrication.",
   ].join("\n"),
@@ -134,6 +144,27 @@ function passingThreshold(taskType: AgentTaskType): number {
   return SCORER_PLANS[taskType]?.blocking ? BLOCKING_SCORE_THRESHOLD : ADVISORY_SCORE_THRESHOLD;
 }
 
+function extractFindings(name: QualityScorerName, parsed: Record<string, unknown>): string[] {
+  const list = name === "hallucination"
+    ? parsed.fabricated
+    : name === "faithfulness"
+      ? parsed.unsupported
+      : null;
+  if (!Array.isArray(list)) return [];
+  return list
+    .map((entry) => {
+      if (typeof entry === "string") return entry.trim();
+      if (!entry || typeof entry !== "object") return "";
+      const record = entry as Record<string, unknown>;
+      const head = String(record.claim || record.item || "").trim();
+      const why = String(record.reason || "").trim();
+      if (head && why) return `${head}（${why}）`;
+      return head || why;
+    })
+    .filter(Boolean)
+    .slice(0, 6);
+}
+
 async function runScorer(
   name: QualityScorerName,
   input: QualityScorerInput,
@@ -152,12 +183,14 @@ async function runScorer(
   const parsed = parseScorerJson(result.text);
   const score = clampScore(parsed.score);
   const reason = typeof parsed.reason === "string" ? parsed.reason.slice(0, 300) : "";
+  const findings = extractFindings(name, parsed);
   return {
     scorer: name,
     score,
     passed: score >= passingThreshold(input.taskType),
     reason,
     vetoCode: vetoFor(name, parsed),
+    ...(findings.length > 0 ? { findings } : {}),
   };
 }
 
@@ -191,10 +224,7 @@ export async function scoreAgentOutput(
     return result;
   };
 
-  const results: QualityScorerResult[] = [];
-  for (const name of plan.names) {
-    results.push(await runScorer(name, input, trackedComplete));
-  }
+  const results = await Promise.all(plan.names.map((name) => runScorer(name, input, trackedComplete)));
 
   const scores = Object.fromEntries(results.map((result) => [result.scorer, result.score]));
   const score = Number((results.reduce((sum, result) => sum + result.score, 0) / results.length).toFixed(3));
@@ -203,6 +233,9 @@ export async function scoreAgentOutput(
   // miss this gate exists to catch.
   const hardVetoes = plan.blocking
     ? results.filter((result) => result.vetoCode).map((result) => result.vetoCode as QualityVetoCode)
+    : [];
+  const vetoDetails = plan.blocking
+    ? [...new Set(results.flatMap((result) => result.findings || (result.vetoCode && result.reason ? [result.reason] : [])))].slice(0, 8)
     : [];
   const qualityWarnings = plan.blocking
     ? []
@@ -217,6 +250,7 @@ export async function scoreAgentOutput(
     score,
     blocking: plan.blocking,
     hardVetoes,
+    ...(vetoDetails.length > 0 ? { vetoDetails } : {}),
     qualityWarnings,
     evidence,
     usage,

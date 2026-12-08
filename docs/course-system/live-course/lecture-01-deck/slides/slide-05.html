@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=1920, height=1080">
+<title>能力全景｜求职全周期能力地图</title>
+<link rel="stylesheet" href="book-theme.css">
+<style>
+  .s05-list {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    margin: 18px 0 8px;
+  }
+  .s05-entry {
+    padding: 16px 20px;
+    border-bottom: 1px solid var(--hair);
+    cursor: pointer;
+    transition: background 0.18s ease;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .s05-entry:last-child { border-bottom: none; }
+  .s05-entry:hover, .s05-entry.active {
+    background: var(--cinnabar-soft);
+  }
+  .s05-entry.active {
+    box-shadow: inset 4px 0 0 var(--cinnabar);
+  }
+  .s05-top {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  .s05-name {
+    font-family: var(--serif);
+    font-size: 28px;
+    font-weight: 700;
+    color: var(--ink);
+  }
+  .s05-desc {
+    font-size: 24px;
+    line-height: 1.4;
+    color: var(--ink-muted);
+  }
+</style>
+</head>
+<body>
+  <section class="book-slide" aria-label="纸鸢求职全周期能力地图">
+    <div class="spread">
+      <div class="page">
+        <header class="page-head">
+          <h1>上卷：入口与投前决策</h1>
+          <span class="vol-tag">上卷</span>
+        </header>
+
+        <div class="s05-list">
+          <article class="s05-entry" tabindex="0" data-k="每日工作台" data-v="今日行动队列按待面试、待跟进、已评估排序，替代静态数据面板。">
+            <div class="s05-top"><span class="s05-name">每日工作台</span></div>
+            <p class="s05-desc">今日行动队列、横向机会旅程与行业公司动态。</p>
+          </article>
+
+          <article class="s05-entry active" tabindex="0" data-k="Agent 双面画布" data-v="左栏承接对话决策与审批卡，右栏展开完整报告、Diff 与岗位池。">
+            <div class="s05-top"><span class="s05-name">Agent 双面画布</span></div>
+            <p class="s05-desc">求职旅程栏、截图判别、审批卡与回合制语音。</p>
+          </article>
+
+          <article class="s05-entry" tabindex="0" data-k="岗位发现与精选" data-v="强链接指纹去重；机会池独立于 JD 库；周期无人值守推送岗位精选。">
+            <div class="s05-top"><span class="s05-name">岗位发现与精选</span></div>
+            <p class="s05-desc">强指纹去重、独立机会池与周期无人值守精选。</p>
+          </article>
+
+          <article class="s05-entry" tabindex="0" data-k="JD 深度评估" data-v="支持文本、链接与截图输入，产出 A–G 结构化评估报告；单份 JD 独立控制简历匹配。">
+            <div class="s05-top"><span class="s05-name">JD 深度评估</span></div>
+            <p class="s05-desc">A–G 结构化报告、单 JD 匹配开关与时效薪资基准。</p>
+          </article>
+
+          <article class="s05-entry" tabindex="0" data-k="简历版本工作台" data-v="云端版本事务与原文留存；审批提案回滚；数字 100% 溯源硬门与视觉反测。">
+            <div class="s05-top"><span class="s05-name">简历版本工作台</span></div>
+            <p class="s05-desc">审批回滚提案、数字溯源硬门与 PDF 视觉反测。</p>
+          </article>
+        </div>
+      </div>
+
+      <div class="page right">
+        <div class="vert-folio">全周期能力地图</div>
+        <header class="page-head">
+          <h2>下卷：成交与长程底座</h2>
+          <span class="vol-tag">下卷</span>
+        </header>
+
+        <div class="s05-list">
+          <article class="s05-entry" tabindex="0" data-k="模拟面试教练" data-v="强绑定 JD 与简历，一题一答加有界追问；评分无原文引用直接作废。">
+            <div class="s05-top"><span class="s05-name">模拟面试教练</span></div>
+            <p class="s05-desc">带出处题库、语音面试、原文锚点评分与故事册。</p>
+          </article>
+
+          <article class="s05-entry" tabindex="0" data-k="Offer 决策对比" data-v="已知条件、未知项与估算假设分开呈现，未提及的奖金绝不脑补。">
+            <div class="s05-top"><span class="s05-name">Offer 决策对比</span></div>
+            <p class="s05-desc">单/多 Offer 拆解、未知项留白与谈薪问询清单。</p>
+          </article>
+
+          <article class="s05-entry" tabindex="0" data-k="投递追踪与复盘" data-v="区分当前阶段分布与真实历史到达漏斗，绝不从终态倒推转化率。">
+            <div class="s05-top"><span class="s05-name">投递追踪与复盘</span></div>
+            <p class="s05-desc">阶段分布、真实到达漏斗、跟进提醒与拒信回流。</p>
+          </article>
+
+          <article class="s05-entry" tabindex="0" data-k="职业画像与记忆" data-v="双时间轴事实账本；闲聊先进候选池待确认；显性偏好优先；支持真定向清除。">
+            <div class="s05-top"><span class="s05-name">职业画像与记忆</span></div>
+            <p class="s05-desc">候选确认入库、双时间轴账本与跨层定向清除。</p>
+          </article>
+
+          <article class="s05-entry" tabindex="0" data-k="多用户治理后台" data-v="注册审批、账号级数据与本地缓存隔离、团队参考审核、生产 Trace 只落元数据。">
+            <div class="s05-top"><span class="s05-name">多用户治理后台</span></div>
+            <p class="s05-desc">账号隔离、团队参考审核、运行复盘与脱敏监控。</p>
+          </article>
+        </div>
+
+        <div class="gloss-bar" id="s05Note" style="margin-top: 10px;">
+          <strong>眉批｜Agent 双面画布</strong><span>左栏承接对话决策与审批卡，右栏展开完整报告、Diff 与岗位池。</span>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <script>
+    const s05Entries = document.querySelectorAll('.s05-entry');
+    const s05Note = document.getElementById('s05Note');
+    s05Entries.forEach(e => {
+      e.addEventListener('click', () => {
+        s05Entries.forEach(x => x.classList.remove('active'));
+        e.classList.add('active');
+        s05Note.innerHTML = '<strong>眉批｜' + e.dataset.k + '</strong><span>' + e.dataset.v + '</span>';
+      });
+    });
+  </script>
+</body>
+</html>

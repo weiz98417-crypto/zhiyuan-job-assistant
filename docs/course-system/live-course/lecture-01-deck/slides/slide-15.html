@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=1920, height=1080">
+<title>底层悬念｜丝滑对话背后的核心考题</title>
+<link rel="stylesheet" href="book-theme.css">
+<style>
+  /* 全书唯一深墨反转高潮页 */
+  .s15-spread {
+    background: #171512;
+  }
+  .s15-spread .page {
+    background: #171512;
+    color: #F6F1E7;
+  }
+  .s15-spread .page.right {
+    background: #1F1C18;
+  }
+  .s15-spread .page-head {
+    border-bottom-color: rgba(246, 241, 231, 0.25);
+  }
+  .s15-spread .page-head h1,
+  .s15-spread .page-head h2 {
+    color: #F6F1E7;
+  }
+  .s15-spread .vol-tag { color: #F08572; }
+  .s15-spread .vert-folio { color: #F08572; }
+  .s15-qs {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    margin-top: 24px;
+  }
+  .s15-q {
+    padding: 20px 24px;
+    background: rgba(246, 241, 231, 0.05);
+    border: 1px solid rgba(246, 241, 231, 0.12);
+    display: grid;
+    grid-template-columns: 56px 1fr;
+    gap: 16px;
+    align-items: baseline;
+  }
+  .s15-qn {
+    font-family: var(--serif);
+    font-size: 32px;
+    font-weight: 700;
+    color: #F08572;
+  }
+  .s15-qt {
+    font-size: 24px;
+    line-height: 1.48;
+    color: #F6F1E7;
+  }
+  .s15-vs {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: 28px;
+    margin-right: 24px;
+  }
+  .s15-box {
+    padding: 32px 30px;
+    border: 1px solid rgba(246, 241, 231, 0.16);
+    background: rgba(246, 241, 231, 0.04);
+  }
+  .s15-box.hi {
+    border-color: #E05641;
+    background: rgba(224, 86, 65, 0.12);
+  }
+  .s15-box h3 {
+    font-family: var(--serif);
+    font-size: 32px;
+    color: #F6F1E7;
+    margin-bottom: 14px;
+  }
+  .s15-box.hi h3 { color: #F7B1A4; }
+  .s15-box p {
+    font-size: 25px;
+    line-height: 1.55;
+    color: #D7D0C4;
+  }
+  .s15-hook {
+    font-family: var(--serif);
+    font-size: 36px;
+    line-height: 1.4;
+    font-weight: 700;
+    color: #FCF9F2;
+    padding-left: 22px;
+    border-left: 4px solid #E05641;
+    margin-right: 24px;
+  }
+</style>
+</head>
+<body>
+  <section class="book-slide" aria-label="底层多 Agent 核心考题">
+    <div class="spread s15-spread">
+      <div class="page">
+        <header class="page-head">
+          <h1>刚刚演示背后的核心考题</h1>
+          <span class="vol-tag">追问</span>
+        </header>
+
+        <div class="s15-qs">
+          <div class="s15-q">
+            <span class="s15-qn">一</span>
+            <p class="s15-qt">图片一进来，怎么先判别它是 JD、Offer 还是简历，且不被文字指令带偏？</p>
+          </div>
+          <div class="s15-q">
+            <span class="s15-qn">二</span>
+            <p class="s15-qt">从评 JD 切到改简历再切面试，谁决定交接给哪个专家 Agent、带走哪些产物？</p>
+          </div>
+          <div class="s15-q">
+            <span class="s15-qn">三</span>
+            <p class="s15-qt">用户顺口加了一句「别改画像」，凭什么模型没有忘掉这条否定约束？</p>
+          </div>
+          <div class="s15-q">
+            <span class="s15-qn">四</span>
+            <p class="s15-qt">改简历如何确保先出提案、等审批、写完读回确认，绝不嘴上假成功？</p>
+          </div>
+          <div class="s15-q">
+            <span class="s15-qn">五</span>
+            <p class="s15-qt">演示中途如果把浏览器关掉重开，正在后台跑的深度分析为什么不会丢？</p>
+          </div>
+        </div>
+      </div>
+
+      <div class="page right">
+        <div class="vert-folio">自由编排的本质矛盾</div>
+        <header class="page-head">
+          <h2>固定流不够用，纯自由必失控</h2>
+          <span class="vol-tag">破局</span>
+        </header>
+
+        <div class="s15-vs">
+          <div class="s15-box">
+            <h3>文旅应急系统（固定工作流）</h3>
+            <p>预案步骤可穷举、节点顺序写死，用固定 DAG 与本体模型就能稳稳接住。</p>
+          </div>
+          <div class="s15-box hi">
+            <h3>纸鸢求职助手（自由交互入口）</h3>
+            <p>用户随时插话、随时跨界跳转、随时附加否定约束——流程图画不出来，但把全部工具直接放飞给大模型上线必崩。</p>
+          </div>
+        </div>
+
+        <p class="s15-hook">怎样把「自由编排的体验」关进「确定性的笼子」？下节现场揭晓。</p>
+      </div>
+    </div>
+  </section>
+</body>
+</html>

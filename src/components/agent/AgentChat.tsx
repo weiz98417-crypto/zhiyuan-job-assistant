@@ -33,7 +33,22 @@ export type { CompletionInfo, EvalBlockProgress } from "./AgentDomainCards";
 export type { AgentPhase } from "./assistant-chat";
 
 const MAX_IMAGES = 5;
-const VALID_FILE_TYPES = ["image/png", "image/jpeg", "image/webp", "application/pdf"];
+const VALID_FILE_TYPES = [
+  "image/png",
+  "image/jpeg",
+  "image/webp",
+  "application/pdf",
+  "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  "text/plain",
+  "text/markdown",
+  "text/x-markdown",
+];
+const VALID_FILE_EXTENSIONS: Record<string, string> = {
+  pdf: "application/pdf",
+  docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  txt: "text/plain",
+  md: "text/markdown",
+};
 const ACTIVITY_RUN_STATUSES = new Set([
   "queued",
   "running",
@@ -71,6 +86,8 @@ interface AgentChatProps {
   onSend: (content: string, images?: string[]) => Promise<void>;
   onGateDecision?: (gateId: string, decision: "approved" | "denied") => Promise<void>;
   onStop?: () => void;
+  guidedTask?: { taskType: string; label: string } | null;
+  onExitGuidedTask?: () => Promise<void> | void;
   emptyState: React.ReactNode;
 }
 
@@ -99,6 +116,8 @@ function AgentChatSession({
   onSend,
   onGateDecision,
   onStop,
+  guidedTask,
+  onExitGuidedTask,
   emptyState,
 }: AgentChatProps) {
   const isRunning = isRunActive(streaming, phase);
@@ -147,15 +166,17 @@ function AgentChatSession({
       for (const file of files) {
         if (!activeRef.current) return;
         try { assertBrowserOwner(owner); } catch { return; }
-        if (!VALID_FILE_TYPES.includes(file.type)) { feedback.push(file.name + "：不支持此格式，请选择 PNG、JPEG、WebP 或 PDF。"); continue; }
+        if (!resolveFileType(file)) { feedback.push(file.name + "：不支持此格式，请选择 PNG、JPEG、WebP、PDF、DOCX、TXT 或 MD。"); continue; }
         if (file.size > 5 * 1024 * 1024) { feedback.push(file.name + "：超过 5 MB，未添加。"); continue; }
         if (file.size === 0) { feedback.push(file.name + "：文件为空，未添加。"); continue; }
         if (draftRef.current.images.length >= MAX_IMAGES) { feedback.push(file.name + "：最多添加 5 个文件，未添加。"); continue; }
         try {
-          const base64 = await toBase64(file);
+          const fileType = resolveFileType(file)!;
+          const readable = file.type === fileType ? file : new File([file], file.name, { type: fileType });
+          const base64 = await toBase64(readable);
           if (!activeRef.current) return;
           assertBrowserOwner(owner);
-          const item: PendingImage = { id: crypto.randomUUID(), base64, previewUrl: file.type === "application/pdf" ? "" : base64, name: file.name, size: file.size, type: file.type };
+          const item: PendingImage = { id: crypto.randomUUID(), base64, previewUrl: fileType.startsWith("image/") ? base64 : "", name: file.name, size: file.size, type: fileType };
           updateDraft(draftKey, (current) => ({ ...current, images: [...current.images, item] }));
           feedback.push(file.name + "：已添加。");
         } catch {
@@ -329,6 +350,18 @@ function AgentChatSession({
                 />
               </div>
             )}
+            {guidedTask && onExitGuidedTask && (
+              <div className="mb-2 flex items-center justify-between gap-3 rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-2 text-xs text-[var(--color-muted)]">
+                <span>正在进行「{guidedTask.label}」引导。回复“取消”或点右侧按钮可退出。</span>
+                <button
+                  type="button"
+                  onClick={() => { void onExitGuidedTask(); }}
+                  className="flex-shrink-0 rounded-md border border-[var(--color-border)] px-2 py-0.5 text-[var(--color-text)] hover:border-[var(--color-primary)]"
+                >
+                  退出流程
+                </button>
+              </div>
+            )}
             <AgentComposer
               attachments={draft.images}
               onAddFiles={(files) => void addFiles(files)}
@@ -352,6 +385,12 @@ function AgentChatSession({
       </AgentShellActionsContext.Provider>
     </AssistantRuntimeProvider>
   );
+}
+
+function resolveFileType(file: File): string | null {
+  if (VALID_FILE_TYPES.includes(file.type)) return file.type;
+  const ext = file.name.includes(".") ? file.name.split(".").pop()!.toLowerCase() : "";
+  return VALID_FILE_EXTENSIONS[ext] || null;
 }
 
 function toBase64(file: File): Promise<string> {

@@ -9,6 +9,7 @@ import {
 import { PaperCard } from "@/components/design";
 import { PageHeading, EmptyState } from "@/components/ui/workbench-primitives";
 import { loadProfile } from "@/lib/profile-storage";
+import { localDateStamp } from "@/lib/date-time";
 import { captureOwnerDatabase } from "@/lib/db";
 import { syncProfileToCache } from "@/lib/profile-update";
 import { useLockedFields } from "@/lib/useLockedFields";
@@ -170,7 +171,7 @@ export default function ProfilePage() {
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `zhiyuan-profile-${new Date().toISOString().slice(0, 10)}.json`;
+    a.download = `zhiyuan-profile-${localDateStamp()}.json`;
     a.click();
     URL.revokeObjectURL(url);
     setToast("画像已导出");
@@ -371,6 +372,34 @@ export default function ProfilePage() {
                 ))}
               </div>
             )}
+
+            {(() => {
+              const positioning = goals as unknown as {
+                positioningSummary?: unknown;
+                positioningSourceEvidence?: Array<{ claim?: unknown; sourceQuote?: unknown }>;
+              };
+              const summary = typeof positioning.positioningSummary === "string" ? positioning.positioningSummary : "";
+              const sources = Array.isArray(positioning.positioningSourceEvidence) ? positioning.positioningSourceEvidence : [];
+              if (!summary && !sources.length) return null;
+              return (
+                <div className="mt-3 pt-3 border-t border-[var(--color-divider)]">
+                  {summary ? <p className="text-sm text-[var(--color-text)]">{summary}</p> : null}
+                  {sources.length ? (
+                    <details className="mt-2">
+                      <summary className="cursor-pointer text-xs text-[var(--color-muted)]">来源证据（{sources.length} 条）</summary>
+                      <ul className="mt-1 space-y-1 text-xs text-[var(--color-muted)]">
+                        {sources.map((item, i) => (
+                          <li key={i}>
+                            {String(item.claim || "")}
+                            {item.sourceQuote ? <span className="block opacity-80">原话：{String(item.sourceQuote).slice(0, 120)}</span> : null}
+                          </li>
+                        ))}
+                      </ul>
+                    </details>
+                  ) : null}
+                </div>
+              );
+            })()}
           </>
         ) : (
           <EmptyState

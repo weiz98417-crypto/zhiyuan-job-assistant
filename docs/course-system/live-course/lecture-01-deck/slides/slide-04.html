@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=1920, height=1080">
+<title>痛点与定位｜为什么求职者依然焦虑</title>
+<link rel="stylesheet" href="book-theme.css">
+<style>
+  .s04-pains {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    margin-top: 26px;
+  }
+  .s04-pain {
+    padding: 24px 0;
+    border-bottom: 1px solid var(--hair);
+    display: grid;
+    grid-template-columns: 148px 1fr;
+    gap: 20px;
+    align-items: baseline;
+  }
+  .s04-pain:last-child { border-bottom: none; }
+  .s04-pk {
+    font-family: var(--serif);
+    font-size: 28px;
+    font-weight: 700;
+    color: var(--cinnabar);
+  }
+  .s04-pv {
+    font-size: 25px;
+    line-height: 1.5;
+    color: var(--ink);
+  }
+  /* 右页：插画 + 立场鲜明的对比板 */
+  .s04-art {
+    height: 350px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    margin: 18px 24px 12px 0;
+  }
+  .s04-art img {
+    max-height: 100%;
+    max-width: 100%;
+    object-fit: contain;
+    mix-blend-mode: multiply;
+  }
+  .s04-stance {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 20px;
+    margin-right: 24px;
+  }
+  .s04-box {
+    padding: 26px 24px;
+    border: 1.5px solid var(--hair);
+    background: #FFFFFF;
+  }
+  .s04-box.no {
+    background: #F1ECE3;
+    color: var(--ink-muted);
+  }
+  .s04-box.yes {
+    background: #1E1B17;
+    color: #FCF9F2;
+    border-color: #1E1B17;
+  }
+  .s04-box h3 {
+    font-family: var(--serif);
+    font-size: 28px;
+    margin-bottom: 14px;
+  }
+  .s04-box.no h3 { color: var(--ink-muted); }
+  .s04-box.yes h3 { color: #F3A395; }
+  .s04-box p {
+    font-size: 24px;
+    line-height: 1.52;
+  }
+  .s04-quote {
+    margin-top: 22px;
+    margin-right: 24px;
+    padding-left: 20px;
+    border-left: 4px solid var(--cinnabar);
+    font-family: var(--serif);
+    font-size: 28px;
+    line-height: 1.45;
+    font-weight: 700;
+    color: var(--ink);
+  }
+</style>
+</head>
+<body>
+  <section class="book-slide" aria-label="痛点与产品立场">
+    <div class="spread">
+      <div class="page">
+        <header class="page-head">
+          <h1>求职过程里的真实断裂</h1>
+          <span class="vol-tag">破题</span>
+        </header>
+
+        <div class="s04-pains">
+          <div class="s04-pain">
+            <div class="s04-pk">判断断裂</div>
+            <p class="s04-pv">JD 截图、网页链接与公司信息散落各处，缺乏结构化筛选依据。</p>
+          </div>
+          <div class="s04-pain">
+            <div class="s04-pk">改写失控</div>
+            <p class="s04-pv">通用模型爱编造量化数据，改完没有版本留存，出问题无法回滚。</p>
+          </div>
+          <div class="s04-pain">
+            <div class="s04-pk">记忆断层</div>
+            <p class="s04-pv">求职跨度数周甚至数月，每次对话都要重新交代经历与薪资底线。</p>
+          </div>
+          <div class="s04-pain">
+            <div class="s04-pk">工具割裂</div>
+            <p class="s04-pv">搜岗、改简历、模拟面试、比 Offer 各自为政，上下文完全不通。</p>
+          </div>
+        </div>
+      </div>
+
+      <div class="page right">
+        <div class="vert-folio">产品定位与取舍</div>
+        <header class="page-head">
+          <h2>纸鸢的产品北极星</h2>
+          <span class="vol-tag">立场</span>
+        </header>
+
+        <div class="s04-art">
+          <img src="../assets/journal-empty.png" alt="纸鸢手账插画">
+        </div>
+
+        <div class="s04-stance">
+          <div class="s04-box no">
+            <h3>坚决不做</h3>
+            <p>盲目刷量的海投机器人、静默覆盖原稿、凭空编造业绩与行规。</p>
+          </div>
+          <div class="s04-box yes">
+            <h3>坚定聚焦</h3>
+            <p>高信号反选、可溯源资产管理、长期陪伴进化的职业决策工作台。</p>
+          </div>
+        </div>
+
+        <blockquote class="s04-quote">让求职从焦虑内耗，变成步步有据的掌控感。</blockquote>
+      </div>
+    </div>
+  </section>
+</body>
+</html>

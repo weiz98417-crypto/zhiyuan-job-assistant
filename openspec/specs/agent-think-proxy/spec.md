@@ -1,6 +1,9 @@
 > **STATUS: 已废弃（M1, ADR-0026）** — 本 spec 描述的浏览器端执行路径已在 M1 cutover 中删除，由 durable Worker 统一执行。本文件仅作历史参考，不再约束实现。
+## Purpose
 
-## ADDED Requirements
+规定 LLM 代理端点的鉴权、请求转发与错误映射，确保模型调用只经由受控通道，且失败可诊断；调用受白名单与治理约束，失败时保留可诊断字段与用户可读的下一步。
+
+## Requirements
 
 ### Requirement: LLM 代理端点
 

@@ -6,6 +6,7 @@ const MIME: Record<string, string> = {
   md: "text/markdown",
   html: "text/html",
   txt: "text/plain",
+  pdf: "application/pdf",
 };
 
 function hex(buffer: ArrayBuffer): string {
@@ -173,11 +174,11 @@ function formatResult(result: ToolResult): string {
 export const exportFile: ToolDefinition = {
   name: "export_file",
   outcome: { suppressLlmContext: true },
-  description: "导出内容为文件并触发浏览器下载。支持 md / html / txt 格式。",
+  description: "导出内容为文件并提供下载工件。支持 md / html / txt / pdf 格式（导出正式简历或投递材料时支持直接导出 pdf）。",
   parameters: {
-    content: { type: "string", required: true, description: "文件内容" },
+    content: { type: "string", required: true, description: "文件内容（Markdown 或 HTML）" },
     filename: { type: "string", required: true, description: "文件名（不含扩展名）" },
-    format: { type: "string", required: false, description: "md / html / txt，默认 md" },
+    format: { type: "string", required: false, description: "md / html / txt / pdf，默认 md" },
     directory: { type: "string", required: false, description: "保存子目录: output/reports/downloads，默认 output" },
   },
   category: "action",

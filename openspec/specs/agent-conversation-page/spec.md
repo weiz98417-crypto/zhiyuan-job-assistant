@@ -1,4 +1,8 @@
-## ADDED Requirements
+## Purpose
+
+规定 Agent 对话页的消息投影、终态、错误与连接状态展示：一条消息只渲染一次，终态立即生效，加载失败与空数据分开表达，断线与重连对用户可见。
+
+## Requirements
 
 ### Requirement: Agent 统一对话页
 

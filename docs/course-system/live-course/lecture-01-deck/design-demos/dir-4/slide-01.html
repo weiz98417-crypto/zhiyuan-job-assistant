@@ -1,0 +1,278 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=1920, height=1080">
+<title>方向 D · 瑞士高秩序咨询版 · 封面</title>
+<style>
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+  :root {
+    --bg: #F3F5F8;
+    --surface: #FFFFFF;
+    --ink: #0F1B2D;
+    --ink-muted: #4A5568;
+    --cinnabar: #B73E2A;
+    --cobalt: #1E40AF;
+    --teal: #0F766E;
+    --rule: #CBD5E1;
+    --rule-strong: #0F1B2D;
+    --sans: "Microsoft YaHei", "PingFang SC", "Noto Sans SC", sans-serif;
+    --mono: Consolas, "SFMono-Regular", monospace;
+  }
+  html, body {
+    width: 1920px;
+    height: 1080px;
+    overflow: hidden;
+    background: var(--bg);
+    color: var(--ink);
+    font-family: var(--sans);
+  }
+  .slide {
+    width: 1920px;
+    height: 1080px;
+    padding: 48px 72px 52px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    background: var(--bg);
+  }
+  /* 瑞士严格顶栏：三列对齐标尺 */
+  .top-rule {
+    display: grid;
+    grid-template-columns: 1fr 1fr 1fr;
+    border-top: 3px solid var(--rule-strong);
+    border-bottom: 1px solid var(--rule);
+    padding: 18px 0;
+    font-size: 20px;
+    font-weight: 700;
+    color: var(--ink);
+  }
+  .top-rule div:nth-child(2) {
+    color: var(--ink-muted);
+    font-weight: 600;
+  }
+  .top-rule div:nth-child(3) {
+    text-align: right;
+    color: var(--cinnabar);
+  }
+  /* 主视觉区：严格三栏瑞士网格（左 2 栏超大断言 + 右 1 栏实景证据与结构参数） */
+  .hero-grid {
+    flex: 1;
+    display: grid;
+    grid-template-columns: 2fr 1fr;
+    border-bottom: 1px solid var(--rule);
+    min-height: 0;
+  }
+  .hero-left {
+    padding: 56px 64px 48px 0;
+    border-right: 1px solid var(--rule);
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+  }
+  .thesis-kicker {
+    display: inline-block;
+    font-size: 22px;
+    font-weight: 700;
+    color: var(--cobalt);
+    margin-bottom: 24px;
+  }
+  h1 {
+    font-size: 86px;
+    line-height: 1.12;
+    font-weight: 900;
+    letter-spacing: -2px;
+    color: var(--ink);
+    margin-bottom: 28px;
+  }
+  .lead {
+    font-size: 28px;
+    line-height: 1.55;
+    color: var(--ink-muted);
+    max-width: 960px;
+  }
+  /* 底部三栏硬数据断言（严格对齐瑞士 3 列线） */
+  .kpi-row {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    border-top: 2px solid var(--rule-strong);
+    padding-top: 28px;
+    gap: 32px;
+  }
+  .kpi-val {
+    font-size: 64px;
+    font-weight: 900;
+    line-height: 1;
+    color: var(--ink);
+    font-variant-numeric: tabular-nums;
+    margin-bottom: 10px;
+  }
+  .kpi-val span {
+    color: var(--cinnabar);
+    font-size: 36px;
+    margin-left: 4px;
+  }
+  .kpi-label {
+    font-size: 22px;
+    font-weight: 700;
+    color: var(--ink);
+    margin-bottom: 4px;
+  }
+  .kpi-sub {
+    font-size: 18px;
+    color: var(--ink-muted);
+  }
+  /* 右栏：咨询报告级产品证据栏 */
+  .hero-right {
+    padding: 44px 0 44px 48px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    min-height: 0;
+  }
+  .evidence-box {
+    background: var(--surface);
+    border: 1px solid var(--rule);
+    padding: 18px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+  .ev-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    font-size: 18px;
+    font-weight: 700;
+    color: var(--ink);
+    padding-bottom: 10px;
+    border-bottom: 1px solid var(--rule);
+  }
+  .ev-tag {
+    font-family: var(--mono);
+    font-size: 16px;
+    color: var(--teal);
+  }
+  .evidence-box img {
+    width: 100%;
+    height: 310px;
+    object-fit: cover;
+    object-position: left top;
+    border: 1px solid var(--rule);
+    display: block;
+  }
+  .ev-note {
+    font-size: 20px;
+    line-height: 1.45;
+    color: var(--ink-muted);
+  }
+  .syllabus-box {
+    border-top: 2px solid var(--rule-strong);
+    padding-top: 20px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+  .syl-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    font-size: 22px;
+    padding-bottom: 10px;
+    border-bottom: 1px solid var(--rule);
+  }
+  .syl-row:last-child {
+    border-bottom: none;
+    padding-bottom: 0;
+  }
+  .syl-row.active {
+    color: var(--cinnabar);
+    font-weight: 800;
+  }
+  .syl-row:not(.active) {
+    color: var(--ink-muted);
+  }
+  .syl-idx {
+    font-family: var(--mono);
+    font-size: 18px;
+    font-weight: 700;
+  }
+  /* 极简底栏 */
+  .bottom-meta {
+    padding-top: 20px;
+    display: flex;
+    justify-content: space-between;
+    font-size: 18px;
+    color: var(--ink-muted);
+  }
+</style>
+</head>
+<body>
+  <section class="slide">
+    <header class="top-rule">
+      <div>纸鸢 AI 求职助手</div>
+      <div>多 Agent 产品全景与自由编排实战</div>
+      <div>第一讲（全三讲）</div>
+    </header>
+
+    <main class="hero-grid">
+      <div class="hero-left">
+        <div>
+          <div class="thesis-kicker">独立自研生产级 AI 产品全景拆解</div>
+          <h1>把碎片求职流程<br>重构成多 Agent 系统</h1>
+          <p class="lead">从完整十模块功能版图出发，用四大维度横向对标市面商业工具与开源项目，并现场跑通一条真实全链路演示。</p>
+        </div>
+
+        <div class="kpi-row">
+          <div>
+            <div class="kpi-val">10<span>个</span></div>
+            <div class="kpi-label">全周期业务工作区</div>
+            <div class="kpi-sub">发现、评估、简历、面试到 Offer</div>
+          </div>
+          <div>
+            <div class="kpi-val">6<span>位</span></div>
+            <div class="kpi-label">领域专家 Agent</div>
+            <div class="kpi-sub">职责隔离与受治理协作</div>
+          </div>
+          <div>
+            <div class="kpi-val">48<span>项</span></div>
+            <div class="kpi-label">分级治理工具</div>
+            <div class="kpi-sub">读写分级审批与读回校验</div>
+          </div>
+        </div>
+      </div>
+
+      <aside class="hero-right">
+        <div class="evidence-box">
+          <div class="ev-head">
+            <span>生产级真实桌面界面</span>
+            <span class="ev-tag">/evaluate</span>
+          </div>
+          <img src="../../assets/desktop-evaluate.png" alt="纸鸢 JD 评估工作台实景界面">
+          <p class="ev-note">完整 Web 工作台与双面画布协同，所有状态落库 PostgreSQL 持久化运行。</p>
+        </div>
+
+        <div class="syllabus-box">
+          <div class="syl-row active">
+            <span>第一讲：项目全景、壁垒与演示</span>
+            <span class="syl-idx">本讲</span>
+          </div>
+          <div class="syl-row">
+            <span>第二讲：ZCode 实验与自由编排</span>
+            <span class="syl-idx">下讲</span>
+          </div>
+          <div class="syl-row">
+            <span>第三讲：记忆、评测与行业迁移</span>
+            <span class="syl-idx">终讲</span>
+          </div>
+        </div>
+      </aside>
+    </main>
+
+    <footer class="bottom-meta">
+      <div>AI 产品经理直播实战核心项目</div>
+      <div>承接前序：B 端受控固定工作流（文旅项目）转向长周期自由编排多 Agent</div>
+    </footer>
+  </section>
+</body>
+</html>

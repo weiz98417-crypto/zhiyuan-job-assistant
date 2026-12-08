@@ -1,4 +1,8 @@
-## ADDED Requirements
+## Purpose
+
+规定行业职级、薪资基准与公司面试风格三类知识的来源、口径与引用方式，确保知识以可追溯的方式进入回答而不被当作个人事实。
+
+## Requirements
 
 ### Requirement: 行业职级知识
 

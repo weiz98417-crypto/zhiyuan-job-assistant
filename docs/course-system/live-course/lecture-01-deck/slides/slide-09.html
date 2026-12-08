@@ -1,0 +1,192 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=1920, height=1080">
+<title>简历工作台｜简历全生命周期事务</title>
+<link rel="stylesheet" href="book-theme.css">
+<style>
+  .s08-shot {
+    margin: 22px 0 22px;
+    position: relative;
+    overflow: hidden;
+    cursor: pointer;
+  }
+  .s08-zoom {
+    position: relative;
+    width: 100%;
+    aspect-ratio: 16 / 9;
+    overflow: hidden;
+    transition: transform 0.35s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .s08-zoom img {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: fill;
+  }
+  .s08-spot {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    opacity: 0;
+    transition: opacity 0.28s ease;
+  }
+  .s08-shot.has-spot .s08-spot {
+    opacity: 1;
+  }
+  .s08-spot-box {
+    position: absolute;
+    border: 3px solid var(--cinnabar);
+    box-shadow: 0 0 0 9999px rgba(23, 21, 18, 0.54);
+    border-radius: 4px;
+    transition: left 0.3s ease, top 0.3s ease, width 0.3s ease, height 0.3s ease;
+  }
+  .s08-fact {
+    background: #1E1B17;
+    color: #FCF9F2;
+    padding: 26px 28px;
+  }
+  .s08-fact h3 {
+    font-family: var(--serif);
+    font-size: 28px;
+    color: #F3A395;
+    margin-bottom: 10px;
+  }
+  .s08-fact p {
+    font-size: 24px;
+    line-height: 1.5;
+  }
+  /* 右页：5 步简历事务闭环流水线 */
+  .s08-pipe {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    margin: 22px 24px 0 0;
+  }
+  .s08-step {
+    display: grid;
+    grid-template-columns: 130px 1fr;
+    gap: 20px;
+    align-items: center;
+    padding: 20px 24px;
+    background: #FFFFFF;
+    border: 1px solid var(--hair);
+    cursor: pointer;
+    transition: border-color 0.18s ease, box-shadow 0.18s ease, background 0.18s ease;
+  }
+  .s08-step:hover, .s08-step.is-focus {
+    border-color: var(--cinnabar);
+    box-shadow: 0 6px 18px rgba(168, 56, 40, 0.10);
+  }
+  .s08-step.hard {
+    background: #FFF8F6;
+    border-color: var(--cinnabar);
+  }
+  .s08-stage {
+    font-family: var(--serif);
+    font-size: 26px;
+    font-weight: 700;
+    color: var(--cinnabar);
+  }
+  .s08-step.hard .s08-stage {
+    color: #FFFFFF;
+    background: var(--cinnabar);
+    padding: 8px 12px;
+    text-align: center;
+  }
+  .s08-desc {
+    font-size: 24px;
+    line-height: 1.44;
+    color: var(--ink);
+  }
+</style>
+</head>
+<body>
+  <section class="book-slide" aria-label="简历全生命周期事务">
+    <div class="spread">
+      <div class="page">
+        <header class="page-head">
+          <h1>简历版本工作台</h1>
+        </header>
+
+        <div class="shot-frame s08-shot" id="s09Shot" title="点击复位截图">
+          <div class="s08-zoom" id="s09Zoom">
+            <img src="../assets/desktop-cv.png" alt="纸鸢简历工作台真实界面">
+            <div class="s08-spot"><div class="s08-spot-box" id="s09SpotBox"></div></div>
+          </div>
+        </div>
+
+        <div class="s08-fact">
+          <h3>服务端是唯一事实源</h3>
+          <p>保留原始文件与完整性覆盖证据，防止解析静默丢段；浏览器缓存仅作投影，不替代落库与读回。</p>
+        </div>
+      </div>
+
+      <div class="page right">
+        <div class="vert-folio">简历事务闭环</div>
+        <header class="page-head">
+          <h2>简历修改事务：绝不静默覆盖</h2>
+          <span class="vol-tag">事务</span>
+        </header>
+
+        <div class="s08-pipe">
+          <div class="s08-step" data-spot="26.5,28,38.5,42">
+            <div class="s08-stage">多格式摄取</div>
+            <p class="s08-desc">PDF 本地抽取、DOCX 解析、扫描件 MinerU 与图片视觉，生成候选版本。</p>
+          </div>
+          <div class="s08-step" data-spot="66,21,19,14">
+            <div class="s08-stage">只读诊断</div>
+            <p class="s08-desc">脱离 JD 也可完成结构、ATS 可读性与证据缺口体检，绝不自动改稿。</p>
+          </div>
+          <div class="s08-step" data-spot="26.5,13.5,17,6">
+            <div class="s08-stage">提案审批</div>
+            <p class="s08-desc">绑定基础版本与哈希产出分段修改提案，批准后原子写入并可回滚。</p>
+          </div>
+          <div class="s08-step hard" data-spot="26.5,46,38.5,22">
+            <div class="s08-stage">事实硬门</div>
+            <p class="s08-desc">新增数字 100% 溯源至原简历、JD 或用户确认，编造直接拦截并重写。</p>
+          </div>
+          <div class="s08-step" data-spot="74,5.5,12,6">
+            <div class="s08-stage">视觉反测</div>
+            <p class="s08-desc">渲染成品 PDF 后自动截图，交视觉模型评审排版密度、层级与对齐。</p>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+<script>
+(function () {
+  var shot = document.getElementById("s09Shot");
+  var zoom = document.getElementById("s09Zoom");
+  var box = document.getElementById("s09SpotBox");
+  var items = document.querySelectorAll(".s08-step[data-spot]");
+  var currentEl = null;
+  function clearSpot() {
+    shot.classList.remove("has-spot");
+    zoom.style.transform = "scale(1)";
+    items.forEach(function (n) { n.classList.remove("is-focus"); });
+    currentEl = null;
+  }
+  items.forEach(function (el) {
+    el.addEventListener("click", function () {
+      if (currentEl === el) { clearSpot(); return; }
+      clearSpot();
+      currentEl = el;
+      el.classList.add("is-focus");
+      var p = el.getAttribute("data-spot").split(",").map(Number);
+      box.style.left = p[0] + "%";
+      box.style.top = p[1] + "%";
+      box.style.width = p[2] + "%";
+      box.style.height = p[3] + "%";
+      zoom.style.transformOrigin = (p[0] + p[2] / 2) + "% " + (p[1] + p[3] / 2) + "%";
+      zoom.style.transform = "scale(1.35)";
+      shot.classList.add("has-spot");
+    });
+  });
+  shot.addEventListener("click", clearSpot);
+})();
+</script>
+</body>
+</html>

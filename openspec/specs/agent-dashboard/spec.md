@@ -1,4 +1,8 @@
-## ADDED Requirements
+## Purpose
+
+规定 Agent 仪表盘首页的职责：汇总 Pipeline 健康、待处理操作与运行摘要，让用户打开首页即可判断当前求职进度和下一步动作。
+
+## Requirements
 
 ### Requirement: Agent 仪表盘首页
 

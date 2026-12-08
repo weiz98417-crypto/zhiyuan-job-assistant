@@ -1,4 +1,8 @@
-## ADDED Requirements
+## Purpose
+
+规定 Agent 评估知识注入、统一输入区与流式进度卡片的呈现，确保对话式评估的输入输出一致；页面状态以服务端数据为准，空态与失败态分开表达。
+
+## Requirements
 
 ### Requirement: Agent 评估知识注入
 

@@ -51,6 +51,16 @@ describe.each(TASKS)("FIX-04 $taskType admission variants", ({ taskType, prompt,
   });
 });
 
+it("routes a zero-start resume request to read-only collection, not resume_edit", () => {
+  const decision = admitAgentRun({
+    conversationId: 601,
+    input: { content: "我要开始做第一份简历，但我没有旧 CV。请逐段帮我补齐必要信息，不要让我先去别的页面手工建 CV。" },
+  });
+  expect(decision.taskType).toBe("resume_query");
+  expect(decision.contract?.writeScope).toEqual([]);
+  expect(decision.contract?.operation).toBe("prepare");
+});
+
 it("retains the separate system digest task", () => {
   expect(admitScheduledDigestRun()).toMatchObject({ kind: "start_new_run", taskType: "job_digest" });
 });

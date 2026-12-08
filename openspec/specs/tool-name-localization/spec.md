@@ -1,4 +1,8 @@
-## ADDED Requirements
+## Purpose
+
+规定工具名的中英映射与覆盖范围，确保界面不出现内部英文工具名或未翻译的标识；调用受白名单与治理约束，失败时保留可诊断字段与用户可读的下一步。
+
+## Requirements
 
 ### Requirement: 工具名中英文映射
 

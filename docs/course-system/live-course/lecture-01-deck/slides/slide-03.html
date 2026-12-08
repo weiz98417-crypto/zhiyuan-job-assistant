@@ -1,0 +1,209 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=1920, height=1080">
+<title>能力演进｜从固定工作流走向开放多 Agent</title>
+<link rel="stylesheet" href="book-theme.css">
+<style>
+  .s03-stage {
+    flex: 1;
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 36px;
+    margin: 30px 0 24px;
+    position: relative;
+    z-index: 2;
+  }
+  .s03-card {
+    background: #FFFFFF;
+    border: 1.5px solid var(--hair);
+    border-top: 6px solid var(--ink-muted);
+    padding: 34px 32px 30px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    cursor: pointer;
+    transition: transform 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease;
+  }
+  .s03-card:hover, .s03-card.active {
+    transform: translateY(-4px);
+    box-shadow: 0 18px 36px rgba(30, 27, 23, 0.09);
+  }
+  .s03-card.stage-2 { border-top-color: var(--pine); }
+  .s03-card.stage-3 {
+    border-top-color: var(--cinnabar);
+    background: #FFF9F7;
+    border-color: rgba(168, 56, 40, 0.35);
+    border-top-width: 6px;
+  }
+  .s03-badge {
+    font-size: 20px;
+    font-weight: 700;
+    color: var(--ink-muted);
+    margin-bottom: 14px;
+  }
+  .stage-2 .s03-badge { color: var(--pine); }
+  .stage-3 .s03-badge { color: var(--cinnabar); }
+  .s03-title {
+    font-family: var(--serif);
+    font-size: 36px;
+    font-weight: 700;
+    color: var(--ink);
+    line-height: 1.25;
+    margin-bottom: 18px;
+  }
+  .s03-proj {
+    font-size: 24px;
+    font-weight: 700;
+    color: var(--ink);
+    padding: 12px 16px;
+    background: var(--page-right);
+    margin-bottom: 24px;
+  }
+  .stage-3 .s03-proj {
+    background: var(--cinnabar-soft);
+    color: var(--cinnabar);
+  }
+  .s03-rows {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+  }
+  .s03-row {
+    padding-top: 14px;
+    border-top: 1px solid var(--hair);
+  }
+  .s03-k {
+    font-size: 18px;
+    font-weight: 700;
+    color: var(--ink-muted);
+    margin-bottom: 4px;
+  }
+  .s03-v {
+    font-size: 24px;
+    line-height: 1.45;
+    color: var(--ink);
+  }
+  /* 顶部横向演进箭头 */
+  .s03-flow {
+    display: grid;
+    grid-template-columns: 1fr 64px 1fr 64px 1fr;
+    align-items: center;
+    margin-top: 22px;
+    position: relative;
+    z-index: 2;
+  }
+  .s03-step {
+    font-family: var(--serif);
+    font-size: 24px;
+    font-weight: 700;
+    color: var(--ink-muted);
+    text-align: center;
+    padding: 10px 14px;
+    border-bottom: 2px solid var(--hair);
+  }
+  .s03-step.now {
+    color: var(--cinnabar);
+    border-bottom-color: var(--cinnabar);
+  }
+  .s03-arrow {
+    text-align: center;
+  }
+</style>
+</head>
+<body>
+  <section class="book-slide" aria-label="课程项目能力演进图">
+    <div class="spread-wide">
+      <header class="wide-head">
+        <h1>从“固定工作流”走向“开放长周期多 Agent”：整门课的能力跃迁</h1>
+        <span class="vol-tag">演进图谱</span>
+      </header>
+
+      <div class="s03-flow" aria-hidden="true">
+        <div class="s03-step">0→1 框架与编码实操</div>
+        <div class="s03-arrow">
+          <svg width="42" height="16" viewBox="0 0 42 16"><path d="M0 8 H36 M30 2 L38 8 L30 14" fill="none" stroke="#5C554B" stroke-width="2.5"/></svg>
+        </div>
+        <div class="s03-step">B 端受控固定工作流</div>
+        <div class="s03-arrow">
+          <svg width="42" height="16" viewBox="0 0 42 16"><path d="M0 8 H36 M30 2 L38 8 L30 14" fill="none" stroke="#A83828" stroke-width="2.5"/></svg>
+        </div>
+        <div class="s03-step now">本项目：受治理自由编排</div>
+      </div>
+
+      <main class="s03-stage">
+        <article class="s03-card" data-tag="前序基础项目" data-detail="已打通需求分析、功能编排、Skills 与 Coding Agent（含 OpenSpec / gstack）从零到一完整落地。">
+          <div>
+            <div class="s03-badge">已掌握能力</div>
+            <h2 class="s03-title">单主线 Agent 落地</h2>
+            <div class="s03-proj">足球数字人 / 化学教育 Agent</div>
+            <div class="s03-rows">
+              <div class="s03-row">
+                <div class="s03-k">核心训练</div>
+                <div class="s03-v">需求拆解、功能编排与 AI Coding 交付</div>
+              </div>
+              <div class="s03-row">
+                <div class="s03-k">任务特征</div>
+                <div class="s03-v">目标聚焦、单次交互即可闭环</div>
+              </div>
+            </div>
+          </div>
+        </article>
+
+        <article class="s03-card stage-2" data-tag="前序企业项目" data-detail="景区应急属于强规程场景：预案路径可穷举、步骤不可跳，用固定 DAG 工作流与 Ontology 本体管死最稳妥。">
+          <div>
+            <div class="s03-badge">已掌握能力</div>
+            <h2 class="s03-title">受控固定工作流</h2>
+            <div class="s03-proj">文旅景区应急管理系统</div>
+            <div class="s03-rows">
+              <div class="s03-row">
+                <div class="s03-k">核心训练</div>
+                <div class="s03-v">B 端强受控多 Agent 编排 + Ontology 知识建模</div>
+              </div>
+              <div class="s03-row">
+                <div class="s03-k">任务特征</div>
+                <div class="s03-v">SOP 路径确定、节点顺序严格预设</div>
+              </div>
+            </div>
+          </div>
+        </article>
+
+        <article class="s03-card stage-3 active" data-tag="本阶段核心跃迁" data-detail="求职场景意图随时跳转、否定约束频发、跨月运行且含高危写操作——固定流程图画不出来，纯自由放飞必翻车，必须走受治理自由编排。">
+          <div>
+            <div class="s03-badge">本阶段攻克</div>
+            <h2 class="s03-title">开放式自由编排</h2>
+            <div class="s03-proj">纸鸢 AI 求职助手</div>
+            <div class="s03-rows">
+              <div class="s03-row">
+                <div class="s03-k">核心训练</div>
+                <div class="s03-v">表层自由交互 × 底层受治理多 Agent 与长周期记忆</div>
+              </div>
+              <div class="s03-row">
+                <div class="s03-k">任务特征</div>
+                <div class="s03-v">非线性跳转、多模态混杂、跨月资产沉淀</div>
+              </div>
+            </div>
+          </div>
+        </article>
+      </main>
+
+      <div class="gloss-bar" id="s03Gloss">
+        <strong id="s03Tag">本阶段核心跃迁</strong><span id="s03Detail">求职意图随时跳转、否定约束频发、跨月运行且含高危写入——固定流程画不出，纯自由放飞必翻车，必须受治理自由编排。</span>
+      </div>
+    </div>
+  </section>
+
+  <script>
+    const s03Cards = document.querySelectorAll('.s03-card');
+    s03Cards.forEach(c => {
+      c.addEventListener('click', () => {
+        s03Cards.forEach(x => x.classList.remove('active'));
+        c.classList.add('active');
+        document.getElementById('s03Tag').textContent = c.dataset.tag;
+        document.getElementById('s03Detail').textContent = c.dataset.detail;
+      });
+    });
+  </script>
+</body>
+</html>

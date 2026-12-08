@@ -1,6 +1,9 @@
 > **STATUS: 已废弃（M1, ADR-0026）** — 本 spec 描述的浏览器端执行路径已在 M1 cutover 中删除，由 durable Worker 统一执行。本文件仅作历史参考，不再约束实现。
+## Purpose
 
-## ADDED Requirements
+规定 ReAct 循环的执行、阶段事件与向后兼容，确保思考、行动、观察、反思每一步都有可观察证据；调用受白名单与治理约束，失败时保留可诊断字段与用户可读的下一步。
+
+## Requirements
 
 ### Requirement: Agent executes ReAct loop (Think-Act-Observe-Reflect)
 The agent loop SHALL execute as a ReAct cycle where each iteration consists of: Think (LLM reasons about next action), Act (execute tool if needed), Observe (consume tool result), Reflect (LLM evaluates if more tools needed or ready to respond). The cycle SHALL repeat until the LLM decides to respond or `maxIterations` is reached.

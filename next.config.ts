@@ -10,7 +10,9 @@ function localIPv4Hosts(): string[] {
 
 const nextConfig: NextConfig = {
   images: { remotePatterns: [] },
-  serverExternalPackages: ["@napi-rs/canvas"],
+  // pdfjs resolves its worker as a sibling asset at runtime; bundling it moves the
+  // module but not the worker file, which breaks every text PDF under `next build`.
+  serverExternalPackages: ["@napi-rs/canvas", "pdf-parse", "pdfjs-dist"],
   allowedDevOrigins: Array.from(new Set([
     "localhost",
     "127.0.0.1",

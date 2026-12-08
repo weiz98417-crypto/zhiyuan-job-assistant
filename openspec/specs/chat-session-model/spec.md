@@ -1,4 +1,8 @@
-## ADDED Requirements
+## Purpose
+
+规定会话数据模型、增删改查与消息数量限制，确保会话边界清晰、内容归属正确、删除可恢复；写入路径唯一且幂等，每笔变更都可独立读回核对。
+
+## Requirements
 
 ### Requirement: ChatSession data model
 The system SHALL define a `ChatSession` type with fields: id (auto-increment), title (string), messages (array of AgentMessage), memoryDigest (optional string), pinned (boolean), createdAt (ISO string), updatedAt (ISO string). Sessions SHALL be persisted in DexieDB v6 `chatSessions` table.

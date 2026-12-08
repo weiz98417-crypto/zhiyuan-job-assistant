@@ -17,7 +17,18 @@ function asErrorCategory(value: unknown, fallback: ErrorCategory): ErrorCategory
 
 async function handler(params: Record<string, unknown>, context?: ToolExecutionContext): Promise<ToolResult> {
   try {
-    const input = { ...params, source: params.source || "agent_chat" } as TrackApplicationInput;
+    const metadata: Record<string, unknown> = {
+      ...(params.metadata && typeof params.metadata === "object" && !Array.isArray(params.metadata)
+        ? params.metadata as Record<string, unknown>
+        : {}),
+      ...(typeof params.cvVersion === "string" && params.cvVersion.trim() ? { cvVersion: params.cvVersion.trim() } : {}),
+      ...(typeof params.channel === "string" && params.channel.trim() ? { channel: params.channel.trim() } : {}),
+    };
+    const input = {
+      ...params,
+      ...(Object.keys(metadata).length > 0 ? { metadata } : {}),
+      source: params.source || "agent_chat",
+    } as TrackApplicationInput;
     const res = context?.principal
       ? undefined
       : await fetch("/api/data/applications", {
@@ -41,8 +52,8 @@ async function handler(params: Record<string, unknown>, context?: ToolExecutionC
       success: true,
       data: json,
       errorCategory: "ok",
-      llmSummary: `已${json.created ? "加入" : "更新"}投递追踪：${app.company || ""} - ${app.role || ""}，状态 ${app.status || ""}，记录 ID ${app.id || ""}。`,
-      uiPayload: { type: "application_tracked", readBackVerified: true, ...json },
+      llmSummary: `已${json.created ? "加入" : "更新"}投递追踪：${app.company || ""} - ${app.role || ""}，状态 ${app.status || ""}，记录 ID ${app.id || ""}（事件 ID ${json.event?.id || "-"}）。仅记录用户提供的外部事实，系统未代投。写入已完成并读回校验，请直接向用户汇报结果，不要重复调用 track_application。`,
+      uiPayload: { type: "application_tracked", readBackVerified: true, application: app, ...json },
       rawData: json,
     };
   } catch (err) {
@@ -65,11 +76,14 @@ export const trackApplicationTool: ToolDefinition = {
     company: { type: "string", required: true, description: "公司名称" },
     role: { type: "string", required: true, description: "岗位名称" },
     score: { type: "number", required: false, description: "JD 或报告评分" },
-    status: { type: "string", required: false, description: "初始状态，默认 evaluated" },
+    status: { type: "string", required: false, description: "初始状态，默认 evaluated；外部已提交时传 applied" },
+    date: { type: "string", required: false, description: "投递日期，格式 YYYY-MM-DD" },
     reportNum: { type: "number", required: false, description: "关联报告编号" },
     jdId: { type: "number", required: false, description: "关联 JD ID" },
+    cvVersion: { type: "string", required: false, description: "本次投递使用的简历版本/文件名（如 v2 / 林晓_星河消费品_v2.pdf）" },
+    channel: { type: "string", required: false, description: "外部投递渠道（如 Boss 直聘 / 拉勾 / 官网）" },
     sourceUrl: { type: "string", required: false, description: "原始 JD 链接" },
-    notes: { type: "string", required: false, description: "备注" },
+    notes: { type: "string", required: false, description: "备注（含渠道、所投简历版本等外部事实）" },
   },
   category: "action",
   handler,

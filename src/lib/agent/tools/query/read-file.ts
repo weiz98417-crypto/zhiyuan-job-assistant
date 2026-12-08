@@ -5,6 +5,7 @@
  * Routes: reference resumes → DB, "我的简历" → CV sections, file paths → server-side read.
  */
 import { getAgentReadService } from "@/lib/agent/runtime/agent-read-service";
+import { getLatestBaseResumeDraftForUser } from "@/lib/server/resume-draft-service";
 import type { ToolDefinition, ToolExecutionContext, ToolResult } from "../types";
 
 function isCurrentResumeResource(path: string): boolean {
@@ -171,7 +172,41 @@ async function handler(
             }
           }
         }
-        if (parts.length === 0) parts.push("（简历尚未填写）");
+        if (parts.length === 0) {
+          if (context) {
+            const draft = await getLatestBaseResumeDraftForUser(context.principal).catch(() => null);
+            if (draft && draft.sections.length > 0) {
+              const draftParts = draft.sections.map((section) => `### ${section.title}\n${section.content}`);
+              const header = `【未批准基础简历草稿】正式简历尚未保存。当前已持久化的草稿：${draft.title}（artifactId=${draft.artifactId}，状态：未批准草稿）`;
+              const fullDraftText = `${header}\n\n${draftParts.join("\n\n")}`;
+              const draftContent = sliceWithIndicator(fullDraftText);
+              return {
+                success: true,
+                errorCategory: "ok",
+                llmSummary: draftContent,
+                uiPayload: {
+                  type: "resume_draft",
+                  artifactId: draft.artifactId,
+                  title: draft.title,
+                  status: draft.status,
+                  hash: draft.contentHash,
+                  sectionId: draft.sections.map((section) => section.title).join("、"),
+                  readBackVerified: true,
+                },
+                rawData: { hasFormalCv: false, draft },
+                data: {
+                  content: fullDraftText,
+                  truncated: false,
+                  source: "resume_draft",
+                  hasFormalCv: false,
+                  artifactId: draft.artifactId,
+                  totalChars: fullDraftText.length,
+                },
+              };
+            }
+          }
+          parts.push("（简历尚未填写）");
+        }
         const fullContent = parts.join("\n\n");
         const pageSize = limit > 0 ? limit : 16000;
         const pageStart = Math.min(offset, fullContent.length);
@@ -206,6 +241,38 @@ async function handler(
           rawData: { cvSections, content: fullContent, resumeDocument },
           data: { truncated: hasMore, source: "cv", projection: includeSource ? "source" : "structured", activeVersion: activeVer, totalChars: fullContent.length, nextOffset: hasMore ? nextOffset : null },
         };
+      }
+      if (context) {
+        const draft = await getLatestBaseResumeDraftForUser(context.principal).catch(() => null);
+        if (draft && draft.sections.length > 0) {
+          const draftParts = draft.sections.map((section) => `### ${section.title}\n${section.content}`);
+          const header = `【未批准基础简历草稿】正式简历尚未保存。当前已持久化的草稿：${draft.title}（artifactId=${draft.artifactId}，状态：未批准草稿）`;
+          const fullDraftText = `${header}\n\n${draftParts.join("\n\n")}`;
+          const draftContent = sliceWithIndicator(fullDraftText);
+          return {
+            success: true,
+            errorCategory: "ok",
+            llmSummary: draftContent,
+            uiPayload: {
+              type: "resume_draft",
+              artifactId: draft.artifactId,
+              title: draft.title,
+              status: draft.status,
+              hash: draft.contentHash,
+              sectionId: draft.sections.map((section) => section.title).join("、"),
+              readBackVerified: true,
+            },
+            rawData: { hasFormalCv: false, draft },
+            data: {
+              content: fullDraftText,
+              truncated: false,
+              source: "resume_draft",
+              hasFormalCv: false,
+              artifactId: draft.artifactId,
+              totalChars: fullDraftText.length,
+            },
+          };
+        }
       }
       return {
         success: true,

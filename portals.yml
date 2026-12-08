@@ -24,110 +24,217 @@ title_filter:
     - 纯技术后端
 
 tracked_companies:
+  # --- 头部互联网与电商（官方公开 JSON API，北上广深杭全覆盖）---
   - name: 字节跳动
-    careers_url: https://jobs.bytedance.com/zh/position
-    ats_type: custom
+    aliases: [ByteDance, 字节]
+    careers_url: https://jobs.bytedance.com/society/position
+    ats_type: feishu_hire
+    api_config:
+      website_path: society
     limits:
-      max_jobs: 100
+      max_jobs: 50
 
   - name: 腾讯
-    careers_url: https://join.qq.com/post.html
-    ats_type: custom
+    aliases: [Tencent]
+    careers_url: https://careers.tencent.com/search.html
+    ats_type: tencent
     limits:
-      max_jobs: 80
+      max_jobs: 50
 
+  - name: 美团
+    aliases: [Meituan]
+    careers_url: https://zhaopin.meituan.com/web/position
+    ats_type: meituan
+    limits:
+      max_jobs: 50
+
+  - name: 网易
+    aliases: [NetEase]
+    careers_url: https://hr.163.com/job-list.html
+    ats_type: netease
+    limits:
+      max_jobs: 50
+
+  - name: 小红书
+    aliases: [Xiaohongshu, RED]
+    careers_url: https://job.xiaohongshu.com/social/position
+    ats_type: xiaohongshu
+    limits:
+      max_jobs: 50
+
+  - name: 京东
+    aliases: [JD]
+    careers_url: https://zhaopin.jd.com/web/job/job_list
+    ats_type: jd
+    limits:
+      max_jobs: 50
+
+  # --- AI 大模型 / 具身智能 / 科技硬件（飞书招聘 & 北森公开 API）---
+  - name: MiniMax
+    aliases: [稀宇科技]
+    careers_url: https://vrfi1sk8a0.jobs.feishu.cn/index
+    ats_type: feishu_hire
+    api_config:
+      website_path: index
+    limits:
+      max_jobs: 40
+
+  - name: 零一万物
+    aliases: [01.AI]
+    careers_url: https://01ai.jobs.feishu.cn/index
+    ats_type: feishu_hire
+    api_config:
+      website_path: index
+    limits:
+      max_jobs: 40
+
+  - name: 科大讯飞
+    aliases: [iFlytek]
+    careers_url: https://iflytek.zhiye.com/social
+    ats_type: beisen
+    limits:
+      max_jobs: 40
+
+  - name: 宇树科技
+    aliases: [Unitree]
+    careers_url: https://unitree.zhiye.com/social
+    ats_type: beisen
+    api_config:
+      default_location: 杭州
+    limits:
+      max_jobs: 40
+
+  - name: 大华股份
+    aliases: [Dahua]
+    careers_url: https://dahua.zhiye.com/social
+    ats_type: beisen
+    api_config:
+      default_location: 杭州
+    limits:
+      max_jobs: 40
+
+  # --- 跨境电商 / 消费品牌 / 电商物流（飞书招聘 & 北森公开 API）---
+  - name: 安克创新
+    aliases: [Anker]
+    careers_url: https://anker-in.jobs.feishu.cn/index
+    ats_type: feishu_hire
+    api_config:
+      website_path: index
+    limits:
+      max_jobs: 40
+
+  - name: 泡泡玛特
+    aliases: [Pop Mart]
+    careers_url: https://popmart.zhiye.com/social
+    ats_type: beisen
+    limits:
+      max_jobs: 40
+
+  - name: 霸王茶姬
+    aliases: [CHAGEE]
+    careers_url: https://chagee.jobs.feishu.cn/index
+    ats_type: feishu_hire
+    api_config:
+      website_path: index
+    limits:
+      max_jobs: 40
+
+  - name: 极兔速递
+    aliases: [J&T Express]
+    careers_url: https://jtexpress.jobs.feishu.cn/index
+    ats_type: feishu_hire
+    api_config:
+      website_path: index
+    limits:
+      max_jobs: 40
+
+  - name: 名创优品
+    aliases: [MINISO]
+    careers_url: https://miniso.zhiye.com/social
+    ats_type: beisen
+    api_config:
+      default_location: 广州
+    limits:
+      max_jobs: 40
+
+  - name: 喜茶
+    aliases: [HEYTEA]
+    careers_url: https://heytea.zhiye.com/social
+    ats_type: beisen
+    limits:
+      max_jobs: 40
+
+  - name: 公牛集团
+    aliases: [Bull]
+    careers_url: https://gongniu.zhiye.com/social
+    ats_type: beisen
+    limits:
+      max_jobs: 30
+
+  # --- 智能汽车 / 互联网平台 / 高端制造（飞书招聘 & 北森公开 API）---
+  - name: 蔚来
+    aliases: [NIO]
+    careers_url: https://nio.jobs.feishu.cn/index
+    ats_type: feishu_hire
+    api_config:
+      website_path: index
+    limits:
+      max_jobs: 40
+
+  - name: 小鹏汽车
+    aliases: [XPeng]
+    careers_url: https://xiaopeng.jobs.feishu.cn/index
+    ats_type: feishu_hire
+    api_config:
+      website_path: index
+    limits:
+      max_jobs: 40
+
+  - name: 传音控股
+    aliases: [Transsion]
+    careers_url: https://transsion.zhiye.com/social
+    ats_type: beisen
+    limits:
+      max_jobs: 40
+
+  - name: 贝壳找房
+    aliases: [Beike, KE]
+    careers_url: https://ke.zhiye.com/social
+    ats_type: beisen
+    limits:
+      max_jobs: 40
+
+  - name: 汇川技术
+    aliases: [Inovance]
+    careers_url: https://inovance.zhiye.com/social
+    ats_type: beisen
+    limits:
+      max_jobs: 40
+
+  - name: 迈瑞医疗
+    aliases: [Mindray]
+    careers_url: https://mindray.zhiye.com/social
+    ats_type: beisen
+    limits:
+      max_jobs: 40
+
+  - name: vivo
+    careers_url: https://vivo.zhiye.com/social
+    ats_type: beisen
+    limits:
+      max_jobs: 30
+
+  # --- 其余保留大厂（SPA 自定义门户，作为尾部补充）---
   - name: 阿里巴巴
+    aliases: [Alibaba, 阿里]
     careers_url: https://talent.alibaba.com
     ats_type: custom
     limits:
-      max_jobs: 80
-
-  - name: 蚂蚁集团
-    careers_url: https://talent.antgroup.com
-    ats_type: custom
-    limits:
-      max_jobs: 80
-
-  - name: 百度
-    careers_url: https://talent.baidu.com/jobs/social-list
-    ats_type: custom
-    limits:
-      max_jobs: 80
-
-  - name: 美团
-    careers_url: https://zhaopin.meituan.com/web/position
-    ats_type: custom
-    limits:
-      max_jobs: 80
-
-  - name: 快手
-    careers_url: https://zhaopin.kuaishou.cn/recruit/e/#/official/social/
-    ats_type: custom
-    limits:
-      max_jobs: 80
-
-  - name: 京东
-    careers_url: https://zhaopin.jd.com/web/job/job_list
-    ats_type: custom
-    limits:
-      max_jobs: 80
-
-  - name: 小米
-    careers_url: https://hr.xiaomi.com/job-list
-    ats_type: custom
-    limits:
-      max_jobs: 80
-
-  - name: 拼多多
-    careers_url: https://careers.pinduoduo.com/jobs
-    ats_type: custom
-    limits:
-      max_jobs: 80
-
-  - name: 小红书
-    careers_url: https://job.xiaohongshu.com/jobs
-    ats_type: custom
-    limits:
-      max_jobs: 80
-
-  - name: 哔哩哔哩
-    careers_url: https://jobs.bilibili.com/social
-    ats_type: custom
-    limits:
-      max_jobs: 80
-
-  - name: 网易
-    careers_url: https://hr.163.com/job-list.html
-    ats_type: custom
-    limits:
-      max_jobs: 80
-
-  - name: 滴滴
-    careers_url: https://talent.didiglobal.com/social/list
-    ats_type: custom
-    limits:
-      max_jobs: 80
-
-  - name: 米哈游
-    careers_url: https://jobs.mihoyo.com
-    ats_type: custom
-    limits:
-      max_jobs: 80
-
-  - name: 大疆
-    careers_url: https://we.dji.com/zh-CN/social
-    ats_type: custom
-    limits:
-      max_jobs: 80
+      max_jobs: 60
 
   - name: 华为
+    aliases: [Huawei]
     careers_url: https://career.huawei.com/reccampportal/portal5/index.html
     ats_type: custom
     limits:
-      max_jobs: 100
-
-  - name: 理想汽车
-    careers_url: https://www.lixiang.com/jobs
-    ats_type: custom
-    limits:
-      max_jobs: 80
+      max_jobs: 60

@@ -76,4 +76,31 @@ describe("transcript merge (0.11.0-C, ADR-0036)", () => {
     // opt's timestamp sits between s1 and s2, so it interleaves there.
     expect(merged.map((m) => ("itemId" in m ? m.itemId : null))).toEqual(["s1", "opt", "s2"]);
   });
+
+  it("collapses duplicate copies of the same item id from local and server", () => {
+    const local = [
+      { itemId: "run:1:assistant", role: "assistant", content: "第一段", timestamp: "2026-09-29T10:00:02Z" },
+      { itemId: "run:1:assistant", role: "assistant", content: "第一段 + 第二段", timestamp: "2026-09-29T10:00:03Z" },
+      { itemId: "run:1:assistant", role: "assistant", content: "第一段 + 第二段 + 第三段", timestamp: "2026-09-29T10:00:04Z" },
+    ];
+    const server = [
+      { itemId: "memory-user-1", role: "user", content: "问题", timestamp: "2026-09-29T10:00:01Z" },
+      { itemId: "memory-assistant-1", role: "assistant", content: "最终落库", timestamp: "2026-09-29T10:00:05Z" },
+      { itemId: "memory-assistant-1", role: "assistant", content: "最终落库（服务端最后一次）", timestamp: "2026-09-29T10:00:06Z" },
+    ];
+    const merged = mergeServerTranscript(local, server);
+    expect(merged.map((message) => message.itemId)).toEqual([
+      "memory-user-1",
+      "run:1:assistant",
+      "memory-assistant-1",
+    ]);
+    expect(merged.at(-1)?.content).toBe("最终落库（服务端最后一次）");
+    expect(new Set(merged.map((message) => message.itemId)).size).toBe(merged.length);
+  });
+
+  it("replaces a partial live assistant stream with the complete durable item", () => {
+    const local = [{ itemId: "run:1:assistant", role: "assistant", content: "你好，有什么", timestamp: "2026-09-29T10:00:03Z" }];
+    const server = [{ itemId: "memory-assistant-1", role: "assistant", content: "你好，有什么可以帮你？", timestamp: "2026-09-29T10:00:04Z" }];
+    expect(mergeServerTranscript(local, server)).toEqual(server);
+  });
 });

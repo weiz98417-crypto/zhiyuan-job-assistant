@@ -50,7 +50,10 @@ export interface ApplicationContextInput {
 
 export interface ApplicationContext {
   offerSources?: Array<{ offer: Record<string, unknown>; report?: Record<string, unknown> }>;
-  application?: AppRow;
+  application?: AppRow & {
+    interviews?: Array<{ id: number; round: number; totalRounds?: number; date: string; contact?: string; location?: string; notes?: string }>;
+    reminders?: Array<{ id: number; title: string; dueAt: string; status: string }>;
+  };
   candidates?: AppRow[];
   events: ApplicationEventRow[];
   report?: ReportRow;
@@ -375,8 +378,14 @@ export async function getApplicationContext(input: ApplicationContextInput, user
       const linked = offer.latest_report_id ? await repos.offerReports.get(Number(offer.latest_report_id), userId) : undefined;
       return { offer, report: linked && Number(linked.offer_id) === Number(offer.id) ? linked : undefined };
     })) : undefined;
+  let enrichedApplication: ApplicationContext["application"] = match.application;
+  try {
+    const { withApplicationEntities } = await import("@/lib/server/application-entity-service");
+    const [withEntities] = await withApplicationEntities([match.application], userId);
+    if (withEntities) enrichedApplication = withEntities;
+  } catch { /* non-postgres fallback */ }
   return {
-    application: match.application,
+    application: enrichedApplication,
     events,
     report,
     jd,

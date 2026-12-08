@@ -231,14 +231,19 @@ async function handler(
     };
   } catch (error) {
     const message = error instanceof Error ? error.message : "JD 评估失败";
-    if (error instanceof DurableJDEvaluationInputError) {
+    if (error instanceof DurableJDEvaluationInputError
+      || (error instanceof Error && (error.name === "JDEvaluationFactualityError" || error.name === "JDEvaluationParseError"))) {
+      const recoverable = error.name === "JDEvaluationParseError";
       return {
         success: false,
         data: null,
         error: message,
-        errorCategory: "need_user_input",
-        recoverable: false,
-        llmSummary: `${message}。请让用户补充完整 JD 文本、公开链接或清晰截图。`,
+        errorCategory: recoverable ? "transient" : "need_user_input",
+        recoverable,
+        llmSummary: recoverable
+          ? `${message}。请让用户确认可以重试一次；若再次失败，请用户缩短 JD 或补充简历关键信息。`
+          : `${message}。请向用户说明上述具体缺口，并询问是否补充材料（如相关项目证据）或改为“只保存 JD、暂不评估”。`,
+        ...(recoverable ? {} : { retryHint: undefined }),
       };
     }
     return {

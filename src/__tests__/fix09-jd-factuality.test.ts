@@ -24,12 +24,18 @@ describe("FIX-09 JD evaluation evidence boundary", () => {
   });
 
   it.each([
-    "候选人缺乏SQL技能。", "候选人精通Python。", "候选人没有硕博学历。",
+    "候选人缺乏SQL技能。", "候选人精通Python。",
     "你是博士毕业。", "候选人博士学历。", "你的Python技能娴熟。", "候选人具备丰富的Python开发经验。", "建议把协助改写为独立负责整个项目。",
   ])("rejects repeated unsupported personal conclusions before returning a report: %s", async (claim) => {
     const complete = vi.fn(async () => response({ e: claim }));
     await expect(evaluateJobDescription({ jdText, cvText }, { completion: { complete } })).rejects.toThrow("事实核对失败");
     expect(complete).toHaveBeenCalledTimes(2);
+  });
+
+  it("rejects a degree-absence claim only when the CV records no degree at all", async () => {
+    const noDegreeCv = "技能：SQL查询和数据清洗；不会Python。项目：协助数据清洗。";
+    const complete = vi.fn(async () => response({ e: "候选人没有硕士学历。" }));
+    await expect(evaluateJobDescription({ jdText, cvText: noDegreeCv }, { completion: { complete } })).rejects.toThrow("事实核对失败");
   });
 
   it("separates the JD range midpoint from unsupported market statistics in every report representation", async () => {

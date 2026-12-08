@@ -2,7 +2,7 @@
 
 ## Purpose
 
-TBD
+规定面试备战单页 Pipeline 的布局与进度可见性，确保用户在同一页面看到准备、模拟、复盘的当前阶段与下一步动作。
 
 ## Requirements
 

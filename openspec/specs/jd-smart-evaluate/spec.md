@@ -1,4 +1,8 @@
-## MODIFIED Requirements
+## Purpose
+
+规定 JD 评估的输入、事实校验与报告产出边界，确保结论可追溯到 JD 原文与本人材料，并区分 JD 要求与本人主张。
+
+## Requirements
 
 ### Requirement: 流式 JD 评估
 

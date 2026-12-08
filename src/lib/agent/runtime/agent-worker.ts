@@ -40,6 +40,10 @@ export interface AgentWorkerOptions {
     contextReadScope?: ContextReadScope;
   }) => Promise<{ resolved: number; unresolved: number }>;
   attemptDeadlineMs?: number;
+  /** How often an in-flight attempt re-reads its run status (pause/cancel notice). */
+  runStatusPollMs?: number;
+  /** Receives errors isolated by the claim loop instead of letting them escape it. */
+  onTaskError?: (error: unknown) => void;
 }
 
 export interface AgentWorkerLoopOptions {
@@ -67,7 +71,12 @@ export class AgentWorker {
     const active = new Set<Promise<AgentRunSnapshot | null>>();
 
     const launch = () => {
-      const task = this.runOnce().finally(() => active.delete(task));
+      const task = this.runOnce()
+        .catch((error: unknown) => {
+          this.reportTaskError(error);
+          return null;
+        })
+        .finally(() => active.delete(task));
       active.add(task);
     };
 
@@ -100,10 +109,14 @@ export class AgentWorker {
 
     const principal = { userId: run.userId };
     const attemptStartedAt = Date.now();
-    const checkpoint = await this.options.runtime.getLatestCheckpoint(principal, run.id);
     const controller = new AbortController();
-    const budgets = budgetState(checkpoint?.budgets || run.budgets);
     const attemptDeadlineMs = Math.max(1, this.options.attemptDeadlineMs || 180_000);
+    let stopReason: AttemptStopReason | null = null;
+    const stopAttempt = (reason: AttemptStopReason, error: Error) => {
+      if (stopReason) return;
+      stopReason = reason;
+      controller.abort(error);
+    };
     const deadlineTimer = setTimeout(() => {
       controller.abort(new Error("provider timeout: model attempt deadline exceeded"));
     }, attemptDeadlineMs);
@@ -115,9 +128,34 @@ export class AgentWorker {
         leaseMs: 30_000,
       }).catch(() => controller.abort());
     }, 10_000);
+    // Pause/cancel/supersede arrive from another process; poll the run row so an
+    // in-flight attempt is aborted instead of writing with a fenced-out token.
+    const runStatusPollMs = Math.max(1, this.options.runStatusPollMs || 1_000);
+    const statusPollTimer = setInterval(() => {
+      void Promise.resolve()
+        .then(() => this.options.runtime.getRun(principal, run.id))
+        .then((current) => {
+          if (!current) return;
+          if (current.status === "paused") {
+            stopAttempt("paused", new Error("Agent Run paused"));
+          } else if (current.status === "cancel_requested") {
+            stopAttempt("cancel_requested", new Error("Agent Run cancel requested"));
+          } else if (
+            current.status === "succeeded"
+            || current.status === "failed"
+            || current.status === "cancelled"
+          ) {
+            stopAttempt("superseded", new Error(`Agent Run already ${current.status}`));
+          }
+        })
+        .catch(() => undefined);
+    }, runStatusPollMs);
+    statusPollTimer.unref?.();
 
+    let checkpoint: AgentRunCheckpoint | null = null;
     try {
-      await this.options.runtime.saveCheckpoint({
+      checkpoint = await this.options.runtime.getLatestCheckpoint(principal, run.id);
+      const budgets = budgetState(checkpoint?.budgets || run.budgets);      await this.options.runtime.saveCheckpoint({
         runId: run.id,
         workerId: this.options.workerId,
         fencingToken: run.fencingToken,
@@ -169,7 +207,12 @@ export class AgentWorker {
       });
       const result = await Promise.race([execution, aborted]);
       const currentAfterExecution = await this.options.runtime.getRun(principal, run.id);
-      if (currentAfterExecution?.status === "cancel_requested") {
+      if (stopReason === "paused" || stopReason === "superseded") {
+        // The run moved on (paused / reclaimed / finished) while this attempt was
+        // still in flight. Never write with a token that no longer owns it.
+        return currentAfterExecution ?? null;
+      }
+      if (stopReason === "cancel_requested" || currentAfterExecution?.status === "cancel_requested") {
         return this.options.runtime.transitionRun({
           runId: run.id,
           workerId: this.options.workerId,
@@ -231,8 +274,40 @@ export class AgentWorker {
         throw error;
       }
     } catch (error) {
-      const currentAfterError = await this.options.runtime.getRun(principal, run.id);
-      if (currentAfterError?.status === "cancel_requested") {
+      return this.recoverAfterFailure({
+        run,
+        principal,
+        checkpoint,
+        attemptStartedAt,
+        stopReason,
+        error,
+      });
+    } finally {
+      clearTimeout(deadlineTimer);
+      clearInterval(heartbeatTimer);
+      clearInterval(statusPollTimer);
+    }
+  }
+
+  private async recoverAfterFailure(input: {
+    run: AgentRunSnapshot;
+    principal: { userId: string };
+    checkpoint: AgentRunCheckpoint | null;
+    attemptStartedAt: number;
+    stopReason: AttemptStopReason | null;
+    error: unknown;
+  }): Promise<AgentRunSnapshot | null> {
+    try {
+      if (isStaleAgentRunOwner(input.error)) return null;
+      const { run, principal } = input;
+      const current = await this.options.runtime.getRun(principal, run.id);
+      if (!current) return null;
+      if (input.stopReason === "paused" || input.stopReason === "superseded") return current;
+      if (current.status === "paused") return current;
+      if (current.status === "succeeded" || current.status === "failed" || current.status === "cancelled") {
+        return current;
+      }
+      if (current.status === "cancel_requested") {
         return this.options.runtime.transitionRun({
           runId: run.id,
           workerId: this.options.workerId,
@@ -240,13 +315,13 @@ export class AgentWorker {
           nextStatus: "cancelled",
         });
       }
-      const observation = observationFromError(error);
+      const observation = observationFromError(input.error);
       const latestCheckpoint = await this.options.runtime.getLatestCheckpoint(principal, run.id);
-      const currentBudgets = budgetState(latestCheckpoint?.budgets || checkpoint?.budgets || run.budgets);
+      const currentBudgets = budgetState(latestCheckpoint?.budgets || input.checkpoint?.budgets || run.budgets);
       const nextBudgets = consumeRecoveryBudget(
         currentBudgets,
         observation.fingerprint,
-        Date.now() - attemptStartedAt,
+        Date.now() - input.attemptStartedAt,
       );
       const decision = this.recoverySupervisor.decide(observation, nextBudgets);
       const decidedBudgets = recordRecoveryAction(nextBudgets, decision.action);
@@ -263,12 +338,12 @@ export class AgentWorker {
         fencingToken: run.fencingToken,
         boundary: "recovery_observed",
         context: {
-          ...(latestCheckpoint?.context || checkpoint?.context || {}),
+          ...(latestCheckpoint?.context || input.checkpoint?.context || {}),
           recovery: { observation, decision },
         },
-        plan: latestCheckpoint?.plan || checkpoint?.plan || {},
+        plan: latestCheckpoint?.plan || input.checkpoint?.plan || {},
         budgets: serializeBudgets(decidedBudgets),
-        factRefs: latestCheckpoint?.factRefs || checkpoint?.factRefs || [],
+        factRefs: latestCheckpoint?.factRefs || input.checkpoint?.factRefs || [],
       });
       if (decision.terminal) {
         return this.options.runtime.transitionRun({
@@ -292,11 +367,30 @@ export class AgentWorker {
         fencingToken: run.fencingToken,
         nextStatus: decision.nextStatus === "waiting_user" ? "waiting_user" : "queued",
       });
-    } finally {
-      clearTimeout(deadlineTimer);
-      clearInterval(heartbeatTimer);
+    } catch (error) {
+      // A fenced-out attempt must end quietly: any retry here would write with a
+      // token that no longer owns the run.
+      if (isStaleAgentRunOwner(error)) return null;
+      throw error;
     }
   }
+
+  private reportTaskError(error: unknown): void {
+    if (isStaleAgentRunOwner(error)) return;
+    if (this.options.onTaskError) {
+      this.options.onTaskError(error);
+      return;
+    }
+    const message = error instanceof Error ? error.message : String(error ?? "unknown error");
+    console.error(`[agent-worker] isolated task failure: ${message}`);
+  }
+}
+
+type AttemptStopReason = "paused" | "cancel_requested" | "superseded";
+
+function isStaleAgentRunOwner(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : typeof error === "string" ? error : "";
+  return message.trim() === "Stale Agent Run owner";
 }
 
 function delay(milliseconds: number, signal?: AbortSignal): Promise<void> {

@@ -19,12 +19,14 @@ import { evaluateToolGovernance, getTaskContractPolicy, listToolNamesForTask } f
 import type { AgentRunSnapshot, DurableRunInput } from "@/lib/agent/runtime/durable-agent-run";
 import type { IntentEnvelopeResolution } from "@/lib/agent/intent-envelope";
 import { deriveIntentConstraints, type IntentConstraints } from "@/lib/agent/intent-constraints";
+import { isZeroStartResumeRequest } from "@/lib/agent/resume-intent";
 import { inferJDResumeMatchingDirective } from "@/lib/agent/jd-resume-scope-intent";
 import { requestsReadOnlyOfferFacts } from "@/lib/agent/runtime/run-read-only-offer-facts";
 import { resolveContextReadScope } from "@/lib/agent/context-read-scope";
 import { resolveTaskOperation } from "@/lib/agent/task-operation";
 import { buildResumeEditProposalActionPlan } from "@/lib/agent/resume-save-guard";
 import { readApplicationOfferFollowup } from "@/lib/agent/offer-handoff";
+import { detectExplicitWriteCommand } from "@/lib/agent/write-command";
 
 export type AgentRunAdmissionKind =
   | "continue_current_run"
@@ -103,14 +105,18 @@ const AGENT_TASK_TYPES = new Set<AgentTaskType>([
 const DRAFT_ONLY_ALLOWED_TOOLS = new Set([
   "read_file",
   "get_recent_jd_context",
+  "create_resume_draft",
   "optimize_resume_section",
   "get_reference_detail",
   "check_ats_compatibility",
 ]);
 
 function specializeResumeEditRoute(route: AgentTaskRouteDecision, target: string): AgentTaskRouteDecision {
+  const isDraftCommitRequest = /(?:草稿|draft_base_cv_[a-z0-9_]+).{0,24}(?:提交|保存|写入|转为).{0,16}(?:正式|基础)?(?:简历|CV)|(?:提交|保存|批准|确认).{0,16}正式(?:基础)?(?:简历|CV)/i.test(target)
+    && !/(?:暂不|不要|先不|只改草稿|只出草稿|不写入正式)/.test(target);
   if (route.taskType === "resume_edit" && (buildResumeEditProposalActionPlan([{ role: "user", content: target }])
-    || /^(?:确认|批准|同意).{0,12}(?:应用|写入|执行)/.test(target))) {
+    || /^(?:确认|批准|同意).{0,12}(?:应用|写入|执行)/.test(target)
+    || isDraftCommitRequest)) {
     return { ...route, resumeEditMode: "apply" };
   }
   if (route.taskType !== "resume_edit" || !isDraftOnlyResumeIntent(target)) return route;
@@ -167,8 +173,31 @@ export function admitAgentRun(input: AgentRunAdmissionInput): AgentRunAdmissionD
     envelopeTask,
     envelopeAudit,
   });
-  const boundedRoute = specializeResumeEditRoute(route, content);
-  const taskType = boundedRoute.taskType;
+  const intentConstraints = input.envelope?.kind === "resolved"
+    ? input.envelope.envelope.constraints
+    : deriveIntentConstraints(content);
+  const writeCommand = detectExplicitWriteCommand(content);
+  const commandAllowed = Boolean(writeCommand
+    && intentConstraints.writePolicy !== "forbidden"
+    && !(writeCommand.kind === "save_profile" && intentConstraints.noProfileWrite)
+    && !(writeCommand.kind === "save_reference_resume" && intentConstraints.noReferenceResumeWrite));
+  const boundedRoute = commandAllowed && writeCommand
+    ? {
+        ...route,
+        taskType: writeCommand.taskType,
+        requiresClarification: false,
+        clarificationQuestion: undefined,
+        blockedReason: undefined,
+        allowedTools: listToolNamesForTask(writeCommand.taskType),
+        auditSummary: `command:${writeCommand.kind}:${route.auditSummary}`,
+      }
+    : specializeResumeEditRoute(route, content);
+  // 零起点没有可编辑正文：纯采集阶段按 prepare 处理；若用户已明确要求生成/保存草稿则放行进入 resume_edit。
+  const zeroStartResume = isZeroStartResumeRequest(content)
+    && !/生成|初稿|草稿|开始写|成稿|保存|提交|批准|写入|导出/.test(content);
+  const taskType = zeroStartResume && (boundedRoute.taskType === "resume_edit" || boundedRoute.taskType === "general_chat")
+    ? "resume_query"
+    : boundedRoute.taskType;
   if (!taskType) {
     return {
       kind: "reject",
@@ -184,7 +213,25 @@ export function admitAgentRun(input: AgentRunAdmissionInput): AgentRunAdmissionD
   }
 
   const agentId = taskAgentId(taskType);
-  const contract = createServerOwnedContract(taskType, content, boundedRoute, input.entryHints?.journeyArtifacts, input.envelope?.envelope.constraints);
+  const commandIsSaveJd = commandAllowed && writeCommand?.kind === "save_jd";
+  const contract = commandAllowed && writeCommand
+    ? createAgentTaskContract({
+        taskType: writeCommand.taskType,
+        target: content,
+        operationPlan: { operation: "execute", phase: "execute", writeScope: writeCommand.writeScope },
+        requiresUserApproval: false,
+        successCriteria: commandIsSaveJd ? ["JD saved and read back"] : undefined,
+        validators: commandIsSaveJd ? ["read_back_match"] : undefined,
+        routing: {
+          command: writeCommand.kind,
+          commandTool: writeCommand.toolName || undefined,
+          commandArgs: writeCommand.args,
+          intentConstraints,
+          allowedTools: listToolNamesForTask(writeCommand.taskType),
+          auditSummary: `command:${writeCommand.kind}`,
+        },
+      })
+    : createServerOwnedContract(taskType, content, boundedRoute, input.entryHints?.journeyArtifacts, input.envelope?.envelope.constraints);
   const primaryGoal = taskLabelZh(taskType);
   const constraints = boundedRoute.requiresClarification
     ? ["clarification_required"]
@@ -284,7 +331,14 @@ export function createServerOwnedContract(
   const draftOnly = resumeEditMode === "draft_only";
   const contract = createAgentTaskContract({
     operationPlan: requiresClarification ? { operation: "query", phase: "clarify", writeScope: [] }
-      : resolveTaskOperation(taskType, target, intentConstraints, resumeEditMode),
+      // 零起点简历纯采集阶段：不读取不存在的正文，也不触发写入门槛。
+      : taskType === "resume_query" && isZeroStartResumeRequest(target) && !/生成|初稿|草稿|开始写|成稿|保存|提交|批准|写入|导出/.test(target)
+        ? { operation: "prepare", phase: "respond", writeScope: [] }
+      // 定位对话的交付物是一次经确认的画像写入；写入仍由 save_profile 的审批门与读回保护。
+      // 但“只解释/只在本次会话”仍须保持只读；只有明确撤回长期事实时才恢复执行范围。
+      : taskType === "career_positioning_guidance" && intentConstraints.writePolicy !== "forbidden"
+        ? { operation: "execute", phase: "execute", writeScope: ["profile"] }
+        : resolveTaskOperation(taskType, target, intentConstraints, resumeEditMode),
     taskType,
     target,
     requiresUserApproval: draftOnly ? false : undefined,
@@ -334,6 +388,7 @@ export function constrainTaskContract(contract: AgentTaskContract, constraints: 
     noProfileWrite: previous?.noProfileWrite === true || constraints.noProfileWrite,
     noResumeWrite: previous?.noResumeWrite === true || constraints.noResumeWrite,
     noReferenceResumeWrite: previous?.noReferenceResumeWrite === true || constraints.noReferenceResumeWrite,
+    ...((previous?.profileRetractAllowed || constraints.profileRetractAllowed) ? { profileRetractAllowed: true } : {}),
     ...((previous?.approvalAllWrites || constraints.approvalAllWrites) ? { approvalAllWrites: true } : {}),
     ...((previous?.approvalWriteDomains?.length || constraints.approvalWriteDomains?.length)
       ? { approvalWriteDomains: [...new Set([...(previous?.approvalWriteDomains || []), ...(constraints.approvalWriteDomains || [])])] } : {}),
@@ -360,7 +415,9 @@ export function constrainTaskContract(contract: AgentTaskContract, constraints: 
     evaluateToolGovernance({
       toolName,
       taskContract: { ...boundedContract, routing: { ...boundedContract.routing, requiresClarification: false } },
-      params: toolName === "mine_profile" ? { action: "start" } : undefined,
+      params: toolName === "mine_profile" || toolName === "guide_profile" ? { action: "start" }
+        : toolName === "save_profile_facts" && combined.profileRetractAllowed ? { scope: "profile", retractKinds: ["intent"] }
+          : undefined,
     }).allowed
   ));
   return boundedContract;

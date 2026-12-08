@@ -22,6 +22,8 @@ interface SessionListProps {
   onPin: (id: number, pinned: boolean) => void;
   showUndoToast: { id: number; title: string; undoUntil: string } | null;
   onOpenCommandPalette?: () => void;
+  loadError?: string | null;
+  onRetry?: () => void;
 }
 
 /** 旅程任务图标:按会话的绑定状态/标题推断任务类型。 */
@@ -52,6 +54,8 @@ export default function SessionList({
   onPin,
   showUndoToast,
   onOpenCommandPalette,
+  loadError,
+  onRetry,
 }: SessionListProps) {
   const [search, setSearch] = useState("");
   const [actionError, setActionError] = useState("");
@@ -65,7 +69,7 @@ export default function SessionList({
   async function runAction(id: number, action: () => void) {
     setActionError("");
     setPendingIds((current) => new Set([...current, id]));
-    try { await action(); } catch (error) { setActionError(error instanceof Error ? error.message : "操作失败，请重试。"); }
+    try { await action(); } catch { setActionError("操作未完成，请重试。"); }
     finally { setPendingIds((current) => new Set([...current].filter((pendingId) => pendingId !== id))); }
   }
 
@@ -194,7 +198,16 @@ export default function SessionList({
           {unpinnedSessions.map(renderItem)}
         </AnimatePresence>
 
-        {filtered.length === 0 && (
+        {loadError ? (
+          <div role="alert" className="px-3 py-8 text-center text-xs text-[var(--color-muted)]">
+            <p>{loadError}</p>
+            {onRetry && (
+              <button type="button" onClick={onRetry} className="mt-2 underline">
+                重试
+              </button>
+            )}
+          </div>
+        ) : filtered.length === 0 && (
           <div className="text-center py-8 text-xs text-[var(--color-muted)]">
             {search ? "无匹配结果" : "暂无对话"}
           </div>

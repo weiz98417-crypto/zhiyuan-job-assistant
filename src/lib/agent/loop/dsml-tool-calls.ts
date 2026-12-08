@@ -13,7 +13,7 @@ export function extractDsmlToolCalls(text: string): { text: string; toolCalls: P
 
   const toolCalls: ParsedDsmlToolCall[] = [];
   const protocol = projection.blocks.join("\n");
-  const prefix = "(?:[|｜▁]*DSML[|｜▁:_-]*)?";
+  const prefix = "(?:[|｜▁\\s]*DSML[|｜▁:_\\s-]*)?";
   const invokePattern = new RegExp(`<${prefix}invoke\\b[^>]*(?:name\\s*=\\s*["']([^"']+)["']|function\\s*=\\s*["']([^"']+)["'])[^>]*>([\\s\\S]*?)</${prefix}invoke\\s*>`, "gi");
   for (const match of protocol.matchAll(invokePattern)) {
     const name = String(match[1] || match[2] || "").trim();
@@ -50,7 +50,7 @@ export function extractDsmlToolCalls(text: string): { text: string; toolCalls: P
     }
   }
 
-  const wrapperPattern = new RegExp(`</?${prefix}(?:tool_calls?|function_calls?)\\b[^>]*>`, "gi");
+  const wrapperPattern = new RegExp(`</?${prefix}(?:tool_calls?|function_calls?|calls?)\\b[^>]*>`, "gi");
   if (hasInvocations && protocol.replace(invokePattern, "").replace(wrapperPattern, "").trim()) {
     return { text: projection.text, toolCalls: [], detected: true, invalid: true };
   }

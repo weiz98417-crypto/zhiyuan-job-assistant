@@ -78,50 +78,46 @@ The image intake flow classifies image content before routing:
 
 The runtime uses `deepseek-flash` for both text and image requests. If a screenshot cannot be read, the user can paste its text in the same Agent conversation.
 
-## Resume PDF And DOCX Extraction With MinerU
+## Resume PDF And DOCX Extraction With PaddleOCR
 
 Resume file import no longer uses DashScope `qwen-long` for PDF/DOC/DOCX extraction. The runtime path is:
 
 ```text
 text PDF -> local pdf-parse text extraction -> DeepSeek section classification
-scanned/empty/garbled PDF -> MinerU pipeline -> DeepSeek section classification
-DOCX -> mammoth text extraction -> MinerU only if empty/garbled -> DeepSeek section classification
+scanned/empty/garbled PDF -> PaddleOCR -> DeepSeek section classification
+DOCX -> mammoth text extraction -> clear empty-text error if unusable
 legacy DOC -> clear conversion-required error unless a local converter is configured
 images -> DeepSeek `deepseek-flash` vision path
 ```
 
-Install MinerU locally under the project copy the user placed at `C:\Users\Admin\Documents\求职\zhiyuan-job-assistant-master\MinerU-master`:
+Text PDFs need no external service. `pdf-parse`/`pdfjs-dist` are externalized in `next.config.ts`
+so the pdfjs worker resolves from `node_modules` in production builds.
+
+Scanned documents require a local PaddleOCR executable. Install it in a Python environment:
 
 ```powershell
-cd C:\Users\Admin\Documents\求职\zhiyuan-job-assistant-master\MinerU-master
-python -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -U pip
-.\.venv\Scripts\pip.exe install -e ".[all]"
-.\.venv\Scripts\mineru-models-download.exe -s huggingface -m pipeline
+python -m pip install -U "paddlepaddle" "paddleocr"
+paddleocr --help
 ```
 
-Only the MinerU `pipeline` models are required for this project path:
-
-```text
-models/Layout/PP-DocLayoutV2
-models/MFR/unimernet_hf_small_2503
-models/OCR/paddleocr_torch
-models/TabRec/SlanetPlus/slanet-plus.onnx
-models/TabRec/UnetStructure/unet.onnx
-models/TabCls/paddle_table_cls/PP-LCNet_x1_0_table_cls.onnx
-models/MFR/pp_formulanet_plus_m
-```
-
-Set these variables in `.env.local`:
+Set these variables in `.env.local` (the executable can be the `paddleocr` CLI or a wrapper script):
 
 ```powershell
-MINERU_EXECUTABLE=C:\Users\Admin\Documents\求职\zhiyuan-job-assistant-master\MinerU-master\.venv\Scripts\mineru.exe
-MINERU_MODEL_SOURCE=local
-MINERU_TOOLS_CONFIG_JSON=C:\Users\Admin\mineru.json
-MINERU_EXTRACTION_TIMEOUT_MS=180000
+PADDLEOCR_EXECUTABLE=C:\path	o\paddleocr.exe
+# Optional: argument template; {input} and {output} are replaced per document.
+PADDLEOCR_ARGS=ocr -i {input}
+PADDLEOCR_TIMEOUT_MS=180000
 ```
 
-`MINERU_TOOLS_CONFIG_JSON` points to the config written by the MinerU model download command. If MinerU is missing or too slow, CV import returns structured error codes such as `mineru_not_configured`, `mineru_timeout`, `document_text_empty`, `document_text_garbled`, or `doc_conversion_unavailable`; it does not silently fall back to qwen-long.
+If PaddleOCR is missing or too slow, document import returns structured error codes such as
+`ocr_not_configured`, `ocr_timeout`, `ocr_failed`, `file_corrupt`, `document_text_empty`,
+`document_text_garbled`, or `doc_conversion_unavailable`; it does not silently fall back to qwen-long.
+
+Run the build guard after a production build to verify the text-PDF path:
+
+```powershell
+npm run check:document-extraction
+```
 
 ## Excellent Resume Memory
 

@@ -1,6 +1,9 @@
 # Spec: JD-Report Association
+## Purpose
 
-## ADDED Requirements
+规定报告与 JD 的关联展示与维护方式，确保双向跳转落到同一份材料而不是最近一份；调用受白名单与治理约束，失败时保留可诊断字段与用户可读的下一步。
+
+## Requirements
 
 ### Requirement: 报告卡片显示关联 JD 状态
 

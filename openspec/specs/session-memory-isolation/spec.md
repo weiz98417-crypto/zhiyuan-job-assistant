@@ -1,4 +1,8 @@
-## ADDED Requirements
+## Purpose
+
+规定按会话隔离记忆、摘要生成与上下文隔离，确保一个会话的记忆不会泄漏到另一个会话；调用受白名单与治理约束，失败时保留可诊断字段与用户可读的下一步。
+
+## Requirements
 
 ### Requirement: Per-session memory isolation
 Each session SHALL maintain an independent `memoryDigest` field. When switching sessions, the system SHALL inject the new session's `memoryDigest` into the agent's system prompt context. Sessions SHALL NOT share memory or message history.

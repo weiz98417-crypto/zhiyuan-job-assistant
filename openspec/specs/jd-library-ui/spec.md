@@ -1,6 +1,9 @@
 # Spec: JD Library UI
+## Purpose
 
-## ADDED Requirements
+规定 JD 卡片列表、搜索与筛选的交互，确保用户能按公司、岗位与来源定位到具体 JD；页面状态以服务端数据为准，空态与失败态分开表达。
+
+## Requirements
 
 ### Requirement: JD 卡片列表
 

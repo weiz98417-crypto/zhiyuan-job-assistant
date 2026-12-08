@@ -1,4 +1,8 @@
-## ADDED Requirements
+## Purpose
+
+规定 SSE 事件协议、阶段状态机与客户端解析，确保理解、执行、校验、回应四个阶段在界面上如实反映运行状态。
+
+## Requirements
 
 ### Requirement: SSE 事件协议
 

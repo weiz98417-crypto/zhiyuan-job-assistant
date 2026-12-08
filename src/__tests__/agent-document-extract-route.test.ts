@@ -20,6 +20,14 @@ function pdfRequest(bytes = "%PDF-1.7 sample", type = "application/pdf"): Reques
   return new Request("http://localhost/api/agent/document-extract", { method: "POST", body: formData });
 }
 
+function documentRequest(name: string, bytes: string, type: string): Request {
+  const formData = new FormData();
+  formData.append("file", new File([bytes], name, { type }));
+  return new Request("http://localhost/api/agent/document-extract", { method: "POST", body: formData });
+}
+
+const DOCX_MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+
 describe("Agent read-only PDF extraction", () => {
   beforeEach(() => {
     mocks.getCurrentUser.mockReset().mockResolvedValue({ userId: "test-user" });
@@ -69,6 +77,37 @@ describe("Agent read-only PDF extraction", () => {
 
     expect(response.status).toBe(422);
     expect(body.error).toContain("粘贴正文");
+  });
+
+  it("accepts DOCX, TXT and MD with the same extraction boundary", async () => {
+    for (const [name, bytes, type] of [
+      ["resume.docx", "PK\u0003\u0004docx bytes", DOCX_MIME],
+      ["resume.txt", "plain resume text", "text/plain"],
+      ["resume.md", "# resume", "text/markdown"],
+    ] as const) {
+      const response = await POST(documentRequest(name, bytes, type));
+      expect(response.status).toBe(200);
+      expect(mocks.extractResumeDocument).toHaveBeenLastCalledWith(expect.objectContaining({
+        filename: name,
+        ext: name.split(".").pop(),
+      }));
+    }
+  });
+
+  it("rejects an empty file with an empty-file message", async () => {
+    const response = await POST(documentRequest("empty.pdf", "", "application/pdf"));
+    const body = await response.json();
+
+    expect(response.status).toBe(400);
+    expect(body.error).toContain("文件为空");
+    expect(mocks.extractResumeDocument).not.toHaveBeenCalled();
+  });
+
+  it("rejects a DOCX whose signature is not a zip container", async () => {
+    const response = await POST(documentRequest("fake.docx", "not a zip", DOCX_MIME));
+
+    expect(response.status).toBe(400);
+    expect(mocks.extractResumeDocument).not.toHaveBeenCalled();
   });
 
   it("requires an authenticated session", async () => {

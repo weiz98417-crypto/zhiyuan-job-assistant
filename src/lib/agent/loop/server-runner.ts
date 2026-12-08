@@ -16,6 +16,7 @@ import type { ToolExecutionContext, ToolResult, ErrorCategory } from "@/lib/agen
 import type { AgentDefinition } from "@/lib/agent/registry/types";
 import { enforceToolPolicy, inferCompanyFromMessages, isToolAllowedInMode } from "./tool-policy";
 import { isRestrictedContextReadScope } from "@/lib/agent/context-read-scope";
+import { isZeroStartResumeRequest } from "@/lib/agent/resume-intent";
 import { ModelGatewayError, getDefaultModelChain, parseToolCallStream, streamChat, type GatewayMessage } from "@/lib/ai/model-gateway";
 import type { InterviewSessionState } from "@/types";
 import type { InterviewRebindAction, InterviewRebindResolution } from "@/lib/agent/interview-rebind-policy";
@@ -137,6 +138,41 @@ function inferJobDiscoveryParams(text: string): Record<string, unknown> {
   };
 }
 
+export function buildRequiredWriteCommandToolCall(input: {
+  contract?: AgentTaskContract | null;
+  attemptedTools: Set<string>;
+  allowedTools?: string[];
+}): NativeToolCall | null {
+  const toolName = input.contract?.routing?.commandTool;
+  if (!toolName) return null;
+  // One deterministic attempt per run: a failed write must report to the user,
+  // not loop the same call forever.
+  if (input.attemptedTools.has(toolName)) return null;
+  if (Array.isArray(input.allowedTools) && !input.allowedTools.includes(toolName)) return null;
+  return {
+    id: `forced-write-command-${Date.now()}`,
+    name: toolName,
+    arguments: JSON.stringify(input.contract?.routing?.commandArgs || {}),
+  };
+}
+
+export function buildRequiredResumeReadToolCall(input: {
+  contract?: AgentTaskContract | null;
+  successfulTools: Set<string>;
+  allowedTools?: string[];
+}): NativeToolCall | null {
+  // A resume_query run is about the saved resume. If the model never read it,
+  // force one read of the active version instead of asking the user to re-paste.
+  if (input.contract?.taskType !== "resume_query") return null;
+  if (input.successfulTools.has("read_file")) return null;
+  if (Array.isArray(input.allowedTools) && !input.allowedTools.includes("read_file")) return null;
+  return {
+    id: `forced-resume-read-${Date.now()}`,
+    name: "read_file",
+    arguments: JSON.stringify({ path: "我的简历", projection: "structured" }),
+  };
+}
+
 export function buildRequiredJobDiscoveryToolCall(input: {
   contract?: AgentTaskContract | null;
   userText: string;
@@ -144,7 +180,7 @@ export function buildRequiredJobDiscoveryToolCall(input: {
   allowedTools?: string[];
 }): NativeToolCall | null {
   if (input.contract?.taskType !== "job_search") return null;
-  if (input.successfulTools.has("scan_portals")) return null;
+  if (input.successfulTools.has("scan_portals") || input.successfulTools.has("get_scan_status")) return null;
   if (Array.isArray(input.allowedTools) && !input.allowedTools.includes("scan_portals")) return null;
   return {
     id: `forced-job-discovery-confirmation-${Date.now()}`,
@@ -220,6 +256,8 @@ interface NativeToolCall {
  * before it may end. The remaining first-iteration forced calls from the
  * legacy loop land here as Task Program stages in M3. */
 
+export { isZeroStartResumeRequest };
+
 function inferResumeOptimizationSection(text: string): string {
   if (/个人概述|个人总结|简介|summary/i.test(text)) return "summary";
   if (/项目经验|项目经历|项目|projects?/i.test(text)) return "projects";
@@ -236,8 +274,12 @@ export function buildRequiredResumeDraftToolCall(input: {
 }): NativeToolCall | null {
   if (input.contract?.taskType !== "resume_edit") return null;
   const instruction = input.contract.target.trim() || input.userText.trim();
+  // 零起点没有可优化的正文：强制 optimize 会被服务端拒绝，正确动作是先逐段采集。
+  if (isZeroStartResumeRequest(instruction) || isZeroStartResumeRequest(input.userText)) return null;
   if (!input.successfulTools.has("read_file")) return null;
   if ([
+    "create_resume_draft",
+    "commit_resume_draft",
     "optimize_resume_section",
     "create_resume_edit_proposal",
     "apply_resume_edit_proposal",
@@ -431,11 +473,15 @@ export async function* agentLoopServer(opts: {
   const MAX_AUTO_RETRY = 2;
   const intermediateSteps: { tool: string; params: string; category: ErrorCategory; summary: string }[] = [];
   const successfulTools = new Set<string>();
+  const attemptedTools = new Set<string>();
   const completedProgramCriteria = new Set<string>();
   let stopGuardNudged = false;
   let frozenToolCall = opts.frozenToolCall;
-  const positioningConfirmation = Boolean(executionContext?.workerId && opts.frozenToolCall?.name === "mine_profile"
-    && opts.frozenToolCall.args.action === "complete");
+  const positioningConfirmation = Boolean(executionContext?.workerId && (
+    opts.frozenToolCall?.name === "save_profile"
+    || opts.frozenToolCall?.name === "save_profile_constraints"
+    || (opts.frozenToolCall?.name === "mine_profile" && opts.frozenToolCall.args.action === "complete")
+  ));
   const latestUserHasImages = Boolean([...ctx].reverse().find((item) => item.role === "user")?.images?.length);
 
   while (state.iteration < config.maxIterations) {
@@ -481,6 +527,17 @@ export async function* agentLoopServer(opts: {
           name: "evaluate_jd_full",
           arguments: JSON.stringify(currentJDText ? { jd_text: currentJDText } : { images: currentJDImages }),
         }];
+      } else if (state.iteration === 1
+        && buildRequiredWriteCommandToolCall({ contract: taskContract, attemptedTools, allowedTools: toolWhitelist })) {
+        // An explicit write command runs deterministically before the model gets a
+        // turn: the user's sentence is the command, not a suggestion to the model.
+        thinkText = "";
+        const commandCall = buildRequiredWriteCommandToolCall({ contract: taskContract, attemptedTools, allowedTools: toolWhitelist })!;
+        toolCalls = [commandCall];
+        ctx.push({
+          role: "user",
+          content: `<!-- system:write-command-required -->用户已明确要求执行写操作。直接调用 ${commandCall.name}，参数由服务端按原文确定，不得改写；完成后用一句话说明写入与读回结果。`,
+        });
       } else {
         const resp = await callLLM(
           ctx,
@@ -531,6 +588,38 @@ export async function* agentLoopServer(opts: {
       }
       ctx.push({ role: "assistant", content: thinkText });
       break;
+    }
+
+    if (toolCalls.length === 0) {
+      const requiredWriteCommandCall = buildRequiredWriteCommandToolCall({
+        contract: taskContract,
+        attemptedTools,
+        allowedTools: toolWhitelist,
+      });
+      if (requiredWriteCommandCall) {
+        toolCalls = [requiredWriteCommandCall];
+        ctx.push({
+          role: "user",
+          content: `<!-- system:write-command-required -->用户已明确要求执行写操作。必须调用 ${requiredWriteCommandCall.name}，参数已由服务端按用户原文确定，不得改写；完成后用一句话说明写入与读回结果。`,
+        });
+        state.contextSize = estimateTokens(ctx);
+      }
+    }
+
+    if (toolCalls.length === 0) {
+      const requiredResumeReadCall = buildRequiredResumeReadToolCall({
+        contract: taskContract,
+        successfulTools,
+        allowedTools: toolWhitelist,
+      });
+      if (requiredResumeReadCall) {
+        toolCalls = [requiredResumeReadCall];
+        ctx.push({
+          role: "user",
+          content: "<!-- system:resume-query-read-required -->当前是简历查询任务。请先调用 read_file(path='我的简历') 读取用户已保存的当前简历版本，再基于读到的内容回答；不要要求用户重新粘贴。",
+        });
+        state.contextSize = estimateTokens(ctx);
+      }
     }
 
     if (toolCalls.length === 0) {
@@ -616,6 +705,14 @@ export async function* agentLoopServer(opts: {
     for (const tc of toolCalls) {
       let params: Record<string, unknown>;
       try { params = JSON.parse(tc.arguments); } catch { continue; }
+      // A command's args come from the user's own sentence; the model may not
+      // widen or rewrite them (the server-owned values always win).
+      const commandArgs = taskContract?.routing?.commandTool === tc.name
+        ? taskContract.routing.commandArgs
+        : undefined;
+      if (commandArgs && typeof commandArgs === "object") {
+        params = { ...params, ...commandArgs };
+      }
       if (tc.name === "read_file") {
         params = normalizeReadFileParams({
           taskType: taskContract?.taskType,
@@ -791,6 +888,7 @@ export async function* agentLoopServer(opts: {
           yield { type: "tool_result", name: tc.name, result: formatted, success: false };
           yield { type: "tool_error", name: tc.name, error: toolResult.error || "工具调用被策略拦截", recoverable: true };
           ctx.push({ role: "user", content: `[TOOL_DENIED tool=${tc.name}] ${toolResult.llmSummary || toolResult.error || "工具调用被策略拦截"}\n请改用尚未尝试且被允许的安全路径；如果缺少批准，只询问一个精确问题。` });
+          attemptedTools.add(tc.name);
           continue;
         }
 
@@ -806,6 +904,7 @@ export async function* agentLoopServer(opts: {
           yield { type: "tool_result", name: tc.name, result: formatted, success: false, data: toolResult.data, uiPayload: toolResult.uiPayload, verifiedAction: toolResult.verifiedAction };
           yield { type: "tool_error", name: tc.name, error: toolResult.error || "工具调用被治理策略阻止", recoverable: true };
           ctx.push({ role: "user", content: `[TOOL_DENIED tool=${tc.name}] ${toolResult.llmSummary || toolResult.error || "工具调用被治理策略阻止"}\n请改用尚未尝试且被允许的安全路径；如果缺少批准，只询问一个精确问题。` });
+          attemptedTools.add(tc.name);
           continue;
         }
 
@@ -817,6 +916,7 @@ export async function* agentLoopServer(opts: {
           toolResult = { success: false, data: null, error: execErr instanceof Error ? execErr.message : "Tool execution error", errorCategory: "transient" as const };
         }
         formatted = formatToolResult(toolResult, tc.name);
+        attemptedTools.add(tc.name);
         }
       }
 
@@ -850,6 +950,10 @@ export async function* agentLoopServer(opts: {
         toolResult.success
         && waitsForUser
       ) {
+        const waitResponse = outcomeMeta?.waitResponse?.(toolResult);
+        if (waitResponse && waitResponse.trim()) {
+          yield { type: "text", content: waitResponse };
+        }
         durableRunDirective = "wait_user";
         yield {
           type: "run_directive",
@@ -869,7 +973,7 @@ export async function* agentLoopServer(opts: {
         uiPayload: toolResult.uiPayload,
         verifiedAction: toolResult.verifiedAction,
       };
-      if (positioningConfirmation && tc.name === "mine_profile") {
+      if (positioningConfirmation && (tc.name === "mine_profile" || tc.name === "save_profile" || tc.name === "save_profile_constraints")) {
         const data = toolResult.data && typeof toolResult.data === "object" ? toolResult.data as Record<string, unknown> : {};
         const verified = toolResult.success && data.done === true && data.readBackVerified === true;
         if (verified) {
@@ -930,10 +1034,14 @@ export async function* agentLoopServer(opts: {
 
       // M3 loop protocol: declared-terminal tools end the run with their own
       // response instead of looping back through the model.
-      if (toolResult.success && outcomeMeta?.terminal) {
+      // Exception: save_jd inside a jd_evaluation run is step 1 of save-then-evaluate,
+      // so do not short-circuit before evaluate_jd_full runs.
+      const allowTerminalExit = Boolean(outcomeMeta?.terminal)
+        && !(tc.name === "save_jd" && taskContract?.taskType === "jd_evaluation");
+      if (toolResult.success && allowTerminalExit) {
         state.phase = "responding";
         yield { type: "phase", phase: "responding" };
-        const response = outcomeMeta.terminalResponse?.(toolResult)
+        const response = outcomeMeta?.terminalResponse?.(toolResult)
           || toolResult.llmSummary
           || formatted
           || "操作完成。";
@@ -1100,6 +1208,6 @@ function hasGeneratedInterviewQuestion(value: unknown): boolean {
 }
 
 export function shouldWaitForUserAfterToolResult(toolName: string, value: unknown): boolean {
-  return (toolName === "mine_profile" && isWaitingProfileResult(value))
+  return ((toolName === "mine_profile" || toolName === "guide_profile") && isWaitingProfileResult(value))
     || (toolName === "generate_interview_questions" && hasGeneratedInterviewQuestion(value));
 }

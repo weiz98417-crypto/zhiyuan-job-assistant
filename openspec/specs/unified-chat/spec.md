@@ -1,4 +1,8 @@
-## ADDED Requirements
+## Purpose
+
+规定统一聊天界面与统一系统提示的组织方式，确保多个入口进入的对话在行为与呈现上保持一致；页面状态以服务端数据为准，空态与失败态分开表达。
+
+## Requirements
 
 ### Requirement: 统一聊天界面
 

@@ -352,4 +352,37 @@ describe("Durable Agent Run browser adapter", () => {
     expect(fetchMock).toHaveBeenCalledWith("/api/agent/runs/run-1/events?after=4", expect.any(Object));
     expect(fetchMock.mock.calls.some(([url]) => String(url).includes("/cancel"))).toBe(false);
   });
+
+  it("reports reconnecting while SSE is down and connected once cursor polling succeeds", async () => {
+    let source: FakeEventSource | null = null;
+    class FakeEventSource {
+      onopen: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      readonly listeners = new Map<string, Array<(event: MessageEvent) => void>>();
+      readonly close = vi.fn();
+      constructor(readonly url: string) {
+        source = this;
+      }
+      addEventListener(type: string, listener: (event: MessageEvent) => void) {
+        this.listeners.set(type, [...(this.listeners.get(type) || []), listener]);
+      }
+    }
+    vi.stubGlobal("EventSource", FakeEventSource);
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({
+      success: true,
+      data: { events: [], cursor: 5 },
+    })));
+    const states: string[] = [];
+    const stop = observeDurableAgentRun("run-1", {
+      afterCursor: 3,
+      pollIntervalMs: 5,
+      onEvents: () => undefined,
+      onConnectionState: (state) => states.push(state),
+    });
+    source!.onopen?.();
+    source!.onerror?.();
+    await vi.waitFor(() => expect(states).toContain("connected"));
+    stop();
+    expect(states).toEqual(["reconnecting", "connected"]);
+  });
 });

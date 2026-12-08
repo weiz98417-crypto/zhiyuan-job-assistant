@@ -479,12 +479,24 @@ export function ResumeDraftCard({ payload, onSend }: { payload: Record<string, u
     }
   };
 
+  const isZeroStartBase = drafts.length > 0 && drafts.every((draft) => textValue(draft.approach) === "zero_start_base");
+
+  const commitBaseDraft = async () => {
+    if (!artifactId || submitting) return;
+    setSubmitting(artifactId);
+    try {
+      await onSend(`请将基础简历草稿（artifactId=${artifactId}）提交审批并保存为正式基础简历`);
+    } finally {
+      setSubmitting("");
+    }
+  };
+
   return (
     <div className={COMPACT_AGENT_CARD_CLASS}>
       <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} className="overflow-hidden rounded-[var(--radius-md)] border border-[var(--color-divider)] bg-[var(--color-surface)]">
         <div className="flex items-center gap-2 border-b border-[var(--color-divider)] bg-[var(--color-bg)] px-3 py-2">
           <Sparkles size={14} className="text-[var(--color-primary)]" />
-          <span className="text-xs font-medium text-[var(--color-text)]">简历优化草稿</span>
+          <span className="text-xs font-medium text-[var(--color-text)]">{isZeroStartBase ? "基础简历草稿" : "简历优化草稿"}</span>
           <span className="text-[11px] text-[var(--color-muted)]">{textValue(payload.sectionId)}</span>
           {payload.readBackVerified === true && <span className="ml-auto inline-flex items-center gap-1 text-[11px] text-emerald-600"><CheckCircle size={12} />已持久化并回读</span>}
         </div>
@@ -496,28 +508,44 @@ export function ResumeDraftCard({ payload, onSend }: { payload: Record<string, u
             const patches = Array.isArray(draft.patches) ? draft.patches as Array<Record<string, unknown>> : [];
             const original = textValue(patches[0]?.originalContent);
             const content = textValue(draft.content || patches[0]?.proposedContent);
+            const showDiff = !isZeroStartBase || Boolean(original);
             return (
               <section key={draftId || index} className="overflow-hidden rounded-[var(--radius-sm)] border border-[var(--color-divider)]">
                 <div className="flex items-center gap-2 bg-[var(--color-bg)] px-3 py-2">
                   <span className="text-xs font-semibold text-[var(--color-text)]">{textValue(draft.label || draft.title) || `方案 ${index + 1}`}</span>
-                  {textValue(draft.approach) && <span className="text-[11px] text-[var(--color-muted)]">{textValue(draft.approach)}</span>}
-                  <button type="button" disabled={!draftId || Boolean(submitting)} onClick={() => selectDraft(draftId)} className="ml-auto inline-flex items-center gap-1.5 rounded-[var(--radius-sm)] bg-[var(--color-primary)] px-3 py-1.5 text-xs font-medium text-white disabled:opacity-50">
-                    {submitting === draftId ? <Loader2 size={12} className="animate-spin" /> : <Check size={12} />}选择此方案
-                  </button>
+                  {!isZeroStartBase && textValue(draft.approach) && <span className="text-[11px] text-[var(--color-muted)]">{textValue(draft.approach)}</span>}
+                  {!isZeroStartBase && (
+                    <button type="button" disabled={!draftId || Boolean(submitting)} onClick={() => selectDraft(draftId)} className="ml-auto inline-flex items-center gap-1.5 rounded-[var(--radius-sm)] bg-[var(--color-primary)] px-3 py-1.5 text-xs font-medium text-white disabled:opacity-50">
+                      {submitting === draftId ? <Loader2 size={12} className="animate-spin" /> : <Check size={12} />}选择此方案
+                    </button>
+                  )}
                 </div>
-                <div className="grid gap-0 md:grid-cols-2">
-                  <div className="max-h-72 overflow-y-auto border-t border-[var(--color-divider)] p-3 md:border-r">
-                    <div className="mb-1 text-[10px] font-medium text-[var(--color-muted)]">当前内容</div>
-                    <div className="whitespace-pre-wrap break-words text-xs leading-5 text-[var(--color-text)]">{original || "无"}</div>
+                {showDiff ? (
+                  <div className="grid gap-0 md:grid-cols-2">
+                    <div className="max-h-72 overflow-y-auto border-t border-[var(--color-divider)] p-3 md:border-r">
+                      <div className="mb-1 text-[10px] font-medium text-[var(--color-muted)]">{isZeroStartBase ? "修改前" : "当前内容"}</div>
+                      <div className="whitespace-pre-wrap break-words text-xs leading-5 text-[var(--color-text)]">{original || "无"}</div>
+                    </div>
+                    <div className="max-h-72 overflow-y-auto border-t border-[var(--color-divider)] bg-emerald-50/40 p-3">
+                      <div className="mb-1 text-[10px] font-medium text-emerald-700">{isZeroStartBase ? "修订后" : "建议内容"}</div>
+                      <div className="whitespace-pre-wrap break-words text-xs leading-5 text-[var(--color-text)]">{content || "无"}</div>
+                    </div>
                   </div>
-                  <div className="max-h-72 overflow-y-auto border-t border-[var(--color-divider)] bg-emerald-50/40 p-3">
-                    <div className="mb-1 text-[10px] font-medium text-emerald-700">建议内容</div>
+                ) : (
+                  <div className="max-h-72 overflow-y-auto border-t border-[var(--color-divider)] p-3">
                     <div className="whitespace-pre-wrap break-words text-xs leading-5 text-[var(--color-text)]">{content || "无"}</div>
                   </div>
-                </div>
+                )}
               </section>
             );
           })}
+          {isZeroStartBase && !loading && !error && (
+            <div className="flex justify-end pt-1">
+              <button type="button" disabled={!artifactId || Boolean(submitting)} onClick={commitBaseDraft} className="inline-flex items-center gap-1.5 rounded-[var(--radius-sm)] bg-[var(--color-primary)] px-3 py-1.5 text-xs font-medium text-white disabled:opacity-50">
+                {submitting === artifactId ? <Loader2 size={12} className="animate-spin" /> : <Check size={12} />}提交保存为正式简历
+              </button>
+            </div>
+          )}
         </div>
       </motion.div>
     </div>
@@ -1259,6 +1287,16 @@ export function payloadRecord(value: unknown): Record<string, unknown> {
   return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
 }
 
+function formatEmploymentForm(value: unknown): string {
+  switch (textValue(value)) {
+    case "full_time": return "全职";
+    case "contract": return "合同/外包";
+    case "intern": return "实习";
+    case "unknown": return "待确认";
+    default: return "未指定";
+  }
+}
+
 export function JobDiscoveryConfirmationCard({
   payload,
   onSend,
@@ -1273,6 +1311,7 @@ export function JobDiscoveryConfirmationCard({
   const maxResults = criteria.maxResults === null || criteria.maxResults === undefined ? "未指定（运行保护上限 50）" : numberValue(criteria.maxResults);
   const companies = Array.isArray(criteria.companies) ? criteria.companies.map(textValue).join("、") || "空范围，请修改" : "未指定";
   const salary = formatJobDiscoverySalary(criteria.salary as JobDiscoverySalary | null);
+  const employmentForm = formatEmploymentForm(criteria.employmentForm);
   const criteriaHash = textValue(payload.criteriaHash);
   const sourceText = textValue(criteria.requestText);
   const profileDerived = Array.isArray(payload.profileDerived)
@@ -1280,6 +1319,9 @@ export function JobDiscoveryConfirmationCard({
     : [];
 
   const start = () => {
+    if (keywords.length === 0) {
+      return onSend("岗位关键词还没有确定，请帮我补充岗位关键词后再确认条件。");
+    }
     return onSend(`确认开始岗位发现 [条件凭据:${criteriaHash}]`);
   };
 
@@ -1310,6 +1352,10 @@ export function JobDiscoveryConfirmationCard({
               <div className="text-[11px] text-[var(--color-muted)]">薪资条件</div>
               <div className="mt-1 text-[var(--color-text)]">{salary}</div>
             </div>
+            <div className="rounded-[var(--radius-sm)] border border-[var(--color-divider)] bg-[var(--color-bg)] px-3 py-2">
+              <div className="text-[11px] text-[var(--color-muted)]">用工形式</div>
+              <div className="mt-1 text-[var(--color-text)]">{employmentForm}</div>
+            </div>
           </div>
           {excludes.length > 0 && <div className="text-xs text-[var(--color-muted)]">排除：{excludes.join("、")}</div>}
           {sourceText && <div className="whitespace-pre-wrap text-xs text-[var(--color-muted)]">原始要求：{sourceText}</div>}
@@ -1319,7 +1365,7 @@ export function JobDiscoveryConfirmationCard({
               这些条件来自你的求职画像：{profileDerived.map((item) => `${textValue(item.label || item.field)}${item.value ? `=${textValue(item.value)}` : ""}`).join("、")}
             </div>
           )}
-          <button type="button" onClick={start} disabled={!criteriaHash || keywords.length === 0}
+          <button type="button" onClick={start} disabled={!criteriaHash}
             className="inline-flex items-center gap-1.5 rounded-[var(--radius-sm)] bg-[var(--color-primary)] px-3 py-1.5 text-xs font-medium text-white transition-opacity hover:opacity-90">
             <Check size={13} />
             开始岗位发现

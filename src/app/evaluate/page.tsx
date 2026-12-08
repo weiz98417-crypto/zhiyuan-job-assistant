@@ -7,6 +7,7 @@ import { HandwritingTitle, WarmButton, PaperCard } from "@/components/design";
 import { PageHeading, EmptyState } from "@/components/ui/workbench-primitives";
 import { StaggerList, StaggerItem } from "@/components/design/PageTransition";
 import { isFivePointScore } from "@/lib/score-scale";
+import { JdQuickSaveCard } from "@/components/evaluate/JdQuickSaveCard";
 
 export default function EvaluatePage() {
   const [jdCount, setJdCount] = useState(0);
@@ -14,6 +15,7 @@ export default function EvaluatePage() {
   const [avgScore, setAvgScore] = useState(0);
   const [mounted, setMounted] = useState(false);
   const [loadError, setLoadError] = useState(false);
+  const [refreshKey, setRefreshKey] = useState(0);
 
   useEffect(() => {
     async function load() {
@@ -44,7 +46,7 @@ export default function EvaluatePage() {
       setMounted(true);
     }
     load();
-  }, []);
+  }, [refreshKey]);
 
   if (!mounted) {
     return (
@@ -73,6 +75,8 @@ export default function EvaluatePage() {
           浏览和管理已评估的 JD 和生成报告。新的评估请在 Agent 对话中进行。
         </p>
       </div>
+
+      <JdQuickSaveCard onSaved={() => setRefreshKey((key) => key + 1)} />
 
       {/* Go to Agent CTA */}
       <Link href="/agent" className="block">

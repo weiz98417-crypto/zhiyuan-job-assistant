@@ -1,4 +1,8 @@
-## ADDED Requirements
+## Purpose
+
+规定 /api/data 系列端点的鉴权、分页与错误语义，确保数据接口的返回契约稳定且不泄露他人数据。
+
+## Requirements
 
 ### Requirement: /api/data REST 端点
 

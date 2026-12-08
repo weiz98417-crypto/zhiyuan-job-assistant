@@ -1,0 +1,343 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=1920, height=1080">
+<title>方向 A · 东方折纸手账 · 全景能力地图</title>
+<style>
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+  :root {
+    --paper: #FAF5EC;
+    --card: #FFFDF9;
+    --ink: #1D1A17;
+    --ink-muted: #5C554C;
+    --cinnabar: #B74432;
+    --cinnabar-soft: rgba(183, 68, 50, 0.09);
+    --sage: #2E6F5E;
+    --sage-soft: rgba(46, 111, 94, 0.09);
+    --hairline: rgba(29, 26, 23, 0.14);
+    --serif: "Noto Serif SC", "Source Han Serif SC", "STSong", "SimSun", Georgia, serif;
+    --sans: "Microsoft YaHei", "PingFang SC", "Noto Sans SC", sans-serif;
+  }
+  html, body {
+    width: 1920px;
+    height: 1080px;
+    overflow: hidden;
+    background: var(--paper);
+    color: var(--ink);
+    font-family: var(--sans);
+  }
+  .slide {
+    position: relative;
+    width: 1920px;
+    height: 1080px;
+    padding: 56px 96px 56px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    background:
+      radial-gradient(circle at 88% 12%, rgba(183, 68, 50, 0.06), transparent 36%),
+      var(--paper);
+  }
+  .top-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-end;
+    padding-bottom: 24px;
+    border-bottom: 1px solid var(--hairline);
+  }
+  h1 {
+    font-family: var(--serif);
+    font-size: 56px;
+    font-weight: 700;
+    line-height: 1.2;
+    color: var(--ink);
+  }
+  .header-note {
+    font-size: 20px;
+    color: var(--ink-muted);
+    background: var(--card);
+    border: 1px solid var(--hairline);
+    border-radius: 999px;
+    padding: 10px 22px;
+  }
+  /* 中央：风筝牵引线串联的 8 大业务阶段（两行 S 形流动） */
+  .map-stage {
+    position: relative;
+    flex: 1;
+    margin: 26px 0 22px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+  }
+  .kite-curve {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+    z-index: 1;
+  }
+  .row {
+    position: relative;
+    z-index: 2;
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 26px;
+  }
+  .mod-card {
+    background: var(--card);
+    border: 1.5px solid var(--hairline);
+    border-radius: 16px;
+    padding: 24px 26px;
+    cursor: pointer;
+    transition: transform 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    min-height: 222px;
+  }
+  .mod-card:hover, .mod-card.active {
+    border-color: var(--cinnabar);
+    transform: translateY(-4px);
+    box-shadow: 0 14px 32px rgba(183, 68, 50, 0.12);
+  }
+  .mod-card.hub {
+    background: #FFF7F4;
+    border-color: rgba(183, 68, 50, 0.45);
+  }
+  .mod-top {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  .mod-title {
+    font-family: var(--serif);
+    font-size: 28px;
+    font-weight: 700;
+    color: var(--ink);
+  }
+  .mod-route {
+    font-size: 16px;
+    font-family: Consolas, monospace;
+    color: var(--cinnabar);
+    background: var(--cinnabar-soft);
+    padding: 4px 10px;
+    border-radius: 6px;
+  }
+  .mod-desc {
+    font-size: 24px;
+    line-height: 1.45;
+    color: var(--ink-muted);
+  }
+  .mod-key {
+    margin-top: auto;
+    font-size: 18px;
+    font-weight: 600;
+    color: var(--sage);
+  }
+  /* 底部：双托盘（长期记忆治理 + 多用户安全后台） */
+  .foundation {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 26px;
+    position: relative;
+    z-index: 2;
+  }
+  .base-tray {
+    background: #F2EADF;
+    border: 1.5px solid rgba(29, 26, 23, 0.16);
+    border-radius: 16px;
+    padding: 22px 28px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 24px;
+    cursor: pointer;
+    transition: border-color 0.2s ease, background 0.2s ease;
+  }
+  .base-tray:hover, .base-tray.active {
+    border-color: var(--sage);
+    background: #EBE2D4;
+  }
+  .base-left h2 {
+    font-family: var(--serif);
+    font-size: 28px;
+    font-weight: 700;
+    margin-bottom: 6px;
+    color: var(--ink);
+  }
+  .base-left p {
+    font-size: 24px;
+    color: var(--ink-muted);
+    line-height: 1.4;
+  }
+  .base-badge {
+    flex-shrink: 0;
+    font-size: 18px;
+    font-weight: 600;
+    color: var(--sage);
+    background: var(--sage-soft);
+    padding: 10px 18px;
+    border-radius: 10px;
+  }
+  /* 交互详情条：点击任意模块弹出讲师重点提示 */
+  .detail-bar {
+    margin-top: 18px;
+    background: var(--ink);
+    color: #FAF5EC;
+    border-radius: 14px;
+    padding: 16px 28px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 24px;
+    font-size: 24px;
+  }
+  .detail-tag {
+    color: #F3A699;
+    font-weight: 700;
+    flex-shrink: 0;
+  }
+  .detail-text {
+    flex: 1;
+    color: #FAF5EC;
+  }
+</style>
+</head>
+<body>
+  <section class="slide">
+    <header class="top-header">
+      <h1>纸鸢全周期能力版图：十个工作区打通求职全闭环</h1>
+      <div class="header-note">点击任意模块，展开该环节的关键设计亮点</div>
+    </header>
+
+    <div class="map-stage">
+      <!-- 朱砂风筝牵引线与中段流向节点 -->
+      <svg class="kite-curve" viewBox="0 0 1728 520" preserveAspectRatio="none" aria-hidden="true">
+        <path d="M 180 112 L 1548 112 C 1690 112, 1690 262, 1548 262 L 180 262 C 38 262, 38 408, 180 408 L 1548 408"
+              fill="none" stroke="rgba(183, 68, 50, 0.36)" stroke-width="3" stroke-dasharray="10 8" />
+        <circle cx="430" cy="262" r="7" fill="#B74432" />
+        <circle cx="864" cy="262" r="7" fill="#B74432" />
+        <circle cx="1298" cy="262" r="7" fill="#B74432" />
+      </svg>
+
+      <!-- 上行：唤醒与前端决策 -->
+      <div class="row">
+        <article class="mod-card" data-title="每日工作台" data-tip="按待面试、待跟进、已评估生成今日行动队列，手账风格降低求职情绪消耗。">
+          <div class="mod-top">
+            <h3 class="mod-title">每日工作台</h3>
+            <span class="mod-route">/</span>
+          </div>
+          <p class="mod-desc">今日行动队列、横向机会旅程与行业公司动态。</p>
+          <div class="mod-key">每天打开的仪式感入口</div>
+        </article>
+
+        <article class="mod-card hub active" data-title="纸鸢 Agent 主工作区" data-tip="左侧承接决策与审批卡，右侧分析面按需展开完整报告、Diff 和岗位池，支持截图与语音。">
+          <div class="mod-top">
+            <h3 class="mod-title">Agent 双面画布</h3>
+            <span class="mod-route">/agent</span>
+          </div>
+          <p class="mod-desc">旅程栏、截图判别、过程状态轨道、审批卡与语音。</p>
+          <div class="mod-key">全系统核心调度中枢</div>
+        </article>
+
+        <article class="mod-card" data-title="岗位发现与精选" data-tip="强岗位指纹去重；机会池独立于 JD 库，避免垃圾信息污染正式资产；支持周期无人值守精选。">
+          <div class="mod-top">
+            <h3 class="mod-title">岗位发现与精选</h3>
+            <span class="mod-route">/discover</span>
+          </div>
+          <p class="mod-desc">多源扫描、强指纹去重、独立机会池与周期精选。</p>
+          <div class="mod-key">高信号机会反选池</div>
+        </article>
+
+        <article class="mod-card" data-title="JD 深度评估" data-tip="文本、链接、截图三入口产出 A–G 七维结构化报告，支持单份 JD 独立简历匹配策略。">
+          <div class="mod-top">
+            <h3 class="mod-title">JD 深度评估</h3>
+            <span class="mod-route">/evaluate</span>
+          </div>
+          <p class="mod-desc">A–G 七维报告、独立匹配开关与带时效薪资基准。</p>
+          <div class="mod-key">投前理性决策依据</div>
+        </article>
+      </div>
+
+      <!-- 下行：资产打磨与临门成交 -->
+      <div class="row">
+        <article class="mod-card" data-title="投递追踪与复盘" data-tip="严格区分当前阶段分布与历史到达漏斗，绝不从当前终态倒推伪造转化率；拒信可回流。">
+          <div class="mod-top">
+            <h3 class="mod-title">投递追踪分析</h3>
+            <span class="mod-route">/tracker</span>
+          </div>
+          <p class="mod-desc">阶段分布、历史到达漏斗、跟进提醒与拒信回流。</p>
+          <div class="mod-key">拒绝虚构转化漏斗</div>
+        </article>
+
+        <article class="mod-card" data-title="Offer 评估对比" data-tip="已知条件、未知条件与计算假设严格三态分离——没写的年终奖标未知，绝不脑补行规。">
+          <div class="mod-top">
+            <h3 class="mod-title">Offer 决策对比</h3>
+            <span class="mod-route">/compare</span>
+          </div>
+          <p class="mod-desc">单/多 Offer 拆解、三态诚实标注与谈薪问询清单。</p>
+          <div class="mod-key">未知条款绝不脑补</div>
+        </article>
+
+        <article class="mod-card" data-title="模拟面试教练" data-tip="强绑定目标 JD 与简历，一题一答+有界追问；每个档位评分必须引用回答原文，无证据作废。">
+          <div class="mod-top">
+            <h3 class="mod-title">模拟面试教练</h3>
+            <span class="mod-route">/interview</span>
+          </div>
+          <p class="mod-desc">带出处题库、一题一答与语音、原文锚点评分。</p>
+          <div class="mod-key">无原文证据评分作废</div>
+        </article>
+
+        <article class="mod-card" data-title="简历全生命周期" data-tip="云端版本库+原文留存；修改走审批提案与原子回滚；新增数字 100% 溯源硬拦截+PDF 视觉反测。">
+          <div class="mod-top">
+            <h3 class="mod-title">简历版本工作台</h3>
+            <span class="mod-route">/cv</span>
+          </div>
+          <p class="mod-desc">多格式解析、可回滚提案、数字溯源与视觉反测。</p>
+          <div class="mod-key">按数据库事务管简历</div>
+        </article>
+      </div>
+    </div>
+
+    <!-- 底部底座：记忆画像 + 多用户治理 -->
+    <div class="foundation">
+      <article class="base-tray" data-title="职业画像与个人记忆治理" data-tip="双层记忆与双时间轴事实账本：闲聊提取先进候选池待确认，显性偏好优先，支持真定向清除。">
+        <div class="base-left">
+          <h2>职业画像与个人记忆治理</h2>
+          <p>候选确认入库、显性偏好覆盖历史推断、跨层定向清除与成长轨迹。</p>
+        </div>
+        <div class="base-badge">/profile /memory</div>
+      </article>
+
+      <article class="base-tray" data-title="多用户隔离与生产治理后台" data-tip="注册审批、账号级数据库与浏览器缓存隔离、团队优秀简历审核、生产 Trace 只落脱敏元数据。">
+        <div class="base-left">
+          <h2>多用户隔离与治理后台</h2>
+          <p>账号审批隔离、团队参考简历审核、Agent Run 复盘与隐私元数据监控。</p>
+        </div>
+        <div class="base-badge">/admin/*</div>
+      </article>
+    </div>
+
+    <div class="detail-bar" id="detailBar">
+      <span class="detail-tag" id="detailTitle">当前聚焦：纸鸢 Agent 主工作区</span>
+      <span class="detail-text" id="detailText">左侧承接决策与审批卡，右侧分析面按需展开完整报告、Diff 和岗位池，支持截图与语音。</span>
+    </div>
+  </section>
+
+  <script>
+    const items = document.querySelectorAll('[data-tip]');
+    const titleEl = document.getElementById('detailTitle');
+    const textEl = document.getElementById('detailText');
+    items.forEach(item => {
+      item.addEventListener('click', () => {
+        items.forEach(i => i.classList.remove('active'));
+        item.classList.add('active');
+        titleEl.textContent = '当前聚焦：' + item.dataset.title;
+        textEl.textContent = item.dataset.tip;
+      });
+    });
+  </script>
+</body>
+</html>

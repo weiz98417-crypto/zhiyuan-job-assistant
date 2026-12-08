@@ -1,6 +1,9 @@
 # Spec: Application Tracker UI
+## Purpose
 
-## ADDED Requirements
+规定投递列表、状态管理与搜索过滤的交互与口径，确保状态变更可回读、筛选条件在刷新后保留；页面状态以服务端数据为准，空态与失败态分开表达。
+
+## Requirements
 
 ### Requirement: 投递列表视图
 

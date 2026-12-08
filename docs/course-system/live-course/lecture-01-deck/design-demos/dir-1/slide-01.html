@@ -1,0 +1,249 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=1920, height=1080">
+<title>方向 A · 东方折纸手账 · 封面</title>
+<style>
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+  :root {
+    --paper: #FAF5EC;
+    --paper-deep: #F2E9DA;
+    --ink: #1D1A17;
+    --ink-muted: #5C554C;
+    --cinnabar: #B74432;
+    --sage: #2E6F5E;
+    --hairline: rgba(29, 26, 23, 0.14);
+    --serif: "Noto Serif SC", "Source Han Serif SC", "STSong", "SimSun", Georgia, serif;
+    --sans: "Microsoft YaHei", "PingFang SC", "Noto Sans SC", sans-serif;
+  }
+  html, body {
+    width: 1920px;
+    height: 1080px;
+    overflow: hidden;
+    background: var(--paper);
+    color: var(--ink);
+    font-family: var(--sans);
+    -webkit-font-smoothing: antialiased;
+  }
+  .slide {
+    position: relative;
+    width: 1920px;
+    height: 1080px;
+    background:
+      radial-gradient(circle at 78% 24%, rgba(183, 68, 50, 0.06), transparent 44%),
+      radial-gradient(circle at 18% 82%, rgba(46, 111, 94, 0.045), transparent 40%),
+      var(--paper);
+    overflow: hidden;
+  }
+  /* 宣纸微颗粒质感 */
+  .slide::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background-image: radial-gradient(rgba(29,26,23,0.03) 1px, transparent 0);
+    background-size: 28px 28px;
+    pointer-events: none;
+  }
+  /* 主视觉折纸纸鸢：用 multiply 融入宣纸底 */
+  .kite-hero {
+    position: absolute;
+    right: -45px;
+    top: 32px;
+    width: 1240px;
+    height: 860px;
+    object-fit: contain;
+    mix-blend-mode: multiply;
+    pointer-events: none;
+    user-select: none;
+    filter: contrast(1.04);
+  }
+  /* 顶部极简刊头 */
+  .masthead {
+    position: absolute;
+    top: 64px;
+    left: 112px;
+    right: 112px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding-bottom: 22px;
+    border-bottom: 1px solid var(--hairline);
+    z-index: 3;
+  }
+  .brand-mark {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+  }
+  .seal {
+    width: 40px;
+    height: 40px;
+    border: 2px solid var(--cinnabar);
+    border-radius: 6px;
+    display: grid;
+    place-items: center;
+    color: var(--cinnabar);
+    font-family: var(--serif);
+    font-weight: 700;
+    font-size: 22px;
+    letter-spacing: 0;
+  }
+  .brand-name {
+    font-family: var(--serif);
+    font-size: 24px;
+    font-weight: 700;
+    color: var(--ink);
+    letter-spacing: 2px;
+  }
+  .course-series {
+    font-size: 18px;
+    color: var(--ink-muted);
+    letter-spacing: 1px;
+  }
+  /* 左侧主文案区（黄金窄列，给右侧风筝留足空气） */
+  .content {
+    position: absolute;
+    left: 112px;
+    top: 235px;
+    width: 940px;
+    z-index: 3;
+  }
+  .lecture-pill {
+    display: inline-block;
+    font-size: 20px;
+    font-weight: 600;
+    color: var(--cinnabar);
+    padding: 8px 20px;
+    border: 1.5px solid rgba(183, 68, 50, 0.35);
+    border-radius: 999px;
+    background: rgba(183, 68, 50, 0.06);
+    margin-bottom: 36px;
+  }
+  h1 {
+    font-family: var(--serif);
+    font-size: 80px;
+    line-height: 1.18;
+    font-weight: 700;
+    color: var(--ink);
+    letter-spacing: -0.5px;
+    margin-bottom: 32px;
+  }
+  .subtitle {
+    font-size: 28px;
+    line-height: 1.6;
+    color: var(--ink-muted);
+    max-width: 680px;
+    font-weight: 400;
+  }
+  /* 底部纸鸢三节点指标带（呼应风筝线上的三个圆点） */
+  .footer-rail {
+    position: absolute;
+    left: 112px;
+    right: 112px;
+    bottom: 72px;
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-end;
+    padding-top: 28px;
+    border-top: 1px solid var(--hairline);
+    z-index: 3;
+  }
+  .metrics {
+    display: flex;
+    gap: 64px;
+  }
+  .metric {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .metric-val {
+    font-family: var(--serif);
+    font-size: 42px;
+    font-weight: 700;
+    color: var(--ink);
+    line-height: 1.1;
+  }
+  .metric-val span {
+    color: var(--cinnabar);
+    font-size: 28px;
+    margin-left: 4px;
+  }
+  .metric-label {
+    font-size: 18px;
+    color: var(--ink-muted);
+  }
+  .journey-hint {
+    display: flex;
+    align-items: center;
+    gap: 18px;
+    font-size: 20px;
+    color: var(--ink-muted);
+  }
+  .node-dot {
+    width: 12px;
+    height: 12px;
+    border-radius: 50%;
+    background: var(--cinnabar);
+    box-shadow: 0 0 0 5px rgba(183, 68, 50, 0.16);
+  }
+  .node-dot.muted {
+    background: rgba(29, 26, 23, 0.25);
+    box-shadow: none;
+  }
+  .node-line {
+    width: 44px;
+    height: 1.5px;
+    background: rgba(183, 68, 50, 0.45);
+  }
+</style>
+</head>
+<body>
+  <section class="slide">
+    <img class="kite-hero" src="../../assets/paper-kite-hero.png" alt="纸鸢折纸风筝主视觉">
+
+    <header class="masthead">
+      <div class="brand-mark">
+        <div class="seal">鸢</div>
+        <div class="brand-name">纸鸢求职助手</div>
+      </div>
+      <div class="course-series">AI 产品经理直播实战课</div>
+    </header>
+
+    <main class="content">
+      <div class="lecture-pill">第一讲：产品全景与差异化壁垒</div>
+      <h1>把求职做成一套<br>可控的多 Agent 工作台</h1>
+      <p class="subtitle">从零到生产级的完整功能版图拆解、与市面及开源方案的深度对照，以及真实全链路实战演示。</p>
+    </main>
+
+    <footer class="footer-rail">
+      <div class="metrics">
+        <div class="metric">
+          <div class="metric-val">10<span>个</span></div>
+          <div class="metric-label">全周期核心工作区</div>
+        </div>
+        <div class="metric">
+          <div class="metric-val">6<span>位</span></div>
+          <div class="metric-label">业务专家 Agent</div>
+        </div>
+        <div class="metric">
+          <div class="metric-val">48<span>项</span></div>
+          <div class="metric-label">分级受治理工具</div>
+        </div>
+      </div>
+
+      <div class="journey-hint" aria-label="三讲脉络">
+        <span class="node-dot"></span>
+        <span style="color: var(--ink); font-weight: 600;">产品全景</span>
+        <span class="node-line"></span>
+        <span class="node-dot muted"></span>
+        <span>自由编排实现</span>
+        <span class="node-line"></span>
+        <span class="node-dot muted"></span>
+        <span>记忆与评测上线</span>
+      </div>
+    </footer>
+  </section>
+</body>
+</html>

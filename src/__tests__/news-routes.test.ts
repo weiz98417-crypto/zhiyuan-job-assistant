@@ -47,7 +47,7 @@ describe("news routes", () => {
     expect(news.cleanExpired).not.toHaveBeenCalled();
   });
 
-  it("falls back to raw RSS titles when industry summarization returns no items", async () => {
+  it("marks summary unavailability honestly instead of passing raw titles off as summaries", async () => {
     vi.resetModules();
 
     let cachedRows: Record<string, unknown>[] = [];
@@ -94,6 +94,8 @@ describe("news routes", () => {
     expect(json.success).toBe(true);
     expect(json.data.length).toBeGreaterThan(0);
     expect(json.data[0].title).toBe("AI models reshape product hiring");
+    expect(json.data[0].summary).toContain("摘要暂不可用");
+    expect(json.data[0].summary).not.toContain("AI models reshape");
     expect(news.cache).toHaveBeenCalled();
     expect(news.cleanExpired).toHaveBeenCalledWith(24);
   });

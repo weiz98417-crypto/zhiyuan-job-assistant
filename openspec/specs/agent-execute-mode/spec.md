@@ -1,4 +1,8 @@
-## MODIFIED Requirements
+## Purpose
+
+规定执行模式下可用工具的范围、工具结果渲染方式与多轮工具调用行为，确保每次工具调用可观察、可解释、不越权。
+
+## Requirements
 
 ### Requirement: 执行模式可用工具
 
@@ -67,13 +71,3 @@
 - **WHEN** 一个用户请求内执行多轮工具
 - **THEN** 最大工具调用次数为 maxToolCallsPerTask（默认 3）
 
-### Requirement: 单次最多一个工具调用
-
-~~每次执行模式对话轮次中，纸鸢 SHALL 最多调用一个工具。~~ **此 Requirement 已移除，被"多轮工具调用"替代。**
-
-## REMOVED Requirements
-
-### Requirement: 单次最多一个工具调用
-
-**Reason**: Agent Loop 支持多轮工具调用，单次限制不再适用
-**Migration**: 无。执行模式自动升级为 Agent Loop 驱动。

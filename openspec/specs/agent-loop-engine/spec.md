@@ -1,4 +1,8 @@
-## ADDED Requirements
+## Purpose
+
+规定 Agent Loop 的循环执行、配置项与 Quality Gate 判定，确保每轮思考、行动、观察、反思的产物可校验、可中止。
+
+## Requirements
 
 ### Requirement: Agent Loop 循环执行
 

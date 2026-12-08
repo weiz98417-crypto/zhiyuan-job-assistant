@@ -1,0 +1,297 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=1920, height=1080">
+<title>方向 B · 暗夜精密舞台 · 封面</title>
+<style>
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+  :root {
+    --bg: #0D1016;
+    --surface: #151A23;
+    --surface-2: #1B222E;
+    --ink: #F4F0E8;
+    --ink-muted: #A1AAB8;
+    --cinnabar: #E45740;
+    --mint: #34D399;
+    --line: rgba(244, 240, 232, 0.12);
+    --sans: "Microsoft YaHei", "PingFang SC", "Noto Sans SC", sans-serif;
+    --serif: "Noto Serif SC", "Source Han Serif SC", "STSong", serif;
+  }
+  html, body {
+    width: 1920px;
+    height: 1080px;
+    overflow: hidden;
+    background: var(--bg);
+    color: var(--ink);
+    font-family: var(--sans);
+  }
+  .slide {
+    position: relative;
+    width: 1920px;
+    height: 1080px;
+    background:
+      radial-gradient(circle at 74% 48%, rgba(228, 87, 64, 0.16), transparent 46%),
+      radial-gradient(circle at 22% 85%, rgba(52, 211, 153, 0.08), transparent 36%),
+      var(--bg);
+    overflow: hidden;
+  }
+  /* 1px 精密工程坐标格 */
+  .grid-bg {
+    position: absolute;
+    inset: 0;
+    background-image:
+      linear-gradient(to right, rgba(244, 240, 232, 0.04) 1px, transparent 1px),
+      linear-gradient(to bottom, rgba(244, 240, 232, 0.04) 1px, transparent 1px);
+    background-size: 96px 96px;
+    pointer-events: none;
+  }
+  .topbar {
+    position: relative;
+    z-index: 3;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 54px 96px 0;
+  }
+  .brand-chip {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    font-size: 22px;
+    font-weight: 700;
+    color: var(--ink);
+  }
+  .status-dot {
+    width: 12px;
+    height: 12px;
+    border-radius: 50%;
+    background: var(--cinnabar);
+    box-shadow: 0 0 14px rgba(228, 87, 64, 0.8);
+  }
+  .course-meta {
+    font-size: 18px;
+    color: var(--ink-muted);
+    padding: 8px 18px;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    background: rgba(21, 26, 35, 0.85);
+  }
+  /* 主体双栏：左硬核断言 + 右高反差实景舞台 */
+  .main {
+    position: relative;
+    z-index: 3;
+    display: grid;
+    grid-template-columns: 880px 1fr;
+    gap: 64px;
+    padding: 96px 96px 0;
+    align-items: center;
+  }
+  .eyebrow {
+    display: inline-flex;
+    align-items: center;
+    gap: 12px;
+    font-size: 22px;
+    font-weight: 600;
+    color: var(--cinnabar);
+    margin-bottom: 28px;
+  }
+  .eyebrow-bar {
+    width: 36px;
+    height: 3px;
+    background: var(--cinnabar);
+  }
+  h1 {
+    font-size: 84px;
+    line-height: 1.14;
+    font-weight: 800;
+    letter-spacing: -1.5px;
+    color: var(--ink);
+    margin-bottom: 30px;
+  }
+  .lead {
+    font-size: 28px;
+    line-height: 1.55;
+    color: var(--ink-muted);
+    margin-bottom: 52px;
+  }
+  .spec-strip {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 20px;
+  }
+  .spec-box {
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    padding: 22px 24px;
+  }
+  .spec-num {
+    font-size: 44px;
+    font-weight: 800;
+    color: var(--ink);
+    line-height: 1.1;
+    margin-bottom: 8px;
+  }
+  .spec-num em {
+    font-style: normal;
+    color: var(--cinnabar);
+    font-size: 28px;
+    margin-left: 4px;
+  }
+  .spec-label {
+    font-size: 18px;
+    color: var(--ink-muted);
+  }
+  /* 右侧实景展台：真实产品桌面截图 + 手账折纸插画叠层 */
+  .stage-visual {
+    position: relative;
+    height: 700px;
+  }
+  .browser-frame {
+    position: absolute;
+    top: 24px;
+    left: 0;
+    width: 780px;
+    background: var(--surface-2);
+    border: 1px solid rgba(244, 240, 232, 0.22);
+    border-radius: 18px;
+    overflow: hidden;
+    box-shadow: 0 36px 80px rgba(0, 0, 0, 0.55);
+  }
+  .frame-bar {
+    height: 40px;
+    padding: 0 18px;
+    background: #1C2330;
+    border-bottom: 1px solid var(--line);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .dots { display: flex; gap: 8px; }
+  .dots span {
+    width: 11px; height: 11px; border-radius: 50%;
+    background: rgba(244, 240, 232, 0.28);
+  }
+  .frame-url {
+    font-size: 18px;
+    font-family: Consolas, monospace;
+    color: var(--ink-muted);
+  }
+  .browser-frame img {
+    display: block;
+    width: 100%;
+    height: 440px;
+    object-fit: cover;
+    object-position: left top;
+  }
+  .art-float {
+    position: absolute;
+    right: -12px;
+    bottom: 14px;
+    width: 340px;
+    background: #FAF5EC;
+    border: 2px solid rgba(228, 87, 64, 0.55);
+    border-radius: 20px;
+    padding: 14px;
+    box-shadow: 0 28px 64px rgba(0, 0, 0, 0.65);
+  }
+  .art-float img {
+    display: block;
+    width: 100%;
+    height: 280px;
+    object-fit: cover;
+    border-radius: 12px;
+  }
+  .art-caption {
+    margin-top: 12px;
+    font-size: 18px;
+    font-weight: 700;
+    color: #1D1A17;
+    text-align: center;
+  }
+  .live-pill {
+    position: absolute;
+    left: 28px;
+    bottom: 52px;
+    background: rgba(21, 26, 35, 0.94);
+    border: 1px solid rgba(52, 211, 153, 0.45);
+    border-radius: 12px;
+    padding: 16px 22px;
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    box-shadow: 0 18px 40px rgba(0,0,0,0.45);
+  }
+  .live-dot {
+    width: 12px; height: 12px; border-radius: 50%;
+    background: var(--mint);
+    box-shadow: 0 0 12px var(--mint);
+  }
+  .live-pill span {
+    font-size: 20px;
+    color: var(--ink);
+    font-weight: 600;
+  }
+</style>
+</head>
+<body>
+  <section class="slide">
+    <div class="grid-bg"></div>
+
+    <header class="topbar">
+      <div class="brand-chip">
+        <span class="status-dot"></span>
+        <span>纸鸢 AI 求职助手</span>
+      </div>
+      <div class="course-meta">AI 产品经理实战核心课（第一讲）</div>
+    </header>
+
+    <main class="main">
+      <div>
+        <div class="eyebrow">
+          <span class="eyebrow-bar"></span>
+          <span>多 Agent 产品全景与自由编排实战</span>
+        </div>
+        <h1>从完整产品全景<br>看清多 Agent 壁垒</h1>
+        <p class="lead">十个业务工作区、六位专家 Agent、四十八项受治理工具——先看透这套独立自研系统的全貌与优势，再拆解底层自由编排架构。</p>
+
+        <div class="spec-strip">
+          <div class="spec-box">
+            <div class="spec-num">10<em>+</em></div>
+            <div class="spec-label">全周期业务工作区</div>
+          </div>
+          <div class="spec-box">
+            <div class="spec-num">6<em>个</em></div>
+            <div class="spec-label">领域专家 Agent</div>
+          </div>
+          <div class="spec-box">
+            <div class="spec-num">48<em>项</em></div>
+            <div class="spec-label">分级治理工具能力</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="stage-visual">
+        <div class="browser-frame">
+          <div class="frame-bar">
+            <div class="dots"><span></span><span></span><span></span></div>
+            <div class="frame-url">zhiyuan / evaluate（生产级实景界面）</div>
+          </div>
+          <img src="../../assets/desktop-evaluate.png" alt="纸鸢 JD 评估工作台实景截图">
+        </div>
+
+        <div class="art-float">
+          <img src="../../assets/journal-complete.png" alt="纸鸢手账插画">
+          <div class="art-caption">温暖交互表层 × 精密工程内核</div>
+        </div>
+
+        <div class="live-pill">
+          <span class="live-dot"></span>
+          <span>本讲含完整线上全链路 Live 演示</span>
+        </div>
+      </div>
+    </main>
+  </section>
+</body>
+</html>

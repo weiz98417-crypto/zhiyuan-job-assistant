@@ -35,6 +35,7 @@ import {
 } from "@/components/design";
 import { AlertDialog, AlertDialogContent, AlertDialogTitle, AlertDialogDescription } from "@/components/ui/overlay";
 import { loadCvTargetReports } from "@/lib/cv-report-options";
+import { localDateStamp } from "@/lib/date-time";
 import { ownerLocalStorage, requireBrowserOwner, assertBrowserOwner } from "@/lib/browser-owner";
 import {
   loadCVData,
@@ -723,7 +724,7 @@ export default function CVPage() {
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
-      const date = new Date().toISOString().slice(0, 10);
+      const date = localDateStamp();
       a.download = `cv-${selectedReport?.company || "target"}-${date}.pdf`;
       a.click();
       URL.revokeObjectURL(url);

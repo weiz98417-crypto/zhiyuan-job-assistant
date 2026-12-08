@@ -3,8 +3,7 @@
 ## Purpose
 
 Import, store, browse, and leverage excellent reference resumes to enhance AI-driven CV optimization through style reference and FTS5 keyword retrieval.
-
-## ADDED Requirements
+## Requirements
 
 ### Requirement: 参考简历导入
 

@@ -49,7 +49,6 @@ import type { AgentRunStatus } from "@/lib/agent/run-ledger";
 import {
   buildRunRecoveryMessage,
   ensureTerminalRunFeedback,
-  shortRunId,
   upsertRunRecoveryStatusMessage,
 } from "@/lib/agent/run-recovery-message";
 import {
@@ -57,7 +56,7 @@ import {
   replaceAgentSessionUrl,
   resolveAgentSessionUrlSync,
 } from "@/lib/agent/agent-session-url";
-import { triggerProfileUpdate } from "@/lib/profile-update";
+import { isSubstantiveProfileInput, triggerProfileUpdate, triggerProfileUpdateAfterSubstantiveTurn } from "@/lib/profile-update";
 import {
   clearPendingRunCreate,
   pendingRunCreateRequestId,
@@ -109,6 +108,7 @@ import {
   buildGuidedSessionRuntimeDirective,
   inferRequestedTaskFromText,
   isConfirmedGuidedTaskSwitch,
+  isActiveRunCancelIntent,
   isExplicitGuidedTaskCancel,
   isGuidedTaskType,
   resolveActiveGuidedSession,
@@ -121,16 +121,11 @@ import { getReadBackRequirementStatus } from "@/lib/agent/tools/readback-verific
 import { projectAgentMessages, projectToolResultForUser, sanitizeSafeReasoningSummary } from "@/lib/agent/surface-projection";
 import { AgentItemAssembler } from "@/lib/agent/item-projection";
 import { createBrowserRequestId } from "@/lib/browser-request-id";
-import {
-  buildCareerPositioningArtifact,
-  buildCareerPositioningFallback,
-  type CareerPositioningArtifact,
-} from "@/lib/agent/career-positioning-result";
 import type { AgentMessage, AgentInteraction, ChatSession } from "@/types";
 import {
   activeNoticeFromRun,
   buildSavedJDEvaluationPrompt,
-  extractReadOnlyPdfContext,
+  extractReadOnlyDocumentContext,
   loadInterviewMaterialRecords,
   CONTEXT_COMPRESSION_STATUS_MS,
   hasConsumedHandoff,
@@ -143,6 +138,7 @@ import {
   triggerSessionAnomalyReview,
   truncateLedgerText,
   summarizeLedgerParams,
+  upsertMessageById,
   userFacingAgentRunError,
   waitForStatusPaint,
   WELCOME,
@@ -182,6 +178,9 @@ export function useAgentConversation() {
   const [activeAgent, setActiveAgent] = useState<ClientAgentDefinition | null>(null);
   const [agentSwitchedAt, setAgentSwitchedAt] = useState<number | null>(null);
   const [sessionLoadError, setSessionLoadError] = useState<string | null>(null);
+  const [sessionListError, setSessionListError] = useState<string | null>(null);
+  const [sessionNotice, setSessionNotice] = useState<string | null>(null);
+  const [runConnectionState, setRunConnectionState] = useState<"idle" | "connected" | "reconnecting">("idle");
   const [sessionSelectionPending, setSessionSelectionPending] = useState(false);
   const [storedRunNotice, setActiveRunNotice] = useState<ActiveRunNotice | null>(null);
   const activeRunNotice = storedRunNotice?.conversationId === currentSessionId ? storedRunNotice : null;
@@ -213,7 +212,9 @@ export function useAgentConversation() {
   const sessionGenerationRef = useRef(0);
   const observerGenerationRef = useRef(0);
   const turnGenerationRef = useRef(0);
+  const firstSubstantiveInputRef = useRef<string | null>(null);
   const itemAssemblerRef = useRef<AgentItemAssembler | null>(null);
+  const assistantItemIdRef = useRef("");
   const itemSequenceRef = useRef(0);
   const turnItemPrefixRef = useRef("");
   const sessionListRequestRef = useRef(0);
@@ -236,15 +237,22 @@ export function useAgentConversation() {
     const request: Promise<ChatSession[]> = listSessions().then((loaded) => {
       // Obsolete callers also receive the latest snapshot before selecting a fallback.
       if (requestId !== sessionListRequestRef.current) return latestSessionListRef.current!;
+      setSessionListError(null);
       setSessions(loaded);
       return loaded;
     }, (error) => {
+      if (requestId === sessionListRequestRef.current) setSessionListError("对话列表加载失败，请重试。");
       if (requestId !== sessionListRequestRef.current) return latestSessionListRef.current!;
       throw error;
     });
     latestSessionListRef.current = request;
     return request;
   }, []);
+
+  const retrySessionList = useCallback(() => {
+    setSessionListError(null);
+    refreshSessions().catch(() => undefined);
+  }, [refreshSessions]);
 
   const clearSessionActivity = useCallback(() => {
     sessionGenerationRef.current += 1;
@@ -324,18 +332,36 @@ export function useAgentConversation() {
       .then(async () => {
         const loaded = await listSessions();
         if (cancelled) return;
+        setSessionListError(null);
         setSessions(loaded);
 
         const requestedSessionId = initialRequestedSessionIdRef.current;
         const requestedId = requestedSessionId === null ? null : Number(requestedSessionId);
         if (requestedId !== null && (!Number.isSafeInteger(requestedId) || requestedId <= 0)) {
-          throw new Error("对话地址无效，请选择有效的对话。");
+          setSessionLoadError("对话地址无效，请选择有效的对话。");
+          return;
         }
         const targetId = requestedId ?? loaded[0]?.id;
         if (targetId !== undefined && targetId !== null) {
-          const hydrated = await getSession(targetId, { preferServer: true, requireServer: true });
+          const hydrated = await getSession(targetId, { preferServer: true, requireServer: true }).catch(() => undefined);
           if (cancelled) return;
-          if (!hydrated || hydrated.deletedAt) throw new Error("无法加载该对话，请重试或选择其他对话。");
+          if (!hydrated || hydrated.deletedAt) {
+            if (requestedId !== null) {
+              // Do not strand the composer on an inaccessible conversation:
+              // explain it, then fall back to a usable new conversation.
+              setSessionNotice("该对话不存在，或你没有访问权限。");
+              const fallbackId = await createSession([]);
+              if (cancelled) return;
+              currentSessionIdRef.current = fallbackId;
+              setCurrentSessionId(fallbackId);
+              setMessages([]);
+              replaceAgentSessionUrl(window.location.href, { sessionId: fallbackId }, window.history);
+              await refreshSessions().catch(() => undefined);
+              return;
+            }
+            setSessionLoadError("无法加载该对话，请重试或选择其他对话。");
+            return;
+          }
           currentSessionIdRef.current = targetId;
           setCurrentSessionId(targetId);
           setMessages(hydrated.messages);
@@ -354,13 +380,42 @@ export function useAgentConversation() {
           if (!cancelled) setSessions(refreshed);
         }
       })
-      .catch((error) => {
-        if (!cancelled) setSessionLoadError(error instanceof Error ? error.message : "Failed to load sessions");
+      .catch(() => {
+        if (cancelled) return;
+        setSessionListError("对话列表加载失败，请重试。");
+        setSessionLoadError("对话加载失败，请重试。");
       })
       .finally(() => { if (!cancelled) setMounted(true); });
 
     return () => { cancelled = true; };
-  }, []);
+  }, [refreshSessions]);
+
+  // Cross-tab freshness: when this tab becomes visible again, pick up turns
+  // written by another tab. Do not clobber an in-flight run on this tab.
+  useEffect(() => {
+    if (!mounted) return;
+    const refreshWhenVisible = () => {
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+      refreshSessions().catch(() => undefined);
+      const sessionId = currentSessionIdRef.current;
+      if (!sessionId || streaming) return;
+      if (activeRunNotice && NON_TERMINAL_DURABLE_RUN_STATUSES.has(activeRunNotice.status)) return;
+      const generation = sessionGenerationRef.current;
+      const turnGeneration = turnGenerationRef.current;
+      getSession(sessionId, { preferServer: true }).then((session) => {
+        if (!session || session.deletedAt || currentSessionIdRef.current !== sessionId
+          || sessionGenerationRef.current !== generation || turnGenerationRef.current !== turnGeneration) return;
+        setMessages((current) => mergeServerTranscript(current as MergeableMessage[], session.messages as MergeableMessage[]) as AgentMessage[]);
+        setSessions((current) => current.map((item) => item.id === sessionId ? session : item));
+      }).catch(() => undefined);
+    };
+    document.addEventListener("visibilitychange", refreshWhenVisible);
+    window.addEventListener("focus", refreshWhenVisible);
+    return () => {
+      document.removeEventListener("visibilitychange", refreshWhenVisible);
+      window.removeEventListener("focus", refreshWhenVisible);
+    };
+  }, [activeRunNotice, mounted, refreshSessions, streaming]);
 
   useEffect(() => {
     currentSessionIdRef.current = currentSessionId;
@@ -377,6 +432,7 @@ export function useAgentConversation() {
       if (sessionUrlSelectionErrorRef.current) {
         sessionUrlSelectionErrorRef.current = false;
         setSessionLoadError(null);
+        setSessionNotice(null);
       }
       return;
     }
@@ -405,6 +461,7 @@ export function useAgentConversation() {
       if (sessionUrlSelectionErrorRef.current) {
         sessionUrlSelectionErrorRef.current = false;
         setSessionLoadError(null);
+        setSessionNotice(null);
       }
       return;
     }
@@ -418,11 +475,13 @@ export function useAgentConversation() {
       setSessionSelectionPending(false);
       if (!session || session.deletedAt) {
         sessionUrlSelectionErrorRef.current = true;
-        setSessionLoadError("无法加载该对话，请重试或选择其他对话。");
+        setSessionLoadError(null);
+        setSessionNotice("该对话不存在，或你没有访问权限。");
         return;
       }
       clearSessionActivity();
       setSessionLoadError(null);
+      setSessionNotice(null);
       currentSessionIdRef.current = id;
       setCurrentSessionId(id);
       setMessages(session.messages);
@@ -431,12 +490,13 @@ export function useAgentConversation() {
         : [session, ...current]);
       // 0.11.0-B: the header agent belongs to the conversation, not the app.
       setActiveAgent(null);
-    }).catch((error) => {
+    }).catch(() => {
       if (!cancelled) {
         sessionUrlSelectionErrorRef.current = true;
         sessionUrlSelectionPendingRef.current = null;
         setSessionSelectionPending(false);
-        setSessionLoadError(error instanceof Error ? error.message : "无法加载该对话，请重试。");
+        setSessionLoadError(null);
+        setSessionNotice("对话加载失败，请稍后重试。");
       }
     });
     return () => { cancelled = true; };
@@ -512,7 +572,7 @@ export function useAgentConversation() {
           if (cancelled || currentSessionIdRef.current !== sessionId || sessionGenerationRef.current !== generation
             || turnGenerationRef.current !== turnGeneration) return;
           const latest = recentRuns.find((item) => item.conversationId === sessionId);
-          if (latest && (latest.status === "failed" || latest.status === "succeeded")) {
+          if (latest && (latest.status === "failed" || latest.status === "succeeded" || latest.status === "cancelled")) {
             const session = await getSession(sessionId, { preferServer: true }).catch(() => undefined);
             if (cancelled || currentSessionIdRef.current !== sessionId || sessionGenerationRef.current !== generation
               || turnGenerationRef.current !== turnGeneration) return;
@@ -575,16 +635,27 @@ export function useAgentConversation() {
     setStreaming(notice.status !== "waiting_user");
     if (notice.status === "waiting_user") setPhase(null);
     itemAssemblerRef.current = new AgentItemAssembler(`run:${runId}`);
+    assistantItemIdRef.current = `run:${runId}:assistant:initial`;
+    setRunConnectionState("connected");
 
     const stopObserving = observeDurableAgentRun(runId, {
       afterCursor: Math.max(
         durableRunCursorsRef.current[runId] || 0,
         notice.status === "waiting_user" ? notice.eventCursor || 0 : 0,
       ),
+      onConnectionState(state) {
+        if (isCurrentObserver()) setRunConnectionState(state);
+      },
       onEvents(events, cursor) {
         if (!isCurrentObserver()) return;
         durableRunCursorsRef.current[runId] = cursor;
         for (const runEvent of events) {
+          if (runEvent.type === "run.input_accepted") {
+            // Each admitted turn owns a fresh assistant text item; a resumed run
+            // must not append the new answer to the previous turn's bubble.
+            assistantItemIdRef.current = `run:${runId}:assistant:${runEvent.sequence}`;
+            continue;
+          }
           if (runEvent.type === "run.status_changed") {
             const status = String(runEvent.payload.status || "");
             if (status) {
@@ -598,14 +669,22 @@ export function useAgentConversation() {
               setStreaming(false);
               setPhase(null);
               setExecutingTool(undefined);
+              setRunConnectionState("idle");
               if (TERMINAL_DURABLE_RUN_STATUSES.has(status)) {
                 setActiveRunNotice((current) => (current?.id === runId ? null : current));
-                if (status === "failed" || status === "succeeded") {
+                if (status === "failed" || status === "succeeded" || status === "cancelled") {
                   setMessages((current) => ensureTerminalRunFeedback(
                     current,
                     { id: runId, status, createdAt: notice.createdAt, updatedAt: runEvent.createdAt },
                     runEvent.createdAt,
                   ));
+                }
+                if (status === "succeeded") {
+                  const firstInput = firstSubstantiveInputRef.current;
+                  if (firstInput !== null) {
+                    firstSubstantiveInputRef.current = null;
+                    void triggerProfileUpdateAfterSubstantiveTurn(firstInput);
+                  }
                 }
               }
               if (sessionId) {
@@ -653,20 +732,12 @@ export function useAgentConversation() {
               sequence: runEvent.sequence,
               event,
               currentText: streamContentRef.current,
+              itemId: assistantItemIdRef.current || undefined,
             });
             if (!textUpdate) continue;
             streamContentRef.current = textUpdate.content;
             setStreamText(streamContentRef.current);
             setMessages((current) => {
-              const next = [...current];
-              const lastIndex = next.length - 1;
-              const last = next[lastIndex];
-              const result = last?.toolResult;
-              const sameRun = Boolean(
-                result && typeof result === "object" &&
-                "durableRunId" in result &&
-                String((result as Record<string, unknown>).durableRunId) === runId,
-              );
               const assistant: AgentMessage = {
                 role: "assistant",
                 itemId: textUpdate.itemId,
@@ -674,9 +745,24 @@ export function useAgentConversation() {
                 timestamp: new Date().toISOString(),
                 toolResult: { durableRunId: runId },
               };
-              if (last?.role === "assistant" && sameRun) next[lastIndex] = assistant;
-              else if (assistant.content.trim()) next.push(assistant);
-              return next;
+              const last = current[current.length - 1];
+              const result = last?.toolResult;
+              const sameRun = Boolean(
+                result && typeof result === "object" &&
+                "durableRunId" in result &&
+                String((result as Record<string, unknown>).durableRunId) === runId,
+              );
+              // Same streaming item may continue after a tool card was appended;
+              // update that item by id instead of pushing a duplicate runtime id.
+              if (current.some((message) => message.itemId === textUpdate.itemId)) {
+                return upsertMessageById(current, assistant);
+              }
+              if (last?.role === "assistant" && sameRun) {
+                const next = [...current];
+                next[next.length - 1] = assistant;
+                return next;
+              }
+              return assistant.content.trim() ? [...current, assistant] : current;
             });
           } else if (eventType === "tool_result") {
             const name = String(event.name || "");
@@ -779,7 +865,47 @@ export function useAgentConversation() {
     });
     return () => {
       observerGenerationRef.current += 1;
+      setRunConnectionState("idle");
       stopObserving();
+    };
+  }, [activeRunNotice, currentSessionId, mounted]);
+
+  // Watchdog: if the terminal event is missed (transport stayed "open" but
+  // stopped delivering), stop the controls and project the terminal copy.
+  useEffect(() => {
+    const notice = activeRunNotice;
+    if (!mounted || !notice || !NON_TERMINAL_DURABLE_RUN_STATUSES.has(notice.status)
+      || notice.conversationId !== currentSessionId) return;
+    let cancelled = false;
+    let timer: number | null = null;
+    const tick = async () => {
+      const run = await getDurableAgentRunClient(notice.id).catch(() => null);
+      if (cancelled || !run) { if (!cancelled) timer = window.setTimeout(tick, 8_000); return; }
+      if (!NON_TERMINAL_DURABLE_RUN_STATUSES.has(run.status)) {
+        setActiveRunNotice(null);
+        setStreaming(false);
+        setPhase(null);
+        setExecutingTool(undefined);
+        setRunConnectionState("idle");
+        if (TERMINAL_DURABLE_RUN_STATUSES.has(run.status)) {
+          setMessages((current) => ensureTerminalRunFeedback(
+            current,
+            { id: run.id, status: run.status, createdAt: run.createdAt, updatedAt: run.updatedAt },
+            run.updatedAt || new Date().toISOString(),
+          ));
+        }
+        return;
+      }
+      if (run.status !== notice.status) {
+        setActiveRunNotice((current) => (current?.id === run.id ? activeNoticeFromRun(run) : current));
+        if (run.status === "waiting_user") setStreaming(false);
+      }
+      timer = window.setTimeout(tick, 8_000);
+    };
+    timer = window.setTimeout(tick, 8_000);
+    return () => {
+      cancelled = true;
+      if (timer !== null) window.clearTimeout(timer);
     };
   }, [activeRunNotice, currentSessionId, mounted]);
 
@@ -870,7 +996,7 @@ export function useAgentConversation() {
       if (!isCurrentAction()) return;
       if (!run) {
         setActiveRunNotice(null);
-        await appendAssistantStatusMessage(`没有找到 Agent run #${shortRunId(runId)}，可能已经结束或被清理。`);
+        await appendAssistantStatusMessage("没有找到这次任务，它可能已经结束或被清理。");
         return;
       }
       setActiveRunNotice(activeNoticeFromRun(run));
@@ -896,9 +1022,9 @@ export function useAgentConversation() {
         setActiveRunNotice(activeNoticeFromRun(run));
         setStreaming(false);
         setPhase(null);
-        await appendAssistantStatusMessage(`已暂停 Agent run #${shortRunId(runId)}，它仍可恢复。`);
+        await appendAssistantStatusMessage("已暂停当前任务，可以随时恢复。");
       } else {
-        await appendAssistantStatusMessage(`暂停 Agent run #${shortRunId(runId)} 失败，它可能已经结束。`);
+        await appendAssistantStatusMessage("暂停请求没有完成，任务可能已经结束。");
       }
     } catch {
       if (isCurrentAction()) await appendAssistantStatusMessage("暂停请求暂未成功，当前任务仍可继续；请稍后重试。");
@@ -940,14 +1066,32 @@ export function useAgentConversation() {
       if (!isCurrentAction()) return;
       if (run) {
         setActiveRunNotice(activeNoticeFromRun(run));
-        await appendAssistantStatusMessage(`已提交 Agent run #${shortRunId(runId)} 的取消请求，Worker 会在安全位置停止。`);
+        await appendAssistantStatusMessage("已请求停止当前任务，会在安全位置停下。");
       } else {
-        await appendAssistantStatusMessage(`取消 Agent run #${shortRunId(runId)} 失败，它可能已经结束。`);
+        await appendAssistantStatusMessage("停止请求没有完成，任务可能已经结束。");
       }
     } finally {
       if (isCurrentAction()) setActiveRunAction(null);
     }
   }, [activeRunAction, activeRunNotice?.id, appendAssistantStatusMessage, currentSessionId]);
+
+  const handleExitGuidedTask = useCallback(async () => {
+    const sessionId = currentSessionId;
+    const generation = sessionGenerationRef.current;
+    const isCurrent = () => currentSessionIdRef.current === sessionId && sessionGenerationRef.current === generation;
+    if (!sessionId) return;
+    const session = await getSession(sessionId).catch(() => undefined);
+    if (!isCurrent() || !session) return;
+    const agentState = { ...(session.agentState || {}) };
+    delete agentState.guidedSession;
+    await updateSession(sessionId, { agentState }).catch(() => undefined);
+    if (!isCurrent()) return;
+    if (activeRunNotice?.conversationId === sessionId && NON_TERMINAL_DURABLE_RUN_STATUSES.has(activeRunNotice.status)) {
+      const cancelled = await requestDurableAgentRunCancelClient(activeRunNotice.id, createBrowserRequestId()).catch(() => null);
+      if (isCurrent() && cancelled) setActiveRunNotice(activeNoticeFromRun(cancelled));
+    }
+    await appendAssistantStatusMessage("已退出当前引导流程，你的后续消息不会再被它拦截。可以继续提问、查看简历或开始新的任务。");
+  }, [currentSessionId, activeRunNotice, appendAssistantStatusMessage]);
 
   const requestedSessionId = searchParams.get("sessionId");
   const conversationReady = mounted && currentSessionId !== null && currentSessionId > 0 && !sessionLoadError && !sessionSelectionPending
@@ -1002,7 +1146,11 @@ export function useAgentConversation() {
       const updated = [...messages, userMsg];
       if (!hideUserMessage) setMessages(updated);
       if (currentSessionId && !hideUserMessage) {
+        const hadSubstantiveUserMessage = messages.some((m) => m.role === "user" && isSubstantiveProfileInput(m.content));
         const isFirstUserMsg = messages.filter((m) => m.role === "user").length === 0;
+        if (!hadSubstantiveUserMessage && isSubstantiveProfileInput(content)) {
+          firstSubstantiveInputRef.current = content;
+        }
         if (isFirstUserMsg) {
           renameSessionFromFirstUserMessage(currentSessionId, content).catch(() => {});
         }
@@ -1067,21 +1215,21 @@ export function useAgentConversation() {
         && priorPendingInput.originalImages.every((image, index) => image === images?.[index])
           ? priorPendingInput
           : null;
-      const pdfExtraction = matchingPendingInput
-        ? { context: "", pdfCount: 0, readableCount: 0 }
-        : await extractReadOnlyPdfContext(images || []);
-      content = matchingPendingInput?.submittedContent || (content + pdfExtraction.context);
+      const documentExtraction = matchingPendingInput
+        ? { context: "", documentCount: 0, readableCount: 0 }
+        : await extractReadOnlyDocumentContext(images || []);
+      content = matchingPendingInput?.submittedContent || (content + documentExtraction.context);
       if (!isCurrentTurn()) return;
       if (
-        pdfExtraction.pdfCount > 0
-        && pdfExtraction.readableCount === 0
+        documentExtraction.documentCount > 0
+        && documentExtraction.readableCount === 0
         && !(images || []).some((attachment) => attachment.startsWith("data:image/"))
         && originalContent.trim().length < 100
       ) {
         const response: AgentMessage = {
           role: "assistant",
           itemId: `status:${createBrowserRequestId()}`,
-          content: "这份 PDF 没有读到可分析的文字。请在当前对话粘贴简历或 JD 正文，我会接着评估；这次没有修改或保存你的简历。",
+          content: "这份文件没有读到可分析的文字。请在当前对话粘贴正文，我会接着评估；这次没有修改或保存你的简历。",
           timestamp: new Date().toISOString(),
         };
         setMessages(hideUserMessage ? [...messages, response] : [...updated, response]);
@@ -1124,6 +1272,26 @@ export function useAgentConversation() {
         && isConfirmedGuidedTaskSwitch(content),
       );
 
+      // A guided session is a lock on the conversation; an explicit cancel is the
+      // standard exit. Clear persisted state instead of feeding "取消" to the run.
+      const cancellableActiveRun = activeRunNotice?.conversationId === sessionId
+        && NON_TERMINAL_DURABLE_RUN_STATUSES.has(activeRunNotice.status)
+          ? activeRunNotice
+          : null;
+      const guidedActiveRun = cancellableActiveRun
+        && isGuidedTaskType((cancellableActiveRun.contractTaskType || cancellableActiveRun.taskType) as AgentTaskType)
+          ? cancellableActiveRun
+          : null;
+      if ((activeGuidedForSubmit || guidedActiveRun || (cancellableActiveRun && isActiveRunCancelIntent(content)))
+        && (isExplicitGuidedTaskCancel(content) || isActiveRunCancelIntent(content))) {
+        await handleExitGuidedTask();
+        setStreaming(false);
+        setPhase(null);
+        setExecutingTool(undefined);
+        setThinkingContent("");
+        return;
+      }
+
       if (
         activeRunNotice?.conversationId === sessionId
         && NON_TERMINAL_DURABLE_RUN_STATUSES.has(activeRunNotice.status)
@@ -1160,15 +1328,8 @@ export function useAgentConversation() {
           setStreaming(false);
           setPhase(null);
           setExecutingTool(undefined);
-          setMessages((current) => {
-            const next = current.filter((message) => message.timestamp !== userMsg.timestamp);
-            return [...next, {
-              role: "assistant",
-              itemId: `status:${createBrowserRequestId()}`,
-              content: `这条消息暂时未确认送达，请重新发送；当前对话可以继续。 ${userFacingAgentRunError(error)}`,
-              timestamp: new Date().toISOString(),
-            }];
-          });
+          // Keep the optimistic user message and let the single outer handler
+          // render one safe error notice; do not stack a second prompt here.
           throw error;
         }
         return;
@@ -1681,6 +1842,7 @@ export function useAgentConversation() {
       return;
     }
     turnGenerationRef.current += 1;
+    const wasStreaming = streaming;
     abortRef.current?.abort();
     abortRef.current = null;
     setStreaming(false);
@@ -1688,12 +1850,17 @@ export function useAgentConversation() {
     setExecutingTool(undefined);
     setThinkingContent("");
     setActiveAgent(null);
-  }, [activeRunAction, activeRunNotice, currentSessionId]);
+    if (wasStreaming) {
+      setMessages((current) => [...current, {
+        role: "assistant",
+        itemId: `status:stopped:${createBrowserRequestId()}`,
+        content: "已停止生成。",
+        timestamp: new Date().toISOString(),
+      }]);
+    }
+  }, [activeRunAction, activeRunNotice, currentSessionId, streaming]);
 
   const handleNewSession = useCallback(async () => {
-    // Trigger profile update before switching
-    triggerProfileUpdate({ force: true }).catch(() => {});
-
     const generation = sessionGenerationRef.current;
     const id = await createSession([]);
     if (!conversationInstanceActiveRef.current || sessionGenerationRef.current !== generation) return;
@@ -1845,14 +2012,15 @@ export function useAgentConversation() {
     if (id === currentSessionIdRef.current && !sessionLoadError) return;
     const cachedSession = sessions.find((item) => item.id === id);
     if (!cachedSession) return;
-    // Trigger profile update before switching
-    triggerProfileUpdate({ force: true }).catch(() => {});
+    const previousSessionId = currentSessionIdRef.current;
+    const previousMessages = messages;
 
     const requestId = ++sessionSelectionRequestRef.current;
     sessionUrlSelectionPendingRef.current = null;
     clearSessionActivity();
     setSessionSelectionPending(true);
     setSessionLoadError(null);
+    setSessionNotice(null);
     manualSessionSwitchRef.current = id;
     replaceUrlForSelectedSession(id);
     currentSessionIdRef.current = id;
@@ -1865,13 +2033,28 @@ export function useAgentConversation() {
     if (requestId !== sessionSelectionRequestRef.current || currentSessionIdRef.current !== id
       || sessionGenerationRef.current !== sessionGeneration || turnGenerationRef.current !== turnGeneration) return;
     if (!session || session.deletedAt) {
-      setSessionLoadError("无法加载该对话，请重试或选择其他对话。");
+      setSessionNotice("该对话不存在，或你没有访问权限。");
+      if (previousSessionId !== null) {
+        currentSessionIdRef.current = previousSessionId;
+        setCurrentSessionId(previousSessionId);
+        setMessages(previousMessages);
+        replaceUrlForSelectedSession(previousSessionId);
+        manualSessionSwitchRef.current = previousSessionId;
+      } else {
+        const fallbackId = await createSession([]);
+        if (requestId !== sessionSelectionRequestRef.current) return;
+        currentSessionIdRef.current = fallbackId;
+        setCurrentSessionId(fallbackId);
+        setMessages([]);
+        replaceUrlForSelectedSession(fallbackId);
+        manualSessionSwitchRef.current = fallbackId;
+      }
     } else {
       setMessages(session.messages);
       setSessions((current) => current.map((item) => item.id === id ? session : item));
     }
     setSessionSelectionPending(false);
-  }, [clearSessionActivity, replaceUrlForSelectedSession, sessionLoadError, sessions]);
+  }, [clearSessionActivity, messages, replaceUrlForSelectedSession, sessionLoadError, sessions]);
 
   const handleDeleteSession = useCallback(async (id: number) => {
     const selectionGeneration = sessionGenerationRef.current;
@@ -1880,9 +2063,6 @@ export function useAgentConversation() {
     if (!session) return;
     const receipt = await softDeleteSession(id);
     setUndoToast({ id, title: session.title, undoUntil: receipt.undoUntil });
-
-    // Trigger profile update after deleting session
-    triggerProfileUpdate({ force: true }).catch(() => {});
 
     // If deleting current session, switch to another
     if (isStillSelected()) {
@@ -1985,6 +2165,11 @@ export function useAgentConversation() {
     setResultQuality,
     sessionLoadError,
     setSessionLoadError,
+    sessionListError,
+    retrySessionList,
+    sessionNotice,
+    setSessionNotice,
+    runConnectionState,
     storedRunNotice,
     setActiveRunNotice,
     activeRunNotice,
@@ -2026,6 +2211,7 @@ export function useAgentConversation() {
     handlePauseActiveRun,
     handleRollbackLatestProposal,
     handleCancelActiveRun,
+    handleExitGuidedTask,
     sendMessage,
     handleStopStreaming,
     handleNewSession,

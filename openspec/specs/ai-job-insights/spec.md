@@ -1,4 +1,8 @@
-## MODIFIED Requirements
+## Purpose
+
+规定 Pipeline 健康度检查的指标、阈值与提示方式，确保用户看到的是基于真实投递记录的判断；调用受白名单与治理约束，失败时保留可诊断字段与用户可读的下一步。
+
+## Requirements
 
 ### Requirement: Pipeline 健康度检查
 

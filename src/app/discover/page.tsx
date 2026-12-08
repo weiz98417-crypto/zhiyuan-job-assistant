@@ -51,6 +51,8 @@ interface JobItem {
 interface ScanStatus {
   scanId: string;
   status: "pending" | "running" | "done" | "failed" | "canceled";
+  outcome?: "matched" | "empty" | "failed" | "in_progress" | "canceled";
+  companyCounts?: { matched: number; empty: number; failed: number };
   companiesDone: number;
   companiesTotal: number;
   jobsFound: number;
@@ -76,6 +78,9 @@ interface ScanStatus {
 
 interface ScanHistoryEntry {
   scanId: string;
+  status?: string;
+  outcome?: "matched" | "empty" | "failed" | "in_progress" | "canceled";
+  companyCounts?: { matched: number; empty: number; failed: number };
   createdAt: string;
   companiesDone: number;
   jobsFound: number;
@@ -108,6 +113,9 @@ export default function DiscoverPage() {
   const [evalJob, setEvalJob] = useState<JobItem | null>(null);
   const [detail, setDetail] = useState<DiscoveryJDDetail | null>(null);
   const [manualBody, setManualBody] = useState("");
+  const [showManualJob, setShowManualJob] = useState(false);
+  const [manualJob, setManualJob] = useState({ company: "", title: "", url: "", location: "" });
+  const [manualJobBusy, setManualJobBusy] = useState(false);
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState("");
   const [savingJD, setSavingJD] = useState(false);
@@ -183,6 +191,12 @@ export default function DiscoverPage() {
         await fetchHistory();
         if (st.status === "done" && st.jobsNew > 0) {
           showToast(`岗位发现完成 — 发现 ${st.jobsFound} 个机会，${st.jobsNew} 个为新`);
+        } else if (st.status === "done" && st.outcome === "failed") {
+          showToast("扫描完成，但所有来源均未返回结果；可稍后重试或手动补充岗位", "error");
+        } else if (st.status === "done") {
+          showToast("扫描完成，本次没有匹配到新岗位；可放宽关键词或地点后重试");
+        } else if (st.status === "failed") {
+          showToast("扫描失败 — 来源未返回结果；已保留已有岗位，可稍后重试", "error");
         } else if (st.status === "canceled") {
           showToast("扫描已取消");
         }
@@ -205,6 +219,31 @@ export default function DiscoverPage() {
   }, [mounted, fetchJobs, checkActiveScan, fetchHistory]);
 
   // ── Scan trigger ─────────────────────────────────────────────
+
+  const submitManualJob = async () => {
+    if (!manualJob.company.trim() || !manualJob.title.trim()) {
+      showToast("请填写公司名称和岗位名称", "error");
+      return;
+    }
+    setManualJobBusy(true);
+    try {
+      const response = await fetch("/api/scan/jobs/manual", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(manualJob),
+      });
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok || !payload.success) throw new Error(payload.error || "手动补充失败");
+      setShowManualJob(false);
+      setManualJob({ company: "", title: "", url: "", location: "" });
+      await fetchJobs();
+      showToast("已手动补充岗位（来源标注：手动补充）");
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : "手动补充失败", "error");
+    } finally {
+      setManualJobBusy(false);
+    }
+  };
 
   const startScan = async () => {
     const trimmedKeyword = titleKeyword.trim();
@@ -373,6 +412,10 @@ export default function DiscoverPage() {
 
   const visibleJobs = showDismissed ? jobs : jobs.filter(j => !dismissedIds.has(j.id));
   const weakDuplicateHintCounts = getWeakDuplicateHintCounts(visibleJobs);
+  const lastOutcome = scanStatus?.outcome && scanStatus.outcome !== "in_progress"
+    ? scanStatus.outcome
+    : history[0]?.outcome;
+  const lastCounts = scanStatus?.companyCounts || history[0]?.companyCounts;
   const errorCompanies = scanStatus?.companies?.filter(company => ["error", "failed", "blocked"].includes(company.status)) || [];
   const emptyCompanies = scanStatus?.companies?.filter(c => c.status === "empty") || [];
   const hasErrors = errorCompanies.length > 0;
@@ -462,6 +505,10 @@ export default function DiscoverPage() {
                 开始岗位发现
               </>
             )}
+          </WarmButton>
+          <WarmButton variant="ghost" size="sm" onClick={() => setShowManualJob(true)} disabled={scanning}>
+            <Plus size={14} className="mr-1" />
+            手动补充
           </WarmButton>
         </div>
         <div className="mt-3 flex flex-wrap gap-3 text-xs text-[var(--color-muted)]">
@@ -673,8 +720,18 @@ export default function DiscoverPage() {
               <div className="w-16 h-16 mx-auto rounded-full bg-[var(--color-primary-muted)] flex items-center justify-center">
                 <Search size={24} className="text-[var(--color-primary)]" />
               </div>
-              <HandwritingTitle as="h2">尚未开始岗位发现</HandwritingTitle>
-              <p className="text-[var(--color-muted)] text-sm">点击「开始岗位发现」自动抓取国内目标公司的招聘官网</p>
+              <HandwritingTitle as="h2">
+                {lastOutcome === "empty" ? "上次扫描没有匹配到新岗位"
+                  : lastOutcome === "failed" ? "上次扫描没有拿到结果"
+                    : "尚未开始岗位发现"}
+              </HandwritingTitle>
+              <p className="text-[var(--color-muted)] text-sm">
+                {lastOutcome === "empty"
+                  ? `平台没有返回匹配岗位（${lastCounts?.empty ?? 0} 家为空）；可以放宽关键词或地点后重试。`
+                  : lastOutcome === "failed"
+                    ? `所有来源均未返回结果（${lastCounts?.failed ?? 0} 家失败）；可以稍后重试或手动补充岗位。`
+                    : "点击「开始岗位发现」自动抓取国内目标公司的招聘官网"}
+              </p>
               <WarmButton variant="primary" size="sm" onClick={startScan}>开始岗位发现</WarmButton>
             </div>
           ) : (
@@ -821,6 +878,12 @@ export default function DiscoverPage() {
                         {new Date(entry.createdAt).toLocaleString("zh-CN", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })}
                       </p>
                       <div className="flex items-center gap-4 text-xs text-[var(--color-muted)]">
+                        <span className={entry.outcome === "failed" ? "text-red-600" : entry.outcome === "empty" ? "text-amber-600" : "text-emerald-600"}>
+                          {entry.outcome === "matched" ? `匹配 ${entry.companyCounts?.matched ?? 0} 家`
+                            : entry.outcome === "empty" ? `空结果 ${entry.companyCounts?.empty ?? 0} 家`
+                              : entry.outcome === "failed" ? `失败 ${entry.companyCounts?.failed ?? 0} 家`
+                                : entry.status === "running" || entry.status === "pending" ? "进行中" : "已结束"}
+                        </span>
                         <span>发现 {entry.jobsFound} 个（+{entry.jobsNew} 新）</span>
                         <span>{entry.titleFilter?.positive?.join("、") || "未记录关键词"}</span>
                         <span>{entry.locationFilter || "全国"}</span>
@@ -846,6 +909,39 @@ export default function DiscoverPage() {
           )}
         </div>
       )}
+
+      <Dialog open={showManualJob} onOpenChange={setShowManualJob}>
+        <DialogContent side="right" className="max-w-md! overflow-y-auto">
+          <DialogTitle className="sr-only">手动补充岗位</DialogTitle>
+          <div className="p-6 space-y-4">
+            <HandwritingTitle as="h2" className="text-lg">手动补充岗位</HandwritingTitle>
+            <p className="text-xs text-[var(--color-muted)]">手动录入的岗位来源会标注「手动补充」，不会冒充平台搜索结果。</p>
+            {([
+              ["company", "公司名称（必填）"],
+              ["title", "岗位名称（必填）"],
+              ["url", "岗位链接（可选，http/https）"],
+              ["location", "地点（可选）"],
+            ] as const).map(([field, placeholder]) => (
+              <input
+                key={field}
+                value={manualJob[field]}
+                onChange={(event) => setManualJob((current) => ({ ...current, [field]: event.target.value }))}
+                placeholder={placeholder}
+                disabled={manualJobBusy}
+                className="w-full rounded-[var(--radius-sm)] border border-[var(--color-border)] bg-[var(--color-bg)] px-3 py-2 text-sm"
+              />
+            ))}
+            <div className="flex gap-2">
+              <WarmButton variant="primary" size="sm" onClick={submitManualJob} disabled={manualJobBusy}>
+                <Save size={14} className="mr-1" /> 保存岗位
+              </WarmButton>
+              <WarmButton variant="ghost" size="sm" onClick={() => setShowManualJob(false)} disabled={manualJobBusy}>
+                取消
+              </WarmButton>
+            </div>
+          </div>
+        </DialogContent>
+      </Dialog>
 
       {/* ── Eval slide-over panel(浮层 kit)──────────────────────── */}
       {evalJob && (

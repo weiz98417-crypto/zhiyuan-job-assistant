@@ -1,4 +1,8 @@
-## ADDED Requirements
+## Purpose
+
+规定 Agent 工具通过 API 访问数据的边界与鉴权，确保工具读写数据时遵守用户归属与写入策略。
+
+## Requirements
 
 ### Requirement: Agent 工具通过 API 访问数据
 

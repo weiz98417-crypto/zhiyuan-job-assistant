@@ -49,13 +49,16 @@ async function handler(
 
 function formatResult(result: ToolResult): string {
   if (!result.success) return `查询失败: ${result.error}`;
-  const apps = (Array.isArray(result.data) ? result.data : []) as Array<{ num: number; company: string; role: string; score: number; status: string; date: string; report_path: string }>;
+  const apps = (Array.isArray(result.data) ? result.data : []) as Array<{ id?: number; num?: number; company: string; role: string; score: number; status: string; date: string; report_path?: string; jd_id?: number | null }>;
   if (apps.length === 0) return "未找到匹配的投递记录。";
-  const lines = apps.map(a => {
-    const reportNum = a.report_path ? a.report_path.match(/(\d{3})/)?.[1] : "";
-    return `#${a.num} ${a.company} — ${a.role} | ${formatFivePointScore(a.score)} | ${a.status} | ${a.date}${reportNum ? ` | 报告#${reportNum}` : ""}`;
+  const lines = apps.map((a) => {
+    const reportMatch = a.report_path ? /(?:report=|\/)(\d+)/.exec(a.report_path) : null;
+    const reportNum = reportMatch?.[1] || "";
+    const idTag = a.id !== undefined ? `ID=${a.id}` : `#${a.num ?? ""}`;
+    const jdTag = a.jd_id ? ` | JD#${a.jd_id}` : "";
+    return `[${idTag}] ${a.company} — ${a.role} | ${formatFivePointScore(a.score)} | ${a.status} | ${a.date}${jdTag}${reportNum ? ` | 报告#${reportNum}` : ""}`;
   });
-  return `找到 ${apps.length} 条投递记录:\n${lines.join("\n")}`;
+  return `找到 ${apps.length} 条投递记录（后续更新/面试/提醒工具的 id 参数请务必使用方括号内的 ID 值）:\n${lines.join("\n")}`;
 }
 
 export const searchApplications: ToolDefinition = {

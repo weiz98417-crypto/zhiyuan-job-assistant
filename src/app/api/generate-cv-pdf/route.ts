@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { chromium } from "playwright";
 import { findChromiumRequired } from "@/lib/server/chromium";
+import { localDateStamp } from "@/lib/date-time";
 
 /**
  * 简历 PDF 的唯一渲染出口(spec 37 收口后:原 /api/cv/generate-pdf Puppeteer 死路由与
@@ -72,7 +73,7 @@ export async function POST(request: Request) {
       await browser.close();
     }
 
-    const date = new Date().toISOString().slice(0, 10);
+    const date = localDateStamp();
     const company = targetCompany || "cv";
     const filename = `cv-${company}-${date}.pdf`;
 

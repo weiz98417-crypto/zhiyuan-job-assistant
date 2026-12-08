@@ -1,4 +1,8 @@
-## ADDED Requirements
+## Purpose
+
+规定工具结果卡片的成败区分、人类可读摘要与紧凑布局，确保用户扫一眼就知道发生了什么；页面状态以服务端数据为准，空态与失败态分开表达。
+
+## Requirements
 
 ### Requirement: Tool result cards distinguish success and failure
 Tool result cards SHALL visually distinguish between successful and failed tool executions. Success cards SHALL have a green-tinted border and checkmark icon. Failure cards SHALL have a red-tinted border and alert icon, displaying the error reason prominently.

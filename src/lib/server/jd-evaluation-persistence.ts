@@ -282,21 +282,35 @@ async function persistPostgresTransaction(
 
   let jdId: number | null = null;
   if (rows.jd) {
-    const inserted = await client.query(`
-      INSERT INTO jds (user_id, company, role, source_type, source_url, body, keywords_json, report_id)
-      VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb,$8)
-      RETURNING id
-    `, [
-      input.userId,
-      rows.jd.company,
-      rows.jd.role,
-      rows.jd.source_type,
-      rows.jd.source_url || "",
-      rows.jd.body,
-      rows.jd.keywords_json,
-      rows.jd.report_id ?? null,
-    ]);
-    jdId = Number(inserted.rows[0]?.id);
+    const existingJd = await client.query(
+      `SELECT id FROM jds
+       WHERE user_id = $1 AND company = $2 AND role = $3 AND body = $4 AND report_id IS NULL
+       ORDER BY created_at DESC LIMIT 1`,
+      [input.userId, rows.jd.company, rows.jd.role, rows.jd.body],
+    );
+    if (existingJd.rows[0]?.id) {
+      jdId = Number(existingJd.rows[0].id);
+      await client.query(
+        `UPDATE jds SET report_id = $1, keywords_json = $2::jsonb WHERE id = $3 AND user_id = $4`,
+        [rows.jd.report_id ?? null, rows.jd.keywords_json, jdId, input.userId],
+      );
+    } else {
+      const inserted = await client.query(`
+        INSERT INTO jds (user_id, company, role, source_type, source_url, body, keywords_json, report_id)
+        VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb,$8)
+        RETURNING id
+      `, [
+        input.userId,
+        rows.jd.company,
+        rows.jd.role,
+        rows.jd.source_type,
+        rows.jd.source_url || "",
+        rows.jd.body,
+        rows.jd.keywords_json,
+        rows.jd.report_id ?? null,
+      ]);
+      jdId = Number(inserted.rows[0]?.id);
+    }
     const jdReadBack = (await client.query(
       "SELECT * FROM jds WHERE id = $1 AND user_id = $2",
       [jdId, input.userId],

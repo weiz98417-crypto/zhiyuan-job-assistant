@@ -68,6 +68,8 @@ describe("Agent Worker production deployment", () => {
     expect(workerEntry).toContain("AgentBackgroundJobWorker");
     expect(workerEntry).toContain("PostgresAgentBackgroundJobStore");
     expect(workerEntry).toContain("AGENT_BACKGROUND_JOB_CONCURRENCY");
+    expect(workerEntry).toContain("process.exit(1)");
+    expect(workerEntry).not.toContain("process.exitCode = 1");
   });
 
   it("takes production values from the shared file over stale inherited values", () => {

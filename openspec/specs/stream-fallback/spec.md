@@ -2,9 +2,8 @@
 
 ## Purpose
 
-TBD — ensures AI streaming responses degrade gracefully when structured output cannot be parsed.
-
-## ADDED Requirements
+ensures AI streaming responses degrade gracefully when structured output cannot be parsed.
+## Requirements
 
 ### Requirement: Stream raw content fallback
 

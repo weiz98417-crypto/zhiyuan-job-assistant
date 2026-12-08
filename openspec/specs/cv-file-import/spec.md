@@ -1,4 +1,8 @@
-## ADDED Requirements
+## Purpose
+
+规定简历文件上传后的解析、格式校验与错误反馈，确保不同格式的文件都得到明确结果而不是静默失败；调用受白名单与治理约束，失败时保留可诊断字段与用户可读的下一步。
+
+## Requirements
 
 ### Requirement: 简历文件上传解析 API
 

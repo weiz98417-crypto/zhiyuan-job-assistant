@@ -159,19 +159,20 @@ describe("agent tool governance", () => {
       target: "profile:self-positioning",
     });
 
-    expect(getTaskContractPolicy(contract.taskType)).toBe("guidance");
+    expect(getTaskContractPolicy(contract.taskType)).toBe("verified_write");
     expect(evaluateToolGovernance({
       toolName: "self_positioning",
       params: {},
       taskContract: contract,
       agentId: "profile",
-    })).toMatchObject({ allowed: true, effect: "guide", contractPolicy: "guidance" });
+    })).toMatchObject({ allowed: true, effect: "guide", contractPolicy: "verified_write" });
     expect(resolveToolEffectForCall("mine_profile", { action: "start" })).toBe("guide");
     expect(resolveToolEffectForCall("mine_profile", { action: "answer" })).toBe("guide");
+    // 引导任务以“下一问/引导回复”完成；工具本身不再伪造 framework 完成证据。
     expect(inferCompletedCriteriaFromToolResult(contract, {
       toolName: "mine_profile",
       toolSuccess: true,
-    })).toContain("guidance framework loaded");
+    })).toEqual([]);
   });
 
   it("blocks high-risk writes during guidance contracts", () => {

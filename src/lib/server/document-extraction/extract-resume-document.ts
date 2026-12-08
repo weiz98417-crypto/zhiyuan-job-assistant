@@ -1,6 +1,6 @@
 import { isGarbledText } from "@/lib/agent/loop/text-quality";
 import { extractDocxText as defaultExtractDocxText } from "./docx-text";
-import { runMinerU as defaultRunMinerU, getMinerUTimeoutMs } from "./mineru";
+import { runOcr as defaultRunOcr, getOcrTimeoutMs } from "./paddle-ocr";
 import { extractPdfText as defaultExtractPdfText, normalizeExtractedText } from "./pdf-text";
 import {
   DocumentExtractionError,
@@ -23,6 +23,15 @@ export async function extractResumeDocument(input: ExtractResumeDocumentInput): 
   const ext = normalizeExt(input.ext || input.filename);
   const deps = input.deps || {};
 
+  if (input.buffer.length === 0) {
+    throw new DocumentExtractionError({
+      code: "document_text_empty",
+      message: "Uploaded document is empty",
+      userMessage: "文件为空（0 字节），请重新选择或另存后上传。",
+      diagnostics: { fileType: ext, bytes: 0, textLength: 0, ocrUsed: false },
+    });
+  }
+
   if (ext === "txt" || ext === "md") {
     const text = normalizeExtractedText(new TextDecoder().decode(input.buffer));
     ensureUsableText(text, ext, input.buffer.length);
@@ -31,22 +40,38 @@ export async function extractResumeDocument(input: ExtractResumeDocumentInput): 
 
   if (ext === "pdf") {
     const extractPdfText = deps.extractPdfText || defaultExtractPdfText;
-    const text = normalizeExtractedText(await extractPdfText(input.buffer).catch(() => ""));
+    const text = normalizeExtractedText(await extractWithDiagnostics(
+      () => extractPdfText(input.buffer),
+      "PDF",
+      ext,
+      input.buffer.length,
+    ));
     const unusableReason = getUnusableReason(text);
     if (!unusableReason) {
       return result("pdf_text", text, ext, input.buffer.length, false);
     }
-    return extractViaMinerU(input, ext, unusableReason, deps);
+    return extractViaOcr(input, ext, unusableReason, deps);
   }
 
   if (ext === "docx") {
     const extractDocxText = deps.extractDocxText || defaultExtractDocxText;
-    const text = normalizeExtractedText(await extractDocxText(input.buffer).catch(() => ""));
+    const text = normalizeExtractedText(await extractWithDiagnostics(
+      () => extractDocxText(input.buffer),
+      "DOCX",
+      ext,
+      input.buffer.length,
+    ));
     const unusableReason = getUnusableReason(text);
     if (!unusableReason) {
       return result("docx_text", text, ext, input.buffer.length, false);
     }
-    return extractViaMinerU(input, ext, unusableReason, deps);
+    // A DOCX carries its text in XML; if mammoth found none the file has no text
+    // layer. OCR would need page rasterization, which is not a DOCX operation.
+    throw new DocumentExtractionError({
+      code: unusableReason,
+      message: `DOCX has no usable text layer: ${unusableReason}`,
+      diagnostics: { fileType: ext, bytes: input.buffer.length, textLength: text.length, ocrUsed: false },
+    });
   }
 
   if (ext === "doc") {
@@ -55,7 +80,7 @@ export async function extractResumeDocument(input: ExtractResumeDocumentInput): 
       throw new DocumentExtractionError({
         code: "doc_conversion_unavailable",
         message: "Legacy .doc conversion is not configured",
-        diagnostics: { fileType: ext, bytes: input.buffer.length, mineruUsed: false },
+        diagnostics: { fileType: ext, bytes: input.buffer.length, ocrUsed: false },
       });
     }
     const convertedResult = await extractResumeDocument({
@@ -77,46 +102,68 @@ export async function extractResumeDocument(input: ExtractResumeDocumentInput): 
   throw new DocumentExtractionError({
     code: "unsupported_file_type",
     message: `Unsupported document extension: ${ext || "unknown"}`,
-    diagnostics: { fileType: ext, bytes: input.buffer.length, mineruUsed: false },
+    diagnostics: { fileType: ext, bytes: input.buffer.length, ocrUsed: false },
   });
 }
 
-async function extractViaMinerU(
+/** Parses with a real error trail instead of turning a failure into empty text. */
+async function extractWithDiagnostics(
+  operation: () => Promise<string>,
+  label: string,
+  ext: string,
+  bytes: number,
+): Promise<string> {
+  try {
+    return await operation();
+  } catch (err) {
+    if (err instanceof DocumentExtractionError) throw err;
+    const parseError = describeError(err);
+    console.error(`[document-extraction] ${label} parser failed: ${parseError}`);
+    throw new DocumentExtractionError({
+      code: "file_corrupt",
+      message: `${label} parse failed: ${parseError}`,
+      diagnostics: { fileType: ext, bytes, textLength: 0, ocrUsed: false, parseError },
+      cause: err,
+    });
+  }
+}
+
+async function extractViaOcr(
   input: ExtractResumeDocumentInput,
   ext: string,
   fallbackReason: DocumentExtractionErrorCode,
   deps: DocumentExtractionDeps,
 ): Promise<DocumentExtractionResult> {
-  const runMinerU = deps.runMinerU || defaultRunMinerU;
+  const runOcr = deps.runOcr || defaultRunOcr;
   try {
-    const text = normalizeExtractedText(await runMinerU({
+    const text = normalizeExtractedText(await runOcr({
       buffer: input.buffer,
       filename: input.filename,
       ext,
       fallbackReason,
     }));
     ensureUsableText(text, ext, input.buffer.length, true, fallbackReason);
-    return result("mineru", text, ext, input.buffer.length, true, fallbackReason);
+    return result("ocr", text, ext, input.buffer.length, true, fallbackReason);
   } catch (err) {
     if (err instanceof DocumentExtractionError) throw err;
     if (isTimeoutLike(err)) {
       throw new DocumentExtractionError({
-        code: "mineru_timeout",
-        message: "MinerU timed out",
+        code: "ocr_timeout",
+        message: "PaddleOCR timed out",
         diagnostics: {
           fileType: ext,
           bytes: input.buffer.length,
-          mineruUsed: true,
+          ocrUsed: true,
           fallbackReason,
-          timeoutMs: getMinerUTimeoutMs(),
+          timeoutMs: getOcrTimeoutMs(),
         },
         cause: err,
       });
     }
     throw new DocumentExtractionError({
-      code: "mineru_failed",
-      message: err instanceof Error ? err.message : "MinerU failed",
-      diagnostics: { fileType: ext, bytes: input.buffer.length, mineruUsed: true, fallbackReason },
+      code: "ocr_failed",
+      message: err instanceof Error ? err.message : "PaddleOCR failed",
+      diagnostics: { fileType: ext, bytes: input.buffer.length, ocrUsed: true, fallbackReason },
       cause: err,
     });
   }
@@ -136,7 +183,7 @@ function result(
   text: string,
   ext: string,
   bytes: number,
-  mineruUsed: boolean,
+  ocrUsed: boolean,
   fallbackReason?: DocumentExtractionErrorCode,
 ): DocumentExtractionResult {
   return {
@@ -148,9 +195,9 @@ function result(
       fileType: ext,
       bytes,
       textLength: text.length,
-      mineruUsed,
+      ocrUsed,
       fallbackReason,
-      timeoutMs: mineruUsed ? getMinerUTimeoutMs() : undefined,
+      timeoutMs: ocrUsed ? getOcrTimeoutMs() : undefined,
     },
   };
 }
@@ -159,7 +206,7 @@ function ensureUsableText(
   text: string,
   ext: string,
   bytes: number,
-  mineruUsed = false,
+  ocrUsed = false,
   fallbackReason?: DocumentExtractionErrorCode,
 ): void {
   const reason = getUnusableReason(text);
@@ -171,7 +218,7 @@ function ensureUsableText(
       fileType: ext,
       bytes,
       textLength: text.length,
-      mineruUsed,
+      ocrUsed,
       fallbackReason,
     },
   });
@@ -187,6 +234,11 @@ function getUnusableReason(text: string): DocumentExtractionErrorCode | null {
 function normalizeExt(value: string): string {
   const suffix = value.includes(".") ? value.split(".").pop() : value;
   return (suffix || "").toLowerCase().replace(/^\./, "");
+}
+
+function describeError(err: unknown): string {
+  const message = err instanceof Error ? err.message : String(err);
+  return message.replace(/\s+/g, " ").slice(0, 200);
 }
 
 function isTimeoutLike(err: unknown): boolean {

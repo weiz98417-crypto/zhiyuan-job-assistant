@@ -1,0 +1,141 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=1920, height=1080">
+<title>课程卷目｜课程路线图</title>
+<link rel="stylesheet" href="book-theme.css">
+<style>
+  .s02-list {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: 34px;
+    margin-top: 16px;
+  }
+  .s02-item {
+    display: grid;
+    grid-template-columns: 112px 1fr;
+    gap: 24px;
+    padding: 28px 30px;
+    border: 1px solid var(--hair);
+    background: #FFFFFF;
+  }
+  .s02-item.current {
+    border-color: var(--cinnabar);
+    background: #FFF9F7;
+    box-shadow: 0 12px 28px rgba(168, 56, 40, 0.08);
+  }
+  .s02-num {
+    font-family: var(--serif);
+    font-size: 48px;
+    font-weight: 700;
+    color: var(--ink-muted);
+    line-height: 1.1;
+  }
+  .s02-item.current .s02-num { color: var(--cinnabar); }
+  .s02-name {
+    font-family: var(--serif);
+    font-size: 32px;
+    font-weight: 700;
+    color: var(--ink);
+    margin-bottom: 10px;
+  }
+  .s02-pts {
+    font-size: 24px;
+    line-height: 1.5;
+    color: var(--ink-2);
+  }
+  /* 右页：三阶递进矢量阶梯图 */
+  .s02-diagram {
+    flex: 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding-right: 28px;
+  }
+  .s02-diagram svg {
+    width: 100%;
+    height: 760px;
+  }
+</style>
+</head>
+<body>
+  <section class="book-slide" aria-label="课程路线图">
+    <div class="spread">
+      <div class="page">
+        <header class="page-head">
+          <h1>课程路线图</h1>
+          <span class="vol-tag">卷目</span>
+        </header>
+
+        <div class="s02-list">
+          <article class="s02-item current">
+            <div class="s02-num">卷壹</div>
+            <div>
+              <h2 class="s02-name">完整项目全景与壁垒</h2>
+              <p class="s02-pts">完整功能版图、市面与开源横向对标、真实全链路 Live 演示。</p>
+            </div>
+          </article>
+
+          <article class="s02-item">
+            <div class="s02-num">卷贰</div>
+            <div>
+              <h2 class="s02-name">自由编排多 Agent 实现</h2>
+              <p class="s02-pts">ZCode 跑通「Mini 纸鸢」对比实验，拆解纸鸢 6-Agent 与 48 工具架构。</p>
+            </div>
+          </article>
+
+          <article class="s02-item">
+            <div class="s02-num">卷叁</div>
+            <div>
+              <h2 class="s02-name">记忆、信任、评测与迁移</h2>
+              <p class="s02-pts">双时间轴记忆、抗幻觉硬门、最小 Eval 实操与跨行业方案迁移。</p>
+            </div>
+          </article>
+        </div>
+      </div>
+
+      <div class="page right">
+        <div class="vert-folio">课程递进结构</div>
+        <header class="page-head">
+          <h2>由表及里的能力跃迁</h2>
+          <span class="vol-tag">递进</span>
+        </header>
+
+        <div class="s02-diagram">
+          <svg viewBox="0 0 760 720" role="img" aria-label="课程递进阶梯图">
+            <!-- 连接阶梯折线 -->
+            <path d="M 110 580 L 110 470 L 320 470 L 320 278 L 510 278 L 510 68"
+                  fill="none" stroke="#A83828" stroke-width="3" stroke-dasharray="10 8" />
+
+            <!-- 阶梯 1：当前高亮 -->
+            <rect x="24" y="490" width="490" height="175" fill="#A83828" rx="4" />
+            <text x="56" y="544" fill="#F8D2CA" font-size="22" font-weight="700">第一讲（今天）</text>
+            <text x="56" y="592" fill="#FCF9F2" font-size="34" font-weight="700" font-family="Noto Serif SC, STSong, serif">看全貌、看深度</text>
+            <text x="56" y="636" fill="#FCF9F2" font-size="24">产品闭环 × 双面画布 × 真实演示</text>
+
+            <!-- 阶梯 2 -->
+            <rect x="120" y="278" width="510" height="170" fill="#FFFFFF" stroke="#1E1B17" stroke-width="2" rx="4" />
+            <text x="152" y="330" fill="#28594A" font-size="22" font-weight="700">第二讲</text>
+            <text x="152" y="378" fill="#1E1B17" font-size="34" font-weight="700" font-family="Noto Serif SC, STSong, serif">看本质、动手破局</text>
+            <text x="152" y="422" fill="#4A443C" font-size="24">Mini 纸鸢 ZCode 实验 × 自由编排</text>
+
+            <!-- 阶梯 3 -->
+            <rect x="220" y="68" width="500" height="170" fill="#1E1B17" rx="4" />
+            <text x="252" y="120" fill="#F3A395" font-size="22" font-weight="700">第三讲</text>
+            <text x="252" y="168" fill="#FCF9F2" font-size="34" font-weight="700" font-family="Noto Serif SC, STSong, serif">敢上线、能迁移</text>
+            <text x="252" y="212" fill="#E3DDD2" font-size="24">记忆治理 × 事实硬门 × 行业方案</text>
+
+            <!-- 节点圆点 -->
+            <circle cx="110" cy="490" r="9" fill="#FCF9F2" stroke="#A83828" stroke-width="4" />
+            <circle cx="320" cy="278" r="9" fill="#FCF9F2" stroke="#A83828" stroke-width="4" />
+            <circle cx="510" cy="68" r="9" fill="#A83828" stroke="#FCF9F2" stroke-width="3" />
+          </svg>
+        </div>
+      </div>
+    </div>
+  </section>
+</body>
+</html>

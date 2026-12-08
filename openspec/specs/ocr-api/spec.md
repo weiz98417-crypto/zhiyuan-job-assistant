@@ -1,6 +1,9 @@
 # Spec: OCR API
+## Purpose
 
-## ADDED Requirements
+规定文档与截图的文本提取边界：文字层优先、扫描件走本地 OCR，失败必须返回可诊断的错误码，不得静默降级。
+
+## Requirements
 
 ### Requirement: JD 截图 OCR 识别
 

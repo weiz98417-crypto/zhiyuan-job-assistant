@@ -1,7 +1,9 @@
 # zh-infrastructure Specification
 
 ## Purpose
-TBD - created by archiving change cn-localization. Update Purpose after archive.
+
+规定中文本地化基础设施的术语一致性、文件组织与回归方式，确保中文文案与英文版本在结构与行为上保持一致。
+
 ## Requirements
 ### Requirement: Chinese canonical state aliases
 

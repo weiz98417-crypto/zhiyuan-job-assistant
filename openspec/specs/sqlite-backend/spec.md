@@ -1,4 +1,8 @@
-## ADDED Requirements
+## Purpose
+
+规定 SQLite 后端的数据表、访问层与信号表结构，确保本地存储路径的读写一致且可迁移到 PostgreSQL。
+
+## Requirements
 
 ### Requirement: SQLite 后端数据库
 
@@ -13,6 +17,12 @@
 ### Requirement: Node.js 访问层
 
 dashboard/db.ts SHALL 导出同步 SQLite 接口，供 API routes 和 CLI 脚本调用。
+
+#### Scenario: API route 调用同步接口
+
+- **WHEN** API route 或 CLI 脚本调用 dashboard/db.ts 导出的同步接口
+- **THEN** 它 SHALL 在同一进程内完成读写并返回结果
+- **AND** SHALL NOT 要求调用方自行管理连接生命周期
 
 ### Requirement: Profile Signals 数据表
 

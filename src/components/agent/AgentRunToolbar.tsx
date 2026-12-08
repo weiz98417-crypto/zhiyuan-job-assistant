@@ -54,6 +54,7 @@ export interface AgentRunToolbarProps {
 }
 
 export function AgentRunToolbar({ status, phase, artifacts, action, onResume, onPause, onCancel }: AgentRunToolbarProps) {
+  const cancelRequested = status === "cancel_requested";
   return (
     <div data-testid="agent-run-toolbar" className="mt-2 flex w-full max-w-full flex-shrink-0 flex-col items-stretch gap-2 overflow-hidden text-xs text-[var(--color-muted)] sm:h-8 sm:w-fit sm:flex-row sm:items-center sm:gap-1">
       <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 rounded-[var(--radius-sm)] bg-[var(--color-bg)] px-3 py-1.5 sm:rounded-full sm:py-0">
@@ -62,46 +63,62 @@ export function AgentRunToolbar({ status, phase, artifacts, action, onResume, on
             ? "等待你的回复"
             : status === "paused"
               ? "任务已暂停"
-              : "纸鸢正在处理"}
+              : cancelRequested
+                ? "正在停止任务"
+                : "纸鸢正在处理"}
         </span>
         <span>{runStatusLabel(status)}</span>
         {phase && <span>{runPhaseLabel(phase)}</span>}
         {artifacts && artifacts.length > 0 && <span>材料 {artifacts.length}</span>}
       </div>
       <div className="flex items-center justify-end gap-1 sm:justify-start">
-        {status === "paused" ? (
+        {cancelRequested ? (
           <button
             type="button"
-            onClick={onResume}
-            disabled={action !== null}
-            title="恢复运行"
-            className="inline-flex h-7 items-center gap-1 rounded-full px-2 text-[var(--color-text)] transition-colors hover:bg-[var(--color-bg)] disabled:cursor-not-allowed disabled:opacity-50"
+            disabled
+            title="正在停止运行"
+            className="inline-flex h-7 cursor-not-allowed items-center gap-1 rounded-full px-2 text-[var(--color-text)] opacity-50"
           >
-            <Play size={13} />
-            {action === "resume" ? "恢复中" : "恢复"}
+            <XCircle size={13} />
+            取消中
           </button>
         ) : (
-          <button
-            type="button"
-            onClick={onPause}
-            disabled={action !== null}
-            title="暂停运行"
-            className="inline-flex h-7 items-center gap-1 rounded-full px-2 text-[var(--color-text)] transition-colors hover:bg-[var(--color-bg)] disabled:cursor-not-allowed disabled:opacity-50"
-          >
-            <Pause size={13} />
-            {action === "pause" ? "暂停中" : "暂停"}
-          </button>
+          <>
+            {status === "paused" ? (
+              <button
+                type="button"
+                onClick={onResume}
+                disabled={action !== null}
+                title="恢复运行"
+                className="inline-flex h-7 items-center gap-1 rounded-full px-2 text-[var(--color-text)] transition-colors hover:bg-[var(--color-bg)] disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                <Play size={13} />
+                {action === "resume" ? "恢复中" : "恢复"}
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={onPause}
+                disabled={action !== null}
+                title="暂停运行"
+                className="inline-flex h-7 items-center gap-1 rounded-full px-2 text-[var(--color-text)] transition-colors hover:bg-[var(--color-bg)] disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                <Pause size={13} />
+                {action === "pause" ? "暂停中" : "暂停"}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onCancel}
+              disabled={action !== null}
+              title="取消运行"
+              className="inline-flex h-7 items-center gap-1 rounded-full px-2 text-red-700 transition-colors hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-50 dark:text-red-300 dark:hover:bg-red-950/30"
+            >
+              <XCircle size={13} />
+              {action === "cancel" ? "取消中" : "取消"}
+            </button>
+          </>
         )}
-        <button
-          type="button"
-          onClick={onCancel}
-          disabled={action !== null}
-          title="取消运行"
-          className="inline-flex h-7 items-center gap-1 rounded-full px-2 text-red-700 transition-colors hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-50 dark:text-red-300 dark:hover:bg-red-950/30"
-        >
-          <XCircle size={13} />
-          {action === "cancel" ? "取消中" : "取消"}
-        </button>
       </div>
     </div>
   );
@@ -115,13 +132,12 @@ export interface RollbackProposalBannerProps {
   onRollback: () => void;
 }
 
-export function RollbackProposalBanner({ sectionId, updatedAt, rollingBack, disabled, onRollback }: RollbackProposalBannerProps) {
+export function RollbackProposalBanner({ sectionId, rollingBack, disabled, onRollback }: RollbackProposalBannerProps) {
   return (
     <div className="mt-2 flex flex-shrink-0 flex-wrap items-center gap-2 rounded-[var(--radius-sm)] border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/30 dark:text-amber-200">
       <div className="min-w-0 flex-1">
         <span className="font-medium">最近简历修改可撤销</span>
-        {sectionId && <span className="ml-2">section: {sectionId}</span>}
-        {updatedAt && <span className="ml-2">updated: {updatedAt}</span>}
+        {sectionId && <span className="ml-2">部分：{sectionId}</span>}
       </div>
       <button
         type="button"

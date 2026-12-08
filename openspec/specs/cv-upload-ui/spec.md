@@ -1,4 +1,8 @@
-## ADDED Requirements
+## Purpose
+
+规定 CV 页面的上传入口、格式提示与失败处理，确保用户知道支持什么格式、失败原因是什么；页面状态以服务端数据为准，空态与失败态分开表达。
+
+## Requirements
 
 ### Requirement: CV 页面上传入口
 

@@ -1,6 +1,7 @@
 import type { AgentTaskContract, AgentTaskType } from "@/lib/agent/task-contract";
 import type { ToolDefinition, ToolResult } from "@/lib/agent/tools/types";
 import { getActionToolRisk } from "@/lib/agent/tools/action-tool-risk";
+import { isProfileFactRetractionParams } from "@/lib/agent/write-intent";
 import type { TaskWriteDomain } from "@/lib/agent/task-operation";
 
 export type ToolEffect =
@@ -148,7 +149,7 @@ export const TOOL_GOVERNANCE_REGISTRY: Record<string, ToolGovernance> = {
   check_ats_compatibility: meta({
     name: "check_ats_compatibility",
     effect: "read",
-    allowedTaskTypes: ["resume_query", "resume_edit", "general_chat"],
+    allowedTaskTypes: ["resume_query", "resume_diagnosis", "resume_edit", "general_chat"],
     agentAllowlist: ["resume", "general"],
     documentTypes: ["resume"],
     requiresUserConfirmation: false,
@@ -176,6 +177,18 @@ export const TOOL_GOVERNANCE_REGISTRY: Record<string, ToolGovernance> = {
     successContract: "Read pipeline health only.",
     userVisibleNameZh: "投递健康检查",
   }),
+  commit_resume_draft: meta({
+    writeDomain: "resume",
+    name: "commit_resume_draft",
+    effect: "high_risk_write",
+    allowedTaskTypes: ["resume_edit"],
+    agentAllowlist: ["resume"],
+    documentTypes: ["resume"],
+    requiresUserConfirmation: true,
+    requiresReadBack: true,
+    successContract: "Commit approved zero-start resume draft into canonical CV and verify read-back.",
+    userVisibleNameZh: "保存为正式简历",
+  }),
   compare_offers_deep: meta({
     name: "compare_offers_deep",
     effect: "read",
@@ -186,6 +199,17 @@ export const TOOL_GOVERNANCE_REGISTRY: Record<string, ToolGovernance> = {
     requiresReadBack: false,
     successContract: "Compare offers without mutating saved offers.",
     userVisibleNameZh: "Offer 深度对比",
+  }),
+  create_resume_draft: meta({
+    name: "create_resume_draft",
+    effect: "guide",
+    allowedTaskTypes: ["resume_edit", "resume_query"],
+    agentAllowlist: ["resume"],
+    documentTypes: ["resume"],
+    requiresUserConfirmation: false,
+    requiresReadBack: true,
+    successContract: "Persist a recoverable zero-start base resume draft and verify read-back without mutating formal CV.",
+    userVisibleNameZh: "生成基础简历草稿",
   }),
   create_resume_edit_proposal: meta({
     writeDomain: "resume_proposal",
@@ -213,7 +237,7 @@ export const TOOL_GOVERNANCE_REGISTRY: Record<string, ToolGovernance> = {
   detect_skill_gaps: meta({
     name: "detect_skill_gaps",
     effect: "read",
-    allowedTaskTypes: ["resume_query", "resume_edit", "jd_evaluation", "profile_update", "general_chat"],
+    allowedTaskTypes: ["resume_query", "resume_diagnosis", "resume_edit", "jd_evaluation", "profile_update", "general_chat"],
     agentAllowlist: ["resume", "evaluate", "profile", "general"],
     documentTypes: ["resume", "profile", "jd"],
     requiresUserConfirmation: false,
@@ -404,13 +428,23 @@ export const TOOL_GOVERNANCE_REGISTRY: Record<string, ToolGovernance> = {
   get_recent_jd_context: meta({
     name: "get_recent_jd_context",
     effect: "read",
-    allowedTaskTypes: ["jd_evaluation", "interview_coaching", "resume_edit", "general_chat"],
+    allowedTaskTypes: ["jd_evaluation", "interview_coaching", "resume_query", "resume_diagnosis", "resume_edit", "general_chat"],
     agentAllowlist: ["evaluate", "interview", "resume", "general"],
     documentTypes: ["jd"],
     requiresUserConfirmation: false,
     requiresReadBack: false,
     successContract: "Read recent JD context only.",
     userVisibleNameZh: "读取最近 JD",
+  }),
+  get_scan_status: meta({
+    name: "get_scan_status",
+    effect: "read",
+    allowedTaskTypes: ["job_search", "general_chat"],
+    agentAllowlist: ["general"],
+    requiresUserConfirmation: false,
+    requiresReadBack: false,
+    successContract: "Read existing scan status, source breakdown, and matched jobs without creating a new scan.",
+    userVisibleNameZh: "查看岗位扫描结果",
   }),
   get_recommendations: meta({
     name: "get_recommendations",
@@ -425,7 +459,7 @@ export const TOOL_GOVERNANCE_REGISTRY: Record<string, ToolGovernance> = {
   get_reference_detail: meta({
     name: "get_reference_detail",
     effect: "read",
-    allowedTaskTypes: ["resume_query", "resume_edit", "interview_coaching", "reference_resume_save", "general_chat"],
+    allowedTaskTypes: ["resume_query", "resume_diagnosis", "resume_edit", "interview_coaching", "reference_resume_save", "general_chat"],
     agentAllowlist: ["resume", "interview", "general"],
     documentTypes: ["resume"],
     requiresUserConfirmation: false,
@@ -436,7 +470,7 @@ export const TOOL_GOVERNANCE_REGISTRY: Record<string, ToolGovernance> = {
   get_report_detail: meta({
     name: "get_report_detail",
     effect: "read",
-    allowedTaskTypes: ["jd_evaluation", "offer_evaluation", "interview_coaching", "file_export", "general_chat"],
+    allowedTaskTypes: ["jd_evaluation", "offer_evaluation", "interview_coaching", "resume_query", "resume_diagnosis", "resume_edit", "file_export", "general_chat"],
     agentAllowlist: ["evaluate", "offer", "interview", "general"],
     documentTypes: ["report", "jd", "offer"],
     requiresUserConfirmation: false,
@@ -477,6 +511,19 @@ export const TOOL_GOVERNANCE_REGISTRY: Record<string, ToolGovernance> = {
     successContract: "Parse provided resume material without persisting CV or reference records.",
     userVisibleNameZh: "仅解析简历",
   }),
+  save_jd: meta({
+    writeDomain: "report",
+    name: "save_jd",
+    effect: "write",
+    allowedTaskTypes: ["general_chat", "jd_evaluation"],
+    agentAllowlist: ["general", "evaluate"],
+    documentTypes: ["jd"],
+    requiresUserConfirmation: false,
+    requiresReadBack: true,
+    successContract: "Persist the JD body with its source and read it back; no evaluation report is created.",
+    userVisibleNameZh: "保存 JD 到 JD 库",
+    conflictPriority: 84,
+  }),
   mine_profile: meta({
     writeDomain: "profile",
     name: "mine_profile",
@@ -488,6 +535,64 @@ export const TOOL_GOVERNANCE_REGISTRY: Record<string, ToolGovernance> = {
     requiresReadBack: true,
     successContract: "Guide profile mining; durable completion must pass profile write verification.",
     userVisibleNameZh: "画像挖掘",
+  }),
+  guide_profile: meta({
+    name: "guide_profile",
+    effect: "guide",
+    allowedTaskTypes: ["career_positioning_guidance", "profile_update"],
+    agentAllowlist: ["profile"],
+    documentTypes: ["profile"],
+    requiresUserConfirmation: false,
+    requiresReadBack: false,
+    successContract: "Ask the next positioning question without writing the profile.",
+    userVisibleNameZh: "画像引导",
+  }),
+  save_profile: meta({
+    writeDomain: "profile",
+    name: "save_profile",
+    effect: "high_risk_write",
+    allowedTaskTypes: ["career_positioning_guidance", "profile_update"],
+    agentAllowlist: ["profile"],
+    documentTypes: ["profile"],
+    requiresUserConfirmation: true,
+    requiresReadBack: true,
+    successContract: "Persist the user-approved positioning draft and verify profile, facts and history by read-back.",
+    userVisibleNameZh: "保存定位",
+  }),
+  save_profile_facts: meta({
+    writeDomain: "profile",
+    name: "save_profile_facts",
+    effect: "high_risk_write",
+    allowedTaskTypes: ["career_positioning_guidance", "profile_update"],
+    agentAllowlist: ["profile"],
+    documentTypes: ["profile"],
+    requiresUserConfirmation: false,
+    requiresReadBack: true,
+    successContract: "Record user-quoted personal facts into the positioning draft or profile and verify by read-back.",
+    userVisibleNameZh: "记录画像事实",
+  }),
+  preview_positioning: meta({
+    name: "preview_positioning",
+    effect: "guide",
+    allowedTaskTypes: ["career_positioning_guidance", "profile_update"],
+    agentAllowlist: ["profile"],
+    documentTypes: ["profile"],
+    requiresUserConfirmation: false,
+    requiresReadBack: false,
+    successContract: "Build a reviewable positioning draft from recorded facts without writing the profile.",
+    userVisibleNameZh: "生成定位草稿",
+  }),
+  save_profile_constraints: meta({
+    writeDomain: "profile",
+    name: "save_profile_constraints",
+    effect: "high_risk_write",
+    allowedTaskTypes: ["profile_update", "general_chat"],
+    agentAllowlist: ["profile", "general"],
+    documentTypes: ["profile"],
+    requiresUserConfirmation: false,
+    requiresReadBack: true,
+    successContract: "Persist the user's stated city, salary floor and exclusions, then verify by read-back.",
+    userVisibleNameZh: "保存求职底线",
   }),
   optimize_resume_section: meta({
     name: "optimize_resume_section",
@@ -640,6 +745,32 @@ export const TOOL_GOVERNANCE_REGISTRY: Record<string, ToolGovernance> = {
     userVisibleNameZh: "更新投递状态",
     conflictPriority: 86,
   }),
+  save_application_interview: meta({
+    writeDomain: "application",
+    name: "save_application_interview",
+    effect: "write",
+    allowedTaskTypes: ["jd_evaluation", "job_search", "interview_coaching", "offer_evaluation", "general_chat"],
+    agentAllowlist: ["general", "evaluate", "interview", "offer"],
+    documentTypes: ["jd", "session"],
+    requiresUserConfirmation: false,
+    requiresReadBack: true,
+    successContract: "Persist one interview round with timezone, contact, location, and notes and return read-back rounds.",
+    userVisibleNameZh: "保存面试安排",
+    conflictPriority: 87,
+  }),
+  manage_application_reminder: meta({
+    writeDomain: "application",
+    name: "manage_application_reminder",
+    effect: "write",
+    allowedTaskTypes: ["jd_evaluation", "job_search", "interview_coaching", "offer_evaluation", "general_chat"],
+    agentAllowlist: ["general", "evaluate", "interview", "offer"],
+    documentTypes: ["session"],
+    requiresUserConfirmation: false,
+    requiresReadBack: true,
+    successContract: "Create or cancel an application reminder in Postgres and return read-back reminder evidence.",
+    userVisibleNameZh: "管理跟进提醒",
+    conflictPriority: 88,
+  }),
   log_rejection_notice: meta({
     writeDomain: "memory_candidate",
     name: "log_rejection_notice",
@@ -759,7 +890,7 @@ export const TOOL_GOVERNANCE_REGISTRY: Record<string, ToolGovernance> = {
 
 export const TASK_CONTRACT_POLICY: Record<AgentTaskType, TaskContractPolicy> = {
   general_chat: "read_only",
-  career_positioning_guidance: "guidance",
+  career_positioning_guidance: "verified_write",
   resume_query: "read_only",
   resume_diagnosis: "read_only",
   resume_edit: "high_risk_verified_write",
@@ -812,6 +943,10 @@ export function listToolNamesForTask(taskType: ToolTaskType): string[] {
 
 export function resolveToolEffectForCall(toolName: string, params: Record<string, unknown>): ToolEffect {
   if (toolName === "scan_portals" && params.confirmed !== true && params.userConfirmed !== true) return "guide";
+  if (toolName === "save_profile_facts") {
+    // Session facts only feed the conversation draft; profile facts are a real write.
+    return params.scope === "profile" ? "high_risk_write" : "guide";
+  }
   if (toolName === "mine_profile") {
     const action = typeof params.action === "string" ? params.action : "start";
     if (action === "start" || action === "stage_prompt") return "guide";
@@ -872,7 +1007,12 @@ export function evaluateToolGovernance(input: {
     || primaryDomain === undefined && mutationDomains(input.toolName, governance).length > 0
       && mutationDomains(input.toolName, governance).every((candidate) => constraints?.forbiddenWriteDomains?.includes(candidate))
   );
-  if ((constraints?.writePolicy === "forbidden" && hasWriteEffect) || forbiddenDomain) {
+  // 撤回已长期保存的事实不是新增写入：用户同时要求“只用于本次会话”时，
+  // 只有 save_profile_facts 的撤回参数获得豁免，其余写入仍被 writePolicy 拦下。
+  const retractionExempt = input.toolName === "save_profile_facts"
+    && constraints?.profileRetractAllowed === true
+    && isProfileFactRetractionParams(input.params);
+  if (((constraints?.writePolicy === "forbidden" && hasWriteEffect) || forbiddenDomain) && !retractionExempt) {
     return {
       allowed: false,
       effect,
@@ -881,7 +1021,7 @@ export function evaluateToolGovernance(input: {
       reason: "本轮用户明确禁止该写入，不能调用 " + input.toolName + "。",
     };
   }
-  if (hasWriteEffect && contract?.writeScope) {
+  if (hasWriteEffect && contract?.writeScope && !retractionExempt) {
     const domain = governance?.writeDomain;
     if (!domain || !contract.writeScope.includes(domain)) return {
       allowed: false, effect, contractPolicy: policy, governance,
@@ -938,8 +1078,9 @@ export function evaluateToolGovernance(input: {
     };
   }
 
-  const scopedWrite = governance.writeDomain && ["memory_candidate", "application"].includes(governance.writeDomain)
-    && contract?.writeScope?.includes(governance.writeDomain);
+  // A server-owned command may grant a write domain explicitly (contract.writeScope);
+  // that grant is the authority, not the task type's default policy.
+  const scopedWrite = Boolean(governance.writeDomain && contract?.writeScope?.includes(governance.writeDomain));
   if (contract && policy && !scopedWrite && !isEffectAllowedByPolicy(effect, policy)) {
     return {
       allowed: false,
@@ -983,7 +1124,7 @@ export function evaluateToolGovernance(input: {
 function mutationDomains(toolName: string, governance?: ToolGovernance): TaskWriteDomain[] {
   const targetDomains: Partial<Record<string, TaskWriteDomain>> = { offer: "report", report: "report", profile: "profile",
     memory: "memory_candidate", application: "application", session: "interview_session", scan: "job_search", file: "file", jd: "report", cv: "resume" };
-  const cvDomain: TaskWriteDomain = ["create_resume_edit_proposal", "discard_resume_edit_proposal", "save_resume_section"].includes(toolName)
+  const cvDomain: TaskWriteDomain = ["create_resume_draft", "create_resume_edit_proposal", "discard_resume_edit_proposal", "save_resume_section"].includes(toolName)
     ? "resume_proposal" : "resume";
   return [...new Set([governance?.writeDomain, ...(getActionToolRisk(toolName)?.targets || []).map((target) => target === "cv" ? cvDomain : targetDomains[target])]
     .filter((value): value is TaskWriteDomain => Boolean(value)))];

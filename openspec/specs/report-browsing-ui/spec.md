@@ -1,6 +1,9 @@
 # Spec: Report Browsing UI
+## Purpose
 
-## ADDED Requirements
+规定报告卡片的列表、搜索、筛选与排序，确保历史报告可按材料与时间定位而不是靠滚动查找；页面状态以服务端数据为准，空态与失败态分开表达。
+
+## Requirements
 
 ### Requirement: 报告卡片列表
 

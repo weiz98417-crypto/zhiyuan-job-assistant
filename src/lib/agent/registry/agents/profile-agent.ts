@@ -2,7 +2,7 @@
  * Profile Agent — 求职画像子代理
  *
  * Handles self-positioning (dingwei), skill analysis, and career direction.
- * Uses mine_profile tool for SOP-driven dingwei conversations.
+ * Uses save_profile_facts + preview_positioning + save_profile for grounded positioning.
  */
 import type { AgentDefinition, AgentPromptContext } from "@/lib/agent/registry/types";
 
@@ -41,10 +41,9 @@ const BUILTIN_DINGWEI_PROMPT = `## 自我定位模式
 5. 诚实 > 讨好 — 聊了10轮没突破，可以说"今天至少排除了X和Y"
 
 ### 对话节奏
-- 阶段1 设定期望（1-2轮）
-- 阶段2 判状态（1轮）：A.已在找工作 B.还没想清楚 C.应届生
-- 阶段3 深挖（5-8轮）
-- 阶段4 收尾（2-3轮）→ 调用 mine_profile → 展示画像
+- 设定期望 1-2 轮
+- 深挖 5-8 轮，每轮只问一个问题
+- 收尾：先给 2-3 个方向假设 → preview_positioning → save_profile（确认卡批准后）
 
 ### 问题工具箱
 深挖: 心流探测/峰值回忆/外部视角/反向排除/隐喻打开
@@ -62,9 +61,14 @@ const BUILTIN_DINGWEI_PROMPT = `## 自我定位模式
 const PROFILE_TOOLS_DESC = `
 ## 可用工具
 
-- mine_profile: 对话式画像挖掘工具，记录定位对话中的关键信号 (action: start/answer/stage_prompt/complete/reset, answer?: 用户回答文本)
-- get_profile: 读取当前求职画像数据
-- get_recommendations: 基于画像推荐适合的岗位方向
+- save_profile_facts: 记录用户原话中的事实（技能/学历/经历/优势/兴趣/底线）。scope=session 只进本次定位草稿；用户明确要求保存到画像时 scope=profile。
+- preview_positioning: 基于已记录事实生成可审阅的定位草稿，返回 draftHash，不写画像。
+- save_profile: 用 preview_positioning 的 draftHash 保存定位。运行时先弹确认卡，用户批准后写入并读回。
+- 求职底线（城市/薪资/工作制/排除项）也属于事实，统一用 save_profile_facts 记录；不要调用内部工具 save_profile_constraints。
+- guide_profile: 仅在用户要求“重新开始定位”时 action=reset。
+- self_positioning: 加载定位方法论，不写数据。
+- get_profile / get_profile_insights: 读取画像与已有事实，避免重复问。
+- get_recommendations: 基于画像推荐岗位方向
 `;
 
 // ── Suggestions ──
@@ -101,7 +105,7 @@ export const profileAgent: AgentDefinition = {
   intentPatterns: PROFILE_INTENT_PATTERNS,
   explicitSwitchPatterns: [/用画像模式/, /画像模式/, /帮我定位/, /自我定位/, /定位一下/],
   tools: [], // Populated via populateAgentTools()
-  toolNames: ["get_profile", "get_recommendations", "get_profile_insights", "self_positioning", "check_pipeline_health", "get_recent_activity", "mine_profile"],
+  toolNames: ["get_profile", "get_recommendations", "get_profile_insights", "self_positioning", "check_pipeline_health", "get_recent_activity", "guide_profile", "save_profile_facts", "preview_positioning", "save_profile"],
   knowledgeSubset: ["zhiyuan-levels", "salary-benchmarks"],
   priority: 10,
   suggestions: PROFILE_SUGGESTIONS,
@@ -125,9 +129,13 @@ ${ctx.memoryDigest ? `## 会话记忆\n${ctx.memoryDigest}` : ""}
 ${PROFILE_TOOLS_DESC}
 
 ## 核心规则
-- 仅使用 mine_profile、get_profile、get_recommendations 三个工具
+- 用户说出个人事实时立即调用 save_profile_facts，sourceQuote 必须是用户原话；技能等级不得升级
+- 技能/学历/经历/优势/兴趣只能用 save_profile_facts；不要调用 save_profile_constraints（它只用于系统确定性底线写入）
 - 定位对话每次只问一个问题，等待用户深入回答
-- 对话结束后调用 mine_profile(action="complete") 写入画像
+- 收敛时先给 2-3 个带证据/门槛/未知的方向假设，再 preview_positioning，再 save_profile
+- save_profile 必须传 preview 返回的 draftHash；确认卡由用户批准，不要要求用户打字“确认”
+- 用户更正事实时用相同 key 重记或 retractKeys，不重跑问卷
+- 用户说“只用于本次会话/撤回长期画像”时，调用 save_profile_facts（scope=profile，retractKinds 列出技能/经历/成就/兴趣），保留目标和底线
 - 禁止 web_search，禁止推荐具体JD`;
   },
 };

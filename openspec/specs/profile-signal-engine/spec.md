@@ -1,4 +1,8 @@
-## ADDED Requirements
+## Purpose
+
+规定画像信号的采集、融合与持久化边界：用户显式的“不要保存”“仅本次会话使用”必须被尊重，自动更新可预期、可解释且幂等，会话切换不触发模型分析。
+
+## Requirements
 
 ### Requirement: 三层信号融合
 

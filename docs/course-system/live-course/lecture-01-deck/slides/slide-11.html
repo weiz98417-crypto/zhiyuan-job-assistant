@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=1920, height=1080">
+<title>长程底座｜个人记忆治理与多用户后台</title>
+<link rel="stylesheet" href="book-theme.css">
+<style>
+  .s10-grid {
+    flex: 1;
+    display: grid;
+    grid-template-rows: repeat(4, 1fr);
+    gap: 18px;
+    margin-top: 24px;
+  }
+  .s10-row {
+    background: #FFFFFF;
+    border: 1px solid var(--hair);
+    padding: 20px 24px;
+    display: grid;
+    grid-template-columns: 188px 1fr;
+    gap: 20px;
+    align-items: center;
+  }
+  .s10-k {
+    font-family: var(--serif);
+    font-size: 26px;
+    font-weight: 700;
+    color: var(--pine);
+    border-right: 1px solid var(--hair);
+    padding-right: 16px;
+  }
+  .s10-v {
+    font-size: 24px;
+    line-height: 1.44;
+    color: var(--ink);
+  }
+  .s10-admin {
+    flex: 1;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    grid-template-rows: 1fr 1fr;
+    gap: 20px;
+    margin: 24px 24px 0 0;
+  }
+  .s10-acard {
+    background: #FFFFFF;
+    border: 1.5px solid var(--hair);
+    padding: 28px 26px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+  }
+  .s10-acard.dark {
+    background: #1E1B17;
+    color: #FCF9F2;
+    border-color: #1E1B17;
+  }
+  .s10-acard h3 {
+    font-family: var(--serif);
+    font-size: 28px;
+    margin-bottom: 12px;
+    color: var(--ink);
+  }
+  .s10-acard.dark h3 { color: #F3A395; }
+  .s10-acard p {
+    font-size: 24px;
+    line-height: 1.48;
+    color: var(--ink-2);
+  }
+  .s10-acard.dark p { color: #E5DFD5; }
+  .s10-tag {
+    font-size: 18px;
+    font-weight: 700;
+    color: var(--cinnabar);
+    margin-top: 14px;
+  }
+  .s10-acard.dark .s10-tag { color: #8DE0C7; }
+</style>
+</head>
+<body>
+  <section class="book-slide" aria-label="记忆治理与多用户后台">
+    <div class="spread">
+      <div class="page">
+        <header class="page-head">
+          <h1>个人记忆的治理边界</h1>
+        </header>
+
+        <div class="s10-grid">
+          <div class="s10-row">
+            <div class="s10-k">双时间轴账本</div>
+            <p class="s10-v">每条事实记录生效与失效时间，新事实到来时作废旧记录而非涂改覆盖。</p>
+          </div>
+          <div class="s10-row">
+            <div class="s10-k">候选准入制</div>
+            <p class="s10-v">闲聊提取的个人事实先进候选池，用户未确认前绝不参与推荐与决策。</p>
+          </div>
+          <div class="s10-row">
+            <div class="s10-k">显性偏好优先</div>
+            <p class="s10-v">用户本人明确表达的目标与底线，永远覆盖历史简历字段与模型推断。</p>
+          </div>
+          <div class="s10-row">
+            <div class="s10-k">真定向清除</div>
+            <p class="s10-v">清除指定记忆及派生副本，同时阻断原简历或聊天记录再次自动提取。</p>
+          </div>
+        </div>
+      </div>
+
+      <div class="page right">
+        <div class="vert-folio">长程底座与治理</div>
+        <header class="page-head">
+          <h2>多用户安全与生产后台</h2>
+        </header>
+
+        <div class="s10-admin">
+          <article class="s10-acard">
+            <div>
+              <h3>注册审批与账号隔离</h3>
+              <p>所有业务数据严格按账号隔离；无可靠归属的旧浏览器缓存强制隔离，不静默接管。</p>
+            </div>
+            <div class="s10-tag">PostgreSQL 唯一事实源</div>
+          </article>
+
+          <article class="s10-acard">
+            <div>
+              <h3>团队参考简历治理</h3>
+              <p>个人上传的优秀简历默认私有，需管理员审核通过方可供团队检索，且严禁原文照抄。</p>
+            </div>
+            <div class="s10-tag">风格参考 ≠ 履历事实</div>
+          </article>
+
+          <article class="s10-acard">
+            <div>
+              <h3>Run 台账与复盘</h3>
+              <p>记录每次执行的工具尝试、审批决策与恢复预算，支持线上故障定位与样本晋升。</p>
+            </div>
+            <div class="s10-tag">可审计运行证据</div>
+          </article>
+
+          <article class="s10-acard dark">
+            <div>
+              <h3>脱敏元数据 Trace</h3>
+              <p>生产监控仅落模型名、Token、延迟与工具调用链，绝不把简历或对话原文写进 Trace 表。</p>
+            </div>
+            <div class="s10-tag">隐私合规红线</div>
+          </article>
+        </div>
+      </div>
+    </div>
+  </section>
+</body>
+</html>

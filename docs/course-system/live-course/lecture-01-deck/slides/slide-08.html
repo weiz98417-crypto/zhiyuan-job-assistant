@@ -1,0 +1,210 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=1920, height=1080">
+<title>筛选与评估｜岗位发现、JD 评估与投递分析</title>
+<link rel="stylesheet" href="book-theme.css">
+<style>
+  .s07-shot {
+    margin: 22px 0 22px;
+    position: relative;
+    overflow: hidden;
+    cursor: pointer;
+  }
+  .s07-zoom {
+    position: relative;
+    width: 100%;
+    aspect-ratio: 16 / 9;
+    overflow: hidden;
+    transition: transform 0.35s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .s07-zoom img {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: fill;
+  }
+  .s07-spot {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    opacity: 0;
+    transition: opacity 0.28s ease;
+  }
+  .s07-shot.has-spot .s07-spot {
+    opacity: 1;
+  }
+  .s07-spot-box {
+    position: absolute;
+    border: 3px solid var(--cinnabar);
+    box-shadow: 0 0 0 9999px rgba(23, 21, 18, 0.54);
+    border-radius: 4px;
+    transition: left 0.3s ease, top 0.3s ease, width 0.3s ease, height 0.3s ease;
+  }
+  .s07-ag {
+    background: #FFFFFF;
+    border: 1px solid var(--hair);
+    padding: 24px 26px;
+  }
+  .s07-ag h3 {
+    font-family: var(--serif);
+    font-size: 28px;
+    color: var(--ink);
+    margin-bottom: 14px;
+  }
+  .s07-pills {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    margin-bottom: 14px;
+  }
+  .s07-pill {
+    font-size: 20px;
+    font-weight: 700;
+    color: var(--cinnabar);
+    background: var(--cinnabar-soft);
+    padding: 6px 14px;
+    cursor: pointer;
+    border: 1px solid transparent;
+    transition: background 0.16s ease, color 0.16s ease;
+  }
+  .s07-pill:hover, .s07-pill.is-focus {
+    background: var(--cinnabar);
+    color: #FCF9F2;
+  }
+  .s07-ag p {
+    font-size: 24px;
+    line-height: 1.48;
+    color: var(--ink-2);
+  }
+  /* 右页：防污染产品边界 */
+  .s07-rules {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    margin: 24px 24px 0 0;
+  }
+  .s07-rule {
+    background: #FFFFFF;
+    border: 1px solid var(--hair);
+    padding: 26px 28px;
+    cursor: pointer;
+    transition: border-color 0.18s ease, box-shadow 0.18s ease, background 0.18s ease;
+  }
+  .s07-rule:hover, .s07-rule.is-focus {
+    border-color: var(--cinnabar);
+    background: #FFFBF9;
+    box-shadow: 0 8px 22px rgba(168, 56, 40, 0.10);
+  }
+  .s07-eq {
+    font-family: var(--serif);
+    font-size: 30px;
+    font-weight: 700;
+    color: var(--cinnabar);
+    margin-bottom: 12px;
+  }
+  .s07-rule p {
+    font-size: 24px;
+    line-height: 1.5;
+    color: var(--ink);
+  }
+  .s07-sub {
+    margin-top: 10px;
+    font-size: 20px;
+    font-weight: 700;
+    color: var(--pine);
+  }
+</style>
+</head>
+<body>
+  <section class="book-slide" aria-label="岗位发现、JD 评估与投递分析">
+    <div class="spread">
+      <div class="page">
+        <header class="page-head">
+          <h1>JD 深度评估实景</h1>
+        </header>
+
+        <div class="shot-frame s07-shot" id="s08Shot" title="点击复位截图">
+          <div class="s07-zoom" id="s08Zoom">
+            <img src="../assets/desktop-evaluate.png" alt="纸鸢 JD 评估工作台实景截图">
+            <div class="s07-spot"><div class="s07-spot-box" id="s08SpotBox"></div></div>
+          </div>
+        </div>
+
+        <div class="s07-ag">
+          <h3>多端输入，产出 A–G 结构化报告</h3>
+          <div class="s07-pills">
+            <span class="s07-pill" data-spot="26.5,22,20,5.8">文本粘贴</span>
+            <span class="s07-pill" data-spot="26.5,22,20,5.8">链接抓取</span>
+            <span class="s07-pill" data-spot="26.5,22,20,5.8">截图识别</span>
+            <span class="s07-pill" data-spot="26.5,2,14,5.5">薪资基准时效标注</span>
+          </div>
+          <p>薪资基准自带来源、样本量与时间窗，超过 9 个月自动降级为「方向参考」。</p>
+        </div>
+      </div>
+
+      <div class="page right">
+        <div class="vert-folio">筛选与漏斗边界</div>
+        <header class="page-head">
+          <h2>防数据污染的产品边界</h2>
+          <span class="vol-tag">规矩</span>
+        </header>
+
+        <div class="s07-rules">
+          <article class="s07-rule" data-spot="0.5,21,11,11">
+            <div class="s07-eq">岗位机会池 ≠ JD 库</div>
+            <p>多源扫描结果先以规范化原链接强指纹去重入池，仅用户明确保存或评估才进入正式 JD 库。</p>
+            <div class="s07-sub">岗位发现支持周期无人值守「岗位精选」</div>
+          </article>
+
+          <article class="s07-rule" data-spot="26.5,29,58,44">
+            <div class="s07-eq">单份 JD 独立匹配开关</div>
+            <p>用户要求某份 JD「先别对照我的简历」时，约束仅绑定当前 JD，下一份自动恢复默认匹配。</p>
+            <div class="s07-sub">避免一次临时诉求污染长期配置</div>
+          </article>
+
+          <article class="s07-rule" data-spot="0.5,38,11,28">
+            <div class="s07-eq">当前阶段分布 ≠ 历史到达漏斗</div>
+            <p>仅用有真实阶段事件证据的记录重建漏斗，缺少事件的旧记录诚实标注资料不足，绝不倒推。</p>
+            <div class="s07-sub">投递追踪与复盘支持拒信结局回流</div>
+          </article>
+        </div>
+      </div>
+    </div>
+  </section>
+<script>
+(function () {
+  var shot = document.getElementById("s08Shot");
+  var zoom = document.getElementById("s08Zoom");
+  var box = document.getElementById("s08SpotBox");
+  var items = document.querySelectorAll("[data-spot]");
+  var currentEl = null;
+  function clearSpot() {
+    shot.classList.remove("has-spot");
+    zoom.style.transform = "scale(1)";
+    items.forEach(function (n) { n.classList.remove("is-focus"); });
+    currentEl = null;
+  }
+  items.forEach(function (el) {
+    el.addEventListener("click", function () {
+      if (currentEl === el) { clearSpot(); return; }
+      clearSpot();
+      currentEl = el;
+      el.classList.add("is-focus");
+      var p = el.getAttribute("data-spot").split(",").map(Number);
+      box.style.left = p[0] + "%";
+      box.style.top = p[1] + "%";
+      box.style.width = p[2] + "%";
+      box.style.height = p[3] + "%";
+      zoom.style.transformOrigin = (p[0] + p[2] / 2) + "% " + (p[1] + p[3] / 2) + "%";
+      zoom.style.transform = "scale(1.35)";
+      shot.classList.add("has-spot");
+    });
+  });
+  shot.addEventListener("click", clearSpot);
+})();
+</script>
+</body>
+</html>

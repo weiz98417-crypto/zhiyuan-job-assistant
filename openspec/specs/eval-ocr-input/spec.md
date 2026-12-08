@@ -1,4 +1,8 @@
-## ADDED Requirements
+## Purpose
+
+规定截图作为评估输入的接入、OCR 进度展示与多模态模型选择，确保图片内容被真正识别而不是被忽略；调用受白名单与治理约束，失败时保留可诊断字段与用户可读的下一步。
+
+## Requirements
 
 ### Requirement: 截图作为 Phase 0 输入
 

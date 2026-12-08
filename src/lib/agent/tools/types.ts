@@ -163,6 +163,8 @@ export interface ToolOutcome {
   terminalResponse?: (result: ToolResult) => string | undefined;
   /** A successful call pauses the run waiting for the next user turn. */
   waitsForUser?: (result: ToolResult) => boolean;
+  /** The question to show the user when pausing (defaults to no extra text). */
+  waitResponse?: (result: ToolResult) => string | undefined;
   /** Don't feed tool payload back into model context (download-style confirmations). */
   suppressLlmContext?: boolean;
   /** Per-tool instruction appended to the model context after the result. */

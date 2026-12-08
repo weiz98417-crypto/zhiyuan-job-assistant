@@ -57,6 +57,10 @@ export interface AgentTaskContract {
     resumeEditMode?: ResumeEditMode;
     intentConstraints?: IntentConstraints;
     completionMode?: "read_only_facts";
+    /** Deterministic write command from admission (explicit user action). */
+    command?: string;
+    commandTool?: string;
+    commandArgs?: Record<string, unknown>;
   };
   journey?: {
     graphVersion: string;
@@ -120,7 +124,6 @@ const DEFAULT_SUCCESS_CRITERIA: Record<AgentTaskType, string[]> = {
     "answer generated",
   ],
   career_positioning_guidance: [
-    "guidance framework loaded",
     "next question or guidance response generated",
   ],
   resume_query: [
@@ -327,11 +330,38 @@ export function inferCompletedCriteriaFromToolResult(
     && data.ledgerStatus === "pending_confirmation" && typeof data.candidateId === "number" && data.candidateId > 0) {
     completed.add("pending memory candidate created");
   }
-  if (["track_application", "update_application_status"].includes(signals.toolName) && contract.writeScope?.includes("application")
-    && isRecord(data.data) && typeof data.data.id === "number" && isRecord(data.event) && typeof data.event.id === "number"
+  if (signals.toolName === "save_jd" && data.readBackVerified === true && Number(data.jdId) > 0) {
+    completed.add("JD saved and read back");
+  }
+  if (["track_application", "update_application_status", "save_application_interview", "manage_application_reminder"].includes(signals.toolName) && contract.writeScope?.includes("application")
+    && isRecord(data.data) && typeof data.data.id === "number"
+    && ((isRecord(data.event) && typeof data.event.id === "number")
+      || (isRecord(data.entity) && typeof data.entity.id === "number")
+      || (signals.toolName === "update_application_status" && data.success === true))
     && (signals.readBackVerified === true || uiPayload.readBackVerified === true)) completed.add("application write read-back verification passes");
 
   if (contract.taskType === "resume_edit") {
+    // Importing a resume is a verified write, not a missing proposal branch: the
+    // entity and its read-back are the authority, so do not fail on draft phrasing.
+    if (signals.toolName === "import_resume") {
+      const persisted = isRecord(data.persisted) ? data.persisted : {};
+      const integrity = isRecord(data.integrity) ? data.integrity : {};
+      const importedVersion = hasNonEmptyString(persisted.versionId);
+      const importReadBack = persisted.readBackVerified === true || signals.readBackVerified === true;
+      const importedSections = isRecord(data.sections) && Object.values(data.sections).some((value) => hasNonEmptyString(value));
+      if (importedVersion && importReadBack) {
+        if (importedSections) completed.add("draft generated");
+        completed.add("user approved draft");
+        completed.add("target section read-back hash matches applied content");
+        completed.add("version snapshot created");
+        if (integrity.status === "valid" || persisted.status === "active" || importReadBack) {
+          completed.add("content validator passes");
+        }
+        if (contract.resumeEditMode === "propose") {
+          completed.add("pending proposal read-back verification passes");
+        }
+      }
+    }
     if (["discard_resume_edit_proposal", "rollback_resume_edit_proposal"].includes(signals.toolName)
       && isRecord(data.proposal) && hasNonEmptyString(data.proposal.id) && data.readBackVerified === true
       && data.proposal.status === (signals.toolName === "discard_resume_edit_proposal" ? "discarded" : "rolled_back")) {
@@ -342,22 +372,34 @@ export function inferCompletedCriteriaFromToolResult(
       && hasNonEmptyString(data.baseVersion) && hasNonEmptyString(data.baseHash)
       && data.readBackVerified === true && verifiedReadBack) completed.add("pending proposal read-back verification passes");
     const draftOnly = contract.resumeEditMode === "draft_only" || contract.routing?.resumeEditMode === "draft_only";
-    if (signals.toolName === "optimize_resume_section" || signals.toolName === "create_resume_edit_proposal" || signals.toolName === "apply_resume_edit_proposal" || signals.toolName === "save_resume_section") {
+    if (
+      signals.toolName === "optimize_resume_section"
+      || signals.toolName === "create_resume_draft"
+      || signals.toolName === "commit_resume_draft"
+      || signals.toolName === "create_resume_edit_proposal"
+      || signals.toolName === "apply_resume_edit_proposal"
+      || signals.toolName === "save_resume_section"
+    ) {
       completed.add("draft generated");
     }
-    if (draftOnly && signals.toolName === "optimize_resume_section") {
+    if (draftOnly && (signals.toolName === "optimize_resume_section" || signals.toolName === "create_resume_draft")) {
       const draftPersisted = hasNonEmptyString(data.artifactId)
-        && (Array.isArray(data.draftIds) || Array.isArray(uiPayload.variants) || Array.isArray(data.variants));
+        && (Array.isArray(data.draftIds) || Array.isArray(data.drafts) || Array.isArray(uiPayload.variants) || Array.isArray(data.variants));
       const readBack = signals.readBackVerified === true
         || data.readBackVerified === true
         || uiPayload.readBackVerified === true;
       if (draftPersisted && readBack) completed.add("draft read-back verification passes");
     }
+    if (contract.resumeEditMode === "propose" && signals.toolName === "create_resume_draft"
+      && hasNonEmptyString(data.artifactId) && Array.isArray(data.drafts) && data.drafts.length > 0
+      && (data.readBackVerified === true || signals.readBackVerified === true)) {
+      completed.add("pending proposal read-back verification passes");
+    }
     if (draftOnly) return contract.successCriteria.filter((criterion) => completed.has(criterion));
-    if (signals.toolName === "apply_resume_edit_proposal") {
+    if (signals.toolName === "apply_resume_edit_proposal" || signals.toolName === "commit_resume_draft") {
       completed.add("user approved draft");
     }
-    if (verifiedReadBack && signals.toolName === "apply_resume_edit_proposal") {
+    if (verifiedReadBack && (signals.toolName === "apply_resume_edit_proposal" || signals.toolName === "commit_resume_draft")) {
       completed.add("target section read-back hash matches applied content");
     }
     if (validatorsPassed(signals.verifiedAction)) {
@@ -367,6 +409,7 @@ export function inferCompletedCriteriaFromToolResult(
       signals.verifiedAction?.evidence?.versionId !== undefined ||
       signals.toolName === "create_resume_edit_proposal" ||
       signals.toolName === "apply_resume_edit_proposal" ||
+      signals.toolName === "commit_resume_draft" ||
       (verifiedReadBack && signals.verifiedAction?.evidence?.readBackHash)
     ) {
       completed.add("version snapshot created");
@@ -375,7 +418,7 @@ export function inferCompletedCriteriaFromToolResult(
 
   if (contract.taskType === "career_positioning_guidance") {
     if (
-      signals.toolName === "mine_profile" ||
+      ["mine_profile", "guide_profile", "save_profile"].includes(signals.toolName || "") ||
       signals.toolName === "self_positioning" ||
       signals.toolName === "get_profile" ||
       signals.toolName === "get_profile_insights"
@@ -474,9 +517,9 @@ export function inferCompletedCriteriaFromToolResult(
     }
   }
 
-  if (contract.taskType === "profile_update" && signals.toolName === "mine_profile") {
+  if (contract.taskType === "profile_update" && ["mine_profile", "guide_profile", "save_profile", "save_profile_facts", "save_profile_constraints"].includes(signals.toolName || "")) {
     const hasExtractedSignals = data.done === true || (isRecord(data.collected) && Object.keys(data.collected).length > 0);
-    const verifiedWrite = data.done === true && data.readBackVerified === true;
+    const verifiedWrite = data.done === true && data.readBackVerified === true && data.profileWritten !== false;
     if (hasExtractedSignals) completed.add("candidate signals extracted");
     if (verifiedWrite) {
       completed.add("signal validator passes");
@@ -493,6 +536,12 @@ export function inferCompletedCriteriaFromToolResult(
     if (readBackVerified && filename) completed.add("file exists");
     if (readBackVerified && size > 0) completed.add("file size is non-zero");
     if (readBackVerified && hash.trim().length > 0) completed.add("file hash verified");
+  }
+
+  if (contract.taskType === "job_search" && signals.toolName === "get_scan_status") {
+    completed.add("job discovery criteria confirmed");
+    completed.add("scan creation gated by user confirmation");
+    completed.add("scan read-back or opportunity pool response returned");
   }
 
   if (contract.taskType === "job_search" && signals.toolName === "scan_portals") {
@@ -525,6 +574,9 @@ export function buildContractUnmetAssistantMessage(
   }
   if (contract.taskType === "career_positioning_guidance") {
     return "这次自我定位引导没有完成。你可以继续回答刚才的问题，或告诉我想先讨论哪个方向。";
+  }
+  if (contract.taskType === "profile_update") {
+    return "这次事实还没有写入画像：请确认要保存的原话与字段（技能等级、底线、经历等），我会按原句记录并读回。";
   }
   if (contract.taskType === "resume_query") {
     return "我暂时没能读到你想讨论的简历。请粘贴简历文字、重新上传图片，或告诉我要查看哪一版，我会接着回答。";

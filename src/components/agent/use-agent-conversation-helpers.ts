@@ -60,6 +60,8 @@ export type ActiveRunNotice = {
   id: string;
   conversationId: number | null;
   taskType: string;
+  /** The contract's task type, which may be refined by the worker's intent envelope. */
+  contractTaskType?: string;
   agentId: string;
   status: string;
   createdAt?: string;
@@ -84,6 +86,20 @@ export const NON_TERMINAL_DURABLE_RUN_STATUSES = new Set([
   "paused",
 ]);
 export const TERMINAL_DURABLE_RUN_STATUSES = new Set(["succeeded", "failed", "cancelled"]);
+
+/**
+ * Update the message carrying this stable item id in place. Streaming text can
+ * arrive after a tool card was appended, so replacing "the last assistant
+ * message" is not enough and would duplicate the runtime id.
+ */
+export function upsertMessageById(messages: AgentMessage[], message: AgentMessage): AgentMessage[] {
+  if (!message.itemId) return [...messages, message];
+  const index = messages.findIndex((candidate) => candidate.itemId === message.itemId);
+  if (index < 0) return [...messages, message];
+  const next = [...messages];
+  next[index] = message;
+  return next;
+}
 
 export const HANDOFF_CONSUMED_STORAGE_KEY = "agent:consumed-handoffs:v1";
 
@@ -163,6 +179,7 @@ export function activeNoticeFromRun(run: AgentRunSnapshot): ActiveRunNotice {
     id: run.id,
     conversationId: run.conversationId,
     taskType: run.taskType,
+    contractTaskType: typeof contract.taskType === "string" ? contract.taskType : undefined,
     agentId: run.agentId,
     status: run.status,
     createdAt: run.createdAt,
@@ -174,36 +191,50 @@ export function activeNoticeFromRun(run: AgentRunSnapshot): ActiveRunNotice {
 }
 
 
-export async function extractReadOnlyPdfContext(attachments: string[]): Promise<{
+const READ_ONLY_DOCUMENT_EXTENSIONS: Record<string, string> = {
+  "application/pdf": "pdf",
+  "application/vnd.openxmlformats-officedocument.wordprocessingml.document": "docx",
+  "text/plain": "txt",
+  "text/markdown": "md",
+  "text/x-markdown": "md",
+};
+
+export async function extractReadOnlyDocumentContext(attachments: string[]): Promise<{
   context: string;
-  pdfCount: number;
+  documentCount: number;
   readableCount: number;
 }> {
   let context = "";
-  let pdfCount = 0;
+  let documentCount = 0;
   let readableCount = 0;
   for (const dataUri of attachments) {
-    if (!dataUri.startsWith("data:application/pdf")) continue;
-    pdfCount += 1;
+    const separator = dataUri.indexOf(";");
+    const mediaType = dataUri.startsWith("data:") && separator > 5 ? dataUri.slice(5, separator) : "";
+    const ext = READ_ONLY_DOCUMENT_EXTENSIONS[mediaType];
+    if (!ext) continue;
+    documentCount += 1;
     try {
       const fileResponse = await fetch(dataUri);
       const formData = new FormData();
-      formData.append("file", await fileResponse.blob(), "resume.pdf");
-      // 0.11.0-A: a hung PDF extraction must not stall the whole turn.
+      formData.append("file", await fileResponse.blob(), `attachment.${ext}`);
+      // 0.11.0-A: a hung document extraction must not stall the whole turn.
       const response = await fetch("/api/agent/document-extract", { method: "POST", body: formData, signal: AbortSignal.timeout(30_000) });
       const payload = await response.json().catch(() => ({}));
       if (response.ok && payload.success && typeof payload.data?.text === "string" && payload.data.text.trim()) {
         readableCount += 1;
-        context += "\n\n---\n已读取的 PDF 文本（仅用于本次分析，不会自动保存）：\n" + payload.data.text;
+        context += "\n\n---\n已读取的文档文本（仅用于本次分析，不会自动保存）：\n" + payload.data.text;
       } else {
-        context += "\n\n---\n这份 PDF 暂时无法读取文本；请在当前对话粘贴简历文字后继续，我不会修改或保存简历。\n";
+        context += "\n\n---\n这份文件暂时无法读取文本；请在当前对话粘贴正文后继续，我不会修改或保存简历。\n";
       }
     } catch {
-      context += "\n\n---\n这份 PDF 暂时无法读取文本；请在当前对话粘贴简历文字后继续，我不会修改或保存简历。\n";
+      context += "\n\n---\n这份文件暂时无法读取文本；请在当前对话粘贴正文后继续，我不会修改或保存简历。\n";
     }
   }
-  return { context, pdfCount, readableCount };
+  return { context, documentCount, readableCount };
 }
+
+/** @deprecated use extractReadOnlyDocumentContext */
+export const extractReadOnlyPdfContext = extractReadOnlyDocumentContext;
 
 export function userFacingAgentRunError(error: unknown): string {
   if (error instanceof DurableRunOwnershipUnknownError) {

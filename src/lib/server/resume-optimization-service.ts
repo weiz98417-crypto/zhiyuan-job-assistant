@@ -63,7 +63,7 @@ export async function optimizeResumeSectionForAgent(
   const active = parseObject(parseObject(cvData.versions)[activeVersion]);
   const sections = arrayValue(active.sections).map(parseSection).filter(Boolean) as Array<{ id: string; content: string }>;
   if (!activeVersion || sections.length === 0) {
-    throw new ResumeOptimizationInputError("CV 数据为空，请先导入或填写简历");
+    throw new ResumeOptimizationInputError("当前简历为空，无法优化已有正文；请先在对话里逐段采集基本信息、教育、经历、项目与技能，生成零起点草稿");
   }
   const fullCV = Object.fromEntries(sections.map((section) => [section.id, section.content]));
   const sectionContent = fullCV[input.sectionId] || "";
@@ -207,50 +207,93 @@ export async function optimizeResumeSectionForAgent(
   }
 
   // 软门：faithfulness/hallucination（Spec 15 评分器推进生产 verify 位）。
-  // veto（编造数组非空）→ 淘汰；低分无 veto → 降级「仅供参考」提案。
-  const factualityByContent = new Map<string, { advisory: boolean; faithfulnessScore?: number; advisoryReason?: string }>();
-  const scoringCandidates = candidateVariants.slice(0, 3); // 通常 2-3 个方案；上限防判官成本失控
-  for (const variant of scoringCandidates) {
-    const content = stringValue(variant.content);
-    try {
-      const quality = await scoreAgentOutput({
-        taskType: "resume_edit",
-        output: content,
-        sourceMaterials: factualitySources.map((source) => source || "").filter(Boolean),
-        request: stringValue(input.instruction) || undefined,
-      }, options.qualityComplete ? { complete: options.qualityComplete } : {});
-      const vetoed = quality.hardVetoes.length > 0;
-      // Spec 15 语义：blocking 任务低分不进 qualityWarnings（那是 advisory 任务的信号），
-      // 生产软门直接用合并分对阈值判定（ADR-0041：低分降级「仅供参考」，不阻断）。
-      const lowScore = !vetoed && quality.score < BLOCKING_SCORE_THRESHOLD;
-      factualityByContent.set(stableResumeHash(content), {
-        advisory: lowScore,
-        faithfulnessScore: quality.score,
-        advisoryReason: vetoed
-          ? `编造判定：${quality.hardVetoes.join(",")}`
-          : lowScore
-            ? `忠实度评分 ${quality.score} 低于阈值`
-            : undefined,
-      });
-    } catch {
-      // 判官不可用不阻塞主链路（软门语义）；无记录 = 未评分
+  // 并行评估，veto（编造数组非空）→ 若全部淘汰则带具体缺口反馈重试一次（低温度保守改写）；
+  // 低分无 veto → 降级「仅供参考」提案。
+  type FactualityEntry = { advisory: boolean; faithfulnessScore?: number; advisoryReason?: string; vetoDetails?: string[] };
+  const factualityByContent = new Map<string, FactualityEntry>();
+  const scoreVariantsParallel = async (variants: Array<Record<string, unknown>>) => {
+    const scoringCandidates = variants.slice(0, 3); // 通常 2-3 个方案；上限防判官成本失控
+    await Promise.all(scoringCandidates.map(async (variant) => {
+      const content = stringValue(variant.content);
+      const hash = stableResumeHash(content);
+      if (factualityByContent.has(hash)) return;
+      try {
+        const quality = await scoreAgentOutput({
+          taskType: "resume_edit",
+          output: content,
+          sourceMaterials: factualitySources.map((source) => source || "").filter(Boolean),
+          request: stringValue(input.instruction) || undefined,
+        }, options.qualityComplete ? { complete: options.qualityComplete } : {});
+        const vetoed = quality.hardVetoes.length > 0;
+        const lowScore = !vetoed && quality.score < BLOCKING_SCORE_THRESHOLD;
+        const detailSummary = quality.vetoDetails?.length ? `（${quality.vetoDetails.slice(0, 3).join("；")}）` : "";
+        factualityByContent.set(hash, {
+          advisory: lowScore,
+          faithfulnessScore: quality.score,
+          vetoDetails: quality.vetoDetails,
+          advisoryReason: vetoed
+            ? `编造判定：${quality.hardVetoes.join(",")}${detailSummary}`
+            : lowScore
+              ? `忠实度评分 ${quality.score} 低于阈值`
+              : undefined,
+        });
+      } catch {
+        // 判官不可用不阻塞主链路（软门语义）；无记录 = 未评分
+      }
+    }));
+  };
+
+  await scoreVariantsParallel(candidateVariants);
+  const isVetoedVariant = (variant: Record<string, unknown>) => {
+    const factuality = factualityByContent.get(stableResumeHash(stringValue(variant.content)));
+    return Boolean(factuality?.advisoryReason?.startsWith("编造判定"));
+  };
+  let survivingVariants = candidateVariants.filter((variant) => !isVetoedVariant(variant));
+
+  // 若全部方案均被忠实度软门淘汰，带具体缺口清单重试 1 次（保守忠实模式）
+  if (survivingVariants.length === 0) {
+    const vetoDetails = [...new Set(
+      [...factualityByContent.values()].flatMap((entry) => entry.vetoDetails || []),
+    )].slice(0, 8);
+    const feedback = vetoDetails.length > 0
+      ? `上一版方案未通过事实忠实度校验，以下表述在原简历中缺少证据：\n- ${vetoDetails.join("\n- ")}\n\n请重新生成更保守的改写方案：只保留原简历与用户已确认事实，严禁新增任何原文没有的工具、方法、技能熟练度或数字；确有缺口处仅可保守表达或标注「[待补]」。`
+      : "上一版方案未通过事实忠实度校验。请重新生成更保守的改写方案：只保留原简历与用户已确认事实，严禁新增任何原文没有的工具、方法、技能熟练度或数字。";
+    const retryResponse = await requestResumeOptimizationModel({
+      fast: false,
+      messages: [
+        { role: "system", content: prompt },
+        { role: "user", content: `请优化 ${input.sectionId}，生成改写方案并严格返回 JSON。\n\n${feedback}` },
+      ],
+      temperature: 0.2,
+      maxTokens: 8000,
+      signal: options.signal,
+    });
+    const retryPayload = await retryResponse.json() as { choices?: Array<{ message?: { content?: string } }> };
+    const retryParsed = parseModelJson(retryPayload.choices?.[0]?.message?.content || "{}");
+    const retryVariants = arrayValue(retryParsed.variants)
+      .slice(0, 3)
+      .map(parseObject)
+      .filter((variant) => stringValue(variant.content) && provenanceOf(stringValue(variant.content)).ok);
+    if (retryVariants.length > 0) {
+      await scoreVariantsParallel(retryVariants);
+      survivingVariants = retryVariants.filter((variant) => !isVetoedVariant(variant));
     }
   }
-  // veto（编造数组非空）→ 淘汰该方案；低分无 veto → 保留但降级「仅供参考」。
+
   // 判官配额外（第 4-6 个方案）不裸进草稿：强制降级「仅供参考」（P1-1）
-  for (const variant of candidateVariants) {
+  for (const variant of survivingVariants) {
     const contentHash = stableResumeHash(stringValue(variant.content));
     if (!factualityByContent.has(contentHash)) {
       factualityByContent.set(contentHash, { advisory: true, advisoryReason: "判官评分配额外，未评分——按仅供参考处理" });
     }
   }
-  const survivingVariants = candidateVariants.filter((variant) => {
-    const factuality = factualityByContent.get(stableResumeHash(stringValue(variant.content)));
-    return !factuality || !factuality.advisoryReason?.startsWith("编造判定");
-  });
   if (survivingVariants.length === 0) {
-    const reasons = [...factualityByContent.values()].map((entry) => entry.advisoryReason).filter(Boolean).join("；");
-    throw new ResumeOptimizationInputError(`产物未通过忠实度校验（重试后仍失败），${input.sectionId} 保持原文未改动。${reasons}`);
+    const details = [...new Set(
+      [...factualityByContent.values()].flatMap((entry) => entry.vetoDetails || []),
+    )].slice(0, 6);
+    const reasons = [...new Set([...factualityByContent.values()].map((entry) => entry.advisoryReason).filter(Boolean))].join("；");
+    const detailSuffix = details.length > 0 ? `具体证据缺口：${details.join("；")}。请补充真实材料，或告知按保守表达继续。` : reasons;
+    throw new ResumeOptimizationInputError(`产物未通过忠实度校验（重试 1 次后仍失败），${input.sectionId} 保持原文未改动。${detailSuffix}`);
   }
   candidateVariants = survivingVariants;
 

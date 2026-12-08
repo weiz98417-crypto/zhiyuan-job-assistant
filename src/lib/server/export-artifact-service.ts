@@ -56,8 +56,19 @@ export async function createExportArtifact(
   const baseName = sanitizeFilename(input.filename);
   if (!baseName) throw new Error("filename is invalid");
   const format = normalizeFormat(input.format);
+  if (format === "pdf") {
+    const isAlreadyHtml = /^\s*<(!DOCTYPE|html|head|body)/i.test(content.trim());
+    const html = isAlreadyHtml ? content : wrapPrintableHtml(baseName, markdownToSafeHtml(content));
+    const pdfBytes = await renderHtmlToPdf(html);
+    return createBinaryExportArtifact(principal, {
+      bytes: pdfBytes,
+      filename: `${baseName}.pdf`,
+      format: "pdf",
+      contentType: "application/pdf",
+    }, options);
+  }
   const rendered = format === "html"
-    ? wrapHtml(baseName, markdownToSafeHtml(content))
+    ? wrapPrintableHtml(baseName, markdownToSafeHtml(content))
     : content;
   const bytes = Buffer.from(rendered, "utf8");
   const filename = `${baseName}.${format}`;
@@ -165,7 +176,8 @@ function artifactMetadataPath(rootDir: string, artifactId: string): string {
 }
 
 function normalizeFormat(value?: string): ExportArtifactFormat {
-  return value === "html" || value === "txt" ? value : "md";
+  if (value === "pdf" || value === "html" || value === "txt") return value;
+  return "md";
 }
 
 function sanitizeFilename(value: string): string {
@@ -183,8 +195,48 @@ function hash(bytes: Buffer): string {
   return createHash("sha256").update(bytes).digest("hex");
 }
 
-function wrapHtml(title: string, body: string): string {
-  return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>${escapeHtml(title)}</title></head><body>${body}</body></html>`;
+async function renderHtmlToPdf(html: string): Promise<Buffer> {
+  const { chromium } = await import("playwright");
+  const { findChromiumOptional } = await import("@/lib/server/chromium");
+  const executablePath = findChromiumOptional();
+  const browser = await chromium.launch({
+    headless: true,
+    ...(executablePath ? { executablePath } : {}),
+    args: ["--no-sandbox", "--disable-gpu", "--disable-setuid-sandbox"],
+  });
+  try {
+    const page = await browser.newPage();
+    await page.setContent(html, { waitUntil: "load", timeout: 30_000 });
+    await Promise.race([
+      page.evaluate(() => document.fonts.ready),
+      new Promise((resolve) => setTimeout(resolve, 3_000)),
+    ]);
+    return Buffer.from(await page.pdf({
+      format: "A4",
+      margin: { top: "14mm", right: "14mm", bottom: "14mm", left: "14mm" },
+      printBackground: true,
+      displayHeaderFooter: false,
+    }));
+  } finally {
+    await browser.close();
+  }
+}
+
+function wrapPrintableHtml(title: string, body: string): string {
+  return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>${escapeHtml(title)}</title><style>
+    body { font-family: "Microsoft YaHei","PingFang SC","Noto Sans SC",sans-serif; max-width: 780px; margin: 0 auto; padding: 20px 24px; color: #1f2937; font-size: 13px; line-height: 1.65; }
+    h1 { font-size: 20px; margin: 0 0 8px; padding-bottom: 6px; border-bottom: 2px solid #2563eb; color: #111827; }
+    h2 { font-size: 15px; margin: 18px 0 8px; padding-bottom: 4px; border-bottom: 1px solid #e5e7eb; color: #1e3a8a; }
+    h3 { font-size: 13.5px; margin: 12px 0 4px; color: #111827; }
+    p { margin: 4px 0 8px; }
+    ul, ol { margin: 4px 0 10px; padding-left: 20px; }
+    li { margin: 3px 0; }
+    hr { border: none; border-top: 1px solid #e5e7eb; margin: 14px 0; }
+    table { border-collapse: collapse; width: 100%; margin: 10px 0; font-size: 12px; }
+    th, td { border: 1px solid #d1d5db; padding: 6px 8px; text-align: left; }
+    th { background: #f3f4f6; font-weight: 600; }
+    @media print { body { padding: 0; } }
+  </style></head><body>${body}</body></html>`;
 }
 
 function escapeHtml(value: string): string {

@@ -370,7 +370,7 @@ function baseSignalContent(input: {
   };
 }
 
-function canonicalSkillName(raw: string): string {
+export function canonicalSkillName(raw: string): string {
   const cleaned = cleanText(raw)
     .replace(/^(熟悉|掌握|理解|负责|主导|参与|协助|具备|拥有|有|会|做过)/, "")
     .replace(/(经验|能力|相关经验|项目经验)$/g, "")
@@ -714,7 +714,7 @@ export function sanitizeProfileSkills(skills: ProfileSkill[], preserveManual = t
     const next: ProfileSkill = {
       ...skill,
       name: normalized.skill,
-      proficiency: Math.max(0, Math.min(100, Math.round(skill.proficiency || normalized.confidence * 100))),
+      proficiency: Math.max(0, Math.min(100, Math.round(skill.proficiency ?? normalized.confidence * 100))),
       evidence,
       source: skill.source || normalized.source,
     };

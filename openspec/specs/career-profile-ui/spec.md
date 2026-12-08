@@ -1,4 +1,8 @@
-## ADDED Requirements
+## Purpose
+
+规定画像页的展示结构、技能雷达与缺口清单，确保页面呈现与画像数据一致且可编辑；页面状态以服务端数据为准，空态与失败态分开表达。
+
+## Requirements
 
 ### Requirement: 求职画像页面
 

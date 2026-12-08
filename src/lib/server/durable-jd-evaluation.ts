@@ -101,9 +101,15 @@ export async function runDurableJDEvaluation(
       ? Promise.resolve("")
       : adapters.getResumeText(principal, input.cvVersion),
     matchResume
-      ? adapters.getMemoryContext(principal, `${resolved.company}\n${resolved.jdText.slice(0, 1200)}`).catch(() => "")
+      ? adapters.getMemoryContext(principal, `${resolved.company}\n${resolved.jdText.slice(0, 1200)}`).catch((error: unknown) => {
+          console.warn("[jd-eval] memory context unavailable; continuing without it", error);
+          return "";
+        })
       : Promise.resolve(""),
-    adapters.scanRisks(resolved.jdText).catch(() => []),
+    adapters.scanRisks(resolved.jdText).catch((error: unknown) => {
+      console.warn("[jd-eval] risk scan unavailable; continuing without risks", error);
+      return [];
+    }),
   ]);
   const source = typeof resumeEvidence === "string"
     ? { text: resumeEvidence, versionId: input.cvVersion || "", contentHash: stableContentHash(resumeEvidence) }

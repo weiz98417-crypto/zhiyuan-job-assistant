@@ -1,0 +1,179 @@
+/**
+ * save_profile_constraints（C23 / 4.5）：用户明确要求“把底线保存到画像”时，
+ * 把城市、薪资下限/周期、雇佣形式与排除项作为事实写入账本并读回。
+ *
+ * 这是 save_profile_facts 的确定性适配器：解析仍由服务端完成，写入只走事实账本。
+ */
+import type { ToolDefinition, ToolResult, ToolExecutionContext } from "../types";
+import { extractJobDiscoveryConditions, keywordList } from "@/lib/job-discovery-criteria";
+import { detectNegatedWriteIntent } from "@/lib/agent/write-intent";
+import { loadProfileSignalCaptureContext } from "@/lib/server/profile-signal-capture-context";
+import { withAgentPersonalWrite } from "@/lib/server/agent-capture-scope";
+import { ProfileFactError, recordProfileFacts } from "@/lib/server/profile-fact-service";
+import type { ProfileFactInput } from "@/lib/agent/profile-facts";
+
+function parseSalaryFloor(text: string): number | null {
+  const match = text.match(/(?:底线|最低|不低于|至少|不少于)\s*(?:月薪|年薪|薪资)?\s*(\d+(?:\.\d+)?)\s*([kK千万])?/);
+  if (!match) return null;
+  const amount = Number(match[1]);
+  const unit = match[2];
+  const multiplier = unit === "万" ? 10_000 : unit === "千" || /k/i.test(unit || "") ? 1_000 : 1;
+  const value = Math.round(amount * multiplier);
+  return Number.isFinite(value) && value > 0 ? value : null;
+}
+
+interface ParsedConstraints {
+  city?: string;
+  salaryMin?: number | null;
+  salaryPeriod?: "month" | "year";
+  employmentType?: string;
+  excluded: string[];
+}
+
+function parseConstraints(text: string): ParsedConstraints {
+  const conditions = extractJobDiscoveryConditions(text);
+  const excluded = keywordList(conditions.excludeKeywords)
+    .flatMap((entry) => entry.split(/[/／|、]/))
+    .map((entry) => entry.trim())
+    .filter(Boolean);
+  const employmentForm = conditions.employmentForm;
+  const employmentType = employmentForm === "full_time" ? "全职"
+    : employmentForm === "contract" ? "合同制"
+      : employmentForm === "intern" ? "实习" : "";
+  const period = conditions.salary?.period;
+  return {
+    city: conditions.location?.trim() || undefined,
+    salaryMin: conditions.salary?.min ?? parseSalaryFloor(text),
+    salaryPeriod: period === "year" ? "year" : period === "month" ? "month" : undefined,
+    employmentType: employmentType || undefined,
+    excluded,
+  };
+}
+
+function toFacts(parsed: ParsedConstraints, sourceQuote: string): ProfileFactInput[] {
+  const facts: ProfileFactInput[] = [];
+  if (parsed.city) {
+    facts.push({ kind: "constraint", sourceQuote, detail: { field: "city", value: parsed.city } });
+  }
+  if (parsed.salaryMin !== null && parsed.salaryMin !== undefined) {
+    facts.push({
+      kind: "constraint", sourceQuote,
+      detail: { field: "salary_min", value: parsed.salaryMin, period: parsed.salaryPeriod || "month", currency: "CNY" },
+    });
+  }
+  if (parsed.employmentType) {
+    facts.push({ kind: "constraint", sourceQuote, detail: { field: "employment_type", value: parsed.employmentType } });
+  }
+  for (const item of parsed.excluded) {
+    facts.push({ kind: "constraint", sourceQuote, detail: { field: "deal_breaker", value: item } });
+  }
+  return facts;
+}
+
+async function handler(params: Record<string, unknown>, context?: ToolExecutionContext): Promise<ToolResult> {
+  if (!context) {
+    return { success: false, data: null, error: "保存画像须由 Worker 使用当前会话执行", errorCategory: "policy_denied", recoverable: false };
+  }
+  if (!context.conversationId) {
+    return { success: false, data: null, error: "请提供当前定位来源会话", errorCategory: "need_user_input", recoverable: false };
+  }
+  const requestId = context.captureRequestId || context.requestId;
+  if (!requestId) {
+    return { success: false, data: null, error: "缺少当前输入标识，无法核对原文", errorCategory: "need_user_input", recoverable: false };
+  }
+  const loaded = await loadProfileSignalCaptureContext(
+    context.principal.userId, context.conversationId, context.runId, requestId,
+  ).catch(() => null);
+  const currentText = (typeof params.text === "string" && params.text.trim()) || loaded?.content || "";
+  if (detectNegatedWriteIntent(currentText) === "profile") {
+    return {
+      success: false, data: null,
+      error: "本轮用户明确要求不要写入画像；请只做读取和说明，不要保存任何内容。",
+      errorCategory: "policy_denied", recoverable: false,
+    };
+  }
+  if (!currentText.trim()) {
+    return { success: false, data: null, error: "没有找到包含求职底线的当前用户原文", errorCategory: "need_user_input", recoverable: false };
+  }
+  let sourceQuote = currentText.trim();
+  let facts = toFacts(parseConstraints(currentText), sourceQuote);
+  if (!facts.length && loaded) {
+    // “确认保存”本身不含条件：复用最近一次明确陈述的原文与条件。
+    for (const prior of [...loaded.priorUserContent].reverse()) {
+      const candidate = toFacts(parseConstraints(prior), prior.trim());
+      if (candidate.length) {
+        facts = candidate;
+        sourceQuote = prior.trim();
+        break;
+      }
+    }
+  }
+  if (!facts.length) {
+    return {
+      success: false, data: null,
+      error: "没有识别到城市/薪资/工作制/排除项；技能、学历、经历等个人事实请用 save_profile_facts 按用户原话记录。",
+      errorCategory: "need_user_input", recoverable: false,
+    };
+  }
+  try {
+    const denied: ToolResult = {
+      success: false, data: null,
+      error: "当前会话不允许写入画像，未保存任何内容",
+      errorCategory: "policy_denied", recoverable: false,
+    };
+    const result = await withAgentPersonalWrite(
+      context.principal.userId,
+      "profile",
+      () => recordProfileFacts(context.principal, {
+        conversationId: context.conversationId!,
+        facts,
+        scope: "profile",
+      }),
+      () => null,
+    );
+    if (!result) return denied;
+    const saved = result.facts;
+    const summary = `已记录求职底线：${saved.map((fact) => fact.statement).join("；")}。`;
+    return {
+      success: true,
+      data: {
+        done: true,
+        readBackVerified: true,
+        summary,
+        facts: saved.map((fact) => ({ id: fact.id, key: fact.key, statement: fact.statement, sourceQuote: fact.sourceQuote })),
+      },
+      llmSummary: summary,
+      uiPayload: {
+        type: "profile_constraints_saved",
+        readBackVerified: true,
+        facts: saved.map((fact) => ({ id: fact.id, key: fact.key, statement: fact.statement, sourceQuote: fact.sourceQuote })),
+        summary,
+      },
+    };
+  } catch (error) {
+    const profileError = error instanceof ProfileFactError ? error : null;
+    return {
+      success: false, data: null,
+      error: error instanceof Error ? error.message : String(error),
+      errorCategory: profileError?.category || "permanent",
+      recoverable: profileError?.category === "need_user_input",
+    };
+  }
+}
+
+export const saveProfileConstraints: ToolDefinition = {
+  name: "save_profile_constraints",
+  outcome: {
+    terminal: true,
+    terminalResponse: (result: ToolResult) => (result.data as { summary?: string } | null)?.summary,
+  },
+  description: "把用户明确陈述的求职底线（城市、薪资下限与周期、雇佣形式、排除项）写入画像并读回。用户说“保存到画像/记住我的底线”时调用。",
+  parameters: {
+    text: { type: "string", required: false, description: "用户原文；省略时使用当前会话的已接收输入" },
+  },
+  category: "action",
+  handler,
+  formatResult: (result: ToolResult) => result.success
+    ? String((result.data as { summary?: string } | null)?.summary || "求职底线已保存并读回。")
+    : `保存求职底线失败: ${result.error}`,
+};

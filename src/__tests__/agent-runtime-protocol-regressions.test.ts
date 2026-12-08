@@ -152,6 +152,24 @@ describe("agent runtime protocol regressions", () => {
     expect(assembler.snapshot()).toEqual([]);
   });
 
+  it("keeps consecutive resumed turns in separate assistant text items", () => {
+    const assembler = new AgentItemAssembler("run:run-2");
+    const turnOne = accumulateDurableTextEvent({
+      assembler, runId: "run-2", sequence: 3,
+      event: projectDurableUiEvent({ type: "text", content: "上一轮的问题？" }),
+      currentText: "", itemId: "run:run-2:assistant:1",
+    });
+    const turnTwo = accumulateDurableTextEvent({
+      assembler, runId: "run-2", sequence: 9,
+      event: projectDurableUiEvent({ type: "text", content: "这一轮的新问题？" }),
+      currentText: "", itemId: "run:run-2:assistant:7",
+    });
+    expect(turnOne?.content).toBe("上一轮的问题？");
+    expect(turnTwo?.content).toBe("这一轮的新问题？");
+    expect(turnTwo?.itemId).not.toBe(turnOne?.itemId);
+    expect(assembler.snapshot().map((item) => item.content)).toEqual(["上一轮的问题？", "这一轮的新问题？"]);
+  });
+
   it("does not surface a DSML protocol when chunks arrive split across stream events", () => {
     const assembler = new AgentItemAssembler("run:split");
     const chunks = [

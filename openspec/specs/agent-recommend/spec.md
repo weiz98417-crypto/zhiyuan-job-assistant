@@ -1,4 +1,8 @@
-## ADDED Requirements
+## Purpose
+
+规定 Agent 推荐引擎的候选来源、排序依据与解释方式，确保推荐结果能对应到用户画像与岗位条件，而不是泛化建议。
+
+## Requirements
 
 ### Requirement: Agent 推荐引擎
 

@@ -729,6 +729,7 @@ export interface ProfilePreferences {
   industry: Record<string, number>;
   workStyle: Record<string, number>;
   salaryTarget: { min: number; max: number | null };
+  city?: string;
 }
 
 export interface SkillGapItem {

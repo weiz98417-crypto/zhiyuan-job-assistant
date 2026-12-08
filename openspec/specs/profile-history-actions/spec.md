@@ -1,4 +1,8 @@
-## ADDED Requirements
+## Purpose
+
+规定历史记录查看、一键还原与还原后锁定保护，确保还原可追责且不被后续写入覆盖；调用受白名单与治理约束，失败时保留可诊断字段与用户可读的下一步。
+
+## Requirements
 
 ### Requirement: 历史记录详情查看
 

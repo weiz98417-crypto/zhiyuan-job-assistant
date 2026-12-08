@@ -1,0 +1,522 @@
+import { createHash } from "node:crypto";
+import { getDataRepositories } from "@/lib/data-repositories";
+import { withPostgresClient } from "@/lib/postgres";
+import { loadExecutionConversation } from "@/lib/agent/runtime/execution-session-service";
+import { parseCareerPositioningScene, scopeCareerPositioningMessages } from "@/lib/agent/career-positioning-result";
+import {
+  activeDraftFacts,
+  factToSkill,
+  mergeDraftFacts,
+  validateProfileFact,
+  type PositioningFactTurn,
+  type ProfileFactInput,
+  type ProfileFactRecord,
+} from "@/lib/agent/profile-facts";
+import { recordEpisode, recordFact, upsertProfileBlock } from "@/lib/memory/fact-ledger";
+import { sanitizeDealBreakers, sanitizeProfileSkills } from "@/lib/profile-skill-quality";
+import { resolveProfileSignalCapturePolicy } from "@/lib/agent/profile-signal-capture-policy";
+import type { ProfileSkill } from "@/types";
+
+export type ProfileFactScope = "session" | "profile";
+
+export interface PositioningDirectionInput {
+  summary: string;
+  targetRoles: Array<{ role: string; level?: string; factRefs?: Array<{ key: string; sourceQuote: string }> }>;
+  alternatives?: Array<{ role: string; reason?: string; factRefs?: Array<{ key: string; sourceQuote: string }> }>;
+  excluded?: Array<{ role: string; reason?: string; factRefs?: Array<{ key: string; sourceQuote: string }> }>;
+  unknowns?: string[];
+  nextActions?: string[];
+}
+
+export interface PositioningPreview extends PositioningDirectionInput {
+  hash: string;
+  factIds: string[];
+  createdAt: string;
+}
+
+export interface PositioningDraft {
+  version: 1;
+  sceneStartTurnId?: string;
+  facts: ProfileFactRecord[];
+  preview?: PositioningPreview;
+  committedHash?: string;
+  updatedAt: string;
+}
+
+export class ProfileFactError extends Error {
+  constructor(message: string, readonly category: "need_user_input" | "policy_denied" | "permanent" = "need_user_input") {
+    super(message);
+    this.name = "ProfileFactError";
+  }
+}
+
+interface Principal { userId: string }
+
+function parseObject(value: unknown): Record<string, unknown> {
+  const parsed = typeof value === "string" ? JSON.parse(value) : value;
+  return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed as Record<string, unknown> : {};
+}
+
+function parseArray(value: unknown): unknown[] {
+  const parsed = typeof value === "string" ? JSON.parse(value) : value;
+  return Array.isArray(parsed) ? parsed : [];
+}
+
+function canonical(value: unknown): string {
+  return JSON.stringify(value, (_key, item) => item && typeof item === "object" && !Array.isArray(item)
+    ? Object.fromEntries(Object.entries(item).sort(([first], [second]) => first.localeCompare(second))) : item);
+}
+
+function digest(value: unknown): string {
+  return createHash("sha256").update(canonical(value)).digest("hex");
+}
+
+export function parsePositioningDraft(value: unknown): PositioningDraft | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const draft = value as Record<string, unknown>;
+  if (draft.version !== 1 || !Array.isArray(draft.facts)) return null;
+  return draft as unknown as PositioningDraft;
+}
+
+async function loadScene(principal: Principal, conversationId: number): Promise<{
+  turns: PositioningFactTurn[];
+  sceneStartTurnId?: string;
+}> {
+  const conversation = await getDataRepositories().sessions.get(conversationId, principal.userId);
+  if (!conversation) throw new ProfileFactError("定位来源会话不存在或不属于当前账号", "policy_denied");
+  const agentState = parseObject(conversation.agent_state_json ?? conversation.agentState);
+  const scene = parseCareerPositioningScene(agentState.careerPositioningScene);
+  const messages = await loadExecutionConversation(principal as never, conversationId);
+  const scoped = scopeCareerPositioningMessages(messages.map((message) => ({
+    role: message.role, content: message.content, itemId: message.itemId || message.id,
+    toolName: message.toolName, toolResult: message.toolResult,
+  })), scene);
+  return {
+    turns: scoped.filter((message) => message.role === "user" && message.content.trim())
+      .map((message) => ({ itemId: message.itemId || "", content: message.content })),
+    sceneStartTurnId: scene?.startAfterTurnId,
+  };
+}
+
+async function updateDraft(
+  principal: Principal,
+  conversationId: number,
+  mutate: (draft: PositioningDraft | null, agentState: Record<string, unknown>) => PositioningDraft,
+): Promise<PositioningDraft> {
+  const repositories = getDataRepositories();
+  for (let attempt = 0; attempt < 4; attempt += 1) {
+    const session = await repositories.sessions.get(conversationId, principal.userId);
+    if (!session) throw new ProfileFactError("定位来源会话不存在或不属于当前账号", "policy_denied");
+    const agentState = parseObject(session.agent_state_json ?? session.agentState);
+    const interviewState = parseObject(session.interview_state_json ?? session.interviewState);
+    const current = parsePositioningDraft(agentState.positioningDraft);
+    const next = mutate(current, agentState);
+    const ok = await repositories.sessions.update(conversationId, principal.userId, {
+      agentState: { ...agentState, positioningDraft: next },
+      expectedInterviewCheckpointVersion: Number(interviewState.checkpointVersion) || 0,
+    });
+    if (!ok) continue;
+    const readBack = await repositories.sessions.get(conversationId, principal.userId);
+    const readDraft = parsePositioningDraft(parseObject(readBack?.agent_state_json ?? readBack?.agentState).positioningDraft);
+    if (!readDraft || canonical(readDraft) !== canonical(next)) {
+      throw new ProfileFactError("画像草稿写入后读回校验失败", "permanent");
+    }
+    return readDraft;
+  }
+  throw new ProfileFactError("画像草稿写入冲突，请重试", "need_user_input");
+}
+
+export async function readPositioningDraft(principal: Principal, conversationId: number): Promise<PositioningDraft | null> {
+  const session = await getDataRepositories().sessions.get(conversationId, principal.userId);
+  if (!session) return null;
+  return parsePositioningDraft(parseObject(session.agent_state_json ?? session.agentState).positioningDraft);
+}
+
+export async function recordProfileFacts(
+  principal: Principal,
+  input: { conversationId: number; facts: ProfileFactInput[]; retractKeys?: string[]; retractKinds?: string[]; scope: ProfileFactScope },
+): Promise<{ draft: PositioningDraft; facts: ProfileFactRecord[]; readBackVerified: true; profileWritten: boolean; retracted: string[] }> {
+  const retracting = Boolean(input.retractKeys?.length || input.retractKinds?.length);
+  if (!input.facts.length && !retracting && input.scope !== "profile") {
+    throw new ProfileFactError("没有收到可记录的事实");
+  }
+  const { turns, sceneStartTurnId } = await loadScene(principal, input.conversationId);
+  if (!turns.length) throw new ProfileFactError("当前会话还没有可引用的用户原话");
+  const latest = turns[turns.length - 1]?.content || "";
+  const policy = resolveProfileSignalCapturePolicy(latest, turns.slice(0, -1).map((turn) => turn.content));
+  if (input.facts.length && !policy.allowedWriteDomains.includes("profile_signal")) {
+    throw new ProfileFactError("当前会话明确要求不要采集或仅作虚构练习，未写入任何事实", "policy_denied");
+  }
+  if (input.scope === "profile" && retracting && !policy.allowedWriteDomains.includes("profile_retract")) {
+    throw new ProfileFactError("当前会话未授权撤回长期事实，未删除任何内容", "policy_denied");
+  }
+  const validated = input.facts.map((fact) => validateProfileFact(fact, turns));
+  const failures = validated.filter((item): item is { ok: false; error: string } => !item.ok);
+  if (failures.length) throw new ProfileFactError(failures.map((item) => item.error).join("；"));
+  const incoming = validated.map((item) => ({ ...(item as { ok: true; fact: ProfileFactRecord }).fact, scope: input.scope }));
+  const now = new Date().toISOString();
+  let retractedKeys: string[] = [];
+  let retractedFactIds: string[] = [];
+  let retractedFacts: ProfileFactRecord[] = [];
+  const draft = await updateDraft(principal, input.conversationId, (current) => {
+    const allFacts = current?.facts || [];
+    // 撤回要覆盖已 superseded 的事实：否则重试撤回时找不到旧事实，证据链会残留。
+    const kindKeys = (input.retractKinds || []).flatMap((kind) => allFacts
+      .filter((fact) => fact.kind === kind).map((fact) => fact.key));
+    const retractKeys = Array.from(new Set([...(input.retractKeys || []), ...kindKeys]));
+    retractedKeys = retractKeys;
+    retractedFacts = allFacts.filter((fact) => retractKeys.includes(fact.key));
+    retractedFactIds = retractedFacts.map((fact) => fact.id);
+    const merged = mergeDraftFacts(current?.facts || [], incoming, retractKeys);
+    // 用户明确要求“保存到画像”时，把当前定位草稿里的活跃事实一并转为长期事实；
+    // 保存卡片会逐条展示，用户仍可在下一步更正或撤回。
+    const facts = input.scope === "profile"
+      ? merged.map((fact) => (fact.status === "active" ? { ...fact, scope: "profile" as const } : fact))
+      : merged;
+    return {
+      version: 1,
+      sceneStartTurnId,
+      facts,
+      preview: current?.preview,
+      committedHash: current?.committedHash,
+      updatedAt: now,
+    };
+  });
+  const active = activeDraftFacts(draft.facts);
+  const recorded = active.filter((fact) => incoming.some((item) => item.id === fact.id));
+  let profileWritten = false;
+  if (input.scope === "profile") {
+    const profileFacts = active;
+    await promoteFacts(principal, input.conversationId, profileFacts, `facts:${digest(profileFacts.map((fact) => fact.id))}`);
+    if (retractedKeys.length) await invalidateLedgerFacts(principal, retractedKeys);
+    const materialized = await materializeProfile(principal, profileFacts, null, retractedKeys, retractedFactIds, retractedFacts);
+    profileWritten = materialized.readBackVerified;
+  }
+  return {
+    draft,
+    // 只回传本轮新记录的事实；撤回时不要把所有活跃事实都当成“已记录”。
+    facts: recorded,
+    readBackVerified: true,
+    profileWritten,
+    retracted: retractedKeys,
+  };
+}
+
+async function ensureMemoryPartitions(principal: Principal): Promise<void> {
+  await withPostgresClient(async (client) => {
+    await client.query(`
+      INSERT INTO memory_partitions (user_id, partition, description, readable_agents, writable_agents)
+      VALUES ($1, 'core', 'profile facts', ARRAY['user','general','resume','evaluate','offer','interview','profile'], ARRAY['user','profile','interview','general']),
+             ($1, 'private', 'sensitive personal facts', ARRAY['user','profile'], ARRAY['user','profile'])
+      ON CONFLICT (user_id, partition) DO NOTHING
+    `, [principal.userId]);
+  });
+}
+
+async function promoteFacts(
+  principal: Principal,
+  conversationId: number,
+  facts: ProfileFactRecord[],
+  operationKey: string,
+): Promise<number[]> {
+  if (!facts.length) return [];
+  await ensureMemoryPartitions(principal);
+  const factIds: number[] = [];
+  for (const fact of facts) {
+    // recordFact 的 episode 回执按“一个 episode 一条事实”校验；每条事实独立成 episode。
+    const episodeId = await recordEpisode(principal as never, {
+      sourceType: "profile_fact",
+      sourceId: `${conversationId}:${operationKey}:${fact.id}`,
+      content: {
+        conversationId,
+        fact: { key: fact.key, statement: fact.statement, sourceQuote: fact.sourceQuote, sourceTurnId: fact.sourceTurnId },
+      },
+    });
+    const recorded = await recordFact(principal as never, {
+      partition: "private",
+      subject: "self",
+      predicate: fact.key,
+      object: {
+        kind: fact.kind,
+        detail: fact.detail,
+        level: fact.level,
+        statement: fact.statement,
+        sourceQuote: fact.sourceQuote,
+        sourceTurnId: fact.sourceTurnId,
+      },
+      canonicalText: fact.statement,
+      confidence: 0.9,
+      importance: fact.kind === "constraint" ? 0.9 : fact.kind === "skill" ? 0.75 : 0.5,
+    }, { episodeId, agentId: "profile", useLlmDecision: false });
+    for (const item of recorded) factIds.push(item.factId);
+  }
+  return Array.from(new Set(factIds));
+}
+
+function constraintValue(facts: ProfileFactRecord[], field: string): unknown {
+  const fact = facts.find((item) => item.kind === "constraint" && item.detail.field === field);
+  return fact?.detail.value;
+}
+
+async function invalidateLedgerFacts(principal: Principal, keys: string[]): Promise<void> {
+  if (!keys.length) return;
+  await withPostgresClient(async (client) => {
+    await client.query(
+      `UPDATE memory_facts SET invalid_at = NOW(), invalidation_reason = 'user_retracted'
+       WHERE user_id = $1 AND predicate = ANY($2::text[]) AND invalid_at IS NULL`,
+      [principal.userId, keys],
+    );
+  });
+}
+
+export async function materializeProfile(
+  principal: Principal,
+  facts: ProfileFactRecord[],
+  direction: PositioningPreview | null,
+  retractKeys: string[] = [],
+  retractedFactIds: string[] = [],
+  retractedFacts: ProfileFactRecord[] = [],
+): Promise<{ readBackVerified: true; skills: ProfileSkill[]; changes: string[] }> {
+  const repositories = getDataRepositories();
+  const current = await repositories.profiles.get(principal.userId);
+  const data = parseObject(current?.data_json);
+  const goals = parseObject(current?.goals_json);
+  const history = parseArray(current?.history_json);
+  const skills = Array.isArray(data.skills) ? data.skills as ProfileSkill[] : [];
+  const preferences = parseObject(data.preferences);
+  const statedSkills = facts.map(factToSkill).filter((skill): skill is ProfileSkill => Boolean(skill));
+  // 技能 key 常是 slug（skill:excel-pivot），不能直接当技能名用；以事实明细里的 name 为准。
+  const retractedSkillNames = new Set([
+    ...retractKeys.filter((key) => key.startsWith("skill:"))
+      .map((key) => key.slice("skill:".length).toLowerCase()),
+    ...retractedFacts.filter((fact) => fact.kind === "skill")
+      .map((fact) => String(fact.detail.name || "").toLowerCase()).filter(Boolean),
+  ]);
+  const mergedSkills = sanitizeProfileSkills([
+    ...skills.filter((skill) => !retractedSkillNames.has(skill.name.toLowerCase())
+      && !statedSkills.some((stated) => stated.name.toLowerCase() === skill.name.toLowerCase())),
+    ...statedSkills,
+  ], true);
+  const nextPreferences: Record<string, unknown> = { ...preferences };
+  const city = constraintValue(facts, "city");
+  const salaryMin = constraintValue(facts, "salary_min");
+  const salaryMax = constraintValue(facts, "salary_max");
+  const salaryPeriod = constraintValue(facts, "salary_period");
+  const employmentType = constraintValue(facts, "employment_type");
+  if (typeof city === "string" && city) nextPreferences.city = city;
+  if (salaryMin !== undefined || salaryMax !== undefined) {
+    const target = parseObject(preferences.salaryTarget);
+    nextPreferences.salaryTarget = {
+      min: salaryMin !== undefined ? Number(salaryMin) : Number(target.min) || 0,
+      max: salaryMax !== undefined ? Number(salaryMax) : (target.max ?? null),
+    };
+  }
+  if (salaryPeriod !== undefined) nextPreferences.salaryPeriod = String(salaryPeriod);
+  if (employmentType !== undefined) nextPreferences.employmentType = String(employmentType);
+  const sanitizedSkills = sanitizeProfileSkills(mergedSkills, true);
+  // 全部撤回时也必须显式写空数组，不能沿用旧 skills。
+  const nextData = { ...data, skills: sanitizedSkills, preferences: nextPreferences };
+
+  const nextGoals: Record<string, unknown> = { ...goals };
+  const dealBreakers = facts
+    .filter((fact) => fact.kind === "constraint" && fact.detail.field === "deal_breaker")
+    .map((fact) => String(fact.detail.value));
+  if (dealBreakers.length) {
+    nextGoals.dealBreakers = sanitizeDealBreakers([
+      ...(Array.isArray(goals.dealBreakers) ? goals.dealBreakers as unknown[] : []),
+      ...dealBreakers,
+    ]);
+  }
+  if (city) nextGoals.city = city;
+  if (salaryMin !== undefined) {
+    const range = parseObject(goals.salaryRange);
+    const minK = Math.round(Number(salaryMin) / 1000);
+    const maxK = salaryMax !== undefined ? Math.round(Number(salaryMax) / 1000) : Number(range.max) || minK;
+    nextGoals.salaryRange = { min: minK, max: Math.max(minK, maxK) };
+  }
+  const changes: string[] = [];
+  for (const fact of facts) {
+    if (fact.kind === "skill") changes.push(`技能：${String(fact.detail.name)}（${String(fact.detail.levelLabel || fact.detail.level || "")}）`);
+    else if (fact.kind === "constraint") changes.push(`底线：${String(fact.detail.field)} ${String(fact.detail.value)}`);
+    else changes.push(`${fact.statement}`);
+  }
+  if (direction) {
+    const sourceEvidence = direction.factIds
+      .map((id) => facts.find((fact) => fact.id === id))
+      .filter((fact): fact is ProfileFactRecord => Boolean(fact))
+      .map((fact) => ({
+        evidenceId: fact.id,
+        category: "user_stated" as const,
+        topic: fact.key,
+        claim: fact.statement,
+        sourceQuote: fact.sourceQuote,
+        sourceTurnId: fact.sourceTurnId,
+      }));
+    nextGoals.targetRoles = direction.targetRoles.map((role) => ({ role: role.role, level: role.level || "待验证" }));
+    nextGoals.positioningSummary = direction.summary;
+    nextGoals.positioningEvidence = sourceEvidence
+      .filter((item) => !retractedFactIds.includes(item.evidenceId))
+      .map((item) => `[用户陈述 ${item.evidenceId}] ${item.claim}`);
+    nextGoals.positioningSourceEvidence = sourceEvidence.filter((item) => !retractedFactIds.includes(item.evidenceId));
+    nextGoals.positioningScenario = direction.alternatives?.length
+      ? `备选：${direction.alternatives.map((item) => item.role).join("；")}`
+      : "";
+    nextGoals.positioningMvp = (direction.unknowns || []).join("；");
+    nextGoals.nextActions = direction.nextActions || [];
+    nextGoals.positioningConfirmationHash = direction.hash;
+    nextGoals.positioningFacts = direction.factIds.filter((id) => !retractedFactIds.includes(id));
+    changes.push(`主方向：${(nextGoals.targetRoles as Array<{ role?: string }>)?.[0]?.role || ""}`);
+  } else if (retractedFactIds.length) {
+    // 撤回不改方向，只摘掉已撤回事实对应的定位证据，避免证据链里残留副本。
+    const retractedIds = new Set(retractedFactIds);
+    const existingEvidence = Array.isArray(goals.positioningSourceEvidence)
+      ? goals.positioningSourceEvidence as Array<{ evidenceId?: unknown }> : [];
+    nextGoals.positioningSourceEvidence = existingEvidence
+      .filter((item) => !retractedIds.has(String(item.evidenceId)));
+    nextGoals.positioningEvidence = (Array.isArray(goals.positioningEvidence) ? goals.positioningEvidence as unknown[] : [])
+      .filter((item) => !retractedFactIds.some((id) => String(item).includes(id)));
+    nextGoals.positioningFacts = (Array.isArray(goals.positioningFacts) ? goals.positioningFacts as unknown[] : [])
+      .filter((id) => !retractedIds.has(String(id)));
+  }
+  const nextHistory = [...history, {
+    timestamp: new Date().toISOString(),
+    event: direction ? "阶段性职业定位假设" : "记录画像事实",
+    changes,
+  }];
+  await repositories.profiles.upsert(
+    principal.userId,
+    JSON.stringify(nextData),
+    JSON.stringify(nextHistory),
+    JSON.stringify(nextGoals),
+  );
+  const readBack = await repositories.profiles.get(principal.userId);
+  const readData = parseObject(readBack?.data_json);
+  const readGoals = parseObject(readBack?.goals_json);
+  const readHistory = parseArray(readBack?.history_json);
+  const readSkills = Array.isArray(readData.skills) ? readData.skills as ProfileSkill[] : [];
+  const verified = Boolean(readBack)
+    && canonical(readData.skills ?? []) === canonical((nextData as Record<string, unknown>).skills ?? [])
+    && canonical(readData.preferences ?? {}) === canonical((nextData as Record<string, unknown>).preferences ?? {})
+    && (!direction || canonical(readGoals.targetRoles ?? []) === canonical(nextGoals.targetRoles ?? []))
+    && canonical(readHistory.slice(-1)) === canonical(nextHistory.slice(-1))
+    && statedSkills.every((stated) => readSkills.some((skill) => skill.name.toLowerCase() === stated.name.toLowerCase()));
+  if (!verified) throw new ProfileFactError("画像写入后读回校验失败，已阻止成功提示", "permanent");
+  return { readBackVerified: true, skills: readSkills, changes };
+}
+
+export async function savePositioningPreview(
+  principal: Principal,
+  input: { conversationId: number; direction: PositioningDirectionInput },
+): Promise<{ preview: PositioningPreview; facts: ProfileFactRecord[] }> {
+  const { turns, sceneStartTurnId } = await loadScene(principal, input.conversationId);
+  if (!turns.length) throw new ProfileFactError("当前会话还没有可引用的用户原话");
+  const draft = await readPositioningDraft(principal, input.conversationId);
+  const active = activeDraftFacts(draft?.facts || []);
+  if (active.length < 3) throw new ProfileFactError("定位至少需要 3 条已记录的用户事实，请先补充并记录事实");
+  const resolveRefs = (refs: Array<{ key?: string; sourceQuote: string } | string> | undefined) => (refs || []).map((rawRef) => {
+    const ref = typeof rawRef === "string" ? { sourceQuote: rawRef } : rawRef;
+    const quote = String(ref.sourceQuote || "").trim();
+    const byKey = ref.key ? active.find((item) => item.key === ref.key
+      && (item.sourceQuote === quote || item.sourceQuote.includes(quote))) : undefined;
+    const byQuote = active.find((item) => quote && (item.sourceQuote === quote || item.sourceQuote.includes(quote)));
+    const fact = byKey || byQuote;
+    if (!fact) throw new ProfileFactError(`定位引用的来源不存在：${ref.key || quote || "（空）"}`);
+    return fact;
+  });
+  const targetRoles = input.direction.targetRoles.map((role) => {
+    const refs = resolveRefs(role.factRefs);
+    if (!refs.length) throw new ProfileFactError(`主方向“${role.role}”缺少来源事实，请引用 factRefs`);
+    return { role: role.role.trim(), level: role.level || "待验证", factIds: refs.map((fact) => fact.id) };
+  }).filter((role) => role.role);
+  if (!targetRoles.length) throw new ProfileFactError("至少需要一个主方向");
+  const alternatives = (input.direction.alternatives || []).map((role) => ({
+    role: role.role.trim(), reason: role.reason || "", factIds: resolveRefs(role.factRefs).map((fact) => fact.id),
+  })).filter((role) => role.role && role.factIds.length);
+  const excluded = (input.direction.excluded || []).map((role) => ({
+    role: role.role.trim(), reason: role.reason || "", factIds: resolveRefs(role.factRefs).map((fact) => fact.id),
+  })).filter((role) => role.role);
+  const summary = input.direction.summary.trim();
+  if (!summary) throw new ProfileFactError("定位摘要不能为空");
+  // 确定性事实门：定位文本里的薪资数字必须能在用户原话/已记录事实中找到，不能编市场行情。
+  const claimText = [summary, ...targetRoles.map((role) => `${role.role} ${role.level}`), ...alternatives.map((role) => `${role.role} ${role.reason}`),
+    ...excluded.map((role) => `${role.role} ${role.reason}`), ...(input.direction.unknowns || []), ...(input.direction.nextActions || [])].join(" ");
+  const salaryNumbers = (text: string) => [...text.matchAll(/(\d{1,4}(?:\.\d+)?)\s*[kK千万]/g)].map((match) => Math.round(Number(match[1])));
+  const factNumbers = new Set(active.flatMap((fact) => salaryNumbers(`${fact.sourceQuote} ${JSON.stringify(fact.detail)}`)));
+  const unsupported = salaryNumbers(claimText).filter((value) => !factNumbers.has(value));
+  if (unsupported.length) {
+    throw new ProfileFactError(`定位草稿包含未经用户事实支持的薪资数字（${unsupported.join("、")}K），请删除或先记录对应薪资事实`);
+  }
+  const factIds = Array.from(new Set([...targetRoles, ...alternatives, ...excluded].flatMap((role) => role.factIds)));
+  if (factIds.length < 3) throw new ProfileFactError("定位至少需要引用 3 条来源事实");
+  const preview: PositioningPreview = {
+    summary,
+    targetRoles,
+    alternatives,
+    excluded,
+    unknowns: (input.direction.unknowns || []).map((item) => String(item).trim()).filter(Boolean),
+    nextActions: (input.direction.nextActions || []).map((item) => String(item).trim()).filter(Boolean),
+    hash: "",
+    factIds,
+    createdAt: new Date().toISOString(),
+  };
+  preview.hash = digest({ summary, targetRoles, alternatives, excluded, unknowns: preview.unknowns, nextActions: preview.nextActions, factIds });
+  await updateDraft(principal, input.conversationId, (current) => ({
+    version: 1,
+    sceneStartTurnId: current?.sceneStartTurnId || sceneStartTurnId,
+    facts: current?.facts || [],
+    preview,
+    committedHash: current?.committedHash,
+    updatedAt: new Date().toISOString(),
+  }));
+  return { preview, facts: active.filter((fact) => factIds.includes(fact.id)) };
+}
+
+export async function commitPositioning(
+  principal: Principal,
+  input: { conversationId: number; draftHash: string },
+): Promise<{ role: string; preview: PositioningPreview; factIds: number[]; readBackVerified: true }> {
+  const draft = await readPositioningDraft(principal, input.conversationId);
+  const preview = draft?.preview;
+  if (!preview || preview.hash !== input.draftHash) {
+    throw new ProfileFactError("定位草稿不存在或已变更，请重新预览后再保存", "need_user_input");
+  }
+  if (draft.committedHash === preview.hash) {
+    return { role: preview.targetRoles[0]?.role || "", preview, factIds: [], readBackVerified: true };
+  }
+  const active = activeDraftFacts(draft.facts);
+  const factIds = await promoteFacts(principal, input.conversationId, active, `positioning:${preview.hash}`);
+  await upsertProfileBlock(principal as never, {
+    topic: "career",
+    subTopic: "positioning",
+    value: {
+      summary: preview.summary,
+      targetRoles: preview.targetRoles,
+      alternatives: preview.alternatives,
+      excluded: preview.excluded,
+      unknowns: preview.unknowns,
+      nextActions: preview.nextActions,
+      provenanceCategory: "hypothesis",
+      confirmationHash: preview.hash,
+    },
+    label: "职业定位假设",
+    confidence: 0.7,
+    source: "profile_positioning",
+    agentId: "profile",
+    factIds,
+  });
+  const materialized = await materializeProfile(principal, active, preview);
+  await updateDraft(principal, input.conversationId, (current) => ({
+    version: 1,
+    sceneStartTurnId: current?.sceneStartTurnId,
+    facts: current?.facts || [],
+    preview: current?.preview,
+    committedHash: preview.hash,
+    updatedAt: new Date().toISOString(),
+  }));
+  return {
+    role: preview.targetRoles[0]?.role || "",
+    preview,
+    factIds,
+    readBackVerified: materialized.readBackVerified,
+  };
+}

@@ -1,4 +1,8 @@
-## ADDED Requirements
+## Purpose
+
+规定求职目标设定向导的步骤、校验与保存方式，确保目标可被后续推荐与评估直接使用；调用受白名单与治理约束，失败时保留可诊断字段与用户可读的下一步。
+
+## Requirements
 
 ### Requirement: 求职目标设定向导
 

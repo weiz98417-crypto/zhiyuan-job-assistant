@@ -1,4 +1,8 @@
-## ADDED Requirements
+## Purpose
+
+规定面试教练作为子 Agent 的职责边界、入口与上下文传递，确保面试练习从主对话进入后仍保持题目与材料的绑定。
+
+## Requirements
 
 ### Requirement: 面试教练迁移为子 Agent
 

@@ -250,7 +250,7 @@ export async function GET(request: Request) {
         console.warn("[news] industry: summarization returned no items, using raw titles");
         summarized = toSummarize.map((item) => ({
           title: item.title,
-          summary: item.summary || item.title,
+          summary: "摘要暂不可用，请查看原文标题。",
           url: item.url,
         }));
       }
@@ -258,7 +258,7 @@ export async function GET(request: Request) {
       console.error("[news] industry: summarization failed, using raw titles:", err);
       summarized = toSummarize.map((item) => ({
         title: item.title,
-        summary: item.title,
+        summary: "摘要暂不可用，请查看原文标题。",
         url: item.url,
       }));
     }

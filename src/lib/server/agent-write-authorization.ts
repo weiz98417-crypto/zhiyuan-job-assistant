@@ -6,6 +6,7 @@ import { evaluateToolGovernance, requiresUserWriteApproval, resolveToolEffectFor
 import { hashToolInput } from "@/lib/agent/runtime/tool-attempt-identity";
 import { createToolGateScope } from "@/lib/agent/runtime/run-gate";
 import { getActionToolRisk, type DurableMutationTarget } from "@/lib/agent/tools/action-tool-risk";
+import { isProfileFactRetractionParams } from "@/lib/agent/write-intent";
 import type { TaskWriteDomain } from "@/lib/agent/task-operation";
 
 export interface ToolWriteRuntime {
@@ -122,10 +123,20 @@ export async function assertAgentWriteAllowed(domain: TaskWriteDomain, target: D
     throw new AgentWriteAuthorizationError("缺少可用的持久化 Agent Worker，拒绝直接写入");
   }
   const constraints = contract?.routing?.intentConstraints;
-  const forbidden = constraints?.writePolicy === "forbidden" || constraints?.forbiddenWriteDomains?.includes(domain)
+  // 撤回不是新增：会话级写禁令下仍允许 save_profile_facts 以撤回参数执行。
+  const retractionExempt = toolName === "save_profile_facts"
+    && constraints?.profileRetractAllowed === true
+    && isProfileFactRetractionParams(execution.args);
+  // 零起点草稿仅写 resume_drafts，不改正式 CV：用户在 draft_only 轮要求“暂不写入正式简历”时，
+  // 放行 create_resume_draft 的 resume_proposal 草稿持久化，正式简历写入（domain="resume"）仍被严格禁止。
+  const draftOnlyExempt = toolName === "create_resume_draft"
+    && domain === "resume_proposal"
+    && (contract?.resumeEditMode === "draft_only" || contract?.routing?.resumeEditMode === "draft_only")
+    && !constraints?.forbiddenWriteDomains?.includes("resume_proposal");
+  const forbidden = !retractionExempt && !draftOnlyExempt && (constraints?.writePolicy === "forbidden" || constraints?.forbiddenWriteDomains?.includes(domain)
     || domain === "profile" && constraints?.noProfileWrite || domain === "resume" && constraints?.noResumeWrite
     || domain === "reference_resume" && constraints?.noReferenceResumeWrite
-    || constraints?.writePolicy === "proposal_only" && domain !== "resume_proposal";
+    || constraints?.writePolicy === "proposal_only" && domain !== "resume_proposal");
   if (forbidden) throw new AgentWriteAuthorizationError("用户禁止写入" + domain);
   assertLiveWorker(await runtime.getRun(context.principal, context.runId), context);
   await validateExecution(execution);

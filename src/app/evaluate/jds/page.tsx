@@ -156,8 +156,9 @@ export default function JDLibraryPage() {
 
   if (loadError) {
     return (
-      <div className="surface-panel rounded-[var(--radius-md)] p-6 text-sm text-[var(--color-text-soft)]">
+      <div role="alert" className="surface-panel rounded-[var(--radius-md)] p-6 text-sm text-[var(--color-text-soft)]">
         服务器数据加载失败，请稍后重试。
+        <button type="button" onClick={loadJDs} className="ml-3 underline">重试</button>
       </div>
     );
   }

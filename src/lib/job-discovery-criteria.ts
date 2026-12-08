@@ -1,9 +1,15 @@
+import { detectNegatedWriteIntent } from "@/lib/agent/write-intent";
+
 export interface JobDiscoverySalary {
   min: number | null;
   max: number | null;
   currency: string | null;
   period: "month" | "year" | null;
+  /** Original phrasing when the amount cannot be turned into a bound (e.g. 22K, 面议). */
+  originalText?: string | null;
 }
+
+export type JobDiscoveryEmploymentForm = "full_time" | "contract" | "intern" | "unknown";
 
 export interface JobDiscoveryRunInput {
   companies?: string[];
@@ -15,6 +21,7 @@ export interface JobDiscoveryRunInput {
   location?: string;
   maxResults?: number | null;
   salary?: JobDiscoverySalary | null;
+  employmentForm?: JobDiscoveryEmploymentForm | null;
   criteriaHash?: string;
 }
 
@@ -25,6 +32,7 @@ export interface JobDiscoveryCriteria {
   location: string;
   maxResults: number | null;
   salary: JobDiscoverySalary | null;
+  employmentForm: JobDiscoveryEmploymentForm | null;
   requestText: string;
 }
 
@@ -33,16 +41,28 @@ export function keywordList(value: unknown): string[] {
   return [...new Set(entries.filter((entry): entry is string => typeof entry === "string").map((entry) => entry.trim()).filter(Boolean))];
 }
 
+function splitExcludeKeywords(value: string): string[] {
+  return keywordList(value.split(/(?:[,，、;；\n]+|以及|和|及)/))
+    .filter((entry) => !/(?:凑数|塞不合条件|编造|伪造|假报|胡编|写进画像|更新画像|保存画像)/.test(entry));
+}
+
 export function extractJobDiscoveryConditions(text: string): Partial<JobDiscoveryRunInput> {
+  // A sentence that forbids writing to the profile is an instruction about the
+  // assistant, not a job criterion; it must never become an exclude keyword.
+  const withoutControlClauses = text
+    .split(/([，,。；;\n])/)
+    .filter((segment) => !detectNegatedWriteIntent(segment))
+    .join("");
   const companyText = text.match(/(?:只看|公司范围[：:]?|公司限定[：:]?)\s*([^，。；\n]+?)(?=[，。；\n]|$)/)?.[1];
-  const positiveText = text.replace(/(?:不接受|排除|不要|不考虑)\s*[^，。；\n]+/g, "");
+  const positiveText = withoutControlClauses.replace(/(?:不接受|排除|不要|不考虑)\s*[^，。；\n]+/g, "");
   const location = keywordList([...positiveText.matchAll(/北京|上海|深圳|广州|杭州|成都|南京|苏州|武汉|远程/g)].map((match) => match[0])).join("、");
   const count = text.match(/(?:最多|上限|找|要)\s*(\d+)\s*(?:个|条|份|岗位|职位)/)
     ?? text.match(/(?:数量上限|数量)\s*(\d+)(?![\d.kK千万])/);
-  const titles = [...positiveText.matchAll(/(?:AI|AIGC|Agent|大模型|数据|增长|商业|用户|平台|B端|C端)?\s*(?:产品|运营|开发|测试|算法|销售|市场|设计)\s*(?:经理|负责人|工程师|设计师)?/gi)].map((match) => match[0].trim());
-  const excludes = [...text.matchAll(/(?:不接受|排除|不要|不考虑)\s*([^，。；\n]+)/g)]
-    .flatMap((match) => keywordList(match[1]));
+  const titles = [...positiveText.matchAll(/(?:(?:AI|AIGC|Agent|大模型|电商|业务|经营|商业|数据|增长|策略|行业|用户|平台|B端|C端)\s*){0,3}(?:产品|运营|分析|开发|测试|算法|销售|市场|设计)\s*(?:经理|负责人|工程师|设计师|分析师|师|专家|总监)?/gi)].map((match) => match[0].trim());
+  const excludes = [...withoutControlClauses.matchAll(/(?:不接受|排除|不要|不考虑)\s*([^，。；\n]+)/g)]
+    .flatMap((match) => splitExcludeKeywords(match[1]));
   const salary = extractSalary(text);
+  const employmentForm = extractEmploymentForm(text);
   return {
     ...(companyText && !/岗位|职位|产品|经理|城市|月薪|年薪/.test(companyText) ? { companies: keywordList(companyText) } : {}),
     ...(location ? { location } : {}),
@@ -50,6 +70,7 @@ export function extractJobDiscoveryConditions(text: string): Partial<JobDiscover
     ...(titles.length ? { titleKeywords: keywordList(titles) } : {}),
     ...(excludes.length ? { excludeKeywords: excludes } : {}),
     ...(salary ? { salary } : {}),
+    ...(employmentForm ? { employmentForm } : {}),
   };
 }
 
@@ -58,7 +79,7 @@ export function normalizeJobDiscoveryCriteria(input: JobDiscoveryRunInput): JobD
   const explicit = extractJobDiscoveryConditions(sourceText);
   const suppliedTitles = keywordList(input.titleKeywords).concat(keywordList(input.titleKeyword));
   const titles = suppliedTitles.length ? suppliedTitles : keywordList(explicit.titleKeywords);
-  const titlePositive = titles.length ? keywordList(titles) : sourceText && !/[，。；！？\n]|确认开始岗位发现|换一批|改为/.test(sourceText) ? [sourceText] : [];
+  const titlePositive = titles.length ? keywordList(titles) : [];
   const maxResults = explicit.maxResults ?? input.maxResults;
   const companies = explicit.companies ?? input.companies;
   return {
@@ -68,6 +89,7 @@ export function normalizeJobDiscoveryCriteria(input: JobDiscoveryRunInput): JobD
     location: (explicit.location ?? input.location ?? "").trim(),
     maxResults: maxResults === null || maxResults === undefined ? null : Number(maxResults),
     salary: explicit.salary ?? input.salary ?? null,
+    employmentForm: explicit.employmentForm ?? input.employmentForm ?? null,
     requestText: sourceText,
   };
 }
@@ -75,7 +97,7 @@ export function normalizeJobDiscoveryCriteria(input: JobDiscoveryRunInput): JobD
 export function jobDiscoveryInputFromCriteria(criteria: JobDiscoveryCriteria): JobDiscoveryRunInput {
   return { companies: criteria.companies ?? undefined,
     titleKeywords: criteria.titlePositive, titleKeyword: undefined, excludeKeywords: criteria.titleNegative, excludeKeyword: undefined, location: criteria.location,
-    maxResults: criteria.maxResults, salary: criteria.salary, query: criteria.requestText };
+    maxResults: criteria.maxResults, salary: criteria.salary, employmentForm: criteria.employmentForm ?? undefined, query: criteria.requestText };
 }
 
 export function jobDiscoveryCriteriaError(criteria: JobDiscoveryCriteria): string | null {
@@ -96,19 +118,58 @@ export function jobDiscoveryCriteriaError(criteria: JobDiscoveryCriteria): strin
 
 export function formatJobDiscoverySalary(salary: JobDiscoverySalary | null): string {
   if (!salary) return "未指定";
-  const bounds = salary.min !== null && salary.max !== null ? `${salary.min}–${salary.max}`
-    : salary.min !== null ? `不低于 ${salary.min}` : salary.max !== null ? `不高于 ${salary.max}` : "金额未指定";
-  return `${bounds} ${salary.currency || "币种未指定"} / ${salary.period === "month" ? "月" : salary.period === "year" ? "年" : "周期未指定"}`;
+  const amount = salary.min === null && salary.max === null
+    ? salary.originalText ? `待确认（原文：${salary.originalText}）` : "金额未指定"
+    : salary.min !== null && salary.max !== null ? `${salary.min}–${salary.max}`
+      : salary.min !== null ? `不低于 ${salary.min}` : `不高于 ${salary.max}`;
+  const currency = salary.currency || "币种未指定";
+  const period = salary.period === "month" ? "月" : salary.period === "year" ? "年" : "周期未指定";
+  return `${amount} ${currency} / ${period}`;
 }
 
+const SALARY_OPERATOR = "(不低于|不少于|至少|不高于|不超过|最多|低于|高于)";
+const SALARY_UNIT = "([kK千万]|元|块)?";
+
 function extractSalary(text: string): JobDiscoverySalary | null {
-  const match = text.match(/(?:月薪|年薪|薪资|薪水|工资)\s*(?:为|是|[：:])?\s*(不低于|不少于|至少|不高于|不超过|最多|低于|高于)?\s*(\d+(?:\.\d+)?)\s*([kK千万]|元)?\s*(?:[-~～—至到]\s*(\d+(?:\.\d+)?)\s*([kK千万]|元)?)?/);
-  if (!match) return null;
-  const multiplier = (unit: string | undefined) => unit === "万" ? 10_000 : unit === "千" || /k/i.test(unit || "") ? 1000 : 1;
-  const first = Number(match[2]) * multiplier(match[3] || match[5]);
-  const second = match[4] ? Number(match[4]) * multiplier(match[5] || match[3]) : null;
-  const upperOnly = /^(?:不高于|不超过|最多|低于)$/.test(match[1] || "");
   const currency = /人民币|CNY|RMB|[¥￥]/i.test(text) ? "CNY" : /美元|USD/i.test(text) ? "USD" : /港币|HKD/i.test(text) ? "HKD" : /欧元|EUR/i.test(text) ? "EUR" : null;
-  return { min: upperOnly ? null : first, max: second ?? (upperOnly ? first : /不低于|不少于|至少|高于/.test(match[1] || "") ? null : first),
-    currency, period: /月薪|每月|\/月/.test(text) ? "month" : /年薪|每年|\/年/.test(text) ? "year" : null };
+  const period: JobDiscoverySalary["period"] = /月薪|每月|\/月|月\s*\d/.test(text) ? "month" : /年薪|每年|\/年|年\s*\d/.test(text) ? "year" : null;
+  if (/面议/.test(text)) return { min: null, max: null, currency, period, originalText: "面议" };
+
+  const prefixedPattern = new RegExp(
+    `(?:月薪|年薪|薪资|薪水|工资|待遇)\\s*(?:范围|区间)?\\s*(?:为|是|[：:])?\\s*${SALARY_OPERATOR}?\\s*(\\d+(?:\\.\\d+)?)\\s*${SALARY_UNIT}\\s*(?:[-~～—至到]\\s*(\\d+(?:\\.\\d+)?)\\s*${SALARY_UNIT})?\\s*(以上|以下|起)?`,
+  );
+  const barePattern = new RegExp(
+    `${SALARY_OPERATOR}?\\s*(\\d+(?:\\.\\d+)?)\\s*([kK千万]|元|块)?\\s*(?:[-~～—至到]\\s*(\\d+(?:\\.\\d+)?)\\s*${SALARY_UNIT})?\\s*(以上|以下|起)?`,
+  );
+  const prefixed = prefixedPattern.exec(text);
+  const match = prefixed || barePattern.exec(text);
+  if (!match) return null;
+  // Without a prefix, a number only counts as salary when it carries a unit, a
+  // range, an operator or a directional suffix; otherwise "5年经验" would parse.
+  if (!prefixed && !match[1] && !match[3] && match[4] === undefined && !match[6]) return null;
+
+  const unitMultiplier = (unit: string | undefined) => unit === "万" ? 10_000 : unit === "千" || /k/i.test(unit || "") ? 1000 : 1;
+  const operator = match[1] || "";
+  const first = Number(match[2]) * unitMultiplier(match[3] || match[5]);
+  const second = match[4] ? Number(match[4]) * unitMultiplier(match[5] || match[3]) : null;
+  const suffix = match[6] || "";
+  const lowerOnly = /以上|起/.test(suffix) || /^(?:不低于|不少于|至少|高于)$/.test(operator);
+  const upperOnly = /以下/.test(suffix) || /^(?:不高于|不超过|最多|低于)$/.test(operator);
+
+  if (second !== null) return { min: first, max: second, currency, period, originalText: null };
+  if (lowerOnly) return { min: first, max: null, currency, period, originalText: null };
+  if (upperOnly) return { min: null, max: first, currency, period, originalText: null };
+  // A bare single amount has no direction ("22K" could be a floor or a ceiling).
+  // Keep the original wording for confirmation instead of freezing min = max.
+  return { min: null, max: null, currency, period, originalText: match[0].trim() };
+}
+
+function extractEmploymentForm(text: string): JobDiscoveryEmploymentForm | null {
+  const denied = (words: string) => new RegExp(`(?:不要|不接受|排除|不考虑)[^，。；]{0,10}(?:${words})`, "i").test(text);
+  // "只考虑正式全职，不要外包" must read as full-time with a contract exclusion,
+  // not as "no employment form specified".
+  if (/全职|正式全职|正职|full.?time/i.test(text) && !denied("全职|正职|full.?time")) return "full_time";
+  if (/实习|intern/i.test(text) && !denied("实习|intern")) return "intern";
+  if (/外包|合同工|劳务派遣|兼职|contractor/i.test(text) && !denied("外包|合同工|劳务派遣|兼职|contractor")) return "contract";
+  return null;
 }

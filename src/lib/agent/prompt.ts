@@ -26,7 +26,7 @@ transient（网络超时等）→ 换参数重试1次。permanent（编码错误
 除非用户明确说"看我的简历/我的画像"，不要调 get_profile。用户问评估Offer/搜公司/分析JD ≠ 需要看简历。
 
 ## 工具路由
-评估JD/分析职位 → evaluate_jd | 评估Offer/薪资谈判 → evaluate_offer | 对比Offer → compare_offers_deep | 搜索公司/行业/薪资 → web_search | 参考简历/读文件/打开 → read_file | 查投递 → search_applications | 定位/迷茫 → mine_profile | 推荐岗位 → get_recommendations | 纯闲聊 → 不用工具`;
+评估JD/分析职位 → evaluate_jd | 评估Offer/薪资谈判 → evaluate_offer | 对比Offer → compare_offers_deep | 搜索公司/行业/薪资 → web_search | 参考简历/读文件/打开 → read_file | 查投递 → search_applications | 定位/迷茫 → save_profile_facts（记录事实）| 方向收敛 → preview_positioning → save_profile | 推荐岗位 → get_recommendations | 纯闲聊 → 不用工具`;
 
 const DINGWEI_SECTION = `## 自我定位模式（仅在用户明确说"帮我定位/我不知道适合什么"时激活）
 
@@ -43,7 +43,7 @@ const DINGWEI_SECTION = `## 自我定位模式（仅在用户明确说"帮我定
 - 阶段1 设定期望（1-2轮）
 - 阶段2 判状态（1轮）：A.已在找工作 B.还没想清楚 C.应届生
 - 阶段3 深挖（5-8轮）
-- 阶段4 收尾（2-3轮）→ 调 mine_profile → 展示画像
+- 阶段4 收尾（2-3轮）→ 调 save_profile → 展示画像
 
 ### 反模式
 - 替用户总结优势

@@ -18,6 +18,7 @@ import {
 import { isLegalTaskTransition } from "@/lib/agent/task-journey";
 import { requestsPendingRejectionCandidate } from "@/lib/agent/pending-memory-intent";
 import { readApplicationOfferFollowup } from "@/lib/agent/offer-handoff";
+import { buildResumeEditProposalActionPlan } from "@/lib/agent/resume-save-guard";
 import {
   detectNegatedWriteIntent,
   hasProfileWriteIntent,
@@ -74,8 +75,10 @@ export function getJobDiscoveryIntent(content: string): {
   const hasDiscoveryAction = /(岗位发现|职位搜索|找岗位|找职位|找工作|搜岗位|搜职位|搜索岗位|搜索职位|推荐岗位|推荐职位|扫一批\s*JD|扫描\s*JD|扫岗位|扫职位)/i.test(text)
     || /(找|搜|搜索|推荐|发现|扫描|扫).{0,16}(岗位|职位|工作|JD|jd|招聘|机会)/i.test(text)
     || /(岗位|职位|工作|JD|jd|招聘|机会).{0,16}(找|搜|搜索|推荐|发现|扫描|扫)/i.test(text);
+  const isScanResultQuery = /(?:汇报|查看|看看|查一下|报告|告诉我).{0,20}(?:刚才|刚刚|上次|那次|这次|当前|最新)?.{0,12}(?:岗位)?扫描.{0,12}(?:结果|进度|状态|来源|明细)|(?:扫描|scan).{0,16}(?:最终结果|进度|状态|来源明细|零结果|超时|失败)/i.test(text)
+    && !/(?:重新|再|换一个|改一下|调整).{0,10}(?:搜|扫|搜索|扫描)/.test(text);
   const isEvaluation = /(评估|分析|看看|看下|评价|打分|匹配).{0,16}(JD|jd|职位|岗位|招聘|这个)|\bJD\b.{0,16}(评估|分析|评价|打分|匹配)/i.test(text);
-  if (!changeBatch && (!hasDiscoveryAction || isEvaluation)) {
+  if (!changeBatch && (!hasDiscoveryAction || isEvaluation || isScanResultQuery)) {
     return { intent: false, requiresClarification: false, changeBatch: false };
   }
 
@@ -96,17 +99,17 @@ function hasJobDiscoveryCriteria(text: string): boolean {
 }
 
 function isResumeProposalIntent(content: string): boolean {
-  return /(?:简历|履历|resume|cv).{0,30}(?:优化|修改|改写|润色|重写|生成).{0,30}(?:提案|草稿|建议)|(?:优化|修改|改写|润色|重写|生成).{0,30}(?:简历|履历|resume|cv).{0,30}(?:提案|草稿|建议)/i.test(content);
+  return /(?:简历|履历|resume|cv).{0,50}(?:优化|修改|修订|调整|改写|润色|重写|更新|纠正|生成|准备|定制|起草).{0,50}(?:提案|草稿|建议|定向(?:简历)?版本)|(?:优化|修改|修订|调整|改写|润色|重写|更新|纠正|生成|准备|定制|起草).{0,50}(?:简历|履历|resume|cv).{0,50}(?:提案|草稿|建议|定向(?:简历)?版本)|(?:准备|生成|定制|起草).{0,24}定向(?:简历)?(?:版本|草稿|提案)|(?:草稿|draft_base_cv_[a-z0-9_]+).{0,24}(?:局部)?(?:修订|修改|改写|更新|纠正)|(?:局部)?(?:修订|修改|改写|更新|纠正).{0,20}(?:简历)?草稿/i.test(content);
 }
 
 /** A draft-only request is an explicit read-only boundary, even though it
  * routes through the resume-edit program to produce a persisted draft artifact. */
 export function isDraftOnlyResumeIntent(content: string): boolean {
   const text = content.trim();
-  if (!/(简历|履历|resume|cv)/i.test(text)) return false;
-  const asksForDraft = /(?:草稿|提案|方案|建议|draft|proposal)/i.test(text)
-    && /(?:优化|修改|改写|润色|重写|生成|定制)/i.test(text);
-  const explicitDraftOnly = /(?:只|仅|先).{0,8}(?:生成|给我|做).{0,16}(?:草稿|建议|方案)|(?:草稿|建议|方案).{0,20}(?:不应用|不覆盖|不保存|不写入|不落库|不新增)/i.test(text);
+  if (!/(简历|履历|resume|cv|draft_base_cv_)/i.test(text)) return false;
+  const asksForDraft = /(?:草稿|提案|方案|建议|draft|proposal|定向(?:简历)?版本)/i.test(text)
+    && /(?:优化|修改|修订|调整|改写|润色|重写|更新|纠正|生成|定制|准备|起草)/i.test(text);
+  const explicitDraftOnly = /(?:只|仅|先).{0,16}(?:生成|给我|做|改|修订|调整|出|准备).{0,24}(?:草稿|建议|方案|提案)|(?:草稿|建议|方案|提案|版本).{0,24}(?:不应用|不覆盖|不保存|不写入|不落库|不新增|绝不能覆盖|暂不覆盖|暂不改动)/i.test(text);
   return asksForDraft && explicitDraftOnly;
 }
 
@@ -169,6 +172,16 @@ export function routeAgentTask(input: {
 
   if (readApplicationOfferFollowup(content)) {
     return buildRouteDecision({ taskType: "offer_evaluation", auditSummary: "application_offer_followup" });
+  }
+
+  const proposalActionPlan = buildResumeEditProposalActionPlan([{ role: "user", content }]);
+  if (proposalActionPlan) {
+    return buildRouteDecision({
+      taskType: "resume_edit",
+      imageDecision,
+      resumeEditMode: "apply",
+      auditSummary: `intent:resume_edit:proposal_${proposalActionPlan.action}`,
+    });
   }
 
   if (negatedWriteTarget && !input.envelopeTask) {
@@ -367,6 +380,15 @@ export function routeAgentTask(input: {
     return buildRouteDecision({
       taskType: requestedTaskType,
       auditSummary: `intent:${requestedTaskType}`,
+    });
+  }
+
+  if (isResumeProposalIntent(content)) {
+    return buildRouteDecision({
+      taskType: "resume_edit",
+      imageDecision,
+      resumeEditMode: isDraftOnlyResumeIntent(content) ? "draft_only" : "propose",
+      auditSummary: "intent:resume_edit:proposal_only",
     });
   }
 

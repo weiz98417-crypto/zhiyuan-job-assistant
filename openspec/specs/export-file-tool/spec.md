@@ -1,4 +1,8 @@
-## ADDED Requirements
+## Purpose
+
+规定浏览器下载工具的文件生成、命名与内容一致性，确保下载文件与页面展示同源可核对；调用受白名单与治理约束，失败时保留可诊断字段与用户可读的下一步。
+
+## Requirements
 
 ### Requirement: 浏览器下载工具
 

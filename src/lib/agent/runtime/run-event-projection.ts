@@ -20,21 +20,35 @@ export async function readUserRunEventBatch(
 export class UserRunEventReader {
   private cursor = 0;
   private rawText = "";
+  private textItemId = "";
 
   constructor(private readonly runtime: Pick<DurableAgentRunService, "listEvents">,
     private readonly principal: ExecutionPrincipal, private readonly runId: string) {}
 
   async read(afterCursor: number): Promise<AgentRunEvent[]> {
-    if (afterCursor < this.cursor) { this.cursor = 0; this.rawText = ""; }
+    if (afterCursor < this.cursor) { this.cursor = 0; this.rawText = ""; this.textItemId = ""; }
     while (true) {
       const batch = await this.runtime.listEvents(this.principal, this.runId, this.cursor);
       if (!batch.length) return [];
       const projected = batch.map((event) => {
+        if (event.type === "run.input_accepted") {
+          this.rawText = "";
+          this.textItemId = "";
+        }
         if (event.type !== "run.ui_event") return { ...event, payload: projectLifecycleEvent(event) };
         const uiEvent = record(event.payload.event);
-        if (uiEvent.type === "text") {
+        if (event.type === "run.ui_event" && uiEvent.type === "text") {
+          const itemId = typeof uiEvent.itemId === "string" ? uiEvent.itemId : "";
+          if (itemId && itemId !== this.textItemId) {
+            this.rawText = "";
+            this.textItemId = itemId;
+          }
           const content = typeof uiEvent.content === "string" ? uiEvent.content : "";
           this.rawText = (uiEvent.textMode === "replace" ? content : this.rawText + content).slice(0, 80_000);
+        } else if (uiEvent.type === "tool_result") {
+          // Text before and after a tool boundary are separate assistant messages.
+          this.rawText = "";
+          this.textItemId = "";
         }
         return { ...event, payload: { event: {
           ...projectDurableUiEvent({ ...uiEvent, type: String(uiEvent.type || "unknown"),

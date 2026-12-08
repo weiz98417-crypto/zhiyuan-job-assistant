@@ -40,8 +40,8 @@ async function handler(params: Record<string, unknown>, context?: ToolExecutionC
       success: true,
       data: json,
       errorCategory: "ok",
-      llmSummary: `已更新投递状态：${app.company || ""} - ${app.role || ""} => ${app.status || ""}，记录 ID ${app.id || ""}。`,
-      uiPayload: { type: "application_status_updated", readBackVerified: true, ...json },
+      llmSummary: `已更新投递状态：${app.company || ""} - ${app.role || ""} => ${app.status || ""}，记录 ID ${app.id || ""}（${json.event?.id ? `新事件 ID ${json.event.id}` : "状态未变，幂等跳过重复事件"}）。写入已完成并读回校验，请直接向用户汇报结果，不要重复调用 update_application_status。`,
+      uiPayload: { type: "application_status_updated", readBackVerified: true, application: app, ...json },
       rawData: json,
     };
   } catch (err) {

@@ -1,4 +1,8 @@
-## ADDED Requirements
+## Purpose
+
+规定会话侧栏、新建按钮与切换行为的交互，确保切换不串上下文、草稿不丢、删除可撤回；页面状态以服务端数据为准，空态与失败态分开表达。
+
+## Requirements
 
 ### Requirement: Session list sidebar
 The system SHALL render a `SessionList` sidebar component showing all user sessions. On desktop (>=1280px), the sidebar SHALL be always visible. On mobile, it SHALL be accessible via a slide-in drawer. Each session item SHALL show title, message count, and relative timestamp.

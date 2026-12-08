@@ -238,6 +238,167 @@ describe("Agent Worker recovery", () => {
     expect(persisted?.status).toBe("cancelled");
   });
 
+  it("aborts the in-flight attempt when its run is paused", async () => {
+    const runtime = new DurableAgentRunService(new InMemoryAgentRunStore());
+    const principal = { userId: "user-pause-abort" };
+    const created = await runtime.createRun(principal, {
+      requestId: "request-pause-abort",
+      conversationId: 104,
+      taskType: "resume_query",
+      agentId: "resume",
+      input: { content: "读取我的简历" },
+    });
+    let started = false;
+    let aborted = false;
+    const engine = {
+      execute: async ({ signal }: { signal: AbortSignal }) => new Promise<never>((_resolve, reject) => {
+        started = true;
+        signal.addEventListener("abort", () => {
+          aborted = true;
+          reject(new Error("paused"));
+        }, { once: true });
+      }),
+    };
+    const worker = new AgentWorker({
+      workerId: "worker-pause-abort",
+      runtime,
+      engine,
+      runStatusPollMs: 5,
+    });
+
+    const running = worker.runOnce();
+    await vi.waitFor(() => expect(started).toBe(true));
+    await runtime.requestPause(principal, created.run.id, "pause-1");
+    const result = await running;
+
+    expect(aborted).toBe(true);
+    expect(result?.status).toBe("paused");
+    expect((await runtime.getRun(principal, created.run.id))?.status).toBe("paused");
+  });
+
+  it("does not reject when another attempt owns the run after pause and resume", async () => {
+    const runtime = new DurableAgentRunService(new InMemoryAgentRunStore());
+    const principal = { userId: "user-stale-attempt" };
+    const created = await runtime.createRun(principal, {
+      requestId: "request-stale-attempt",
+      conversationId: 105,
+      taskType: "resume_query",
+      agentId: "resume",
+      input: { content: "读取我的简历" },
+    });
+    let reclaimedByOtherWorker = false;
+    const engine = {
+      execute: async ({ run }: { run: { id: string; fencingToken: number } }) => {
+        await runtime.requestPause(principal, run.id, "pause-mid");
+        await runtime.resumeRun(principal, run.id, "resume-mid");
+        const reclaimed = await runtime.claimNextRun({ workerId: "worker-other" });
+        reclaimedByOtherWorker = reclaimed?.id === run.id && reclaimed.fencingToken !== run.fencingToken;
+        return { outcome: "succeeded" as const };
+      },
+    };
+    const worker = new AgentWorker({
+      workerId: "worker-stale-attempt",
+      runtime,
+      engine,
+      runStatusPollMs: 60_000,
+    });
+
+    await expect(worker.runOnce()).resolves.toBeNull();
+
+    expect(reclaimedByOtherWorker).toBe(true);
+  });
+
+  it("claims and completes the run again after a fast pause and resume", async () => {
+    const runtime = new DurableAgentRunService(new InMemoryAgentRunStore());
+    const principal = { userId: "user-fast-resume" };
+    const created = await runtime.createRun(principal, {
+      requestId: "request-fast-resume",
+      conversationId: 106,
+      taskType: "resume_query",
+      agentId: "resume",
+      input: { content: "读取我的简历" },
+    });
+    let started = false;
+    const pausingEngine = {
+      execute: async ({ signal }: { signal: AbortSignal }) => new Promise<never>((_resolve, reject) => {
+        started = true;
+        signal.addEventListener("abort", () => reject(new Error("paused")), { once: true });
+      }),
+    };
+    const firstWorker = new AgentWorker({
+      workerId: "worker-fast-resume-a",
+      runtime,
+      engine: pausingEngine,
+      runStatusPollMs: 5,
+    });
+    const firstAttempt = firstWorker.runOnce();
+    await vi.waitFor(() => expect(started).toBe(true));
+    await runtime.requestPause(principal, created.run.id, "pause-fast");
+    expect((await firstAttempt)?.status).toBe("paused");
+
+    await runtime.resumeRun(principal, created.run.id, "resume-fast");
+    const secondResult = await new AgentWorker({
+      workerId: "worker-fast-resume-b",
+      runtime,
+      engine: { execute: async () => ({ outcome: "succeeded" as const }) },
+    }).runOnce();
+
+    expect(secondResult?.status).toBe("succeeded");
+    expect((await runtime.getRun(principal, created.run.id))?.status).toBe("succeeded");
+  });
+
+  it("keeps claiming after one task fails unexpectedly", async () => {
+    const runtime = new DurableAgentRunService(new InMemoryAgentRunStore());
+    const createdIds: string[] = [];
+    for (let index = 0; index < 2; index += 1) {
+      const created = await runtime.createRun(
+        { userId: `user-loop-${index}` },
+        {
+          requestId: `request-loop-${index}`,
+          conversationId: 110 + index,
+          taskType: "resume_query",
+          agentId: "resume",
+          input: { content: `读取简历 ${index}` },
+        },
+      );
+      createdIds.push(created.run.id);
+    }
+    let claims = 0;
+    const flakyRuntime = new Proxy(runtime, {
+      get(target, property) {
+        if (property === "claimNextRun") {
+          return async (command: { workerId: string }) => {
+            claims += 1;
+            if (claims === 1) throw new Error("claim transport blip");
+            return target.claimNextRun(command);
+          };
+        }
+        const value = Reflect.get(target, property);
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    }) as DurableAgentRunService;
+    const engine = { execute: async () => ({ outcome: "succeeded" as const }) };
+    const errors: string[] = [];
+    const worker = new AgentWorker({
+      workerId: "worker-loop",
+      runtime: flakyRuntime,
+      engine,
+      onTaskError: (error) => errors.push(error instanceof Error ? error.message : String(error)),
+    });
+    const running = worker.runForever({ concurrency: 1, pollIntervalMs: 5 });
+
+    await vi.waitFor(async () => {
+      const statuses = await Promise.all(
+        createdIds.map(async (runId, index) => (await runtime.getRun({ userId: `user-loop-${index}` }, runId))?.status),
+      );
+      expect(statuses).toEqual(["succeeded", "succeeded"]);
+    });
+    worker.drain();
+    await running;
+
+    expect(errors).toContain("claim transport blip");
+  });
+
   it("automatically reconciles uncertain attempts before model execution", async () => {
     const runtime = new DurableAgentRunService(new InMemoryAgentRunStore());
     const created = await runtime.createRun(

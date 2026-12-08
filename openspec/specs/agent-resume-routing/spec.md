@@ -1,4 +1,8 @@
-## ADDED Requirements
+## Purpose
+
+规定 Agent Chat 中简历文件的识别与路由规则，确保上传的简历被送到正确的解析与建档流程；调用受白名单与治理约束，失败时保留可诊断字段与用户可读的下一步。
+
+## Requirements
 
 ### Requirement: Agent Chat 简历文件识别
 

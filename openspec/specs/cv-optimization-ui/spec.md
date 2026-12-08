@@ -1,6 +1,9 @@
 # Spec: CV Optimization UI
+## Purpose
 
-## ADDED Requirements
+规定简历基础信息、JD 配对优化与 PDF 生成预览的交互，确保优化结果可对比、可回滚；页面状态以服务端数据为准，空态与失败态分开表达。
+
+## Requirements
 
 ### Requirement: 简历基础信息
 

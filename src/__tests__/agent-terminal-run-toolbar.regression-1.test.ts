@@ -12,4 +12,14 @@ describe("terminal Agent run toolbar regression", () => {
     expect(source).toContain("setActiveRunNotice((current) => (current?.id === runId ? null : current));");
     expect(source).toContain("activeRunNotice && NON_TERMINAL_DURABLE_RUN_STATUSES.has(activeRunNotice.status)");
   });
+
+  it("disables and replaces pause controls once cancellation is requested", () => {
+    const toolbar = readFileSync(path.join(process.cwd(), "src/components/agent/AgentRunToolbar.tsx"), "utf8");
+    expect(toolbar).toContain('const cancelRequested = status === "cancel_requested";');
+    expect(toolbar).toContain("正在停止任务");
+    expect(toolbar).toContain("取消中");
+    // The cancel-requested branch must not render the pause action.
+    const branch = toolbar.slice(toolbar.indexOf("{cancelRequested ? ("), toolbar.indexOf(") : (", toolbar.indexOf("{cancelRequested ? (")));
+    expect(branch).not.toContain("onPause");
+  });
 });

@@ -97,7 +97,7 @@ describe("Agent Run Admission", () => {
     expect(decision.kind).toBe("start_new_run");
     expect(decision.taskType).toBe("career_positioning_guidance");
     expect(decision.agentId).toBe("profile");
-    expect(decision.contract?.routing?.contractPolicy).toBe("guidance");
+    expect(decision.contract?.routing?.contractPolicy).toBe("verified_write");
     expect(decision.evidence).toContain("client.taskType_ignored");
   });
 

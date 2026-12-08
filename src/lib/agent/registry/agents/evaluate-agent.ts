@@ -7,7 +7,7 @@
 import type { AgentDefinition, AgentPromptContext } from "@/lib/agent/registry/types";
 
 // ── Tool names ──
-const EVAL_TOOL_NAMES = ["evaluate_jd_full", "get_recent_jd_context", "read_file", "get_profile", "fetch_jd_content", "analyze_jd_risks", "decode_black_market_terms", "get_report_detail", "update_report_metadata", "export_file", "download_report_pdf"];
+const EVAL_TOOL_NAMES = ["evaluate_jd_full", "save_jd", "get_recent_jd_context", "read_file", "get_profile", "fetch_jd_content", "analyze_jd_risks", "decode_black_market_terms", "get_report_detail", "update_report_metadata", "export_file", "download_report_pdf"];
 
 // ── Build system prompt from agent.md + context ──
 

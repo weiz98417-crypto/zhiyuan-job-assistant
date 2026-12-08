@@ -1,0 +1,269 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=1920, height=1080">
+<title>方向 D · 瑞士高秩序咨询版 · 十模块严格三栏矩阵</title>
+<style>
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+  :root {
+    --bg: #F3F5F8;
+    --surface: #FFFFFF;
+    --ink: #0F1B2D;
+    --ink-muted: #4A5568;
+    --cinnabar: #B73E2A;
+    --cobalt: #1E40AF;
+    --teal: #0F766E;
+    --rule: #CBD5E1;
+    --rule-strong: #0F1B2D;
+    --sans: "Microsoft YaHei", "PingFang SC", "Noto Sans SC", sans-serif;
+    --mono: Consolas, "SFMono-Regular", monospace;
+  }
+  html, body {
+    width: 1920px;
+    height: 1080px;
+    overflow: hidden;
+    background: var(--bg);
+    color: var(--ink);
+    font-family: var(--sans);
+  }
+  .slide {
+    width: 1920px;
+    height: 1080px;
+    padding: 44px 68px 42px;
+    display: flex;
+    flex-direction: column;
+    gap: 20px;
+    background: var(--bg);
+  }
+  .header {
+    border-top: 3px solid var(--rule-strong);
+    border-bottom: 1px solid var(--rule);
+    padding: 18px 0 18px;
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 24px;
+  }
+  h1 {
+    font-size: 46px;
+    font-weight: 900;
+    letter-spacing: -1px;
+    color: var(--ink);
+    white-space: nowrap;
+  }
+  .header-sub {
+    font-size: 20px;
+    color: var(--ink-muted);
+    font-weight: 600;
+  }
+  /* 严格瑞士三栏柱状结构：每栏独立顶线色与结构化条目 */
+  .cols {
+    flex: 1;
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 28px;
+    min-height: 0;
+  }
+  .col {
+    background: var(--surface);
+    border: 1px solid var(--rule);
+    border-top: 5px solid var(--ink);
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+  }
+  .col.col-1 { border-top-color: var(--cobalt); }
+  .col.col-2 { border-top-color: var(--cinnabar); }
+  .col.col-3 { border-top-color: var(--teal); }
+  .col-head {
+    padding: 20px 26px 18px;
+    border-bottom: 1px solid var(--rule);
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+  }
+  .col-title {
+    font-size: 28px;
+    font-weight: 800;
+    color: var(--ink);
+  }
+  .col-count {
+    font-family: var(--mono);
+    font-size: 18px;
+    font-weight: 700;
+    color: var(--ink-muted);
+  }
+  .col-body {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+  }
+  .item {
+    flex: 1;
+    padding: 18px 26px;
+    border-bottom: 1px solid var(--rule);
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: 6px;
+    cursor: pointer;
+    transition: background 0.16s ease;
+  }
+  .item:last-child {
+    border-bottom: none;
+  }
+  .item:hover, .item.active {
+    background: #F8FAFC;
+  }
+  .item.active {
+    box-shadow: inset 4px 0 0 var(--cinnabar);
+  }
+  .item-top {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+  }
+  .item-name {
+    font-size: 26px;
+    font-weight: 800;
+    color: var(--ink);
+  }
+  .item-route {
+    font-family: var(--mono);
+    font-size: 16px;
+    color: var(--ink-muted);
+    background: #EDF2F7;
+    padding: 3px 9px;
+  }
+  .item-desc {
+    font-size: 24px;
+    line-height: 1.38;
+    color: var(--ink-muted);
+  }
+  /* 底部咨询断言结论条（随点击动态更新） */
+  .assertion-bar {
+    background: var(--ink);
+    color: #F8FAFC;
+    padding: 18px 28px;
+    display: flex;
+    align-items: center;
+    gap: 24px;
+    font-size: 24px;
+  }
+  .assertion-label {
+    background: var(--cinnabar);
+    color: #FFFFFF;
+    font-size: 18px;
+    font-weight: 700;
+    padding: 6px 14px;
+    flex-shrink: 0;
+  }
+  .assertion-text {
+    color: #F8FAFC;
+    line-height: 1.35;
+  }
+</style>
+</head>
+<body>
+  <section class="slide">
+    <header class="header">
+      <h1>十模块功能架构矩阵：从机会筛选到资产沉淀的三段闭环</h1>
+      <div class="header-sub">点击任意条目查看产品决策依据</div>
+    </header>
+
+    <main class="cols">
+      <!-- 栏一：机会获取与投前研判（3 模块） -->
+      <section class="col col-1">
+        <div class="col-head">
+          <h2 class="col-title">前端发现与研判</h2>
+          <span class="col-count">3 个模块</span>
+        </div>
+        <div class="col-body">
+          <div class="item" data-tag="每日工作台" data-msg="用优先行动队列替代冷冰冰列表，明确今天该面试、跟进还是处理哪份已评估 JD。">
+            <div class="item-top"><span class="item-name">每日工作台</span><span class="item-route">/</span></div>
+            <p class="entry-desc item-desc">今日行动队列、横向机会旅程与行业动态。</p>
+          </div>
+          <div class="item" data-tag="岗位发现与精选" data-msg="岗位机会池独立于 JD 库，强链接指纹去重；支持周期无人值守推送岗位精选。">
+            <div class="item-top"><span class="item-name">岗位发现与精选</span><span class="item-route">/discover</span></div>
+            <p class="item-desc">多源扫描、强指纹去重、独立机会池与周期精选。</p>
+          </div>
+          <div class="item" data-tag="JD 深度评估" data-msg="文本、链接、截图三入口产出 A–G 七维报告；支持单份 JD 独立开关简历匹配，薪资超期自动降级。">
+            <div class="item-top"><span class="item-name">JD 深度评估</span><span class="item-route">/evaluate</span></div>
+            <p class="item-desc">A–G 七维报告、单 JD 匹配开关与带时效薪资基准。</p>
+          </div>
+        </div>
+      </section>
+
+      <!-- 栏二：中枢协同与高危交付（4 模块） -->
+      <section class="col col-2">
+        <div class="col-head">
+          <h2 class="col-title">中枢协同与核心交付</h2>
+          <span class="col-count">4 个模块</span>
+        </div>
+        <div class="col-body">
+          <div class="item active" data-tag="Agent 双面画布" data-msg="左侧对话承接决策与审批卡，右侧分析面按需展开报告与 Diff，打破单列聊天框刷屏瓶颈。">
+            <div class="item-top"><span class="item-name">Agent 双面画布</span><span class="item-route">/agent</span></div>
+            <p class="item-desc">旅程栏、截图路由、过程状态轨道、审批卡与语音对话。</p>
+          </div>
+          <div class="item" data-tag="简历版本工作台" data-msg="云端版本事务+审批提案回滚；新增数字 100% 溯源硬门拦住编造，导出 PDF 自动视觉反测排版。">
+            <div class="item-top"><span class="item-name">简历版本工作台</span><span class="item-route">/cv</span></div>
+            <p class="item-desc">多格式摄取、审批回滚提案、数字溯源硬门与视觉反测。</p>
+          </div>
+          <div class="item" data-tag="模拟面试教练" data-msg="强绑定目标 JD 与简历，一题一答加有界追问；每个档位评分必须引用回答原文，无证据作废。">
+            <div class="item-top"><span class="item-name">模拟面试教练</span><span class="item-route">/interview</span></div>
+            <p class="item-desc">带出处题库、语音面试、原文锚点评分与故事册沉淀。</p>
+          </div>
+          <div class="item" data-tag="Offer 决策对比" data-msg="已知录用条件、未知条件与计算假设严格三态分离；没写的奖金福利标未知，绝不脑补行规。">
+            <div class="item-top"><span class="item-name">Offer 决策对比</span><span class="item-route">/compare</span></div>
+            <p class="item-desc">单/多 Offer 拆解、三态诚实标注、谈薪与 HR 问询清单。</p>
+          </div>
+        </div>
+      </section>
+
+      <!-- 栏三：复盘数据与生产底座（3 模块） -->
+      <section class="col col-3">
+        <div class="col-head">
+          <h2 class="col-title">复盘沉淀与治理底座</h2>
+          <span class="col-count">3 个模块</span>
+        </div>
+        <div class="col-body">
+          <div class="item" data-tag="投递追踪与分析" data-msg="严格区分当前阶段分布与历史到达漏斗，缺事件旧数据标资料不足，绝不从终态倒推伪造转化率。">
+            <div class="item-top"><span class="item-name">投递追踪与分析</span><span class="item-route">/tracker</span></div>
+            <p class="item-desc">阶段分布、真实到达漏斗与拒信结局回流。</p>
+          </div>
+          <div class="item" data-tag="职业画像与记忆" data-msg="双时间轴事实账本，闲聊提取先进候选池待用户确认，显性偏好优先，支持跨层真定向清除。">
+            <div class="item-top"><span class="item-name">职业画像与记忆</span><span class="item-route">/memory</span></div>
+            <p class="item-desc">候选确认、双时间轴账本与跨层定向清除。</p>
+          </div>
+          <div class="item" data-tag="多用户治理后台" data-msg="注册审批、账号级数据与本地缓存隔离、团队参考简历审核，生产监控 Trace 只存脱敏元数据。">
+            <div class="item-top"><span class="item-name">多用户治理后台</span><span class="item-route">/admin</span></div>
+            <p class="item-desc">账号审批隔离、团队参考审核与脱敏监控。</p>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="assertion-bar">
+      <span class="assertion-label" id="aTag">Agent 双面画布</span>
+      <span class="assertion-text" id="aMsg">左侧对话承接决策与审批卡，右侧分析面按需展开报告与 Diff，打破单列聊天框刷屏瓶颈。</span>
+    </footer>
+  </section>
+
+  <script>
+    const items = document.querySelectorAll('.item');
+    const aTag = document.getElementById('aTag');
+    const aMsg = document.getElementById('aMsg');
+    items.forEach(el => {
+      el.addEventListener('click', () => {
+        items.forEach(x => x.classList.remove('active'));
+        el.classList.add('active');
+        aTag.textContent = el.dataset.tag;
+        aMsg.textContent = el.dataset.msg;
+      });
+    });
+  </script>
+</body>
+</html>

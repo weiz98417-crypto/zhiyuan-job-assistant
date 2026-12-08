@@ -1,7 +1,9 @@
 # zh-auxiliary-modes Specification
 
 ## Purpose
-TBD - created by archiving change cn-localization. Update Purpose after archive.
+
+规定中文辅助模式的触发条件、输出格式与结果消费方式，确保模式之间不串用，产物可被主流程直接使用，并保证切换后可回到原流程。
+
 ## Requirements
 ### Requirement: Chinese auto-pipeline mode
 

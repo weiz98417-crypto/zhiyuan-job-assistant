@@ -1,4 +1,8 @@
-## ADDED Requirements
+## Purpose
+
+规定 Agent 运行时的意图路由、执行与领取循环边界：单个 Run 的失败不得影响 Worker 的持续领取，暂停、恢复与进程生命周期必须有确定行为。
+
+## Requirements
 
 ### Requirement: 意图分类与路由
 

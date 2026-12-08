@@ -1,0 +1,321 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=1920, height=1080">
+<title>方向 E · 吕敬人东方书籍对开版式 · 封面</title>
+<style>
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+  :root {
+    --desk: #E7E1D6;
+    --page: #FCF9F2;
+    --page-tint: #F7F2E8;
+    --ink: #1F1C18;
+    --ink-muted: #5D564C;
+    --cinnabar: #A83828;
+    --pine: #2B5D4E;
+    --hair: rgba(31, 28, 24, 0.16);
+    --serif: "Noto Serif SC", "Source Han Serif SC", "STSong", "SimSun", Georgia, serif;
+    --sans: "Microsoft YaHei", "PingFang SC", "Noto Sans SC", sans-serif;
+  }
+  html, body {
+    width: 1920px;
+    height: 1080px;
+    overflow: hidden;
+    background: var(--desk);
+    color: var(--ink);
+    font-family: var(--serif);
+  }
+  /* 书案留边 + 对开双页实体书构图 */
+  .slide {
+    width: 1920px;
+    height: 1080px;
+    padding: 40px 56px;
+    background:
+      radial-gradient(circle at 50% 50%, #EBE5DA, #DDD6C8);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .spread {
+    position: relative;
+    width: 100%;
+    height: 100%;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    background: var(--page);
+    box-shadow:
+      0 24px 64px rgba(31, 28, 24, 0.16),
+      0 2px 8px rgba(31, 28, 24, 0.08);
+    overflow: hidden;
+  }
+  /* 书脊中缝阴影 */
+  .spread::after {
+    content: "";
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 50%;
+    width: 72px;
+    transform: translateX(-50%);
+    background: linear-gradient(
+      to right,
+      transparent 0%,
+      rgba(31, 28, 24, 0.06) 44%,
+      rgba(31, 28, 24, 0.14) 50%,
+      rgba(31, 28, 24, 0.05) 56%,
+      transparent 100%
+    );
+    pointer-events: none;
+    z-index: 5;
+  }
+  /* 左页：吕敬人式篇章扉页（超大汉字卷次 + 短横 + 典雅主标题 + 底印） */
+  .left-page {
+    position: relative;
+    padding: 72px 84px 68px 88px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    background: var(--page);
+  }
+  .folio-top {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding-bottom: 20px;
+    border-bottom: 1px solid var(--hair);
+    font-family: var(--sans);
+    font-size: 18px;
+    color: var(--ink-muted);
+    letter-spacing: 2px;
+  }
+  .chapter-block {
+    margin: auto 0;
+    padding-right: 24px;
+  }
+  .chapter-num {
+    font-family: var(--serif);
+    font-size: 132px;
+    line-height: 1;
+    font-weight: 700;
+    color: var(--cinnabar);
+    margin-bottom: 20px;
+  }
+  .short-rule {
+    width: 64px;
+    height: 3px;
+    background: var(--ink);
+    margin-bottom: 34px;
+  }
+  h1 {
+    font-family: var(--serif);
+    font-size: 68px;
+    line-height: 1.24;
+    font-weight: 700;
+    color: var(--ink);
+    margin-bottom: 26px;
+  }
+  .colophon {
+    font-family: var(--sans);
+    font-size: 26px;
+    line-height: 1.65;
+    color: var(--ink-muted);
+    max-width: 660px;
+  }
+  .left-footer {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-end;
+    padding-top: 24px;
+    border-top: 1px solid var(--hair);
+  }
+  .seal-row {
+    display: flex;
+    align-items: center;
+    gap: 18px;
+  }
+  .chop {
+    width: 52px;
+    height: 52px;
+    background: var(--cinnabar);
+    color: #FCF9F2;
+    font-family: var(--serif);
+    font-size: 26px;
+    font-weight: 700;
+    display: grid;
+    place-items: center;
+    border-radius: 4px;
+  }
+  .seal-meta {
+    font-family: var(--sans);
+    font-size: 18px;
+    line-height: 1.5;
+    color: var(--ink-muted);
+  }
+  .seal-meta strong {
+    display: block;
+    font-size: 22px;
+    color: var(--ink);
+  }
+  /* 右页：视觉画卷 + 竖向眉题 + 三讲卷目 */
+  .right-page {
+    position: relative;
+    padding: 72px 84px 68px 88px;
+    background: var(--page-tint);
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+  }
+  .vert-note {
+    position: absolute;
+    right: 34px;
+    top: 84px;
+    writing-mode: vertical-rl;
+    font-family: var(--serif);
+    font-size: 20px;
+    letter-spacing: 6px;
+    color: var(--cinnabar);
+    border-left: 1px solid rgba(168, 56, 40, 0.3);
+    padding-left: 10px;
+  }
+  .art-plate {
+    position: relative;
+    background: #FFFFFF;
+    border: 1px solid var(--hair);
+    padding: 18px;
+    height: 470px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    margin-right: 36px;
+  }
+  .art-plate img {
+    max-width: 100%;
+    max-height: 100%;
+    object-fit: contain;
+  }
+  .plate-caption {
+    position: absolute;
+    left: 24px;
+    top: 20px;
+    font-family: var(--sans);
+    font-size: 18px;
+    color: var(--ink-muted);
+  }
+  .toc-block {
+    margin-right: 36px;
+    display: flex;
+    flex-direction: column;
+    gap: 18px;
+  }
+  .toc-head {
+    font-family: var(--sans);
+    font-size: 18px;
+    font-weight: 700;
+    color: var(--pine);
+    letter-spacing: 2px;
+    padding-bottom: 10px;
+    border-bottom: 1px solid var(--hair);
+  }
+  .toc-row {
+    display: grid;
+    grid-template-columns: 76px 1fr;
+    align-items: baseline;
+    font-family: var(--sans);
+    font-size: 24px;
+    color: var(--ink-muted);
+  }
+  .toc-row.current {
+    color: var(--ink);
+    font-weight: 700;
+  }
+  .toc-row.current .toc-vol {
+    color: var(--cinnabar);
+  }
+  .toc-vol {
+    font-family: var(--serif);
+    font-size: 26px;
+    font-weight: 700;
+  }
+  .right-metrics {
+    margin-right: 36px;
+    padding-top: 22px;
+    border-top: 1px solid var(--hair);
+    display: flex;
+    justify-content: space-between;
+    font-family: var(--sans);
+    font-size: 20px;
+    color: var(--ink-muted);
+  }
+  .right-metrics strong {
+    font-family: var(--serif);
+    font-size: 32px;
+    color: var(--ink);
+    margin-right: 6px;
+  }
+</style>
+</head>
+<body>
+  <section class="slide">
+    <div class="spread">
+      <!-- 左书页 -->
+      <div class="left-page">
+        <div class="folio-top">
+          <span>纸鸢 AI 求职助手</span>
+          <span>实战核心项目课件</span>
+        </div>
+
+        <div class="chapter-block">
+          <div class="chapter-num">壹</div>
+          <div class="short-rule"></div>
+          <h1>完整项目全景与<br>多 Agent 产品壁垒</h1>
+          <p class="colophon">把一场焦虑而零散的求职长跑，做成一套有温度、可溯源、可长期陪伴的多 Agent 个人工作台。</p>
+        </div>
+
+        <div class="left-footer">
+          <div class="seal-row">
+            <div class="chop">鸢</div>
+            <div class="seal-meta">
+              <strong>纸鸢求职工作台</strong>
+              <span>独立自研生产级多 Agent 系统</span>
+            </div>
+          </div>
+          <div style="font-family: var(--sans); font-size: 18px; color: var(--ink-muted);">AI 产品经理直播课</div>
+        </div>
+      </div>
+
+      <!-- 右书页 -->
+      <div class="right-page">
+        <div class="vert-note">全周期求职工作台全景拆解</div>
+
+        <div class="art-plate">
+          <img src="../../assets/paper-kite-hero.png" alt="纸鸢折纸风筝插画">
+          <span class="plate-caption">主视觉：纸鸢牵引线与里程碑节点</span>
+        </div>
+
+        <div class="toc-block">
+          <div class="toc-head">三讲卷目</div>
+          <div class="toc-row current">
+            <span class="toc-vol">卷壹</span>
+            <span>项目全景、差异化优势与全链路演示</span>
+          </div>
+          <div class="toc-row">
+            <span class="toc-vol">卷贰</span>
+            <span>ZCode 对比实操与自由编排多 Agent 实现</span>
+          </div>
+          <div class="toc-row">
+            <span class="toc-vol">卷叁</span>
+            <span>分层记忆、信任工程与跨行业方案迁移</span>
+          </div>
+        </div>
+
+        <div class="right-metrics">
+          <div><strong>10</strong>核心工作区</div>
+          <div><strong>6</strong>专家 Agent</div>
+          <div><strong>48</strong>受治理工具</div>
+        </div>
+      </div>
+    </div>
+  </section>
+</body>
+</html>

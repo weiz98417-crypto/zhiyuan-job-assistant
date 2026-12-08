@@ -16,22 +16,66 @@ function apiPath(path: string): string {
   return typeof window === "undefined" ? `http://localhost:3000${path}` : path;
 }
 
+function parseExplicitJdId(text?: string): number {
+  if (!text) return NaN;
+  const match = /\bJD\s*#\s*(\d+)\b/i.exec(text);
+  return match ? Number(match[1]) : NaN;
+}
+
+function parseExplicitReportNum(text?: string): number {
+  if (!text) return NaN;
+  const match = /(?:报告|report)\s*#\s*(\d+)/i.exec(text);
+  return match ? Number(match[1]) : NaN;
+}
+
+function matchJdByHints(jds: RecentJD[], hints: string[]): RecentJD | undefined {
+  const haystack = hints.filter(Boolean).join("\n").toLowerCase();
+  if (!haystack) return undefined;
+  const scored = jds.map((item) => {
+    const company = (item.company || "").trim().toLowerCase();
+    const role = (item.role || "").trim().toLowerCase();
+    let score = 0;
+    if (company && company.length >= 2 && haystack.includes(company)) score += 3;
+    else if (company) {
+      const shortCompany = company.replace(/(?:有限公司|股份有限公司|集团|科技|杭州|北京|上海|深圳|广州)/g, "").trim();
+      if (shortCompany.length >= 2 && haystack.includes(shortCompany)) score += 2;
+    }
+    if (role && role.length >= 2 && haystack.includes(role)) score += 1;
+    return { item, score };
+  }).filter((entry) => entry.score > 0);
+  if (scored.length === 0) return undefined;
+  scored.sort((a, b) => b.score - a.score);
+  if (scored.length === 1 || scored[0].score > scored[1].score) return scored[0].item;
+  return undefined;
+}
+
 async function handler(
   params: Record<string, unknown>,
   context?: ToolExecutionContext,
 ): Promise<ToolResult> {
-  const reportNum = Number(params.reportNum || params.reportId);
-  const jdId = Number(params.jdId || params.jd_id);
+  const targetText = context?.taskContract?.target || "";
+  const explicitJdParam = Number(params.jdId || params.jd_id);
+  const explicitReportParam = Number(params.reportNum || params.reportId);
+  const jdId = Number.isFinite(explicitJdParam) && explicitJdParam > 0
+    ? explicitJdParam
+    : parseExplicitJdId(targetText);
+  const reportNum = Number.isFinite(explicitReportParam) && explicitReportParam > 0
+    ? explicitReportParam
+    : parseExplicitReportNum(targetText);
+  const companyHint = typeof params.company === "string" ? params.company.trim() : "";
+  const roleHint = typeof params.role === "string" ? params.role.trim() : "";
 
   try {
     let jds: RecentJD[];
+    let allJds: RecentJD[] = [];
     if (context) {
       const service = getAgentReadService();
+      allJds = await service.listJds(context.principal);
       if (Number.isFinite(jdId) && jdId > 0) {
         const jd = await service.getJd(context.principal, jdId);
         jds = jd ? [jd] : [];
       } else {
-        jds = await service.listJds(context.principal);
+        jds = allJds;
       }
     } else {
       const path = Number.isFinite(jdId) && jdId > 0 ? `/api/data/jds?id=${jdId}` : "/api/data/jds";
@@ -41,12 +85,13 @@ async function handler(
         return { success: false, data: null, error: json.error || "读取 JD 失败", errorCategory: "transient" };
       }
       jds = Array.isArray(json.data) ? json.data as RecentJD[] : [json.data as RecentJD];
+      allJds = jds;
     }
     const jd = Number.isFinite(jdId) && jdId > 0
       ? jds[0]
       : Number.isFinite(reportNum) && reportNum > 0
         ? jds.find((item) => Number(item.reportId) === reportNum)
-        : jds[0];
+        : matchJdByHints(jds, [companyHint, roleHint, targetText]) || jds[0];
 
     if (!jd?.body?.trim()) {
       return {
@@ -72,12 +117,16 @@ async function handler(
       : await fetchAgentMemoryContext(memoryInput);
     const memorySummary = memoryContext?.llmSummary ? `\n\nLong-term memory:\n${memoryContext.llmSummary}` : "";
 
+    const otherJdsNote = allJds.length > 1
+      ? `\n\n[已保存 JD 清单] ${allJds.slice(0, 8).map((item) => `JD #${item.id}（${item.company || "未知公司"} - ${item.role || "未知岗位"}${item.reportId ? ` / 报告 #${item.reportId}` : ""}）`).join("；")}`
+      : "";
+
     return {
       success: true,
       data: jd,
       rawData: { jd, memoryContext },
       errorCategory: "ok",
-      llmSummary: `最近保存的 JD：${jd.company || "未知公司"} - ${jd.role || "未知岗位"}，报告编号 ${jd.reportId || "无"}。\n\nJD 正文：\n${short}${memorySummary}`,
+      llmSummary: `已读取 JD #${jd.id || "未知"}：${jd.company || "未知公司"} - ${jd.role || "未知岗位"}，报告编号 ${jd.reportId || "无"}。\n\nJD 正文：\n${short}${otherJdsNote}${memorySummary}`,
       uiPayload: {
         type: "recent_jd_context",
         company: jd.company,
@@ -111,8 +160,10 @@ export const getRecentJDContext: ToolDefinition = {
   description: "读取最近保存的 JD 文本、关联报告编号，以及与当前 JD 相关的长期记忆上下文。当用户说“刚才那份JD/这份JD/上面的JD/已保存的JD”但没有重新粘贴正文时，先调用此工具。",
   matchHints: ["刚才的JD", "这份JD", "上面的JD", "已保存JD", "之前那份"],
   parameters: {
-    jdId: { type: "number", required: false, description: "可选，指定 JD id。" },
-    reportNum: { type: "number", required: false, description: "可选，指定报告编号来读取对应 JD；不传则读取最近一份 JD。" },
+    jdId: { type: "number", required: false, description: "可选，指定 JD id（用户提到 JD #N 时务必传入 N）。" },
+    reportNum: { type: "number", required: false, description: "可选，指定报告编号来读取对应 JD；不传则优先按公司/岗位匹配或读取最近一份 JD。" },
+    company: { type: "string", required: false, description: "可选，按公司名称精确匹配已保存的 JD。" },
+    role: { type: "string", required: false, description: "可选，按岗位名称匹配已保存的 JD。" },
   },
   category: "query",
   handler,

@@ -1,0 +1,309 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=1920, height=1080">
+<title>方向 C · 明快 Bento 模块网格 · 封面</title>
+<style>
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+  :root {
+    --canvas: #EFECE6;
+    --card: #FFFFFF;
+    --ink: #141413;
+    --ink-muted: #55524B;
+    --cinnabar: #B74432;
+    --teal: #1E6B5A;
+    --border: rgba(20, 20, 19, 0.1);
+    --sans: "Microsoft YaHei", "PingFang SC", "Noto Sans SC", sans-serif;
+  }
+  html, body {
+    width: 1920px;
+    height: 1080px;
+    overflow: hidden;
+    background: var(--canvas);
+    color: var(--ink);
+    font-family: var(--sans);
+  }
+  .slide {
+    width: 1920px;
+    height: 1080px;
+    padding: 48px 64px;
+    display: grid;
+    grid-template-columns: 1.05fr 0.95fr;
+    gap: 26px;
+    background: var(--canvas);
+    overflow: hidden;
+  }
+  /* 左侧大主卡：标题 + 课程定位 */
+  .left-col {
+    display: grid;
+    grid-template-rows: minmax(0, 1fr) 216px;
+    gap: 26px;
+    min-height: 0;
+    height: 100%;
+  }
+  .title-card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 28px;
+    padding: 52px 58px 50px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    min-height: 0;
+  }
+  .top-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  .brand-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 12px;
+    background: #F6F4EF;
+    padding: 10px 20px;
+    border-radius: 999px;
+    font-size: 20px;
+    font-weight: 700;
+    color: var(--ink);
+  }
+  .brand-dot {
+    width: 12px; height: 12px; border-radius: 50%;
+    background: var(--cinnabar);
+  }
+  .lecture-tag {
+    font-size: 20px;
+    font-weight: 700;
+    color: var(--cinnabar);
+  }
+  h1 {
+    font-size: 80px;
+    line-height: 1.15;
+    font-weight: 900;
+    letter-spacing: -1.5px;
+    color: var(--ink);
+    margin: 24px 0 24px;
+  }
+  .lead {
+    font-size: 28px;
+    line-height: 1.55;
+    color: var(--ink-muted);
+  }
+  /* 左下：三讲递进条 */
+  .roadmap-card {
+    background: #171715;
+    color: #F7F5F0;
+    border-radius: 28px;
+    padding: 32px 44px;
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 24px;
+    align-items: center;
+    min-height: 0;
+  }
+  .step-box {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .step-head {
+    font-size: 18px;
+    font-weight: 700;
+    color: #9E9B93;
+  }
+  .step-box.current .step-head {
+    color: #F28B7B;
+  }
+  .step-name {
+    font-size: 24px;
+    font-weight: 700;
+    color: #F7F5F0;
+    line-height: 1.35;
+  }
+  .step-box:not(.current) .step-name {
+    color: #C7C3BA;
+  }
+  /* 右侧 Bento 拼图：严格锁死在 984px 净高内 */
+  .right-col {
+    display: grid;
+    grid-template-rows: minmax(0, 500px) minmax(0, 1fr);
+    gap: 26px;
+    min-height: 0;
+    height: 100%;
+  }
+  .hero-art-card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 28px;
+    padding: 18px;
+    position: relative;
+    overflow: hidden;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 0;
+  }
+  .hero-art-card img {
+    max-width: 100%;
+    max-height: 100%;
+    object-fit: contain;
+  }
+  .hero-caption {
+    position: absolute;
+    left: 24px;
+    bottom: 20px;
+    background: rgba(255,255,255,0.94);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 10px 18px;
+    font-size: 20px;
+    font-weight: 700;
+    color: var(--ink);
+  }
+  .bottom-pair {
+    display: grid;
+    grid-template-columns: 0.85fr 1.15fr;
+    gap: 26px;
+    min-height: 0;
+    height: 100%;
+  }
+  .stat-card {
+    background: var(--cinnabar);
+    color: #FFFFFF;
+    border-radius: 28px;
+    padding: 32px 32px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    min-height: 0;
+  }
+  .stat-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    padding-bottom: 16px;
+    border-bottom: 1px solid rgba(255,255,255,0.22);
+  }
+  .stat-row:last-child {
+    padding-bottom: 0;
+    border-bottom: none;
+  }
+  .stat-big {
+    font-size: 50px;
+    font-weight: 900;
+    line-height: 1;
+  }
+  .stat-txt {
+    font-size: 22px;
+    font-weight: 600;
+    color: rgba(255,255,255,0.94);
+  }
+  .ui-card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 28px;
+    padding: 20px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    overflow: hidden;
+    min-height: 0;
+  }
+  .ui-card-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 0 6px;
+  }
+  .ui-card-title {
+    font-size: 20px;
+    font-weight: 700;
+    color: var(--ink);
+  }
+  .ui-badge {
+    font-size: 16px;
+    font-weight: 700;
+    color: var(--teal);
+    background: rgba(30, 107, 90, 0.1);
+    padding: 5px 12px;
+    border-radius: 999px;
+  }
+  .ui-card img {
+    width: 100%;
+    flex: 1;
+    min-height: 0;
+    object-fit: cover;
+    object-position: left top;
+    border-radius: 16px;
+    border: 1px solid var(--border);
+  }
+</style>
+</head>
+<body>
+  <section class="slide">
+    <div class="left-col">
+      <div class="title-card">
+        <div class="top-row">
+          <div class="brand-pill">
+            <span class="brand-dot"></span>
+            <span>纸鸢 AI 求职助手</span>
+          </div>
+          <div class="lecture-tag">AI 产品经理实战核心课（第一讲）</div>
+        </div>
+        <div>
+          <h1>生产级多 Agent<br>求职工作台全景拆解</h1>
+          <p class="lead">完整盘点十个业务工作区与差异化优势，现场跑通真实全链路演示，揭开自由编排多 Agent 的核心命题。</p>
+        </div>
+      </div>
+
+      <div class="roadmap-card">
+        <div class="step-box current">
+          <div class="step-head">第一讲（今天）</div>
+          <div class="step-name">项目全景、壁垒与全链路演示</div>
+        </div>
+        <div class="step-box">
+          <div class="step-head">第二讲</div>
+          <div class="step-name">ZCode 对比实操与自由编排实现</div>
+        </div>
+        <div class="step-box">
+          <div class="step-head">第三讲</div>
+          <div class="step-name">记忆治理、评测闭环与方案迁移</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="right-col">
+      <div class="hero-art-card">
+        <img src="../../assets/paper-kite-hero.png" alt="纸鸢折纸风筝主视觉">
+        <div class="hero-caption">独立自研全周期求职工作台</div>
+      </div>
+
+      <div class="bottom-pair">
+        <div class="stat-card">
+          <div class="stat-row">
+            <span class="stat-big">10+</span>
+            <span class="stat-txt">业务工作区</span>
+          </div>
+          <div class="stat-row">
+            <span class="stat-big">6</span>
+            <span class="stat-txt">专家 Agent</span>
+          </div>
+          <div class="stat-row">
+            <span class="stat-big">48</span>
+            <span class="stat-txt">受治理工具</span>
+          </div>
+        </div>
+
+        <div class="ui-card">
+          <div class="ui-card-head">
+            <span class="ui-card-title">真实生产桌面界面</span>
+            <span class="ui-badge">含 Live 演示</span>
+          </div>
+          <img src="../../assets/desktop-cv.png" alt="纸鸢简历工作台真实截图">
+        </div>
+      </div>
+    </div>
+  </section>
+</body>
+</html>

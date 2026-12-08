@@ -273,6 +273,42 @@ describe.skipIf(!connectionString)("FIX-02 personal capture boundary with indepe
     expect(await snapshot()).toEqual(before);
   });
 
+  it("keeps a context-free save prohibition effective across later turns", async () => {
+    const first = await admitted("我精通 React。不要修改简历，也不要保存。");
+    const next = await followUp(first, "我精通 React，也做过数据分析。");
+    const { POST } = await import("@/app/api/data/signals/batch/route");
+    const before = await snapshot();
+    expect((await POST(request("/api/data/signals/batch", signalBody(first)))).status).toBe(422);
+    expect((await POST(request("/api/data/signals/batch", signalBody(next)))).status).toBe(422);
+    const index = await import("@/app/api/agent/memory-index/route");
+    const writeback = await import("@/app/api/agent/memory-writeback/route");
+    const body = { sourceType: "session", sourceId: next.sessionId, runId: next.runId, requestId: next.requestId, text: next.content, canonicalText: next.content, quote: "我精通 React" };
+    expect((await index.POST(request("/api/agent/memory-index", body))).status).toBeGreaterThanOrEqual(400);
+    expect((await writeback.POST(request("/api/agent/memory-writeback", body))).status).toBeGreaterThanOrEqual(400);
+    expect(await snapshot()).toEqual(before);
+  });
+
+  it("lets an explicit later profile write request resume capture through confirmation", async () => {
+    const first = await admitted("不要保存任何内容。我精通 React。");
+    const next = await followUp(first, "把这条记到画像：我精通 React。");
+    const { POST } = await import("@/app/api/data/signals/batch/route");
+    expect((await POST(request("/api/data/signals/batch", signalBody(next)))).status).toBe(200);
+  });
+
+  it("does not create a profile row for an empty account", async () => {
+    await admitted("你好");
+    vi.stubEnv("DEEPSEEK_API_KEY", "synthetic-model-fixture");
+    try {
+      const { POST } = await import("@/app/api/profile/analyze/route");
+      const response = await POST(request("/api/profile/analyze", { force: true }));
+      expect(response.status).toBe(200);
+      expect(await response.json()).toMatchObject({ success: true, data: null, skipped: "empty_account" });
+      expect((await snapshot()).profiles).toEqual([]);
+    } finally {
+      vi.stubEnv("DEEPSEEK_API_KEY", "");
+    }
+  });
+
   it.each(["profile", "cv", "offer_report", "agent", "session", "profile_signal"])("rejects a fabricated %s source at both memory endpoints with zero durable writes", async (sourceType) => {
     const input = await admitted("禁止保存画像及长期记忆。我精通 React，在项目中做过 RAG 检索服务。");
     const index = await import("@/app/api/agent/memory-index/route");
@@ -300,9 +336,14 @@ describe.skipIf(!connectionString)("FIX-02 personal capture boundary with indepe
       expect(await response.json()).toMatchObject({ data: { data: { preferences: { salaryTarget: { min: 20, max: null } } } } });
       const modelInput = String(fetchModel.mock.calls[0]?.[1]?.body);
       expect(modelInput).not.toContain("CANDIDATE_ROLE_CANARY");
-      const stored = (await snapshot()).profiles[0] as { data_json: { preferences: unknown }; goals_json: Record<string, unknown> };
+      const stored = (await snapshot()).profiles[0] as { data_json: { preferences: unknown }; goals_json: Record<string, unknown>; history_json: { event: string }[] };
       expect(stored.data_json.preferences).toMatchObject({ salaryTarget: { min: 20, max: null } });
       expect(stored.goals_json.dealBreakers).toBeUndefined();
+
+      const repeated = await POST(request("/api/profile/analyze", { force: true }));
+      expect(repeated.status).toBe(200);
+      const repeatedStored = (await snapshot()).profiles[0] as { history_json: { event: string }[] };
+      expect(repeatedStored.history_json.filter((historyEntry) => historyEntry.event === "画像分析完成")).toHaveLength(1);
     } finally {
       fetchModel.mockRestore();
       vi.stubEnv("DEEPSEEK_API_KEY", "");
@@ -409,23 +450,23 @@ describe.skipIf(!connectionString)("FIX-02 personal capture boundary with indepe
     }
   });
 
-  it("keeps a prior no-capture instruction effective when a positioning result is later confirmed", async () => {
+  it("keeps a prior no-capture instruction effective when facts are later recorded", async () => {
     const input = await admitted("这次仅用于虚构练习，不要保存画像。");
-    const { buildCareerPositioningArtifact, buildCareerPositioningFallback } = await import("@/lib/agent/career-positioning-result");
     const messages = [
       { role: "user" as const, itemId: "privacy", content: input.content },
       { role: "user" as const, itemId: "goal", content: "我想做AI产品" },
       { role: "user" as const, itemId: "learn", content: "我还在学React，不会Python" },
       { role: "user" as const, itemId: "conclusion", content: "先给我阶段性结论" },
     ];
-    const artifact = buildCareerPositioningArtifact(messages)!;
     const { getDataRepositories } = await import("@/lib/data-repositories");
-    await getDataRepositories().sessions.update(input.sessionId, principal.userId, { messages: [...messages,
-      { role: "assistant", content: buildCareerPositioningFallback({ messages })! }, { role: "user", content: "确认保存" },
-    ] });
-    const { confirmCareerPositioning } = await import("@/lib/server/career-positioning-service");
+    await getDataRepositories().sessions.update(input.sessionId, principal.userId, { messages });
+    const { recordProfileFacts } = await import("@/lib/server/profile-fact-service");
     const before = await snapshot();
-    await expect(confirmCareerPositioning(principal, { conversationId: input.sessionId, artifact, confirmation: "确认保存" })).rejects.toThrow(/采集|画像|授权/);
+    await expect(recordProfileFacts(principal, {
+      conversationId: input.sessionId,
+      facts: [{ kind: "skill", sourceQuote: "我还在学React", detail: { name: "React", level: "learning" } }] as never[],
+      scope: "session",
+    })).rejects.toThrow(/不要采集|禁止|授权/);
     expect(await snapshot()).toEqual(before);
   });
 

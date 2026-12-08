@@ -1,4 +1,8 @@
-## ADDED Requirements
+## Purpose
+
+规定工具的独立文件结构、注册表管理与接口标准，确保新增工具不修改核心循环；调用受白名单与治理约束，失败时保留可诊断字段与用户可读的下一步。
+
+## Requirements
 
 ### Requirement: 工具独立文件
 

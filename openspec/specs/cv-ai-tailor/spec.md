@@ -1,9 +1,10 @@
 # Spec: CV AI Tailor
 
 ## Purpose
-TBD
 
-## ADDED Requirements
+规定简历 AI 定制重写的输入、改写边界与结果呈现，确保只重排并强化既有事实，不新增用户未提供的经历或数字。
+
+## Requirements
 
 ### Requirement: JD 定向简历优化
 

@@ -1,4 +1,8 @@
-## MODIFIED Requirements
+## Purpose
+
+规定求职画像的数据模型、字段含义与更新规则，确保技能、目标与底线可被其他能力稳定引用；写入路径唯一且幂等，每笔变更都可独立读回核对。
+
+## Requirements
 
 ### Requirement: 求职画像数据模型
 

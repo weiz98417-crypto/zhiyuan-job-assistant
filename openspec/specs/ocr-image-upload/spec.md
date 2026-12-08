@@ -1,6 +1,9 @@
 # Spec: OCR Image Upload
+## Purpose
 
-## ADDED Requirements
+规定图片上传入口、批量队列与批量识别触发，确保多图场景下顺序与结果可追踪；调用受白名单与治理约束，失败时保留可诊断字段与用户可读的下一步。
+
+## Requirements
 
 ### Requirement: 图片上传入口
 

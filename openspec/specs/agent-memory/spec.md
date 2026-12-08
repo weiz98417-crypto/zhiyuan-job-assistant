@@ -1,4 +1,8 @@
-## ADDED Requirements
+## Purpose
+
+规定 Agent 交互记忆、决策记忆与偏好模型的存储范围、读取顺序与更新时机，确保记忆不越权，也不在失效后仍被引用。
+
+## Requirements
 
 ### Requirement: Agent 交互记忆
 

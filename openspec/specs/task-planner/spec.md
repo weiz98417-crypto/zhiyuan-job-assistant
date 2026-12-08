@@ -1,4 +1,8 @@
-## ADDED Requirements
+## Purpose
+
+规定请求拆解、计划输出格式与逐项执行方式，确保复杂任务被拆成可核对的步骤并逐项交付；调用受白名单与治理约束，失败时保留可诊断字段与用户可读的下一步。
+
+## Requirements
 
 ### Requirement: 请求拆解
 

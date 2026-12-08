@@ -1,6 +1,9 @@
 # Spec: OCR Confirmation UI
+## Purpose
 
-## ADDED Requirements
+规定逐张确认界面、确认操作与失败图片处理，确保 OCR 结果在入库前可被人工核对与纠正；页面状态以服务端数据为准，空态与失败态分开表达。
+
+## Requirements
 
 ### Requirement: 逐张确认界面
 

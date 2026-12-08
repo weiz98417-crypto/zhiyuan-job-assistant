@@ -239,10 +239,13 @@ export function buildResumeEditProposalActionPlan(messages: ResumeSaveGuardMessa
   if (!hasProposalContext) return null;
 
   const action: ResumeEditProposalAction | null = PROPOSAL_ROLLBACK_RE.test(commandText)
+    || (Boolean(explicitId) && /(?:回滚|撤销|还原|恢复|退回|rollback)/i.test(commandText))
     ? "rollback"
     : PROPOSAL_DISCARD_RE.test(commandText)
+      || (Boolean(explicitId) && /(?:废弃|丢弃|删除提案|作废|discard)/i.test(commandText))
       ? "discard"
       : PROPOSAL_APPLY_RE.test(commandText)
+        || (Boolean(explicitId) && /(?:正式)?(?:应用|批准|确认|保存|写入|采用|执行|apply)/i.test(commandText))
         ? "apply"
         : null;
   if (!action) return null;

@@ -1,4 +1,8 @@
-## MODIFIED Requirements
+## Purpose
+
+规定画像分析触发、渐进式内容展示与空白状态设计，确保新用户不面对空页面且分析不被滥用；页面状态以服务端数据为准，空态与失败态分开表达。
+
+## Requirements
 
 ### Requirement: 画像分析触发
 
@@ -16,16 +20,6 @@
 - **WHEN** 用户访问 `/profile` 页面
 - **THEN** SkillRadar、SkillGapList、PreferenceBars、EvolutionTimeline SHALL 正常展示
 - **AND** 数据来源为 IndexedDB 中的最新画像
-
-## REMOVED Requirements
-
-### Requirement: 手动分析按钮
-
-**Reason**: 画像更新触发逻辑迁移到 Agent Chat（SOP 对话 + 评估后自动触发）。`/profile` 变为纯展示管理页。
-
-**Migration**: 移除 `profile/page.tsx` 中的 `handleAnalyze` 函数、loading 状态、error 状态，以及「手动分析」按钮 UI。保留 `fetchProfile` 数据加载逻辑和所有可视化组件。
-
-## ADDED Requirements
 
 ### Requirement: 渐进式内容展示
 

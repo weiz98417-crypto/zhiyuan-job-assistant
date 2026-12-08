@@ -1,0 +1,259 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=1920, height=1080">
+<title>交互壁垒｜单列聊天框 vs 双面画布协同架构</title>
+<link rel="stylesheet" href="book-theme.css">
+<style>
+  .s11-wrap {
+    flex: 1;
+    display: grid;
+    grid-template-columns: 0.88fr 1.12fr;
+    gap: 44px;
+    margin: 26px 0 22px;
+    position: relative;
+    z-index: 2;
+  }
+  .s11-panel {
+    background: #FFFFFF;
+    border: 1.5px solid var(--hair);
+    padding: 28px 30px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+  }
+  .s11-panel.after {
+    border-color: var(--cinnabar);
+    background: #FFFBF9;
+  }
+  .s11-phead {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding-bottom: 16px;
+    border-bottom: 1px solid var(--hair);
+    margin-bottom: 20px;
+  }
+  .s11-phead h2 {
+    font-family: var(--serif);
+    font-size: 32px;
+    color: var(--ink);
+  }
+  .s11-panel.after .s11-phead h2 { color: var(--cinnabar); }
+  .s11-bad-list {
+    display: flex;
+    flex-direction: column;
+    gap: 18px;
+    flex: 1;
+    justify-content: center;
+  }
+  .s11-bad {
+    background: #F4EFE6;
+    padding: 22px 24px;
+    border-left: 4px solid var(--ink-muted);
+  }
+  .s11-bad strong {
+    display: block;
+    font-family: var(--serif);
+    font-size: 26px;
+    color: var(--ink);
+    margin-bottom: 6px;
+  }
+  .s11-bad p {
+    font-size: 24px;
+    line-height: 1.44;
+    color: var(--ink-muted);
+  }
+  .s11-svg {
+    flex: 1;
+    width: 100%;
+    height: 100%;
+  }
+  .s11-rule {
+    background: #1E1B17;
+    color: #FCF9F2;
+    padding: 18px 28px;
+    font-size: 25px;
+    font-family: var(--serif);
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    position: relative;
+    z-index: 2;
+  }
+  .s11-rule span { color: #F3A395; font-family: var(--sans); font-size: 22px; font-weight: 700; }
+  .s11-sim-btn {
+    border: 1.5px solid var(--cinnabar);
+    background: #FFF5F3;
+    color: var(--cinnabar);
+    font-family: var(--serif);
+    font-size: 20px;
+    font-weight: 700;
+    padding: 6px 16px;
+    border-radius: 999px;
+    cursor: pointer;
+    transition: background 0.16s ease, color 0.16s ease;
+  }
+  .s11-sim-btn:hover, .s11-sim-btn.is-on {
+    background: var(--cinnabar);
+    color: #FCF9F2;
+  }
+  .s11-sim-stream {
+    display: none;
+    flex-direction: column;
+    gap: 12px;
+    flex: 1;
+    justify-content: space-between;
+  }
+  .s11-sim-stream.open { display: flex; }
+  .s11-bad-list.hidden { display: none; }
+  .s11-msg {
+    background: #F4EFE6;
+    padding: 14px 18px;
+    font-size: 22px;
+    line-height: 1.42;
+    color: var(--ink-muted);
+    border-left: 4px solid var(--ink-muted);
+  }
+  .s11-msg.flood {
+    background: #EFEAE0;
+    color: #5C554B;
+    font-family: var(--mono);
+    font-size: 20px;
+    flex: 1;
+    overflow: hidden;
+  }
+  .s11-msg.alert {
+    background: var(--cinnabar);
+    color: #FCF9F2;
+    border-left: none;
+    font-family: var(--serif);
+    font-weight: 700;
+    text-align: center;
+  }
+</style>
+</head>
+<body>
+  <section class="book-slide" aria-label="双面画布与专业工作台协同架构图">
+    <div class="spread-wide">
+      <header class="wide-head">
+        <h1>交互壁垒：为什么用「双面画布 + 工作台」取代单列聊天框？</h1>
+        <button type="button" class="s11-sim-btn" id="s12SimBtn">模拟改简历指令</button>
+      </header>
+
+      <div class="s11-wrap">
+        <!-- 左：传统单列聊天框的三大崩溃点 -->
+        <section class="s11-panel">
+          <div class="s11-phead">
+            <h2>传统单列聊天框</h2>
+            <span class="vol-tag" style="color: var(--ink-muted);">常见痛点</span>
+          </div>
+
+          <div class="s11-bad-list" id="s12BadList">
+            <div class="s11-bad">
+              <strong>长报告刷屏淹没结论</strong>
+              <p>3000 字 A–G 评估报告直接塞进聊天流，上下翻找极其痛苦。</p>
+            </div>
+            <div class="s11-bad">
+              <strong>缺乏批量决策与审批锚点</strong>
+              <p>改 5 段简历或筛 20 个岗位，纯文字根本没法逐项 Diff 审批。</p>
+            </div>
+            <div class="s11-bad">
+              <strong>跨任务状态无处安放</strong>
+              <p>评完 JD 切改简历再切面试，聊天变长后人机双双失忆。</p>
+            </div>
+          </div>
+
+          <div class="s11-sim-stream" id="s12SimStream">
+            <div class="s11-msg">用户：帮我按刚才的 JD 改一下工作经历和项目经验，别动教育背景。</div>
+            <div class="s11-msg flood">模型输出（2400 字长文本刷屏）：<br>好的！以下为您重写全部 4 段经历：<br>【第一段优化建议】……（已将上轮 JD 结论顶出窗口）<br>【第二段优化建议】……（无法单独同意某一段）<br>【第三段优化建议】……（用户必须手动复制粘贴回文档）</div>
+            <div class="s11-msg alert">历史结论被长文顶没 · 无法分段审批 · 状态丢失</div>
+          </div>
+        </section>
+
+        <!-- 右：纸鸢三区协同矢量架构图 -->
+        <section class="s11-panel after">
+          <div class="s11-phead">
+            <h2>纸鸢双面画布 × 专业工作台</h2>
+            <span class="vol-tag">同源协同</span>
+          </div>
+
+          <svg class="s11-svg" viewBox="0 0 860 540" role="img" aria-label="双面画布与专业工作台数据同源架构图">
+            <!-- 上半：双面画布主外壳 -->
+            <rect x="10" y="10" width="840" height="330" fill="#FCF9F2" stroke="#1E1B17" stroke-width="2" rx="4" />
+
+            <!-- 1. 求职旅程栏 -->
+            <rect x="28" y="28" width="164" height="294" fill="#F2ECE1" stroke="#C9C1B3" stroke-width="1.5" rx="3" />
+            <text x="46" y="64" fill="#1E1B17" font-size="22" font-weight="700" font-family="Noto Serif SC, STSong, serif">求职旅程栏</text>
+            <rect x="42" y="84" width="136" height="46" fill="#FFFFFF" stroke="#A83828" stroke-width="1.5" rx="2" />
+            <text x="56" y="114" fill="#A83828" font-size="19" font-weight="700">JD 评估中</text>
+            <rect x="42" y="144" width="136" height="46" fill="#FFFFFF" stroke="#D1C9BC" rx="2" />
+            <text x="56" y="174" fill="#4A443C" font-size="19">简历定向修改</text>
+            <rect x="42" y="204" width="136" height="46" fill="#FFFFFF" stroke="#D1C9BC" rx="2" />
+            <text x="56" y="234" fill="#4A443C" font-size="19">模拟面试复盘</text>
+            <text x="44" y="294" fill="#5C554B" font-size="18">完结自动淡显归档</text>
+
+            <!-- 2. 对话面（恒定） -->
+            <rect x="210" y="28" width="286" height="294" fill="#FFFFFF" stroke="#1E1B17" stroke-width="1.5" rx="3" />
+            <text x="230" y="64" fill="#1E1B17" font-size="22" font-weight="700" font-family="Noto Serif SC, STSong, serif">对话面（决策与引导）</text>
+            <rect x="228" y="84" width="250" height="58" fill="#F8F4EB" rx="2" />
+            <text x="242" y="120" fill="#1E1B17" font-size="20">结论摘要 + 过程状态轨道</text>
+            <rect x="228" y="156" width="250" height="62" fill="#1E1B17" rx="2" />
+            <text x="242" y="194" fill="#F3A395" font-size="20" font-weight="700">Run Gate 高风险审批卡</text>
+            <rect x="228" y="232" width="250" height="62" fill="#EBF4F0" stroke="#28594A" rx="2" />
+            <text x="242" y="270" fill="#28594A" font-size="20" font-weight="700">信任卡（溯源与未知留白）</text>
+
+            <!-- 3. 分析面（按需展开） -->
+            <rect x="514" y="28" width="318" height="294" fill="#FFF7F4" stroke="#A83828" stroke-width="2" rx="3" />
+            <text x="534" y="64" fill="#A83828" font-size="22" font-weight="700" font-family="Noto Serif SC, STSong, serif">分析面（证据与预览）</text>
+            <rect x="534" y="84" width="278" height="58" fill="#FFFFFF" stroke="#E0C3BC" rx="2" />
+            <text x="550" y="120" fill="#1E1B17" font-size="20">完整 A–G 评估报告</text>
+            <rect x="534" y="156" width="278" height="58" fill="#FFFFFF" stroke="#E0C3BC" rx="2" id="s12DiffBox" />
+            <text x="550" y="192" fill="#1E1B17" font-size="20" id="s12DiffTxt">简历逐段 Diff 提案预览</text>
+            <rect x="534" y="228" width="278" height="58" fill="#FFFFFF" stroke="#E0C3BC" rx="2" />
+            <text x="550" y="264" fill="#1E1B17" font-size="20">机会池筛选与工作台切换</text>
+
+            <!-- 双向落库箭头 -->
+            <path d="M 353 340 L 353 405 M 673 340 L 673 405" stroke="#A83828" stroke-width="2.5" stroke-dasharray="6 5" />
+            <polygon points="346,396 360,396 353,410" fill="#A83828" />
+            <polygon points="666,396 680,396 673,410" fill="#A83828" />
+
+            <!-- 底部：专业工作台（持久化资产沉淀） -->
+            <rect x="10" y="416" width="840" height="114" fill="#1E1B17" rx="4" />
+            <text x="34" y="458" fill="#F3A395" font-size="26" font-weight="700">专业工作台与 PostgreSQL 唯一事实源（资产沉淀）</text>
+            <text x="34" y="502" fill="#FCF9F2" font-size="26">简历版本库　　评估报告库　　岗位机会池　　投递复盘</text>
+          </svg>
+        </section>
+      </div>
+
+      <div class="s11-rule">
+        <div>对话负责「推进决策」，分析面负责「呈现证据」，工作台负责「沉淀资产」</div>
+        <span>拒绝把一切硬塞进对话框</span>
+      </div>
+    </div>
+  </section>
+<script>
+(function () {
+  var btn = document.getElementById("s12SimBtn");
+  var bad = document.getElementById("s12BadList");
+  var sim = document.getElementById("s12SimStream");
+  var diffBox = document.getElementById("s12DiffBox");
+  var diffTxt = document.getElementById("s12DiffTxt");
+  if (!btn || !bad || !sim) return;
+  btn.addEventListener("click", function () {
+    var on = btn.classList.toggle("is-on");
+    btn.textContent = on ? "恢复结构总览" : "模拟改简历指令";
+    bad.classList.toggle("hidden", on);
+    sim.classList.toggle("open", on);
+    if (diffBox && diffTxt) {
+      diffBox.setAttribute("fill", on ? "#A83828" : "#FFFFFF");
+      diffBox.setAttribute("stroke", "#A83828");
+      diffTxt.setAttribute("fill", on ? "#FCF9F2" : "#1E1B17");
+      diffTxt.setAttribute("font-weight", on ? "700" : "400");
+    }
+  });
+})();
+</script>
+</body>
+</html>

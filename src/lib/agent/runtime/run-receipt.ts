@@ -29,7 +29,10 @@ export function runReceipt(run: AgentRunSnapshot): AgentRunSnapshot {
     status: run.status,
     snapshotVersion: run.snapshotVersion,
     eventCursor: run.eventCursor,
-    contract: { journey: { graphVersion: String(journey.graphVersion || "").slice(0, 64), artifacts } },
+    contract: {
+      taskType: typeof contract.taskType === "string" ? contract.taskType : undefined,
+      journey: { graphVersion: String(journey.graphVersion || "").slice(0, 64), artifacts },
+    },
     budgets: {},
     lastObservation: {},
     error: {},

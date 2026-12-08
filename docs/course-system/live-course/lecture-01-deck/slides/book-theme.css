@@ -1,0 +1,252 @@
+/* 吕敬人东方书籍对开版式 · 共享基础视觉语法（1920×1080） */
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+:root {
+  --desk: #E4DDD0;
+  --desk-edge: #D7CEBE;
+  --page: #FCF9F2;
+  --page-right: #F8F4EB;
+  --ink: #1E1B17;
+  --ink-2: #4A443C;
+  --ink-muted: #5C554B;
+  --cinnabar: #A83828;
+  --cinnabar-soft: rgba(168, 56, 40, 0.08);
+  --cinnabar-line: rgba(168, 56, 40, 0.34);
+  --pine: #28594A;
+  --pine-soft: rgba(40, 89, 74, 0.09);
+  --ochre: #9A641E;
+  --ochre-soft: rgba(154, 100, 30, 0.1);
+  --hair: rgba(30, 27, 23, 0.15);
+  --hair-strong: rgba(30, 27, 23, 0.85);
+  --serif: "Noto Serif SC", "Source Han Serif SC", "STSong", "SimSun", Georgia, serif;
+  --sans: "Microsoft YaHei", "PingFang SC", "Noto Sans SC", sans-serif;
+  --mono: Consolas, "SFMono-Regular", monospace;
+}
+
+html, body {
+  width: 1920px;
+  height: 1080px;
+  overflow: hidden;
+  background: var(--desk);
+  color: var(--ink);
+  font-family: var(--sans);
+  -webkit-font-smoothing: antialiased;
+}
+
+.book-slide {
+  width: 1920px;
+  height: 1080px;
+  padding: 36px 50px;
+  background: radial-gradient(circle at 50% 45%, #ECE6DA, var(--desk-edge));
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.spread {
+  position: relative;
+  width: 1820px;
+  height: 1008px;
+  display: grid;
+  grid-template-columns: 910px 910px;
+  background: var(--page);
+  box-shadow:
+    0 24px 64px rgba(30, 27, 23, 0.16),
+    0 2px 8px rgba(30, 27, 23, 0.08);
+  overflow: hidden;
+}
+
+/* 实体书脊中缝阴影 */
+.spread::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 68px;
+  transform: translateX(-50%);
+  background: linear-gradient(
+    to right,
+    transparent 0%,
+    rgba(30, 27, 23, 0.05) 43%,
+    rgba(30, 27, 23, 0.14) 50%,
+    rgba(30, 27, 23, 0.05) 57%,
+    transparent 100%
+  );
+  pointer-events: none;
+  z-index: 20;
+}
+
+.page {
+  position: relative;
+  width: 910px;
+  height: 1008px;
+  padding: 58px 72px 54px 72px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  background: var(--page);
+  overflow: hidden;
+}
+
+.page.right {
+  background: var(--page-right);
+  padding-left: 78px;
+  padding-right: 76px;
+}
+
+/* 典雅竖向眉题（仅保留真实卷目名，绝不写废话） */
+.vert-folio {
+  position: absolute;
+  right: 22px;
+  top: 62px;
+  writing-mode: vertical-rl;
+  font-family: var(--serif);
+  font-size: 18px;
+  letter-spacing: 5px;
+  color: var(--cinnabar);
+  user-select: none;
+}
+
+/* 书页顶栏线 */
+.page-head {
+  padding-bottom: 18px;
+  border-bottom: 2px solid var(--hair-strong);
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 16px;
+}
+
+.page-head h1,
+.page-head h2 {
+  font-family: var(--serif);
+  font-size: 40px;
+  line-height: 1.2;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.vol-tag {
+  font-family: var(--serif);
+  font-size: 22px;
+  font-weight: 700;
+  color: var(--cinnabar);
+  flex-shrink: 0;
+}
+
+.route-chip {
+  font-family: var(--mono);
+  font-size: 16px;
+  color: var(--pine);
+  background: var(--pine-soft);
+  padding: 4px 10px;
+  flex-shrink: 0;
+}
+
+.chop {
+  width: 52px;
+  height: 52px;
+  background: var(--cinnabar);
+  color: #FCF9F2;
+  font-family: var(--serif);
+  font-size: 26px;
+  font-weight: 700;
+  display: grid;
+  place-items: center;
+  border-radius: 3px;
+  flex-shrink: 0;
+}
+
+.short-rule {
+  width: 58px;
+  height: 3px;
+  background: var(--ink);
+}
+
+/* 跨双页全幅容器（用于核心架构图与对比矩阵） */
+.spread-wide {
+  position: relative;
+  width: 1820px;
+  height: 1008px;
+  background: linear-gradient(to right, var(--page) 0%, var(--page) 50%, var(--page-right) 50%, var(--page-right) 100%);
+  box-shadow:
+    0 24px 64px rgba(30, 27, 23, 0.16),
+    0 2px 8px rgba(30, 27, 23, 0.08);
+  padding: 52px 72px 48px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  overflow: hidden;
+}
+
+.spread-wide::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 54px;
+  transform: translateX(-50%);
+  background: linear-gradient(
+    to right,
+    transparent 0%,
+    rgba(30, 27, 23, 0.04) 44%,
+    rgba(30, 27, 23, 0.09) 50%,
+    rgba(30, 27, 23, 0.04) 56%,
+    transparent 100%
+  );
+  pointer-events: none;
+  z-index: 20;
+}
+
+.wide-head {
+  padding-bottom: 18px;
+  border-bottom: 2px solid var(--hair-strong);
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 24px;
+  position: relative;
+  z-index: 2;
+}
+
+.wide-head h1 {
+  font-family: var(--serif);
+  font-size: 46px;
+  line-height: 1.2;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+/* 通用暗墨眉批条（按点击渐进披露具体规则，无废话） */
+.gloss-bar {
+  background: #1E1B17;
+  color: #FCF9F2;
+  padding: 16px 24px;
+  font-size: 24px;
+  line-height: 1.42;
+  position: relative;
+  z-index: 2;
+}
+
+.gloss-bar strong {
+  color: #F3A395;
+  margin-right: 12px;
+}
+
+/* 通用截图展框 */
+.shot-frame {
+  background: #FFFFFF;
+  border: 1px solid var(--hair);
+  padding: 12px;
+  box-shadow: 0 10px 28px rgba(30, 27, 23, 0.07);
+}
+
+.shot-frame img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: left top;
+}

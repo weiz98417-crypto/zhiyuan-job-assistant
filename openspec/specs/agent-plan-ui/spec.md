@@ -1,4 +1,8 @@
-## ADDED Requirements
+## Purpose
+
+规定 PlanCard 与 TaskItem 的结构、状态与和消息流的关系，确保计划卡展示的是本次真实计划而不是装饰性内容。
+
+## Requirements
 
 ### Requirement: PlanCard 组件
 

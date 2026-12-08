@@ -62,6 +62,27 @@ function formatMoney(value?: number): string {
   return value >= 1000 ? `${Math.round((value / 1000) * 10) / 10}K` : `${value}K`;
 }
 
+function formatEmploymentForm(form?: Offer["employmentForm"]): string {
+  switch (form) {
+    case "direct_hire": return "正式直招";
+    case "dispatch": return "派遣";
+    case "outsourcing": return "外包";
+    case "intern": return "实习";
+    case "contractor": return "合同工";
+    default: return "未知";
+  }
+}
+
+function formatOvertimePolicy(policy?: Offer["overtimePolicy"]): string {
+  switch (policy) {
+    case "none": return "基本不加班";
+    case "occasional": return "偶尔加班";
+    case "common": return "经常加班";
+    case "intense": return "高强度加班";
+    default: return "未知";
+  }
+}
+
 function formatVerdict(verdict: OfferVerdict | ""): string {
   if (verdict === "accept") return "建议直接接受";
   if (verdict === "accept_after_negotiation") return "建议谈判后接受";
@@ -310,6 +331,13 @@ function ComparePageInner() {
 
   useEffect(() => {
     loadData();
+    fetch("/api/offers/comparison-members")
+      .then((response) => response.json())
+      .then((payload) => {
+        const ids = Array.isArray(payload?.data?.offerIds) ? payload.data.offerIds.map(Number).filter((id: number) => id > 0) : [];
+        if (payload?.success && ids.length > 0) setCompareIds(new Set(ids.slice(0, 4)));
+      })
+      .catch(() => undefined);
   }, []);
   useEffect(() => {
     const member = members.find((member) => member.applicationId === targetApplicationId);
@@ -335,12 +363,17 @@ function ComparePageInner() {
   }, [offers, reports]);
 
   function toggleCompare(id: number) {
-    setCompareIds((prev) => {
-      const next = new Set(prev);
-      if (next.has(id)) next.delete(id);
-      else if (next.size < 4) next.add(id);
-      return next;
-    });
+    const next = new Set(compareIds);
+    if (next.has(id)) next.delete(id);
+    else if (next.size < 4) next.add(id);
+    setCompareIds(next);
+    void fetch("/api/offers/comparison-members", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ offerIds: [...next] }),
+    }).then((response) => response.json()).then((payload) => {
+      if (!payload?.success) throw new Error(payload?.error || "保存对比选择失败");
+    }).catch(() => undefined);
   }
 
   async function createOfferAgentSession(title: string, params: Record<string, string | number | undefined>) {
@@ -563,16 +596,30 @@ function ComparePageInner() {
               </thead>
               <tbody className="divide-y divide-[var(--color-divider)]">
                 {[
-                  ["岗位", (o: Offer) => o.role],
-                  ["城市", (o: Offer) => o.location || "未录入"],
-                  ["税前月薪", (o: Offer) => o.monthlySalary ? `${o.monthlySalary}K` : "未录入"],
-                  ["确定年现金", (o: Offer) => o.monthlySalary ? `${totalAnnualComp(o)}K` : "未录入"],
-                  ["非保证奖金", (o: Offer) => { const bonus = calculateOfferCash(o).variableBonusK; return bonus === null ? "未明确" : `${bonus}K`; }],
-                  ["社保", (o: Offer) => o.hasSocialInsurance === null ? "未明确" : o.hasSocialInsurance ? "有" : "无"],
-                  ["公积金", (o: Offer) => o.housingFundRate === null ? "未明确" : `${o.housingFundRate}%`],
-                  ["评估分", (o: Offer) => {
+                  ["确定现金", (o: Offer) => o.monthlySalary
+                    ? `${o.monthlySalary}K × ${o.monthsPerYear || 12} = ${totalAnnualComp(o)}K`
+                    : "未知"],
+                  ["浮动项", (o: Offer) => {
+                    const cash = calculateOfferCash(o);
+                    const bonus = cash.variableBonusK;
+                    const parts: string[] = [bonus === null ? "奖金未知" : bonus > 0 ? `奖金 ${bonus}K（非保证）` : "无浮动奖金"];
+                    if (o.options?.trim()) parts.push(`期权：${o.options.trim()}`);
+                    return parts.join("；");
+                  }],
+                  ["公积金", (o: Offer) => {
+                    if (o.housingFundRate === null) return o.hasSocialInsurance === false ? "未缴社保" : "未知";
+                    const bothSides = Math.round((o.monthlySalary || 0) * 1000 * (o.housingFundRate / 100) * 2);
+                    return `${o.housingFundRate}% · 双方约 ${Math.round(bothSides / 100) / 10}K/月`;
+                  }],
+                  ["工作制", (o: Offer) => `${formatEmploymentForm(o.employmentForm)} · ${formatOvertimePolicy(o.overtimePolicy)}`],
+                  ["地点", (o: Offer) => o.location || "未知"],
+                  ["风险与待核实", (o: Offer) => {
                     const report = reportForOffer(o, reports);
-                    return report?.overall_score ? formatFivePointScore(report.overall_score) : "未评估";
+                    if (!report) return "未评估";
+                    const redFlags = parseJson<string[]>(report.red_flags_json, []);
+                    const missing = parseJson<string[]>(report.missing_info_json, []);
+                    if (redFlags.length === 0 && missing.length === 0) return "未发现（仍以原文为准）";
+                    return `${redFlags.length} 项风险 / ${missing.length} 项待核实`;
                   }],
                 ].map(([label, render]) => (
                   <tr key={label as string}>

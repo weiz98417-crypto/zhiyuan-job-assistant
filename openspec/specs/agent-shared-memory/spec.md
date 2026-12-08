@@ -1,4 +1,8 @@
-## ADDED Requirements
+## Purpose
+
+规定共享记忆层的存储结构与消息来源标记，确保不同 Agent 读取同一记忆时能区分来源与可信度；写入路径唯一且幂等，每笔变更都可独立读回核对。
+
+## Requirements
 
 ### Requirement: 共享记忆层
 

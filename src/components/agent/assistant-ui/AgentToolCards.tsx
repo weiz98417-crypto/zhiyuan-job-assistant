@@ -128,6 +128,15 @@ export function AgentToolCardOverride({ toolName, result }: ToolCallMessagePartP
     // ApprovalCard 形态:批准/拒绝回调仍走 handleGateDecision,状态修正仍由 reconcileRunGateMessages 负责。
     return <RunGateCard payload={payload} onDecision={onGateDecision} />;
   }
+  if (payload?.type === "profile_facts_recorded") {
+    return <ProfileFactsCard payload={payload} />;
+  }
+  if (payload?.type === "positioning_preview") {
+    return <PositioningPreviewCard payload={payload} />;
+  }
+  if (payload?.type === "positioning_saved") {
+    return <PositioningSavedCard payload={payload} />;
+  }
   if (DATA_QUERY_TOOLS[toolName || ""]) {
     const label = DATA_QUERY_TOOLS[toolName!];
     return (
@@ -323,6 +332,90 @@ export const AGENT_DATA_RENDERERS: Partial<Record<AgentEventType, (props: { data
   agent_switch: AgentSwitchBanner,
   persist_done: AgentPersistDoneCard,
 };
+
+
+
+function asRecord(value: unknown): Record<string, unknown> {
+  return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
+}
+
+function asTextList(value: unknown): string[] {
+  return Array.isArray(value) ? value.map((item) => String(item)).filter(Boolean) : [];
+}
+
+function ProfileFactsCard({ payload }: { payload: Record<string, unknown> }) {
+  const facts = Array.isArray(payload.facts) ? payload.facts.map(asRecord) : [];
+  const retracted = Array.isArray(payload.retracted) ? payload.retracted.map(String) : [];
+  const scope = payload.scope === "profile" ? "已写入画像" : "本次定位草稿";
+  const title = retracted.length
+    ? `已从${payload.scope === "profile" ? "长期画像" : "定位草稿"}撤回 ${retracted.length} 条事实`
+    : `${scope} · 已记录 ${facts.length} 条事实`;
+  return (
+    <div className={COMPACT_AGENT_CARD_CLASS}>
+      <div className="flex items-center gap-2 px-3 py-2 rounded-xl text-xs" style={{ background: "var(--surface-soft)", color: "var(--text)" }}>
+        <CheckCircle size={13} className="shrink-0 text-[var(--color-primary)]" />
+        <span className="font-medium">{title}</span>
+      </div>
+      {retracted.length ? (
+        <div className="px-3 pb-2 text-xs" style={{ color: "var(--muted)" }}>
+          {retracted.slice(0, 10).join("、")}；目标方向和底线保留
+        </div>
+      ) : null}
+      <ul className="mt-1 space-y-1 px-3 pb-2 text-xs" style={{ color: "var(--muted)" }}>
+        {facts.slice(0, 8).map((fact, index) => (
+          <li key={String(fact.id || index)}>
+            <span className="text-[var(--text)]">{String(fact.statement || fact.key || "")}</span>
+            {fact.levelLabel ? <span>（{String(fact.levelLabel)}）</span> : null}
+            {fact.sourceQuote ? <span className="block opacity-80">来源：{String(fact.sourceQuote).slice(0, 80)}</span> : null}
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+function PositioningPreviewCard({ payload }: { payload: Record<string, unknown> }) {
+  const roles = Array.isArray(payload.targetRoles) ? payload.targetRoles.map(asRecord) : [];
+  const facts = Array.isArray(payload.facts) ? payload.facts.map(asRecord) : [];
+  const unknowns = asTextList(payload.unknowns);
+  const nextActions = asTextList(payload.nextActions);
+  return (
+    <div className={COMPACT_AGENT_CARD_CLASS}>
+      <div className="px-3 py-2 rounded-xl text-xs" style={{ background: "var(--surface-soft)" }}>
+        <div className="font-medium text-[var(--text)]">定位草稿（待确认）</div>
+        <p className="mt-1 text-[var(--text)]">{String(payload.summary || "")}</p>
+        {roles.length ? (
+          <div className="mt-1">主方向：{roles.map((role) => String(role.role || "")).filter(Boolean).join("；")}</div>
+        ) : null}
+        {unknowns.length ? <div className="mt-1">待验证：{unknowns.join("；")}</div> : null}
+        {nextActions.length ? <div className="mt-1">下一步：{nextActions.slice(0, 4).join("；")}</div> : null}
+        <details className="mt-1">
+          <summary className="cursor-pointer opacity-80">来源证据（{facts.length} 条）</summary>
+          <ul className="mt-1 space-y-1">
+            {facts.map((fact, index) => (
+              <li key={String(fact.id || index)}>
+                {String(fact.statement || "")}
+                {fact.sourceQuote ? <span className="block opacity-80">原话：{String(fact.sourceQuote).slice(0, 100)}</span> : null}
+              </li>
+            ))}
+          </ul>
+        </details>
+      </div>
+    </div>
+  );
+}
+
+function PositioningSavedCard({ payload }: { payload: Record<string, unknown> }) {
+  return (
+    <div className={COMPACT_AGENT_CARD_CLASS}>
+      <div className="flex items-center gap-2 px-3 py-2 rounded-xl text-xs" style={{ background: "var(--surface-soft)" }}>
+        <CheckCircle size={13} className="shrink-0 text-[var(--color-primary)]" />
+        <span className="font-medium">定位已保存并读回：{String(payload.role || "")}</span>
+      </div>
+      {payload.summary ? <p className="px-3 pb-2 text-xs" style={{ color: "var(--muted)" }}>{String(payload.summary)}</p> : null}
+    </div>
+  );
+}
 
 /**
  * 方言 componentKey → 渲染组件(任务 4.4 一致性断言的注册表事实源)。

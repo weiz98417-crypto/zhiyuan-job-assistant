@@ -48,6 +48,19 @@ describe("profile signal capture consent", () => {
     expect(permitsProfileSignalCapture(content)).toBe(true);
   });
 
+  it("keeps a context-free save prohibition in effect even when another target is named", () => {
+    expect(permitsProfileSignalCapture("我精通 React，不要修改简历，也不要保存。")).toBe(false);
+    expect(permitsProfileSignalCapture("我精通 React，也做过数据分析。", ["不要修改简历，也不要保存。"])).toBe(false);
+    expect(permitsProfileSignalCapture("我精通 React。", ["先不要保存。"])).toBe(false);
+    expect(permitsProfileSignalCapture("我精通 React，不要保存报告。")).toBe(true);
+  });
+
+  it("lets a later explicit profile write request override an earlier prohibition", () => {
+    expect(permitsProfileSignalCapture("把这条记到画像：我精通 React。", ["不要保存任何内容。"])).toBe(true);
+    expect(permitsProfileSignalCapture("请记住我的求职底线：杭州、14K。", ["不要修改简历，也不要保存。"])).toBe(true);
+    expect(permitsProfileSignalCapture("不要把这条记到画像。", [])).toBe(false);
+  });
+
   it("continues capturing ordinary autobiographical user facts", () => {
     const content = "我精通 React。我不接受 996，目标是前端工程师。";
     expect(permitsProfileSignalCapture(content)).toBe(true);

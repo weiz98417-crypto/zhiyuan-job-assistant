@@ -1,0 +1,1061 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=1920, height=1080">
+<title>系统架构｜纸鸢全栈技术架构全景</title>
+<link rel="stylesheet" href="book-theme.css">
+<style>
+  .s06-canvas {
+    flex: 1;
+    position: relative;
+    z-index: 2;
+    margin: 14px 0 6px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .s06-svg {
+    width: 100%;
+    height: 100%;
+    max-height: 820px;
+    display: block;
+  }
+  .s06-zone {
+    cursor: pointer;
+    transition: opacity 0.18s ease;
+  }
+  .s06-zone .zone-bg {
+    transition: stroke 0.18s ease, stroke-width 0.18s ease, filter 0.18s ease;
+  }
+  .s06-zone:hover .zone-bg {
+    stroke: #A83828;
+    stroke-width: 2.5;
+    filter: drop-shadow(0 6px 16px rgba(168, 56, 40, 0.14));
+  }
+  .s06-zone.dark-zone:hover .zone-bg {
+    stroke: #F08572;
+    stroke-width: 2.5;
+    filter: drop-shadow(0 8px 20px rgba(30, 27, 23, 0.28));
+  }
+  .s06-zone:hover .zone-hint {
+    opacity: 1;
+  }
+  .zone-hint {
+    opacity: 0.72;
+    transition: opacity 0.18s ease;
+  }
+
+  /* 大规格图结构弹窗 */
+  .s06-modal-backdrop {
+    position: absolute;
+    inset: 0;
+    z-index: 55;
+    background: rgba(23, 21, 18, 0.58);
+    display: none;
+    align-items: center;
+    justify-content: center;
+    padding: 28px 38px;
+  }
+  .s06-modal-backdrop.open {
+    display: flex;
+  }
+  .s06-modal {
+    width: 100%;
+    height: 100%;
+    background: var(--page);
+    border: 2px solid var(--ink);
+    box-shadow: 0 28px 72px rgba(23, 21, 18, 0.45);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+  .s06-mhead {
+    background: #1E1B17;
+    color: #FCF9F2;
+    padding: 18px 30px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 20px;
+    border-bottom: 3px solid var(--cinnabar);
+  }
+  .s06-mtitle-wrap {
+    display: flex;
+    align-items: baseline;
+    gap: 18px;
+  }
+  .s06-mtitle {
+    font-family: var(--serif);
+    font-size: 34px;
+    font-weight: 700;
+    color: #FCF9F2;
+  }
+  .s06-mtech {
+    font-family: var(--mono);
+    font-size: 18px;
+    color: #F3A395;
+  }
+  .s06-mactions {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .s06-mbtn {
+    border: 1px solid rgba(252, 249, 242, 0.32);
+    background: transparent;
+    color: #FCF9F2;
+    font-family: var(--sans);
+    font-size: 18px;
+    font-weight: 600;
+    padding: 8px 16px;
+    cursor: pointer;
+  }
+  .s06-mbtn:hover {
+    background: rgba(252, 249, 242, 0.14);
+    border-color: #F3A395;
+  }
+  .s06-mbtn.close-btn {
+    background: var(--cinnabar);
+    border-color: var(--cinnabar);
+  }
+  .s06-mstage {
+    flex: 1;
+    padding: 20px 28px 14px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 12px;
+    background: var(--page);
+    min-height: 0;
+  }
+  .s06-msvg {
+    width: 100%;
+    flex: 1;
+    min-height: 0;
+    display: block;
+  }
+  .s06-mnote {
+    background: #F4EFE5;
+    border-left: 4px solid var(--cinnabar);
+    padding: 12px 20px;
+    font-size: 24px;
+    line-height: 1.4;
+    color: var(--ink);
+  }
+  .s06-mnote strong {
+    font-family: var(--serif);
+    color: var(--cinnabar);
+    margin-right: 10px;
+  }
+  .s06-rt-btn {
+    cursor: pointer;
+    transition: filter 0.16s ease, transform 0.16s ease;
+  }
+  .s06-rt-btn:hover rect {
+    fill: #8E2C1E;
+  }
+  .s06-head-right {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+  }
+  .s06-flow-btn {
+    border: 1.5px solid var(--cinnabar);
+    background: #FFF5F3;
+    color: var(--cinnabar);
+    font-family: var(--serif);
+    font-size: 20px;
+    font-weight: 700;
+    padding: 6px 16px;
+    border-radius: 999px;
+    cursor: pointer;
+    transition: background 0.16s ease, color 0.16s ease;
+  }
+  .s06-flow-btn:hover,
+  .s06-flow-btn.is-playing {
+    background: var(--cinnabar);
+    color: #FCF9F2;
+  }
+  .s06-flow-layer {
+    display: none;
+    pointer-events: none;
+  }
+  .s06-flow-layer.is-playing {
+    display: block;
+  }
+  .s06-rt-wrap {
+    flex: 1;
+    display: grid;
+    grid-template-columns: 580px 1fr;
+    gap: 20px;
+    min-height: 0;
+  }
+  .s06-rt-left {
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  .s06-rt-tabs {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+  }
+  .s06-rt-tab {
+    background: #FFFFFF;
+    border: 1.5px solid var(--hair);
+    padding: 14px 16px;
+    text-align: left;
+    cursor: pointer;
+    font-family: var(--serif);
+    font-size: 22px;
+    font-weight: 700;
+    color: var(--ink);
+    transition: border-color 0.16s ease, background 0.16s ease;
+  }
+  .s06-rt-tab:hover {
+    border-color: var(--cinnabar);
+    background: #FFFBF9;
+  }
+  .s06-rt-tab.active {
+    background: #1E1B17;
+    border-color: #1E1B17;
+    color: #F7B1A4;
+  }
+  .s06-rt-right {
+    background: #F8F4EB;
+    border: 1.5px solid var(--ink);
+    display: flex;
+    flex-direction: column;
+    padding: 14px 18px;
+    min-height: 0;
+  }
+  .s06-rt-rhead {
+    font-family: var(--serif);
+    font-size: 24px;
+    font-weight: 700;
+    color: var(--cinnabar);
+    padding-bottom: 8px;
+    border-bottom: 1.5px solid var(--hair-strong);
+    margin-bottom: 8px;
+  }
+  .s06-rt-rsvg {
+    flex: 1;
+    width: 100%;
+    min-height: 0;
+    display: block;
+  }
+</style>
+</head>
+<body>
+  <section class="book-slide" aria-label="纸鸢全栈技术架构全景">
+    <div class="spread-wide">
+      <header class="wide-head">
+        <h1>系统架构｜纸鸢全栈技术架构全景</h1>
+        <div class="s06-head-right">
+          <button type="button" class="s06-flow-btn" id="s06FlowBtn">演示请求流动</button>
+          <span class="vol-tag">点击任意层级看内部拓扑图</span>
+        </div>
+      </header>
+
+      <div class="s06-canvas">
+        <svg class="s06-svg" viewBox="0 0 1680 820" role="img" aria-label="纸鸢全栈技术架构拓扑图">
+          <defs>
+            <pattern id="s06-grid" width="32" height="32" patternUnits="userSpaceOnUse">
+              <path d="M 32 0 L 0 0 0 32" fill="none" stroke="rgba(30,27,23,0.045)" stroke-width="1"/>
+            </pattern>
+            <marker id="arr-red" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+              <path d="M 0 1 L 9 5 L 0 9 z" fill="#A83828"/>
+            </marker>
+            <marker id="arr-pine" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+              <path d="M 0 1 L 9 5 L 0 9 z" fill="#28594A"/>
+            </marker>
+            <marker id="arr-ink" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+              <path d="M 0 1 L 9 5 L 0 9 z" fill="#4A443C"/>
+            </marker>
+          </defs>
+
+          <!-- 淡淡工程坐标底纹 -->
+          <rect x="0" y="0" width="1680" height="820" fill="url(#s06-grid)"/>
+
+          <!-- ========== 主链路连接线（干净利落，不贴碎字） ========== -->
+          <!-- 交互层 -> 准入层 -->
+          <path d="M 650 124 L 650 162" stroke="#A83828" stroke-width="2.5" marker-end="url(#arr-red)"/>
+
+          <!-- 持久层 -> 交互层（SSE 游标回推，左侧专属通道） -->
+          <path d="M 28 549 L 14 549 L 14 70 L 32 70" fill="none" stroke="#28594A" stroke-width="2.5" stroke-dasharray="7 5" marker-end="url(#arr-pine)"/>
+          <rect x="2" y="264" width="26" height="128" fill="#FCF9F2"/>
+          <text x="15" y="328" text-anchor="middle" font-size="17" font-weight="700" fill="#28594A" writing-mode="tb">SSE 游标回推</text>
+
+          <!-- 准入层内部：多模态 -> 准入裁决 -->
+          <path d="M 628 214 L 748 214" stroke="#A83828" stroke-width="2.5" marker-end="url(#arr-red)"/>
+
+          <!-- 准入层 -> 编排层 -->
+          <path d="M 650 264 L 650 304" stroke="#A83828" stroke-width="2.5" marker-end="url(#arr-red)"/>
+
+          <!-- 编排层内部连线 -->
+          <path d="M 352 370 L 402 370" stroke="#4A443C" stroke-width="2.2" marker-end="url(#arr-ink)"/>
+          <path d="M 658 370 L 708 370" stroke="#4A443C" stroke-width="2.2" marker-end="url(#arr-ink)"/>
+          <path d="M 946 370 L 986 370" stroke="#4A443C" stroke-width="2" stroke-dasharray="5 4" marker-end="url(#arr-ink)"/>
+
+          <!-- 编排层 -> 持久执行层 -->
+          <path d="M 650 434 L 650 478" stroke="#28594A" stroke-width="2.5" marker-end="url(#arr-pine)"/>
+
+          <!-- 持久执行层 -> 数据与记忆底座 -->
+          <path d="M 488 618 L 488 662" stroke="#4A443C" stroke-width="2.4" marker-end="url(#arr-ink)"/>
+          <path d="M 1002 618 L 1002 662" stroke="#4A443C" stroke-width="2.4" marker-end="url(#arr-ink)"/>
+
+          <!-- 持久执行层 -> 右侧异步旁路 -->
+          <path d="M 1266 549 L 1328 549" stroke="#A83828" stroke-width="2.8" stroke-dasharray="7 5" marker-end="url(#arr-red)"/>
+          <rect x="1264" y="514" width="66" height="24" fill="#FCF9F2"/>
+          <text x="1297" y="532" text-anchor="middle" font-size="17" font-weight="700" fill="#A83828">Outbox</text>
+
+          <!-- ========== 1. 交互工作台层 ========== -->
+          <g class="s06-zone" tabindex="0" data-layer="ui">
+            <rect class="zone-bg" x="34" y="14" width="1232" height="110" rx="4" fill="#FFFFFF" stroke="#1E1B17" stroke-width="1.6"/>
+            <rect x="34" y="14" width="8" height="110" fill="#A83828"/>
+            <text x="68" y="78" font-family="Noto Serif SC, STSong, serif" font-size="27" font-weight="700" fill="#1E1B17">交互工作台层</text>
+
+            <g transform="translate(264, 34)">
+              <rect x="0" y="0" width="134" height="68" rx="3" fill="#FCF9F2" stroke="rgba(30,27,23,0.22)"/>
+              <text x="67" y="42" text-anchor="middle" font-size="22" font-weight="700" fill="#1E1B17">每日工作台</text>
+
+              <rect x="146" y="0" width="174" height="68" rx="3" fill="#FFF5F3" stroke="#A83828" stroke-width="1.5"/>
+              <text x="233" y="42" text-anchor="middle" font-size="22" font-weight="700" fill="#A83828">Agent 双面画布</text>
+
+              <rect x="332" y="0" width="124" height="68" rx="3" fill="#FCF9F2" stroke="rgba(30,27,23,0.22)"/>
+              <text x="394" y="42" text-anchor="middle" font-size="22" font-weight="700" fill="#1E1B17">岗位发现</text>
+
+              <rect x="468" y="0" width="114" height="68" rx="3" fill="#FCF9F2" stroke="rgba(30,27,23,0.22)"/>
+              <text x="525" y="42" text-anchor="middle" font-size="22" font-weight="700" fill="#1E1B17">JD 评估</text>
+
+              <rect x="594" y="0" width="134" height="68" rx="3" fill="#FCF9F2" stroke="rgba(30,27,23,0.22)"/>
+              <text x="661" y="42" text-anchor="middle" font-size="22" font-weight="700" fill="#1E1B17">简历工作台</text>
+
+              <rect x="740" y="0" width="124" height="68" rx="3" fill="#FCF9F2" stroke="rgba(30,27,23,0.22)"/>
+              <text x="802" y="42" text-anchor="middle" font-size="22" font-weight="700" fill="#1E1B17">模拟面试</text>
+
+              <rect x="876" y="0" width="106" height="68" rx="3" fill="#FCF9F2" stroke="rgba(30,27,23,0.22)"/>
+              <text x="929" y="42" text-anchor="middle" font-size="22" font-weight="700" fill="#1E1B17">管理后台</text>
+            </g>
+          </g>
+
+          <!-- ========== 2. 准入与分流层 ========== -->
+          <g class="s06-zone" tabindex="0" data-layer="admission">
+            <rect class="zone-bg" x="34" y="164" width="1232" height="100" rx="4" fill="#FFFFFF" stroke="rgba(30,27,23,0.35)" stroke-width="1.5"/>
+            <text x="68" y="223" font-family="Noto Serif SC, STSong, serif" font-size="27" font-weight="700" fill="#1E1B17">准入与分流层</text>
+
+            <rect x="296" y="182" width="330" height="64" rx="3" fill="#FCF9F2" stroke="rgba(30,27,23,0.28)"/>
+            <text x="461" y="222" text-anchor="middle" font-size="24" font-weight="700" fill="#1E1B17">多模态图片入口</text>
+
+            <rect x="752" y="182" width="440" height="64" rx="3" fill="#FFF5F3" stroke="#A83828" stroke-width="1.5"/>
+            <text x="972" y="222" text-anchor="middle" font-size="24" font-weight="700" fill="#A83828">统一任务准入</text>
+          </g>
+
+          <!-- ========== 3+4 合围：自研持久智能体运行引擎域 ========== -->
+          <rect x="22" y="294" width="1256" height="336" rx="6" fill="rgba(168, 56, 40, 0.025)" stroke="#A83828" stroke-width="2" stroke-dasharray="8 5"/>
+          <g class="s06-rt-btn" tabindex="0" data-layer="runtime">
+            <rect x="962" y="274" width="304" height="42" rx="6" fill="#A83828" filter="drop-shadow(0 3px 6px rgba(168,56,40,0.32))"/>
+            <text x="1102" y="302" text-anchor="middle" font-family="Noto Serif SC, STSong, serif" font-size="20" font-weight="700" fill="#FCF9F2">自研 Agent Runtime</text>
+            <path d="M 1230 301 L 1244 287 M 1235 287 L 1244 287 L 1244 296" fill="none" stroke="#FCF9F2" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+          </g>
+
+          <!-- ========== 3. 编排与治理层 ========== -->
+          <g class="s06-zone" tabindex="0" data-layer="orchestrator">
+            <rect class="zone-bg" x="34" y="306" width="1232" height="128" rx="4" fill="#FFFFFF" stroke="rgba(30,27,23,0.35)" stroke-width="1.5"/>
+            <text x="68" y="379" font-family="Noto Serif SC, STSong, serif" font-size="27" font-weight="700" fill="#1E1B17">编排与治理层</text>
+
+            <rect x="264" y="330" width="88" height="80" rx="3" fill="#1E1B17"/>
+            <text x="308" y="379" text-anchor="middle" font-size="22" font-weight="700" fill="#FCF9F2">总控</text>
+
+            <rect x="404" y="330" width="252" height="80" rx="3" fill="#FFF5F3" stroke="#A83828" stroke-width="1.5"/>
+            <text x="530" y="379" text-anchor="middle" font-size="24" font-weight="700" fill="#A83828">6 位专家 Agent</text>
+
+            <rect x="710" y="330" width="234" height="80" rx="3" fill="#FCF9F2" stroke="#1E1B17" stroke-width="1.4"/>
+            <text x="827" y="379" text-anchor="middle" font-size="24" font-weight="700" fill="#1E1B17">48 项工具治理</text>
+
+            <rect x="988" y="330" width="124" height="80" rx="3" fill="#FCF9F2" stroke="rgba(30,27,23,0.28)"/>
+            <text x="1050" y="379" text-anchor="middle" font-size="22" font-weight="700" fill="#1E1B17">模型网关</text>
+
+            <rect x="1124" y="330" width="124" height="80" rx="3" fill="#FCF9F2" stroke="rgba(30,27,23,0.28)"/>
+            <text x="1186" y="379" text-anchor="middle" font-size="22" font-weight="700" fill="#1E1B17">MCP</text>
+          </g>
+
+          <!-- ========== 4. 持久执行层 ========== -->
+          <g class="s06-zone" tabindex="0" data-layer="worker">
+            <rect class="zone-bg" x="34" y="480" width="1232" height="138" rx="4" fill="#F2F6F4" stroke="#28594A" stroke-width="1.8"/>
+            <text x="68" y="558" font-family="Noto Serif SC, STSong, serif" font-size="27" font-weight="700" fill="#1E1B17">持久执行层</text>
+
+            <rect x="264" y="508" width="276" height="82" rx="3" fill="#FFFFFF" stroke="#28594A" stroke-width="1.5"/>
+            <text x="402" y="558" text-anchor="middle" font-size="24" font-weight="700" fill="#28594A">独立 Agent Worker</text>
+
+            <path d="M 542 549 L 602 549" stroke="#28594A" stroke-width="2.4" marker-end="url(#arr-pine)"/>
+
+            <rect x="606" y="508" width="276" height="82" rx="3" fill="#FFFFFF" stroke="#28594A" stroke-width="1.5"/>
+            <text x="744" y="558" text-anchor="middle" font-size="24" font-weight="700" fill="#1E1B17">前置检查点</text>
+
+            <path d="M 884 549 L 944 549" stroke="#28594A" stroke-width="2.4" marker-end="url(#arr-pine)"/>
+
+            <rect x="948" y="508" width="298" height="82" rx="3" fill="#FFFFFF" stroke="#28594A" stroke-width="1.5"/>
+            <text x="1097" y="558" text-anchor="middle" font-size="24" font-weight="700" fill="#1E1B17">有界恢复监督</text>
+          </g>
+
+          <!-- ========== 5. 数据与记忆底座（数据库圆柱造型） ========== -->
+          <g class="s06-zone" tabindex="0" data-layer="data">
+            <rect class="zone-bg" x="34" y="664" width="1232" height="142" rx="4" fill="#FAF6EE" stroke="rgba(30,27,23,0.45)" stroke-width="1.6"/>
+            <text x="68" y="744" font-family="Noto Serif SC, STSong, serif" font-size="27" font-weight="700" fill="#1E1B17">数据与记忆底座</text>
+
+            <!-- 业务事实库圆柱 -->
+            <g transform="translate(264, 682)">
+              <path d="M 0 18 L 0 92 C 0 102 456 102 456 92 L 456 18 Z" fill="#FFFFFF" stroke="#1E1B17" stroke-width="1.5"/>
+              <ellipse cx="228" cy="18" rx="228" ry="12" fill="#F4EFE5" stroke="#1E1B17" stroke-width="1.5"/>
+              <text x="228" y="68" text-anchor="middle" font-size="25" font-weight="700" fill="#1E1B17">业务事实库</text>
+            </g>
+
+            <!-- 双层记忆库圆柱 -->
+            <g transform="translate(760, 682)">
+              <path d="M 0 18 L 0 92 C 0 102 486 102 486 92 L 486 18 Z" fill="#FFFFFF" stroke="#9A641E" stroke-width="1.6"/>
+              <ellipse cx="243" cy="18" rx="243" ry="12" fill="#FBF2E3" stroke="#9A641E" stroke-width="1.6"/>
+              <text x="243" y="68" text-anchor="middle" font-size="25" font-weight="700" fill="#9A641E">双层记忆与向量索引</text>
+            </g>
+          </g>
+
+          <!-- ========== 6. 右侧异步旁路系统 ========== -->
+          <g class="s06-zone dark-zone" tabindex="0" data-layer="outbox">
+            <rect class="zone-bg" x="1330" y="14" width="336" height="792" rx="4" fill="#1E1B17" stroke="#A83828" stroke-width="2"/>
+            <rect x="1330" y="14" width="336" height="6" fill="#A83828"/>
+
+            <text x="1498" y="88" text-anchor="middle" font-family="Noto Serif SC, STSong, serif" font-size="30" font-weight="700" fill="#FCF9F2">异步旁路系统</text>
+            <line x1="1364" y1="126" x2="1632" y2="126" stroke="rgba(252,249,242,0.22)"/>
+
+            <!-- 消费节点 -->
+            <rect x="1364" y="176" width="268" height="86" rx="3" fill="rgba(252,249,242,0.08)" stroke="rgba(252,249,242,0.24)"/>
+            <text x="1498" y="228" text-anchor="middle" font-family="Noto Serif SC, STSong, serif" font-size="25" font-weight="700" fill="#F7B1A4">脱敏执行轨迹</text>
+
+            <rect x="1364" y="298" width="268" height="86" rx="3" fill="rgba(252,249,242,0.08)" stroke="rgba(252,249,242,0.24)"/>
+            <text x="1498" y="350" text-anchor="middle" font-family="Noto Serif SC, STSong, serif" font-size="25" font-weight="700" fill="#F7B1A4">自动化 Eval 门禁</text>
+
+            <rect x="1364" y="420" width="268" height="86" rx="3" fill="rgba(252,249,242,0.08)" stroke="rgba(252,249,242,0.24)"/>
+            <text x="1498" y="472" text-anchor="middle" font-family="Noto Serif SC, STSong, serif" font-size="25" font-weight="700" fill="#F7B1A4">后台投影与告警</text>
+
+            <!-- 隔离线 -->
+            <line x1="1364" y1="628" x2="1632" y2="628" stroke="#A83828" stroke-width="2" stroke-dasharray="6 4"/>
+            <text x="1498" y="688" text-anchor="middle" font-family="Noto Serif SC, STSong, serif" font-size="25" font-weight="700" fill="#FCF9F2">故障严格隔离</text>
+            <text x="1498" y="732" text-anchor="middle" font-size="22" fill="#F3A395">不阻塞主任务执行</text>
+          </g>
+
+          <!-- ========== 7. 请求流动粒子动画层（6s 统一因果时钟） ========== -->
+          <g class="s06-flow-layer" id="s06FlowLayer">
+            <!-- 1. 主链路（0.0s -> 2.4s）：交互层 -> 准入 -> 编排 -> 持久执行 -> 业务事实库 -->
+            <circle r="8" fill="#A83828" stroke="#FCF9F2" stroke-width="2.5">
+              <animateMotion dur="6s" repeatCount="indefinite"
+                keyPoints="0;1;1" keyTimes="0;0.42;1" calcMode="linear"
+                path="M 650 124 L 650 549 L 488 549 L 488 682"/>
+              <animate attributeName="opacity" dur="6s" repeatCount="indefinite"
+                values="1;1;0;0" keyTimes="0;0.40;0.45;1"/>
+            </circle>
+
+            <!-- 2. 异步 Outbox 旁路（2.4s 落库后 -> 4.2s）：持久执行层 -> Outbox 消费 -->
+            <circle r="7.5" fill="#F08572" stroke="#1E1B17" stroke-width="2">
+              <animateMotion dur="6s" repeatCount="indefinite"
+                keyPoints="0;0;1;1" keyTimes="0;0.42;0.74;1" calcMode="linear"
+                path="M 1246 549 L 1328 549 L 1364 341"/>
+              <animate attributeName="opacity" dur="6s" repeatCount="indefinite"
+                values="0;0;1;1;0;0" keyTimes="0;0.41;0.43;0.73;0.78;1"/>
+            </circle>
+
+            <!-- 3. SSE 游标回推（2.7s -> 5.4s）：沿左侧绿色虚线通道回到交互层 -->
+            <circle r="7.5" fill="#28594A" stroke="#FCF9F2" stroke-width="2.5">
+              <animateMotion dur="6s" repeatCount="indefinite"
+                keyPoints="0;0;1;1" keyTimes="0;0.45;0.90;1" calcMode="linear"
+                path="M 28 549 L 14 549 L 14 70 L 32 70"/>
+              <animate attributeName="opacity" dur="6s" repeatCount="indefinite"
+                values="0;0;1;1;0;0" keyTimes="0;0.44;0.46;0.89;0.94;1"/>
+            </circle>
+          </g>
+        </svg>
+      </div>
+
+      <!-- 大规格图结构详情弹窗 -->
+      <div class="s06-modal-backdrop" id="s06ModalBackdrop" role="dialog" aria-modal="true" aria-labelledby="s06ModalTitle">
+        <div class="s06-modal">
+          <header class="s06-mhead">
+            <div class="s06-mtitle-wrap">
+              <h2 class="s06-mtitle" id="s06ModalTitle"></h2>
+              <span class="s06-mtech" id="s06ModalTech"></span>
+            </div>
+            <div class="s06-mactions">
+              <button type="button" class="s06-mbtn" id="s06PrevLayer">上一层</button>
+              <button type="button" class="s06-mbtn" id="s06NextLayer">下一层</button>
+              <button type="button" class="s06-mbtn close-btn" id="s06CloseModal">关闭</button>
+            </div>
+          </header>
+          <div class="s06-mstage" id="s06ModalStage">
+            <svg class="s06-msvg" id="s06ModalSvg" viewBox="0 0 1560 640"></svg>
+            <div class="s06-rt-wrap" id="s06RtWrap" style="display:none;">
+              <div class="s06-rt-left">
+                <svg viewBox="0 0 560 440" style="width:100%;flex:1;min-height:0;">
+                  <defs>
+                    <marker id="rt-red" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1 L 9 5 L 0 9 z" fill="#A83828"/></marker>
+                    <marker id="rt-pine" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1 L 9 5 L 0 9 z" fill="#28594A"/></marker>
+                  </defs>
+                  <rect x="10" y="10" width="540" height="92" rx="4" fill="#FFFFFF" stroke="#1E1B17" stroke-width="1.6"/>
+                  <text x="280" y="48" text-anchor="middle" font-family="Noto Serif SC, serif" font-size="22" font-weight="700" fill="#A83828">调度与状态内核</text>
+                  <text x="280" y="80" text-anchor="middle" font-size="18" fill="#1E1B17">合法状态机 · Durable Run · 主责交接 · Runner 循环</text>
+                  <path d="M 280 104 L 280 124" stroke="#A83828" stroke-width="2" marker-end="url(#rt-red)"/>
+
+                  <rect x="10" y="128" width="540" height="92" rx="4" fill="#FFFBF9" stroke="#A83828" stroke-width="1.6"/>
+                  <text x="280" y="166" text-anchor="middle" font-family="Noto Serif SC, serif" font-size="22" font-weight="700" fill="#1E1B17">受治理工具执行器</text>
+                  <text x="280" y="198" text-anchor="middle" font-size="18" fill="#4A443C">意图落库 → 门禁 Gate → 幂等对账 → 读回校验</text>
+                  <path d="M 280 222 L 280 242" stroke="#28594A" stroke-width="2" marker-end="url(#rt-pine)"/>
+
+                  <rect x="10" y="246" width="540" height="92" rx="4" fill="#F2F6F4" stroke="#28594A" stroke-width="1.6"/>
+                  <text x="280" y="284" text-anchor="middle" font-family="Noto Serif SC, serif" font-size="22" font-weight="700" fill="#28594A">弹性与容错中枢</text>
+                  <text x="280" y="316" text-anchor="middle" font-size="18" fill="#1E1B17">异常观测 · 恢复监督 · 运行时熔断器 · 资源调度</text>
+                  <path d="M 280 340 L 280 360" stroke="#28594A" stroke-width="2" marker-end="url(#rt-pine)"/>
+
+                  <rect x="10" y="364" width="540" height="68" rx="4" fill="#1E1B17"/>
+                  <text x="280" y="406" text-anchor="middle" font-size="20" font-weight="700" fill="#FCF9F2">PostgreSQL 租约 · 心跳 · 检查点 · 唤醒 · Outbox</text>
+                </svg>
+                <div class="s06-rt-tabs" id="s06RtTabs">
+                  <button type="button" class="s06-rt-tab active" data-rt="fsm">合法状态机</button>
+                  <button type="button" class="s06-rt-tab" data-rt="attempt">受治理工具执行</button>
+                  <button type="button" class="s06-rt-tab" data-rt="handoff">受治理主责交接</button>
+                  <button type="button" class="s06-rt-tab" data-rt="breaker">运行时熔断器</button>
+                </div>
+              </div>
+              <div class="s06-rt-right">
+                <div class="s06-rt-rhead" id="s06RtTitle">合法状态机</div>
+                <svg class="s06-rt-rsvg" id="s06RtSvg" viewBox="0 0 920 560"></svg>
+              </div>
+            </div>
+            <div class="s06-mnote" id="s06ModalNote"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+<script>
+(function () {
+  var DEFS =
+    '<defs>' +
+      '<marker id="m-red" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 1 L 9 5 L 0 9 z" fill="#A83828"/></marker>' +
+      '<marker id="m-pine" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 1 L 9 5 L 0 9 z" fill="#28594A"/></marker>' +
+      '<marker id="m-ink" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 1 L 9 5 L 0 9 z" fill="#1E1B17"/></marker>' +
+    '</defs>';
+
+  var LAYERS = [
+    {
+      id: "ui",
+      title: "交互工作台层 · 内部协同与断线续连图",
+      tech: "Next.js / Dual Canvas / SSE Cursor",
+      note: "<strong>核心边界</strong>浏览器只发指令与订阅游标事件，不持有 Agent 状态；切换对话不断旧任务，无归属证明的本地缓存进入隔离区。",
+      svg: DEFS +
+        '<rect x="20" y="20" width="840" height="600" rx="4" fill="#FFFFFF" stroke="#1E1B17" stroke-width="1.8"/>' +
+        '<text x="48" y="62" font-family="Noto Serif SC, serif" font-size="26" font-weight="700" fill="#A83828">浏览器端：双面画布协同工作台</text>' +
+        '<rect x="46" y="88" width="160" height="460" rx="3" fill="#F4EFE5" stroke="rgba(30,27,23,0.2)"/>' +
+        '<text x="126" y="132" text-anchor="middle" font-size="22" font-weight="700" fill="#1E1B17">对话容器</text>' +
+        '<rect x="62" y="160" width="128" height="58" rx="3" fill="#A83828"/><text x="126" y="196" text-anchor="middle" font-size="20" font-weight="700" fill="#FCF9F2">当前对话 A</text>' +
+        '<rect x="62" y="236" width="128" height="58" rx="3" fill="#FFFFFF" stroke="#1E1B17"/><text x="126" y="272" text-anchor="middle" font-size="20" fill="#1E1B17">历史对话 B</text>' +
+        '<text x="126" y="346" text-anchor="middle" font-size="18" fill="#5C554B">状态严格隔离</text>' +
+        '<text x="126" y="376" text-anchor="middle" font-size="18" fill="#5C554B">切走不中断执行</text>' +
+        '<rect x="224" y="88" width="290" height="460" rx="3" fill="#FFFBF9" stroke="#A83828" stroke-width="1.5"/>' +
+        '<text x="369" y="132" text-anchor="middle" font-size="22" font-weight="700" fill="#A83828">左栏：对话与决策面</text>' +
+        '<rect x="246" y="160" width="246" height="80" rx="3" fill="#FFFFFF" stroke="rgba(30,27,23,0.2)"/><text x="369" y="208" text-anchor="middle" font-size="21" font-weight="600" fill="#1E1B17">结论摘要与追问</text>' +
+        '<rect x="246" y="260" width="246" height="80" rx="3" fill="#FFFFFF" stroke="rgba(30,27,23,0.2)"/><text x="369" y="308" text-anchor="middle" font-size="21" font-weight="600" fill="#1E1B17">受控过程状态轨道</text>' +
+        '<rect x="246" y="360" width="246" height="80" rx="3" fill="#1E1B17"/><text x="369" y="408" text-anchor="middle" font-size="21" font-weight="700" fill="#F7B1A4">审批门禁卡 (Gate)</text>' +
+        '<rect x="532" y="88" width="302" height="460" rx="3" fill="#FAF6EE" stroke="rgba(30,27,23,0.25)"/>' +
+        '<text x="683" y="132" text-anchor="middle" font-size="22" font-weight="700" fill="#1E1B17">右栏：证据与产物面</text>' +
+        '<rect x="554" y="160" width="258" height="80" rx="3" fill="#FFFFFF" stroke="rgba(30,27,23,0.2)"/><text x="683" y="208" text-anchor="middle" font-size="21" font-weight="600" fill="#1E1B17">A–G 完整评估报告</text>' +
+        '<rect x="554" y="260" width="258" height="80" rx="3" fill="#FFFFFF" stroke="rgba(30,27,23,0.2)"/><text x="683" y="308" text-anchor="middle" font-size="21" font-weight="600" fill="#1E1B17">简历分段 Diff 预览</text>' +
+        '<rect x="554" y="360" width="258" height="80" rx="3" fill="#FFFFFF" stroke="rgba(30,27,23,0.2)"/><text x="683" y="408" text-anchor="middle" font-size="21" font-weight="600" fill="#1E1B17">独立岗位机会池</text>' +
+        '<rect x="224" y="564" width="610" height="40" rx="3" fill="#28594A"/><text x="529" y="591" text-anchor="middle" font-size="20" font-weight="700" fill="#FCF9F2">旧本地缓存无归属证明 → 停止业务读取，转入隔离区</text>' +
+
+        '<!-- 右侧：通信与断点续连图 -->' +
+        '<rect x="920" y="20" width="620" height="600" rx="4" fill="#F8F4EB" stroke="#1E1B17" stroke-width="1.8"/>' +
+        '<text x="952" y="62" font-family="Noto Serif SC, serif" font-size="26" font-weight="700" fill="#28594A">前后端持久通信拓扑</text>' +
+        '<rect x="960" y="106" width="220" height="88" rx="3" fill="#FFFFFF" stroke="#1E1B17" stroke-width="1.5"/><text x="1070" y="158" text-anchor="middle" font-size="23" font-weight="700" fill="#1E1B17">浏览器客户端</text>' +
+        '<rect x="1280" y="106" width="220" height="88" rx="3" fill="#1E1B17"/><text x="1390" y="158" text-anchor="middle" font-size="23" font-weight="700" fill="#FCF9F2">服务端 Run 状态</text>' +
+        '<path d="M 1182 130 L 1276 130" stroke="#A83828" stroke-width="2.5" marker-end="url(#m-red)"/><text x="1229" y="118" text-anchor="middle" font-size="18" font-weight="700" fill="#A83828">下发指令</text>' +
+        '<path d="M 1278 170 L 1184 170" stroke="#28594A" stroke-width="2.5" marker-end="url(#m-pine)"/><text x="1229" y="196" text-anchor="middle" font-size="18" font-weight="700" fill="#28594A">SSE 游标流</text>' +
+
+        '<rect x="960" y="248" width="540" height="142" rx="3" fill="#FFFFFF" stroke="#28594A" stroke-width="1.5"/>' +
+        '<text x="1230" y="288" text-anchor="middle" font-size="23" font-weight="700" fill="#28594A">断线 / 刷新恢复流程</text>' +
+        '<rect x="984" y="312" width="144" height="58" rx="3" fill="#F2F6F4" stroke="#28594A"/><text x="1056" y="348" text-anchor="middle" font-size="20" font-weight="600" fill="#1E1B17">网络闪断</text>' +
+        '<path d="M 1130 341 L 1164 341" stroke="#28594A" stroke-width="2.2" marker-end="url(#m-pine)"/>' +
+        '<rect x="1166" y="312" width="150" height="58" rx="3" fill="#F2F6F4" stroke="#28594A"/><text x="1241" y="348" text-anchor="middle" font-size="20" font-weight="600" fill="#1E1B17">带游标重连</text>' +
+        '<path d="M 1318 341 L 1352 341" stroke="#28594A" stroke-width="2.2" marker-end="url(#m-pine)"/>' +
+        '<rect x="1354" y="312" width="124" height="58" rx="3" fill="#28594A"/><text x="1416" y="348" text-anchor="middle" font-size="20" font-weight="700" fill="#FCF9F2">轮询兜底</text>' +
+
+        '<rect x="960" y="424" width="540" height="164" rx="3" fill="#FFFFFF" stroke="rgba(30,27,23,0.28)"/>' +
+        '<text x="1230" y="468" text-anchor="middle" font-size="23" font-weight="700" fill="#1E1B17">多工作区同源读写同一事实库</text>' +
+        '<text x="1230" y="512" text-anchor="middle" font-size="21" fill="#4A443C">工作台、评估库、简历版库、机会池实时同步</text>' +
+        '<text x="1230" y="552" text-anchor="middle" font-size="21" font-weight="700" fill="#A83828">无孤岛状态 · 服务端唯一事实源</text>'
+    },
+    {
+      id: "admission",
+      title: "准入与分流层 · 多模态判别与任务裁决图",
+      tech: "Vision Intake Router / Run Admission",
+      note: "<strong>核心边界</strong>图片与文本先定性后编排，防止 JD/Offer 截图被当成普通闲聊，并从源头锁定否定约束。",
+      svg: DEFS +
+        '<!-- 左侧：多模态入口分类树 -->' +
+        '<rect x="20" y="20" width="760" height="600" rx="4" fill="#FFFFFF" stroke="#1E1B17" stroke-width="1.8"/>' +
+        '<text x="50" y="64" font-family="Noto Serif SC, serif" font-size="26" font-weight="700" fill="#A83828">多模态图片前置分类路由</text>' +
+        '<rect x="50" y="140" width="150" height="90" rx="3" fill="#1E1B17"/><text x="125" y="193" text-anchor="middle" font-size="22" font-weight="700" fill="#FCF9F2">图片上传</text>' +
+        '<path d="M 202 185 L 250 185" stroke="#1E1B17" stroke-width="2.2" marker-end="url(#m-ink)"/>' +
+        '<rect x="252" y="128" width="180" height="114" rx="3" fill="#F4EFE5" stroke="#1E1B17" stroke-width="1.5"/>' +
+        '<text x="342" y="176" text-anchor="middle" font-size="22" font-weight="700" fill="#1E1B17">缩略图拦截</text>' +
+        '<text x="342" y="210" text-anchor="middle" font-size="18" fill="#5C554B">+ 视觉抽取分类</text>' +
+
+        '<!-- 五条分类线 -->' +
+        '<path d="M 434 150 L 510 112" stroke="#A83828" stroke-width="2" marker-end="url(#m-red)"/>' +
+        '<path d="M 434 168 L 510 198" stroke="#A83828" stroke-width="2" marker-end="url(#m-red)"/>' +
+        '<path d="M 434 185 L 510 284" stroke="#A83828" stroke-width="2" marker-end="url(#m-red)"/>' +
+        '<path d="M 434 202 L 510 370" stroke="#4A443C" stroke-width="2" marker-end="url(#m-ink)"/>' +
+        '<path d="M 434 220 L 510 456" stroke="#4A443C" stroke-width="2" marker-end="url(#m-ink)"/>' +
+
+        '<rect x="514" y="82" width="236" height="62" rx="3" fill="#FFF5F3" stroke="#A83828"/><text x="632" y="121" text-anchor="middle" font-size="21" font-weight="700" fill="#A83828">JD 截图 → JD 评估</text>' +
+        '<rect x="514" y="168" width="236" height="62" rx="3" fill="#FFF5F3" stroke="#A83828"/><text x="632" y="207" text-anchor="middle" font-size="21" font-weight="700" fill="#A83828">Offer 截图 → Offer 评估</text>' +
+        '<rect x="514" y="254" width="236" height="62" rx="3" fill="#FFF5F3" stroke="#A83828"/><text x="632" y="293" text-anchor="middle" font-size="21" font-weight="700" fill="#A83828">简历截图 → 询问导入</text>' +
+        '<rect x="514" y="340" width="236" height="62" rx="3" fill="#FAF6EE" stroke="#1E1B17"/><text x="632" y="379" text-anchor="middle" font-size="21" font-weight="600" fill="#1E1B17">混合材料 → 先反问澄清</text>' +
+        '<rect x="514" y="426" width="236" height="62" rx="3" fill="#F4EFE5" stroke="rgba(30,27,23,0.3)"/><text x="632" y="465" text-anchor="middle" font-size="21" fill="#5C554B">无关图 → 求职边界拒答</text>' +
+
+        '<rect x="50" y="520" width="700" height="72" rx="3" fill="#1E1B17"/><text x="400" y="564" text-anchor="middle" font-size="22" font-weight="600" fill="#FCF9F2">核对图文意图一致，防止文本闲聊带偏图片处理</text>' +
+
+        '<!-- 右侧：Run Admission 决策树 -->' +
+        '<rect x="810" y="20" width="730" height="600" rx="4" fill="#F8F4EB" stroke="#1E1B17" stroke-width="1.8"/>' +
+        '<text x="840" y="64" font-family="Noto Serif SC, serif" font-size="26" font-weight="700" fill="#28594A">Run Admission 统一任务准入裁决</text>' +
+        '<rect x="840" y="104" width="230" height="66" rx="3" fill="#FFFFFF" stroke="#1E1B17"/><text x="955" y="145" text-anchor="middle" font-size="21" font-weight="600" fill="#1E1B17">本轮用户输入</text>' +
+        '<rect x="840" y="190" width="230" height="66" rx="3" fill="#FFFFFF" stroke="#1E1B17"/><text x="955" y="231" text-anchor="middle" font-size="21" font-weight="600" fill="#1E1B17">当前活跃 Run</text>' +
+        '<rect x="840" y="276" width="230" height="66" rx="3" fill="#FFFFFF" stroke="#1E1B17"/><text x="955" y="317" text-anchor="middle" font-size="21" font-weight="600" fill="#1E1B17">引用材料与约束</text>' +
+
+        '<path d="M 1072 137 L 1130 205" stroke="#28594A" stroke-width="2"/>' +
+        '<path d="M 1072 223 L 1130 223" stroke="#28594A" stroke-width="2" marker-end="url(#m-pine)"/>' +
+        '<path d="M 1072 309 L 1130 241" stroke="#28594A" stroke-width="2"/>' +
+
+        '<rect x="1134" y="164" width="160" height="118" rx="4" fill="#28594A"/><text x="1214" y="216" text-anchor="middle" font-size="23" font-weight="700" fill="#FCF9F2">准入</text><text x="1214" y="250" text-anchor="middle" font-size="23" font-weight="700" fill="#FCF9F2">裁决闸门</text>' +
+
+        '<path d="M 1296 186 L 1350 124" stroke="#28594A" stroke-width="2" marker-end="url(#m-pine)"/>' +
+        '<path d="M 1296 210 L 1350 202" stroke="#28594A" stroke-width="2" marker-end="url(#m-pine)"/>' +
+        '<path d="M 1296 236 L 1350 280" stroke="#4A443C" stroke-width="2" marker-end="url(#m-ink)"/>' +
+        '<path d="M 1296 260 L 1350 358" stroke="#A83828" stroke-width="2" marker-end="url(#m-red)"/>' +
+
+        '<rect x="1354" y="94" width="156" height="58" rx="3" fill="#F2F6F4" stroke="#28594A"/><text x="1432" y="131" text-anchor="middle" font-size="20" font-weight="700" fill="#28594A">继续当前 Run</text>' +
+        '<rect x="1354" y="172" width="156" height="58" rx="3" fill="#F2F6F4" stroke="#28594A"/><text x="1432" y="209" text-anchor="middle" font-size="20" font-weight="700" fill="#28594A">创建新 Run</text>' +
+        '<rect x="1354" y="250" width="156" height="58" rx="3" fill="#FFFFFF" stroke="#1E1B17"/><text x="1432" y="287" text-anchor="middle" font-size="20" font-weight="600" fill="#1E1B17">请求澄清</text>' +
+        '<rect x="1354" y="328" width="156" height="58" rx="3" fill="#FFF5F3" stroke="#A83828"/><text x="1432" y="365" text-anchor="middle" font-size="20" font-weight="700" fill="#A83828">越界拒绝</text>' +
+
+        '<rect x="840" y="428" width="670" height="164" rx="3" fill="#FFFFFF" stroke="#A83828" stroke-width="1.5"/>' +
+        '<text x="1175" y="474" text-anchor="middle" font-size="23" font-weight="700" fill="#A83828">否定约束与目标锁定</text>' +
+        '<text x="1175" y="518" text-anchor="middle" font-size="21" fill="#1E1B17">例：“按 JD 给简历提提案，但不要改我的画像”</text>' +
+        '<text x="1175" y="558" text-anchor="middle" font-size="20" fill="#4A443C">准入层将否定约束写死进 Run 上下文，工具层强制拦截越权写入</text>'
+    },
+    {
+      id: "orchestrator",
+      title: "编排与治理层 · 专家路由与工具门禁图",
+      tech: "Orchestrator / 6 Experts / 48 Tools",
+      note: "<strong>核心边界</strong>专家严格按白名单拿工具，高风险写入需经用户门禁且必须拿回服务端读回证据才算完成。",
+      svg: DEFS +
+        '<!-- 左侧：Orchestrator + 6 位专家拓扑 -->' +
+        '<rect x="20" y="20" width="760" height="600" rx="4" fill="#FFFFFF" stroke="#1E1B17" stroke-width="1.8"/>' +
+        '<text x="50" y="64" font-family="Noto Serif SC, serif" font-size="26" font-weight="700" fill="#A83828">Orchestrator 调度 6 位专家（独立白名单）</text>' +
+
+        '<rect x="48" y="256" width="146" height="128" rx="4" fill="#1E1B17"/>' +
+        '<text x="121" y="312" text-anchor="middle" font-size="24" font-weight="700" fill="#FCF9F2">总控</text>' +
+        '<text x="121" y="346" text-anchor="middle" font-size="20" fill="#F3A395">Orchestrator</text>' +
+
+        '<path d="M 196 286 L 266 128" stroke="#A83828" stroke-width="2" marker-end="url(#m-red)"/>' +
+        '<path d="M 196 300 L 266 210" stroke="#A83828" stroke-width="2" marker-end="url(#m-red)"/>' +
+        '<path d="M 196 314 L 266 292" stroke="#A83828" stroke-width="2" marker-end="url(#m-red)"/>' +
+        '<path d="M 196 328 L 266 374" stroke="#A83828" stroke-width="2" marker-end="url(#m-red)"/>' +
+        '<path d="M 196 342 L 266 456" stroke="#A83828" stroke-width="2" marker-end="url(#m-red)"/>' +
+        '<path d="M 196 356 L 266 538" stroke="#4A443C" stroke-width="2" marker-end="url(#m-ink)"/>' +
+
+        '<rect x="270" y="96" width="480" height="64" rx="3" fill="#FFF5F3" stroke="#A83828"/><text x="292" y="136" font-size="21" font-weight="700" fill="#A83828">JD 评估专家 (evaluate)</text><text x="730" y="136" text-anchor="end" font-size="19" fill="#1E1B17">7 维评估 · 禁联网</text>' +
+        '<rect x="270" y="178" width="480" height="64" rx="3" fill="#FFF5F3" stroke="#A83828"/><text x="292" y="218" font-size="21" font-weight="700" fill="#A83828">简历优化专家 (resume)</text><text x="730" y="218" text-anchor="end" font-size="19" fill="#1E1B17">先提案再审批落盘</text>' +
+        '<rect x="270" y="260" width="480" height="64" rx="3" fill="#FFF5F3" stroke="#A83828"/><text x="292" y="300" font-size="21" font-weight="700" fill="#A83828">面试教练专家 (interview)</text><text x="730" y="300" text-anchor="end" font-size="19" fill="#1E1B17">一题一答 + 锚点</text>' +
+        '<rect x="270" y="342" width="480" height="64" rx="3" fill="#FFF5F3" stroke="#A83828"/><text x="292" y="382" font-size="21" font-weight="700" fill="#A83828">Offer 顾问专家 (offer)</text><text x="730" y="382" text-anchor="end" font-size="19" fill="#1E1B17">未知留白不补行规</text>' +
+        '<rect x="270" y="424" width="480" height="64" rx="3" fill="#FFF5F3" stroke="#A83828"/><text x="292" y="464" font-size="21" font-weight="700" fill="#A83828">求职画像专家 (profile)</text><text x="730" y="464" text-anchor="end" font-size="19" fill="#1E1B17">引导为主 · 确认才存</text>' +
+        '<rect x="270" y="506" width="480" height="64" rx="3" fill="#FAF6EE" stroke="#1E1B17"/><text x="292" y="546" font-size="21" font-weight="700" fill="#1E1B17">通用助手 (general)</text><text x="730" y="546" text-anchor="end" font-size="19" fill="#4A443C">咨询兜底 · 契约约束</text>' +
+
+        '<!-- 右侧：48 工具门禁漏斗图 -->' +
+        '<rect x="810" y="20" width="730" height="600" rx="4" fill="#F8F4EB" stroke="#1E1B17" stroke-width="1.8"/>' +
+        '<text x="840" y="64" font-family="Noto Serif SC, serif" font-size="26" font-weight="700" fill="#28594A">48 项工具治理门禁链路</text>' +
+
+        '<rect x="860" y="96" width="380" height="68" rx="3" fill="#FFFFFF" stroke="#1E1B17"/><text x="1050" y="138" text-anchor="middle" font-size="22" font-weight="700" fill="#1E1B17">1. 元数据与白名单校验</text>' +
+        '<path d="M 1242 130 L 1310 130" stroke="#A83828" stroke-width="2" stroke-dasharray="4 3" marker-end="url(#m-red)"/>' +
+        '<rect x="1314" y="100" width="196" height="60" rx="3" fill="#FFF5F3" stroke="#A83828"/><text x="1412" y="137" text-anchor="middle" font-size="19" font-weight="700" fill="#A83828">未登记默认拒绝</text>' +
+
+        '<path d="M 1050 166 L 1050 198" stroke="#28594A" stroke-width="2.4" marker-end="url(#m-pine)"/>' +
+        '<rect x="860" y="202" width="380" height="68" rx="3" fill="#FFFFFF" stroke="#1E1B17"/><text x="1050" y="244" text-anchor="middle" font-size="22" font-weight="700" fill="#1E1B17">2. 任务契约与副作用分级</text>' +
+        '<path d="M 1242 236 L 1310 236" stroke="#A83828" stroke-width="2" stroke-dasharray="4 3" marker-end="url(#m-red)"/>' +
+        '<rect x="1314" y="206" width="196" height="60" rx="3" fill="#FFF5F3" stroke="#A83828"/><text x="1412" y="243" text-anchor="middle" font-size="19" font-weight="700" fill="#A83828">越权写入拦截</text>' +
+
+        '<path d="M 1050 272 L 1050 304" stroke="#28594A" stroke-width="2.4" marker-end="url(#m-pine)"/>' +
+        '<rect x="860" y="308" width="380" height="68" rx="3" fill="#1E1B17"/><text x="1050" y="350" text-anchor="middle" font-size="22" font-weight="700" fill="#F7B1A4">3. 高风险审批门禁 (Gate)</text>' +
+
+        '<path d="M 1050 378 L 1050 410" stroke="#28594A" stroke-width="2.4" marker-end="url(#m-pine)"/>' +
+        '<rect x="860" y="414" width="380" height="68" rx="3" fill="#F2F6F4" stroke="#28594A" stroke-width="1.5"/><text x="1050" y="456" text-anchor="middle" font-size="22" font-weight="700" fill="#28594A">4. 执行 + 服务端读回校验</text>' +
+        '<path d="M 1242 448 L 1310 448" stroke="#28594A" stroke-width="2" marker-end="url(#m-pine)"/>' +
+        '<rect x="1314" y="418" width="196" height="60" rx="3" fill="#28594A"/><text x="1412" y="455" text-anchor="middle" font-size="19" font-weight="700" fill="#FCF9F2">持证据方报成功</text>' +
+
+        '<rect x="860" y="514" width="650" height="76" rx="3" fill="#FFFFFF" stroke="rgba(30,27,23,0.28)"/>' +
+        '<text x="1185" y="550" text-anchor="middle" font-size="21" font-weight="700" fill="#1E1B17">统一模型网关（流式工具重组 · 主备降级） + MCP（受控超时抓取）</text>' +
+        '<text x="1185" y="578" text-anchor="middle" font-size="18" fill="#5C554B">所有外部调用均绑定当前 Run 中止信号</text>'
+    },
+    {
+      id: "worker",
+      title: "持久执行层 · Worker 状态机与有界恢复图",
+      tech: "PM2 Worker / Lease / Recovery Supervisor",
+      note: "<strong>核心边界</strong>由 PostgreSQL 租约驱动独立进程执行，失败观测回注下一轮上下文，在固定预算内恢复而绝不死循环。",
+      svg: DEFS +
+        '<rect x="20" y="20" width="1520" height="600" rx="4" fill="#F2F6F4" stroke="#28594A" stroke-width="1.8"/>' +
+        '<text x="56" y="66" font-family="Noto Serif SC, serif" font-size="26" font-weight="700" fill="#28594A">持久执行主链与有界恢复闭环</text>' +
+
+        '<!-- 主流转节点 -->' +
+        '<rect x="56" y="134" width="186" height="96" rx="4" fill="#FFFFFF" stroke="#1E1B17" stroke-width="1.5"/>' +
+        '<text x="149" y="176" text-anchor="middle" font-size="22" font-weight="700" fill="#1E1B17">任务入队</text>' +
+        '<text x="149" y="208" text-anchor="middle" font-size="18" fill="#5C554B">PostgreSQL 持久队列</text>' +
+        '<path d="M 244 182 L 298 182" stroke="#28594A" stroke-width="2.5" marker-end="url(#m-pine)"/>' +
+
+        '<rect x="302" y="134" width="236" height="96" rx="4" fill="#FFFFFF" stroke="#28594A" stroke-width="1.8"/>' +
+        '<text x="420" y="176" text-anchor="middle" font-size="22" font-weight="700" fill="#28594A">PM2 Worker 认领</text>' +
+        '<text x="420" y="208" text-anchor="middle" font-size="18" fill="#4A443C">租约 (Lease) + 心跳续期</text>' +
+        '<path d="M 540 182 L 594 182" stroke="#28594A" stroke-width="2.5" marker-end="url(#m-pine)"/>' +
+
+        '<rect x="598" y="134" width="246" height="96" rx="4" fill="#1E1B17"/>' +
+        '<text x="721" y="176" text-anchor="middle" font-size="22" font-weight="700" fill="#FCF9F2">前置 Checkpoint</text>' +
+        '<text x="721" y="208" text-anchor="middle" font-size="18" fill="#F3A395">模型与写入前落盘快照</text>' +
+        '<path d="M 846 182 L 900 182" stroke="#28594A" stroke-width="2.5" marker-end="url(#m-pine)"/>' +
+
+        '<rect x="904" y="134" width="250" height="96" rx="4" fill="#FFFFFF" stroke="#1E1B17" stroke-width="1.5"/>' +
+        '<text x="1029" y="176" text-anchor="middle" font-size="22" font-weight="700" fill="#1E1B17">执行工具与校验</text>' +
+        '<text x="1029" y="208" text-anchor="middle" font-size="18" fill="#4A443C">中断重开可从快照续跑</text>' +
+
+        '<path d="M 1156 182 L 1244 182" stroke="#28594A" stroke-width="2.5" marker-end="url(#m-pine)"/>' +
+        '<rect x="1248" y="134" width="246" height="96" rx="4" fill="#28594A"/>' +
+        '<text x="1371" y="176" text-anchor="middle" font-size="22" font-weight="700" fill="#FCF9F2">通过契约 · 完结</text>' +
+        '<text x="1371" y="208" text-anchor="middle" font-size="18" fill="#D5ECE3">推送游标结果 + Outbox</text>' +
+
+        '<!-- 失败进入恢复监督环路 -->' +
+        '<path d="M 1029 232 L 1029 312" stroke="#A83828" stroke-width="2.6" marker-end="url(#m-red)"/>' +
+        '<text x="1116" y="280" font-size="19" font-weight="700" fill="#A83828">调用异常或契约失败</text>' +
+
+        '<rect x="302" y="316" width="1192" height="256" rx="4" fill="#FFFBF9" stroke="#A83828" stroke-width="1.8"/>' +
+        '<text x="334" y="362" font-family="Noto Serif SC, serif" font-size="25" font-weight="700" fill="#A83828">有界恢复监督（Recovery Supervisor）· 固定预算内决策</text>' +
+
+        '<rect x="334" y="394" width="212" height="106" rx="3" fill="#FFFFFF" stroke="#1E1B17"/><text x="440" y="440" text-anchor="middle" font-size="21" font-weight="700" fill="#1E1B17">传输重试</text><text x="440" y="472" text-anchor="middle" font-size="18" fill="#5C554B">超时/网络波动</text>' +
+        '<rect x="562" y="394" width="212" height="106" rx="3" fill="#FFFFFF" stroke="#1E1B17"/><text x="668" y="440" text-anchor="middle" font-size="21" font-weight="700" fill="#1E1B17">参数修复</text><text x="668" y="472" text-anchor="middle" font-size="18" fill="#5C554B">修正入参格式</text>' +
+        '<rect x="790" y="394" width="212" height="106" rx="3" fill="#FFFFFF" stroke="#1E1B17"/><text x="896" y="440" text-anchor="middle" font-size="21" font-weight="700" fill="#1E1B17">上下文压缩</text><text x="896" y="472" text-anchor="middle" font-size="18" fill="#5C554B">超长裁剪摘要</text>' +
+        '<rect x="1018" y="394" width="212" height="106" rx="3" fill="#FFFFFF" stroke="#1E1B17"/><text x="1124" y="440" text-anchor="middle" font-size="21" font-weight="700" fill="#1E1B17">换安全工具</text><text x="1124" y="472" text-anchor="middle" font-size="18" fill="#5C554B">重排替代路径</text>' +
+        '<rect x="1246" y="394" width="218" height="106" rx="3" fill="#1E1B17"/><text x="1355" y="440" text-anchor="middle" font-size="21" font-weight="700" fill="#F7B1A4">转人工等待</text><text x="1355" y="472" text-anchor="middle" font-size="18" fill="#FCF9F2">核对副作用/止损</text>' +
+
+        '<path d="M 302 446 L 149 446 L 149 234" fill="none" stroke="#A83828" stroke-width="2.5" stroke-dasharray="6 4" marker-end="url(#m-red)"/>' +
+        '<rect x="64" y="314" width="170" height="58" rx="3" fill="#FCF9F2" stroke="#A83828"/><text x="149" y="340" text-anchor="middle" font-size="18" font-weight="700" fill="#A83828">失败观测回注</text><text x="149" y="362" text-anchor="middle" font-size="17" fill="#4A443C">不盲目重蹈覆辙</text>'
+    },
+    {
+      id: "data",
+      title: "数据与记忆底座 · 事实落库与双层防污染拓扑",
+      tech: "PostgreSQL / Mastra + pgvector",
+      note: "<strong>核心边界</strong>业务事实严格按账号隔离；闲聊提取需经确认才参与决策，参考简历严禁在 JD/Offer 任务中照抄。",
+      svg: DEFS +
+        '<!-- 左侧：业务事实库 PostgreSQL -->' +
+        '<rect x="20" y="20" width="660" height="600" rx="4" fill="#FFFFFF" stroke="#1E1B17" stroke-width="1.8"/>' +
+        '<text x="50" y="64" font-family="Noto Serif SC, serif" font-size="26" font-weight="700" fill="#1E1B17">业务事实库（按账号严格隔离）</text>' +
+        '<rect x="48" y="96" width="604" height="500" rx="4" fill="#FAF6EE" stroke="#9A641E" stroke-width="1.5" stroke-dasharray="6 4"/>' +
+        '<text x="350" y="132" text-anchor="middle" font-size="19" font-weight="700" fill="#9A641E">服务端唯一权威事实源（PostgreSQL）</text>' +
+
+        '<rect x="74" y="156" width="264" height="116" rx="3" fill="#FFFFFF" stroke="#1E1B17"/><text x="206" y="198" text-anchor="middle" font-size="22" font-weight="700" fill="#1E1B17">简历版本与原文工件</text><text x="206" y="234" text-anchor="middle" font-size="18" fill="#4A443C">原文件 + 完整性覆盖证据</text>' +
+        '<rect x="362" y="156" width="264" height="116" rx="3" fill="#FFFFFF" stroke="#1E1B17"/><text x="494" y="198" text-anchor="middle" font-size="22" font-weight="700" fill="#1E1B17">JD 与 A–G 评估报告</text><text x="494" y="234" text-anchor="middle" font-size="18" fill="#4A443C">独立匹配开关 + 薪资基准</text>' +
+        '<rect x="74" y="294" width="264" height="116" rx="3" fill="#FFFFFF" stroke="#1E1B17"/><text x="206" y="336" text-anchor="middle" font-size="22" font-weight="700" fill="#1E1B17">独立岗位机会池</text><text x="206" y="372" text-anchor="middle" font-size="18" fill="#4A443C">强指纹去重 · 保存才入 JD 库</text>' +
+        '<rect x="362" y="294" width="264" height="116" rx="3" fill="#FFFFFF" stroke="#1E1B17"/><text x="494" y="336" text-anchor="middle" font-size="22" font-weight="700" fill="#1E1B17">投递事件与 Offer 账本</text><text x="494" y="372" text-anchor="middle" font-size="18" fill="#4A443C">真实阶段漏斗 + 未知留白</text>' +
+        '<rect x="74" y="432" width="552" height="132" rx="3" fill="#1E1B17"/><text x="350" y="486" text-anchor="middle" font-size="23" font-weight="700" fill="#FCF9F2">用户审批与权限隔离边界</text><text x="350" y="528" text-anchor="middle" font-size="19" fill="#F3A395">每次读取/写入强制绑定当前已验证账号上下文</text>' +
+
+        '<!-- 右侧：双层记忆防污染流水线 -->' +
+        '<rect x="710" y="20" width="830" height="600" rx="4" fill="#F8F4EB" stroke="#1E1B17" stroke-width="1.8"/>' +
+        '<text x="740" y="64" font-family="Noto Serif SC, serif" font-size="26" font-weight="700" fill="#9A641E">双层记忆防污染流水线（Mastra + pgvector）</text>' +
+
+        '<!-- 线 1：个人事实账本 -->' +
+        '<text x="740" y="114" font-size="21" font-weight="700" fill="#1E1B17">路线 A：个人记忆治理与双时间轴账本</text>' +
+        '<rect x="740" y="136" width="150" height="90" rx="3" fill="#FFFFFF" stroke="#1E1B17"/><text x="815" y="188" text-anchor="middle" font-size="20" font-weight="600" fill="#1E1B17">闲聊提取信号</text>' +
+        '<path d="M 892 181 L 932 181" stroke="#9A641E" stroke-width="2.2" marker-end="url(#m-ink)"/>' +
+        '<rect x="936" y="136" width="150" height="90" rx="3" fill="#FBF2E3" stroke="#9A641E"/><text x="1011" y="176" text-anchor="middle" font-size="20" font-weight="700" fill="#9A641E">候选准入区</text><text x="1011" y="206" text-anchor="middle" font-size="17" fill="#5C554B">未确认不决策</text>' +
+        '<path d="M 1088 181 L 1128 181" stroke="#28594A" stroke-width="2.2" marker-end="url(#m-pine)"/>' +
+        '<rect x="1132" y="136" width="186" height="90" rx="3" fill="#F2F6F4" stroke="#28594A"/><text x="1225" y="176" text-anchor="middle" font-size="20" font-weight="700" fill="#28594A">双时间轴账本</text><text x="1225" y="206" text-anchor="middle" font-size="17" fill="#4A443C">新废旧不涂改</text>' +
+        '<path d="M 1320 181 L 1360 181" stroke="#A83828" stroke-width="2.2" marker-end="url(#m-red)"/>' +
+        '<rect x="1364" y="136" width="150" height="90" rx="3" fill="#FFF5F3" stroke="#A83828"/><text x="1439" y="176" text-anchor="middle" font-size="20" font-weight="700" fill="#A83828">真定向清除</text><text x="1439" y="206" text-anchor="middle" font-size="17" fill="#A83828">阻断二次提取</text>' +
+
+        '<rect x="740" y="248" width="774" height="58" rx="3" fill="#FFFFFF" stroke="#9A641E"/><text x="1127" y="285" text-anchor="middle" font-size="20" font-weight="700" fill="#9A641E">显性求职偏好（用户明示）优先覆盖历史推断与简历字段</text>' +
+
+        '<!-- 线 2：优秀参考简历检索隔离 -->' +
+        '<text x="740" y="358" font-size="21" font-weight="700" fill="#1E1B17">路线 B：优秀参考简历向量检索与场景隔离</text>' +
+        '<rect x="740" y="382" width="186" height="94" rx="3" fill="#FFFFFF" stroke="#1E1B17"/><text x="833" y="424" text-anchor="middle" font-size="20" font-weight="700" fill="#1E1B17">团队审核参考库</text><text x="833" y="454" text-anchor="middle" font-size="17" fill="#5C554B">按岗位族打标向量化</text>' +
+        '<path d="M 928 429 L 972 429" stroke="#28594A" stroke-width="2.2" marker-end="url(#m-pine)"/>' +
+        '<rect x="976" y="382" width="224" height="94" rx="3" fill="#F2F6F4" stroke="#28594A"/><text x="1088" y="424" text-anchor="middle" font-size="20" font-weight="700" fill="#28594A">简历优化按需召回</text><text x="1088" y="454" text-anchor="middle" font-size="17" fill="#4A443C">仅借鉴结构与表达风格</text>' +
+        '<path d="M 1202 429 L 1246 429" stroke="#A83828" stroke-width="2.2" marker-end="url(#m-red)"/>' +
+        '<rect x="1250" y="382" width="264" height="94" rx="3" fill="#FFF5F3" stroke="#A83828"/><text x="1382" y="424" text-anchor="middle" font-size="20" font-weight="700" fill="#A83828">严禁原文照抄或串库</text><text x="1382" y="454" text-anchor="middle" font-size="17" fill="#A83828">JD / Offer 任务物理隔离</text>' +
+
+        '<rect x="740" y="508" width="774" height="86" rx="3" fill="#1E1B17"/><text x="1127" y="560" text-anchor="middle" font-size="21" font-weight="600" fill="#FCF9F2">确定性 Memory Eval 回归门禁：私有隔离、命中率与防照抄校验</text>'
+    },
+    {
+      id: "outbox",
+      title: "异步旁路系统 · Transactional Outbox 隔离图",
+      tech: "Transactional Outbox / Dead Letter Queue",
+      note: "<strong>核心边界</strong>准入、幂等与读回校验保持同步；观测、Eval 与后台投影走 Outbox 异步消费，故障只进死信不伤主链。",
+      svg: DEFS +
+        '<!-- 左侧：同步事务边界 -->' +
+        '<rect x="20" y="20" width="600" height="600" rx="4" fill="#F2F6F4" stroke="#28594A" stroke-width="1.8"/>' +
+        '<text x="54" y="66" font-family="Noto Serif SC, serif" font-size="26" font-weight="700" fill="#28594A">主链路：同步事务边界（保正确性）</text>' +
+        '<rect x="54" y="106" width="532" height="316" rx="4" fill="#FFFFFF" stroke="#28594A" stroke-width="1.8"/>' +
+        '<text x="320" y="148" text-anchor="middle" font-size="22" font-weight="700" fill="#28594A">PostgreSQL 同一原子事务</text>' +
+        '<rect x="90" y="182" width="460" height="88" rx="3" fill="#FAF6EE" stroke="#1E1B17"/><text x="320" y="234" text-anchor="middle" font-size="22" font-weight="700" fill="#1E1B17">1. 写入业务状态与 Run 结果</text>' +
+        '<rect x="90" y="294" width="460" height="88" rx="3" fill="#FFF5F3" stroke="#A83828"/><text x="320" y="346" text-anchor="middle" font-size="22" font-weight="700" fill="#A83828">2. 写入 Outbox 待消费事件</text>' +
+        '<path d="M 320 424 L 320 482" stroke="#28594A" stroke-width="2.5" marker-end="url(#m-pine)"/>' +
+        '<rect x="54" y="486" width="532" height="96" rx="3" fill="#28594A"/><text x="320" y="544" text-anchor="middle" font-size="23" font-weight="700" fill="#FCF9F2">事务提交，立即向用户返回权威结果</text>' +
+
+        '<!-- 中间朱砂红隔离墙 -->' +
+        '<line x1="670" y1="30" x2="670" y2="610" stroke="#A83828" stroke-width="4" stroke-dasharray="10 6"/>' +
+        '<path d="M 552 338 L 610 338" stroke="#A83828" stroke-width="2.5" stroke-dasharray="6 4"/>' +
+        '<rect x="614" y="294" width="112" height="86" rx="4" fill="#A83828"/><text x="670" y="332" text-anchor="middle" font-size="20" font-weight="700" fill="#FCF9F2">故障</text><text x="670" y="362" text-anchor="middle" font-size="20" font-weight="700" fill="#FCF9F2">隔离墙</text>' +
+        '<path d="M 728 338 L 760 338" stroke="#A83828" stroke-width="2.5" stroke-dasharray="6 4" marker-end="url(#m-red)"/>' +
+
+        '<!-- 右侧：异步旁路消费区 -->' +
+        '<rect x="720" y="20" width="820" height="600" rx="4" fill="#1E1B17" stroke="#A83828" stroke-width="1.8"/>' +
+        '<text x="754" y="66" font-family="Noto Serif SC, serif" font-size="26" font-weight="700" fill="#F3A395">旁路系统：异步观测与评估（零阻塞）</text>' +
+
+        '<rect x="764" y="264" width="214" height="148" rx="4" fill="rgba(252,249,242,0.10)" stroke="#F3A395" stroke-width="1.6"/>' +
+        '<text x="871" y="328" text-anchor="middle" font-size="22" font-weight="700" fill="#FCF9F2">Outbox</text>' +
+        '<text x="871" y="362" text-anchor="middle" font-size="22" font-weight="700" fill="#F3A395">异步观测器</text>' +
+
+        '<path d="M 980 300 L 1056 178" stroke="#F3A395" stroke-width="2.2" marker-end="url(#m-red)"/>' +
+        '<path d="M 980 338 L 1056 338" stroke="#F3A395" stroke-width="2.2" marker-end="url(#m-red)"/>' +
+        '<path d="M 980 376 L 1056 498" stroke="#F3A395" stroke-width="2.2" marker-end="url(#m-red)"/>' +
+
+        '<rect x="1060" y="114" width="440" height="118" rx="3" fill="rgba(252,249,242,0.07)" stroke="rgba(252,249,242,0.24)"/><text x="1280" y="162" text-anchor="middle" font-size="23" font-weight="700" fill="#F7B1A4">脱敏执行轨迹 (Trace)</text><text x="1280" y="200" text-anchor="middle" font-size="19" fill="#E2DBD0">记录工具链与耗时 · 剥离用户隐私正文</text>' +
+        '<rect x="1060" y="278" width="440" height="118" rx="3" fill="rgba(252,249,242,0.07)" stroke="rgba(252,249,242,0.24)"/><text x="1280" y="326" text-anchor="middle" font-size="23" font-weight="700" fill="#F7B1A4">自动化 Eval 门禁</text><text x="1280" y="364" text-anchor="middle" font-size="19" fill="#E2DBD0">确定性回归校准 · 不拖慢线上响应</text>' +
+        '<rect x="1060" y="442" width="440" height="136" rx="3" fill="rgba(168,56,40,0.22)" stroke="#A83828" stroke-width="1.5"/><text x="1280" y="494" text-anchor="middle" font-size="23" font-weight="700" fill="#FCF9F2">管理后台投影 & 死信队列</text><text x="1280" y="534" text-anchor="middle" font-size="19" fill="#F3A395">旁路超时或失败进死信重放 · 绝不回滚主任务</text>'
+    },
+    {
+      id: "runtime",
+      title: "自研持久智能体运行引擎",
+      tech: "Durable Agent Runtime / 50+ Core Modules",
+      note: "<strong>内核定位</strong>在 runtime 与 loop 下自研完整持久智能体运行引擎，点击左下四个内核模块可在右侧实时切换真实状态流转图。",
+      isRuntime: true
+    }
+  ];
+
+  var RT_VIEWS = {
+    fsm: {
+      title: "合法状态机",
+      svg: DEFS +
+        '<rect x="26" y="42" width="140" height="58" rx="4" fill="#FFFFFF" stroke="#1E1B17" stroke-width="1.6"/><text x="96" y="79" text-anchor="middle" font-size="21" font-weight="700" fill="#1E1B17">排队中</text>' +
+        '<path d="M 166 71 L 246 71" stroke="#28594A" stroke-width="2.4" marker-end="url(#m-pine)"/>' +
+        '<rect x="250" y="42" width="150" height="58" rx="4" fill="#28594A"/><text x="325" y="79" text-anchor="middle" font-size="21" font-weight="700" fill="#FCF9F2">执行中</text>' +
+        '<path d="M 400 71 L 486 71" stroke="#28594A" stroke-width="2.4" marker-end="url(#m-pine)"/>' +
+        '<rect x="490" y="42" width="156" height="58" rx="4" fill="#FFFFFF" stroke="#28594A" stroke-width="1.8"/><text x="568" y="79" text-anchor="middle" font-size="21" font-weight="700" fill="#28594A">校验中</text>' +
+        '<path d="M 646 71 L 732 71" stroke="#28594A" stroke-width="2.6" marker-end="url(#m-pine)"/>' +
+        '<rect x="736" y="42" width="158" height="58" rx="4" fill="#1E1B17"/><text x="815" y="79" text-anchor="middle" font-size="21" font-weight="700" fill="#D5ECE3">已成功</text>' +
+
+        '<!-- 中间分支态 -->' +
+        '<path d="M 325 100 L 325 186" stroke="#A83828" stroke-width="2.2" marker-end="url(#m-red)"/>' +
+        '<rect x="236" y="190" width="178" height="58" rx="4" fill="#FFF5F3" stroke="#A83828" stroke-width="1.6"/><text x="325" y="227" text-anchor="middle" font-size="21" font-weight="700" fill="#A83828">恢复中</text>' +
+        '<path d="M 236 219 L 96 219 L 96 104" fill="none" stroke="#28594A" stroke-width="2" stroke-dasharray="5 4" marker-end="url(#m-pine)"/>' +
+        '<path d="M 568 100 L 568 219 L 418 219" fill="none" stroke="#A83828" stroke-width="2" marker-end="url(#m-red)"/>' +
+
+        '<path d="M 358 100 L 456 312" stroke="#1E1B17" stroke-width="2" marker-end="url(#m-ink)"/>' +
+        '<rect x="410" y="316" width="184" height="58" rx="4" fill="#FBF2E3" stroke="#9A641E" stroke-width="1.6"/><text x="502" y="353" text-anchor="middle" font-size="21" font-weight="700" fill="#9A641E">等待用户</text>' +
+        '<path d="M 410 345 L 62 345 L 62 104" fill="none" stroke="#9A641E" stroke-width="2" stroke-dasharray="5 4" marker-end="url(#m-ink)"/>' +
+
+        '<rect x="706" y="190" width="150" height="58" rx="4" fill="#FFFFFF" stroke="#1E1B17"/><text x="781" y="227" text-anchor="middle" font-size="21" font-weight="600" fill="#1E1B17">已暂停</text>' +
+        '<path d="M 380 100 L 702 212" stroke="#1E1B17" stroke-width="1.6" stroke-dasharray="4 3" marker-end="url(#m-ink)"/>' +
+
+        '<!-- 取消与失败终态（全部精准接边，不悬空） -->' +
+        '<rect x="190" y="452" width="214" height="58" rx="4" fill="#FFFFFF" stroke="#A83828"/><text x="297" y="489" text-anchor="middle" font-size="21" font-weight="600" fill="#A83828">请求取消</text>' +
+        '<path d="M 404 481 L 478 481" stroke="#A83828" stroke-width="2.2" marker-end="url(#m-red)"/>' +
+        '<rect x="482" y="452" width="166" height="58" rx="4" fill="#1E1B17"/><text x="565" y="489" text-anchor="middle" font-size="21" font-weight="700" fill="#F3A395">已取消</text>' +
+        '<rect x="736" y="452" width="158" height="58" rx="4" fill="#1E1B17"/><text x="815" y="489" text-anchor="middle" font-size="21" font-weight="700" fill="#F3A395">已失败</text>' +
+        '<path d="M 366 248 L 366 414 L 815 414 L 815 448" fill="none" stroke="#A83828" stroke-width="2" stroke-dasharray="5 4" marker-end="url(#m-red)"/>' +
+        '<text x="646" y="404" text-anchor="middle" font-size="18" font-weight="700" fill="#A83828">终态锁死 · 禁止出边</text>'
+    },
+    attempt: {
+      title: "受治理工具执行",
+      svg: DEFS +
+        '<rect x="36" y="56" width="224" height="72" rx="4" fill="#FFFFFF" stroke="#1E1B17" stroke-width="1.6"/><text x="148" y="100" text-anchor="middle" font-size="22" font-weight="700" fill="#1E1B17">意图已落盘</text>' +
+        '<path d="M 260 92 L 336 92" stroke="#28594A" stroke-width="2.4" marker-end="url(#m-pine)"/>' +
+        '<rect x="340" y="56" width="194" height="72" rx="4" fill="#28594A"/><text x="437" y="100" text-anchor="middle" font-size="22" font-weight="700" fill="#FCF9F2">执行中</text>' +
+        '<path d="M 534 92 L 610 92" stroke="#28594A" stroke-width="2.4" marker-end="url(#m-pine)"/>' +
+        '<rect x="614" y="56" width="234" height="72" rx="4" fill="#FFF5F3" stroke="#A83828" stroke-width="1.6"/><text x="731" y="100" text-anchor="middle" font-size="22" font-weight="700" fill="#A83828">对账校验中</text>' +
+
+        '<path d="M 731 128 L 731 206" stroke="#28594A" stroke-width="2.4" marker-end="url(#m-pine)"/>' +
+        '<rect x="36" y="210" width="844" height="122" rx="4" fill="#FFFFFF" stroke="#1E1B17" stroke-width="1.5"/>' +
+        '<text x="458" y="246" text-anchor="middle" font-size="20" font-weight="700" fill="#1E1B17">终结与暂停态分支</text>' +
+        '<rect x="60" y="264" width="146" height="48" rx="3" fill="#28594A"/><text x="133" y="295" text-anchor="middle" font-size="20" font-weight="700" fill="#FCF9F2">已成功</text>' +
+        '<rect x="224" y="264" width="146" height="48" rx="3" fill="#FFF5F3" stroke="#A83828"/><text x="297" y="295" text-anchor="middle" font-size="20" font-weight="700" fill="#A83828">已拒绝</text>' +
+        '<rect x="388" y="264" width="146" height="48" rx="3" fill="#1E1B17"/><text x="461" y="295" text-anchor="middle" font-size="20" font-weight="700" fill="#F3A395">已失败</text>' +
+        '<rect x="552" y="264" width="154" height="48" rx="3" fill="#FBF2E3" stroke="#9A641E"/><text x="629" y="295" text-anchor="middle" font-size="20" font-weight="700" fill="#9A641E">等待用户</text>' +
+        '<rect x="724" y="264" width="134" height="48" rx="3" fill="#F4EFE5" stroke="#1E1B17"/><text x="791" y="295" text-anchor="middle" font-size="20" font-weight="600" fill="#1E1B17">已取消</text>' +
+
+        '<rect x="36" y="378" width="404" height="140" rx="4" fill="#FFFFFF" stroke="#28594A" stroke-width="1.5"/>' +
+        '<text x="238" y="426" text-anchor="middle" font-size="23" font-weight="700" fill="#28594A">防脑裂令牌</text>' +
+        '<text x="238" y="472" text-anchor="middle" font-size="19" fill="#4A443C">每次写入校验当前执行者最新令牌</text>' +
+
+        '<rect x="476" y="378" width="404" height="140" rx="4" fill="#FFFFFF" stroke="#A83828" stroke-width="1.5"/>' +
+        '<text x="678" y="426" text-anchor="middle" font-size="23" font-weight="700" fill="#A83828">幂等重放键</text>' +
+        '<text x="678" y="472" text-anchor="middle" font-size="19" fill="#4A443C">重入直接复用已落盘结果不重复扣写</text>'
+    },
+    handoff: {
+      title: "受治理主责交接",
+      svg: DEFS +
+        '<rect x="44" y="54" width="236" height="86" rx="4" fill="#FFFFFF" stroke="#1E1B17" stroke-width="1.6"/><text x="162" y="105" text-anchor="middle" font-size="21" font-weight="700" fill="#1E1B17">校验专家与检查点</text>' +
+        '<path d="M 280 97 L 336 97" stroke="#1E1B17" stroke-width="2.2" marker-end="url(#m-ink)"/>' +
+        '<rect x="340" y="54" width="256" height="86" rx="4" fill="#FFFFFF" stroke="#1E1B17" stroke-width="1.6"/><text x="468" y="105" text-anchor="middle" font-size="21" font-weight="700" fill="#1E1B17">核验来源与读取范围</text>' +
+        '<path d="M 596 97 L 652 97" stroke="#A83828" stroke-width="2.2" marker-end="url(#m-red)"/>' +
+        '<rect x="656" y="54" width="224" height="86" rx="4" fill="#1E1B17"/><text x="768" y="105" text-anchor="middle" font-size="21" font-weight="700" fill="#F7B1A4">目标是否偏离契约</text>' +
+
+        '<path d="M 716 140 L 486 244" stroke="#A83828" stroke-width="2.4" marker-end="url(#m-red)"/>' +
+        '<path d="M 818 140 L 732 244" stroke="#28594A" stroke-width="2.4" marker-end="url(#m-pine)"/>' +
+
+        '<rect x="64" y="248" width="440" height="248" rx="4" fill="#FFF5F3" stroke="#A83828" stroke-width="1.8"/>' +
+        '<text x="284" y="302" text-anchor="middle" font-size="23" font-weight="700" fill="#A83828">偏离原目标 → 拦截交接</text>' +
+        '<text x="284" y="356" text-anchor="middle" font-size="20" fill="#1E1B17">冻结已核验来源与原权限</text>' +
+        '<text x="284" y="400" text-anchor="middle" font-size="20" fill="#1E1B17">要求回准入闸门另起新任务</text>' +
+        '<text x="284" y="446" text-anchor="middle" font-size="19" font-weight="700" fill="#A83828">绝不私自篡改任务目标</text>' +
+
+        '<rect x="544" y="248" width="336" height="248" rx="4" fill="#F2F6F4" stroke="#28594A" stroke-width="1.8"/>' +
+        '<text x="712" y="302" text-anchor="middle" font-size="23" font-weight="700" fill="#28594A">同目标 → 落盘放行</text>' +
+        '<text x="712" y="356" text-anchor="middle" font-size="20" fill="#1E1B17">计算白名单交集工具</text>' +
+        '<text x="712" y="400" text-anchor="middle" font-size="20" fill="#1E1B17">写入交接安全检查点</text>' +
+        '<text x="712" y="446" text-anchor="middle" font-size="19" font-weight="700" fill="#28594A">返回读回确认证据</text>'
+    },
+    breaker: {
+      title: "运行时熔断器",
+      svg: DEFS +
+        '<rect x="64" y="176" width="210" height="114" rx="6" fill="#28594A"/><text x="169" y="242" text-anchor="middle" font-size="26" font-weight="700" fill="#FCF9F2">正常闭合</text>' +
+        '<path d="M 274 206 L 598 92" stroke="#A83828" stroke-width="2.6" marker-end="url(#m-red)"/>' +
+        '<text x="412" y="122" text-anchor="middle" font-size="20" font-weight="700" fill="#A83828">连续失败 3 次</text>' +
+
+        '<rect x="602" y="56" width="234" height="114" rx="6" fill="#A83828"/><text x="719" y="122" text-anchor="middle" font-size="26" font-weight="700" fill="#FCF9F2">熔断断开</text>' +
+        '<path d="M 719 170 L 719 354" stroke="#9A641E" stroke-width="2.6" marker-end="url(#m-ink)"/>' +
+        '<text x="794" y="270" text-anchor="middle" font-size="20" font-weight="700" fill="#9A641E">冷却 30 秒</text>' +
+
+        '<rect x="602" y="358" width="234" height="114" rx="6" fill="#FBF2E3" stroke="#9A641E" stroke-width="2"/><text x="719" y="410" text-anchor="middle" font-size="25" font-weight="700" fill="#9A641E">半开试探</text><text x="719" y="446" text-anchor="middle" font-size="19" fill="#1E1B17">仅放行单次探针</text>' +
+
+        '<path d="M 602 415 L 200 292" stroke="#28594A" stroke-width="2.6" marker-end="url(#m-pine)"/>' +
+        '<text x="366" y="388" text-anchor="middle" font-size="20" font-weight="700" fill="#28594A">探针成功 → 恢复闭合</text>' +
+
+        '<path d="M 664 358 L 664 174" stroke="#A83828" stroke-width="2.2" stroke-dasharray="5 4" marker-end="url(#m-red)"/>' +
+        '<text x="564" y="270" text-anchor="middle" font-size="19" font-weight="700" fill="#A83828">探针失败回退</text>'
+    }
+  };
+
+  var backdrop = document.getElementById("s06ModalBackdrop");
+  var titleEl = document.getElementById("s06ModalTitle");
+  var techEl = document.getElementById("s06ModalTech");
+  var svgEl = document.getElementById("s06ModalSvg");
+  var rtWrap = document.getElementById("s06RtWrap");
+  var rtTitle = document.getElementById("s06RtTitle");
+  var rtSvg = document.getElementById("s06RtSvg");
+  var rtTabs = document.querySelectorAll(".s06-rt-tab");
+  var noteEl = document.getElementById("s06ModalNote");
+  var closeBtn = document.getElementById("s06CloseModal");
+  var prevBtn = document.getElementById("s06PrevLayer");
+  var nextBtn = document.getElementById("s06NextLayer");
+  var triggers = document.querySelectorAll("[data-layer]");
+  var flowBtn = document.getElementById("s06FlowBtn");
+  var flowLayer = document.getElementById("s06FlowLayer");
+  if (flowBtn && flowLayer) {
+    flowBtn.addEventListener("click", function () {
+      var playing = flowLayer.classList.toggle("is-playing");
+      flowBtn.classList.toggle("is-playing", playing);
+      flowBtn.textContent = playing ? "停止流动" : "演示请求流动";
+      if (playing) {
+        var rootSvg = flowLayer.closest("svg");
+        if (rootSvg && typeof rootSvg.setCurrentTime === "function") {
+          rootSvg.setCurrentTime(0);
+        }
+      }
+    });
+  }
+  if (!backdrop || !titleEl || !svgEl) return;
+
+  var activeIdx = 0;
+
+  function renderRtSubView(key) {
+    var v = RT_VIEWS[key];
+    if (!v || !rtSvg || !rtTitle) return;
+    rtTitle.textContent = v.title;
+    rtSvg.innerHTML = v.svg;
+    rtTabs.forEach(function (t) {
+      t.classList.toggle("active", t.getAttribute("data-rt") === key);
+    });
+  }
+
+  rtTabs.forEach(function (t) {
+    t.addEventListener("click", function () {
+      renderRtSubView(t.getAttribute("data-rt"));
+    });
+  });
+
+  function renderModal(idx) {
+    activeIdx = (idx + LAYERS.length) % LAYERS.length;
+    var item = LAYERS[activeIdx];
+    titleEl.textContent = item.title;
+    techEl.textContent = item.tech;
+    noteEl.innerHTML = item.note;
+    if (item.isRuntime) {
+      svgEl.style.display = "none";
+      rtWrap.style.display = "grid";
+      renderRtSubView("fsm");
+    } else {
+      rtWrap.style.display = "none";
+      svgEl.style.display = "block";
+      svgEl.innerHTML = item.svg;
+    }
+    backdrop.classList.add("open");
+  }
+
+  function closeModal() {
+    backdrop.classList.remove("open");
+  }
+
+  triggers.forEach(function (el) {
+    var id = el.getAttribute("data-layer");
+    var idx = LAYERS.findIndex(function (l) { return l.id === id; });
+    if (idx < 0) return;
+    el.addEventListener("click", function () { renderModal(idx); });
+    el.addEventListener("keydown", function (e) {
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        renderModal(idx);
+      }
+    });
+  });
+
+  prevBtn.addEventListener("click", function () { renderModal(activeIdx - 1); });
+  nextBtn.addEventListener("click", function () { renderModal(activeIdx + 1); });
+  closeBtn.addEventListener("click", closeModal);
+  backdrop.addEventListener("click", function (e) {
+    if (e.target === backdrop) closeModal();
+  });
+
+  window.addEventListener("keydown", function (e) {
+    if (!backdrop.classList.contains("open")) return;
+    if (e.key === "Escape") {
+      e.stopPropagation();
+      closeModal();
+    } else if (e.key === "ArrowLeft") {
+      e.stopPropagation();
+      e.preventDefault();
+      renderModal(activeIdx - 1);
+    } else if (e.key === "ArrowRight") {
+      e.stopPropagation();
+      e.preventDefault();
+      renderModal(activeIdx + 1);
+    }
+  }, true);
+})();
+</script>
+</body>
+</html>

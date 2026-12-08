@@ -1,0 +1,193 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=1920, height=1080">
+<title>信任壁垒｜显性信任卡对照</title>
+<link rel="stylesheet" href="book-theme.css">
+<style>
+  .s12-bar {
+    display: flex;
+    gap: 12px;
+  }
+  .s12-btn {
+    border: 1.5px solid var(--ink);
+    background: transparent;
+    color: var(--ink);
+    font-family: var(--sans);
+    font-size: 20px;
+    font-weight: 700;
+    padding: 8px 20px;
+    cursor: pointer;
+    transition: all 0.18s ease;
+  }
+  .s12-btn.active {
+    background: var(--cinnabar);
+    border-color: var(--cinnabar);
+    color: #FCF9F2;
+  }
+  .s12-grid {
+    flex: 1;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    grid-template-rows: 1fr 1fr;
+    gap: 28px;
+    margin-top: 26px;
+    position: relative;
+    z-index: 2;
+  }
+  .s12-card {
+    background: #FFFFFF;
+    border: 1.5px solid var(--hair);
+    padding: 30px 32px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    transition: all 0.2s ease;
+  }
+  .s12-top {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding-bottom: 16px;
+    border-bottom: 1px solid var(--hair);
+  }
+  .s12-title {
+    font-family: var(--serif);
+    font-size: 32px;
+    font-weight: 700;
+    color: var(--ink);
+  }
+  .s12-status {
+    font-size: 18px;
+    font-weight: 700;
+    padding: 6px 14px;
+    background: var(--pine-soft);
+    color: var(--pine);
+  }
+  .mode-fail .s12-status {
+    background: var(--cinnabar-soft);
+    color: var(--cinnabar);
+  }
+  .s12-body {
+    font-size: 26px;
+    line-height: 1.55;
+    color: var(--ink);
+    margin: 20px 0;
+  }
+  .s12-demo {
+    background: var(--page-right);
+    border-left: 4px solid var(--pine);
+    padding: 16px 20px;
+    font-size: 24px;
+    line-height: 1.45;
+    color: var(--ink-2);
+  }
+  .mode-fail .s12-demo {
+    background: #FFF5F3;
+    border-left-color: var(--cinnabar);
+    color: #7D2618;
+  }
+</style>
+</head>
+<body>
+  <section class="book-slide" aria-label="防幻觉与诚实边界信任卡">
+    <div class="spread-wide" id="s12Root">
+      <header class="wide-head">
+        <h1>信任壁垒：把「防幻觉与诚实边界」做成看得见的信任卡</h1>
+        <div class="s12-bar" role="tablist">
+          <button class="s12-btn active" data-mode="zhiyuan">纸鸢信任卡机制</button>
+          <button class="s12-btn" data-mode="fail">常见 AI 翻车对照</button>
+        </div>
+      </header>
+
+      <main class="s12-grid">
+        <article class="s12-card">
+          <div class="s12-top">
+            <h2 class="s12-title">简历数字溯源硬门</h2>
+            <span class="s12-status" data-z="硬拦截" data-f="自由编造">硬拦截</span>
+          </div>
+          <p class="s12-body"
+             data-z="新增数字必须 100% 溯源至原简历、JD 或用户确认，无法溯源直接打回重写并说明缺口。"
+             data-f="为了让简历显得高级，模型自行编造「转化率提升 35%」「千万级 QPS」，面试一追问即穿帮。">
+            新增数字必须 100% 溯源至原简历、JD 或用户确认，无法溯源直接打回重写并说明缺口。
+          </p>
+          <div class="s12-demo"
+               data-z="触发动作：拦截未溯源指标 → 保留原文并提示用户补充真实数据"
+               data-f="翻车后果：用户不敢直接投递，对 AI 改写彻底失去信任">
+            触发动作：拦截未溯源指标 → 保留原文并提示用户补充真实数据
+          </div>
+        </article>
+
+        <article class="s12-card">
+          <div class="s12-top">
+            <h2 class="s12-title">面试评分原文锚点</h2>
+            <span class="s12-status" data-z="无证作废" data-f="凭空打分">无证作废</span>
+          </div>
+          <p class="s12-body"
+             data-z="每个档位打分强制绑定候选人回答原文引用，缺少有效证据引用即判定评分作废。"
+             data-f="泛泛给一个「82 分，表达较清晰，建议多举例子」，用户根本不知道哪句话扣了分。">
+            每个档位打分强制绑定候选人回答原文引用，缺少有效证据引用即判定评分作废。
+          </p>
+          <div class="s12-demo"
+               data-z="触发动作：评分卡逐项可展开原文引证，复盘直接沉淀经历故事册"
+               data-f="翻车后果：练习流于形式，无法定位真实薄弱环节">
+            触发动作：评分卡逐项可展开原文引证，复盘直接沉淀经历故事册
+          </div>
+        </article>
+
+        <article class="s12-card">
+          <div class="s12-top">
+            <h2 class="s12-title">Offer 未知项诚实留白</h2>
+            <span class="s12-status" data-z="未知留白" data-f="脑补行规">未知留白</span>
+          </div>
+          <p class="s12-body"
+             data-z="严格区分已知录用条件、未知条件与估算假设；未提及的奖金福利标「未知」，绝不脑补。"
+             data-f="Offer 没写年终奖月数，模型自动按「大厂通常 3 个月」算进年包，严重误导决策。">
+            严格区分已知录用条件、未知条件与估算假设；未提及的奖金福利标「未知」，绝不脑补。
+          </p>
+          <div class="s12-demo"
+               data-z="触发动作：未知项自动转化为 HR 问询清单，帮用户谈薪前逐项核实"
+               data-f="翻车后果：入职后实际到手落差巨大，造成重大职业损失">
+            触发动作：未知项自动转化为 HR 问询清单，帮用户谈薪前逐项核实
+          </div>
+        </article>
+
+        <article class="s12-card">
+          <div class="s12-top">
+            <h2 class="s12-title">受控过程状态轨道</h2>
+            <span class="s12-status" data-z="安全投影" data-f="黑盒或泄密">安全投影</span>
+          </div>
+          <p class="s12-body"
+             data-z="只向用户投影可理解的阶段进度、改写工作说明与安全工具视图，绝不暴露裸 JSON 与提示词。"
+             data-f="要么只转一个加载圈让用户盲等，要么把原始报错堆栈与工具 JSON 直接吐满屏幕。">
+            只向用户投影可理解的阶段进度、改写工作说明与安全工具视图，绝不暴露裸 JSON 与提示词。
+          </p>
+          <div class="s12-demo"
+               data-z="触发动作：展示「正在核对简历版本 → 生成提案 → 等待审批」受控轨道"
+               data-f="翻车后果：界面噪音极高且存在提示词与内部字段泄露风险">
+            触发动作：展示「正在核对简历版本 → 生成提案 → 等待审批」受控轨道
+          </div>
+        </article>
+      </main>
+    </div>
+  </section>
+
+  <script>
+    const s12Root = document.getElementById('s12Root');
+    const s12Btns = document.querySelectorAll('.s12-btn');
+    s12Btns.forEach(btn => {
+      btn.addEventListener('click', () => {
+        s12Btns.forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        const isFail = btn.dataset.mode === 'fail';
+        s12Root.classList.toggle('mode-fail', isFail);
+        const attr = isFail ? 'f' : 'z';
+        s12Root.querySelectorAll('[data-z]').forEach(el => {
+          el.textContent = el.dataset[attr];
+        });
+      });
+    });
+  </script>
+</body>
+</html>

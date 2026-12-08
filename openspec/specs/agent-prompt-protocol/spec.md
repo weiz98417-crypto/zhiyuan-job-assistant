@@ -1,4 +1,8 @@
-## ADDED Requirements
+## Purpose
+
+规定 Agent 输出工具调用、拆解复杂任务与系统提示中示例的协议要求，确保模型行为可预测且工具参数可校验。
+
+## Requirements
 
 ### Requirement: Agent SHALL output tool calls for data/action requests
 

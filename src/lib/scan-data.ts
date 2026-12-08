@@ -61,10 +61,11 @@ export async function createScanEntryForUser(
       const maxResults = Math.min(Math.max(Number(scanOptions?.maxResults || 50), 1), 200);
       await client.query(`
         INSERT INTO scan_queue
-          (id, user_id, status, title_positive_json, title_negative_json, location_filter, max_results, companies_total, companies_done, jobs_found, jobs_new, error_log, criteria_json, criteria_hash, company_scope_json, company_scope_hash)
-        VALUES ($1, $2, 'pending', $3::jsonb, $4::jsonb, $5, $6, $7, 0, 0, 0, '[]'::jsonb, $8::jsonb, $9, $10::jsonb, $11)
+          (id, user_id, status, title_positive_json, title_negative_json, location_filter, max_results, companies_total, companies_done, jobs_found, jobs_new, error_log, criteria_json, criteria_hash, company_scope_json, company_scope_hash, employment_form)
+        VALUES ($1, $2, 'pending', $3::jsonb, $4::jsonb, $5, $6, $7, 0, 0, 0, '[]'::jsonb, $8::jsonb, $9, $10::jsonb, $11, $12)
       `, [scanId, userId, JSON.stringify(positive), JSON.stringify(negative), location, maxResults, scope.companies.length,
-        JSON.stringify(scanOptions?.criteria ?? null), scanOptions?.criteriaHash ?? null, JSON.stringify(scope), hashScanCriteriaSnapshot(scope)]);
+        JSON.stringify(scanOptions?.criteria ?? null), scanOptions?.criteriaHash ?? null, JSON.stringify(scope), hashScanCriteriaSnapshot(scope),
+        scanOptions?.criteria?.employmentForm ?? null]);
 
       await client.query("COMMIT");
       return { scanId, conflict: false, companiesTotal: scope.companies.length };
@@ -287,6 +288,21 @@ export async function getScanHistoryForUser(userId: string, opts: { page?: numbe
   });
 }
 
+function scanOutcome(
+  scan: AnyRow,
+  sources: Array<{ status?: string }> = [],
+): "matched" | "empty" | "failed" | "in_progress" | "canceled" {
+  const status = String(scan.status || "");
+  if (status === "canceled") return "canceled";
+  if (status === "pending" || status === "running") return "in_progress";
+  if (status === "failed") return "failed";
+  const jobs = Number(scan.jobs_new ?? scan.jobs_found ?? scan.total_jobs ?? 0);
+  if (jobs > 0) return "matched";
+  const attempted = sources.filter((source) => !["failed", "blocked", "timeout"].includes(String(source.status || "")));
+  if (sources.length > 0 && attempted.length === 0) return "failed";
+  return "empty";
+}
+
 function formatScanStatus(scan: AnyRow, companies: AnyRow[], sourceRuns: ScanSourceRun[] = []) {
   const errorLog = parseArray<ScanIssue>(scan.error_log);
   const issueMap = new Map(errorLog.map((entry) => [entry.company, entry]));
@@ -329,9 +345,20 @@ function formatScanStatus(scan: AnyRow, companies: AnyRow[], sourceRuns: ScanSou
 
   const requiresReconfirmation = scan.status === "failed"
     && companyStatus.some((company) => String(company.error || "").includes("重新确认"));
+  const companyCounts = {
+    matched: companyStatus.filter((company) => company.status === "success" && Number(company.jobsFound || 0) > 0).length,
+    empty: companyStatus.filter((company) => company.status === "empty"
+      || (company.status === "success" && Number(company.jobsFound || 0) === 0)).length,
+    failed: companyStatus.filter((company) => ["error", "failed", "blocked", "timeout"].includes(String(company.status))).length,
+  };
+  const outcomeSources = sourceStatus.length
+    ? sourceStatus
+    : companyStatus.map((company) => ({ status: company.status === "error" ? "failed" : company.status === "empty" ? "empty" : "done" }));
   return {
     scanId: scan.id,
     status: scan.status,
+    outcome: scanOutcome(scan, outcomeSources),
+    companyCounts,
     requiresReconfirmation,
     companiesDone: Number(scan.companies_done || 0),
     companiesTotal: Number(scan.companies_total || 0),
@@ -346,6 +373,7 @@ function formatScanStatus(scan: AnyRow, companies: AnyRow[], sourceRuns: ScanSou
     maxResults: Number(scan.max_results || 50),
     criteria: scan.criteria_json ? typeof scan.criteria_json === "string" ? JSON.parse(scan.criteria_json) : scan.criteria_json : null,
     criteriaHash: scan.criteria_hash ?? null,
+    employmentForm: scan.employment_form ?? null,
     companyScope: parseObject(scan.company_scope_json),
     companyScopeHash: scan.company_scope_hash ?? null,
     createdAt: normalizeDate(scan.created_at),
@@ -354,9 +382,18 @@ function formatScanStatus(scan: AnyRow, companies: AnyRow[], sourceRuns: ScanSou
 
 function formatHistoryScan(scan: AnyRow) {
   const issues = parseArray<ScanIssue>(scan.error_log);
+  const failedCount = issues.filter((issue) => issue.level !== "INFO").length;
+  const emptyCount = issues.filter((issue) => issue.level === "INFO").length;
+  const companiesDone = Number(scan.companies_done || 0);
   return {
     scanId: scan.id,
     status: scan.status,
+    outcome: scanOutcome({ ...scan, total_jobs: scan.total_jobs }),
+    companyCounts: {
+      matched: Math.max(0, companiesDone - failedCount - emptyCount),
+      empty: emptyCount,
+      failed: failedCount,
+    },
     requiresReconfirmation: scan.status === "failed"
       && issues.some((issue) => String(issue.error || "").includes("重新确认")),
     companiesTotal: Number(scan.companies_total || 0),

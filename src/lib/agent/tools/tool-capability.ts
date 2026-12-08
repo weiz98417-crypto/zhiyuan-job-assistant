@@ -20,6 +20,7 @@ const SERVER_EXECUTION_TOOLS = new Set([
   "detect_skill_gaps",
   "get_profile_insights",
   "get_recommendations",
+  "get_scan_status",
   "analyze_jd_risks",
   "decode_black_market_terms",
   "fetch_jd_content",
@@ -35,6 +36,12 @@ const SERVER_EXECUTION_TOOLS = new Set([
   "score_interview_answer",
   "start_interview_session",
   "mine_profile",
+  "guide_profile",
+  "save_profile",
+  "save_profile_facts",
+  "preview_positioning",
+  "save_profile_constraints",
+  "save_jd",
   "save_resume_section",
   "optimize_resume_section",
   "import_resume",
@@ -44,6 +51,8 @@ const SERVER_EXECUTION_TOOLS = new Set([
   "get_report_detail",
   "read_file",
   "read_offer_report",
+  "create_resume_draft",
+  "commit_resume_draft",
   "create_resume_edit_proposal",
   "apply_resume_edit_proposal",
   "discard_resume_edit_proposal",
@@ -51,6 +60,8 @@ const SERVER_EXECUTION_TOOLS = new Set([
   "update_report_metadata",
   "track_application",
   "update_application_status",
+  "save_application_interview",
+  "manage_application_reminder",
   // Spec 29: 拒信解析以候选态写记忆（用户确认后才激活），服务端执行。
   "log_rejection_notice",
   "check_health",
@@ -80,10 +91,11 @@ export function deriveToolCapability(
   const backgroundCapable = BACKGROUND_TOOLS.has(toolName);
   const isRead = governance.effect === "read" || governance.effect === "guide";
   const isHighRisk = governance.effect === "high_risk_write" || governance.effect === "admin";
+  const isLongGuide = toolName === "optimize_resume_section" || toolName === "generate_cv" || toolName === "create_resume_draft";
   return {
     risk: isHighRisk ? "high" : isRead ? "low" : "medium",
     deadlineClass: backgroundCapable ? "background" : isRead ? "foreground_read" : "verified_write",
-    deadlineMs: backgroundCapable ? 5 * 60_000 : isRead ? 30_000 : 60_000,
+    deadlineMs: backgroundCapable ? 5 * 60_000 : isLongGuide ? 120_000 : isRead ? 30_000 : 60_000,
     cancellation: isRead ? "cooperative" : "after_dispatch_reconcile",
     idempotency: isRead ? "none" : "request_key",
     reconciliation: governance.requiresReadBack ? "read_back" : isRead ? "none" : "manual",

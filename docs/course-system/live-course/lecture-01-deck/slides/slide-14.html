@@ -1,0 +1,168 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=1920, height=1080">
+<title>全景对标｜纸鸢与市面商业及开源项目对比</title>
+<link rel="stylesheet" href="book-theme.css">
+<style>
+  .s13-table {
+    flex: 1;
+    width: 100%;
+    border-collapse: collapse;
+    margin-top: 26px;
+    background: #FFFFFF;
+    border: 1.5px solid var(--ink);
+    position: relative;
+    z-index: 2;
+  }
+  .s13-table th, .s13-table td {
+    padding: 22px 24px;
+    text-align: left;
+    border-bottom: 1px solid var(--hair);
+    border-right: 1px solid var(--hair);
+    vertical-align: top;
+  }
+  .s13-table thead th {
+    background: #F1ECE3;
+    font-family: var(--serif);
+    font-size: 26px;
+    font-weight: 700;
+    color: var(--ink);
+    border-bottom: 2px solid var(--ink);
+    cursor: pointer;
+    transition: opacity 0.2s ease, background 0.2s ease;
+  }
+  .s13-table td {
+    transition: opacity 0.2s ease;
+  }
+  .s13-table.col-focus th.is-dim,
+  .s13-table.col-focus td.is-dim {
+    opacity: 0.28;
+  }
+  .s13-table thead th.col-zy {
+    background: var(--cinnabar);
+    color: #FCF9F2;
+  }
+  .s13-table tbody tr {
+    cursor: pointer;
+    transition: background 0.16s ease;
+  }
+  .s13-table tbody tr:hover, .s13-table tbody tr.active {
+    background: #FAF6EE;
+  }
+  .s13-dim {
+    font-family: var(--serif);
+    font-size: 26px;
+    font-weight: 700;
+    color: var(--ink);
+    width: 210px;
+    background: #FAF7F1;
+  }
+  .s13-cell {
+    font-size: 24px;
+    line-height: 1.45;
+    color: var(--ink-muted);
+  }
+  .s13-zy {
+    font-size: 24px;
+    line-height: 1.48;
+    font-weight: 600;
+    color: var(--ink);
+    background: #FFF8F6;
+    border-left: 3px solid var(--cinnabar);
+  }
+  .s13-table tbody tr.active .s13-dim {
+    color: var(--cinnabar);
+  }
+  .s13-table tbody tr.active .s13-zy {
+    background: #FDEEEB;
+  }
+</style>
+</head>
+<body>
+  <section class="book-slide" aria-label="纸鸢与市面及开源项目横向对比">
+    <div class="spread-wide">
+      <header class="wide-head">
+        <h1>全景对标：纸鸢比市面商业工具与开源项目多在哪里、强在哪里？</h1>
+        <span class="vol-tag">横向对标</span>
+      </header>
+
+      <table class="s13-table">
+        <thead>
+          <tr>
+            <th>对比维度</th>
+            <th>市面单点 AI 工具</th>
+            <th>开源全自动海投脚本</th>
+            <th>开源本地 CLI 求职流派</th>
+            <th class="col-zy">纸鸢（独立完整产品）</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr class="active">
+            <td class="s13-dim">链路完整度</td>
+            <td class="s13-cell">单点割裂，改简历、模拟面试各用各的，数据不通。</td>
+            <td class="s13-cell">只管批量填表投递，缺少投前研判与面试复盘。</td>
+            <td class="s13-cell">覆盖评估与改简历，但缺少模拟面试、Offer 与追踪闭环。</td>
+            <td class="s13-zy">10 大工作区打通全周期资产与跨月长期记忆，跨任务无缝引用。</td>
+          </tr>
+          <tr>
+            <td class="s13-dim">交互形态</td>
+            <td class="s13-cell">单一表单或纯文字聊天流，大段报告刷屏难用。</td>
+            <td class="s13-cell">后台跑浏览器脚本，几乎无交互决策界面。</td>
+            <td class="s13-cell">极客命令行文本输出，对非技术求职者门槛极高。</td>
+            <td class="s13-zy">双面画布 + 旅程栏 + 专业工作台协同，支持多模态截图与回合制语音。</td>
+          </tr>
+          <tr>
+            <td class="s13-dim">可信与风控</td>
+            <td class="s13-cell">爱编造简历数字，面试打分凭感觉，缺溯源机制。</td>
+            <td class="s13-cell">高频无脑海投，极易触发招聘平台风控与封号。</td>
+            <td class="s13-cell">靠 Prompt 软约束，缺少代码级事实拦截与读回校验。</td>
+            <td class="s13-zy">数字 100% 溯源硬门、无原文评分作废、Offer 未知项留白与高危审批卡。</td>
+          </tr>
+          <tr>
+            <td class="s13-dim">工程厚度</td>
+            <td class="s13-cell">轻封装调用模型，状态与隐私边界薄弱。</td>
+            <td class="s13-cell">单机脚本，无多用户隔离与持久化恢复能力。</td>
+            <td class="s13-cell">本地文件存储，仅单人使用，无治理后台与评测门禁。</td>
+            <td class="s13-zy">多用户隔离、PostgreSQL 持久 Worker、脱敏 Trace 与回归门禁。</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <script>
+    const s13Table = document.querySelector('.s13-table');
+    const s13Rows = document.querySelectorAll('.s13-table tbody tr');
+    const s13Headers = document.querySelectorAll('.s13-table thead th');
+    let activeCol = null;
+
+    s13Rows.forEach(r => {
+      r.addEventListener('click', () => {
+        s13Rows.forEach(x => x.classList.remove('active'));
+        r.classList.add('active');
+      });
+    });
+
+    s13Headers.forEach((th, colIdx) => {
+      th.addEventListener('click', () => {
+        if (colIdx === 0 || activeCol === colIdx) {
+          activeCol = null;
+          s13Table.classList.remove('col-focus');
+          s13Table.querySelectorAll('.is-dim').forEach(el => el.classList.remove('is-dim'));
+          return;
+        }
+        activeCol = colIdx;
+        s13Table.classList.add('col-focus');
+        s13Table.querySelectorAll('tr').forEach(tr => {
+          Array.from(tr.children).forEach((cell, idx) => {
+            const dim = idx !== 0 && idx !== colIdx && idx !== 4;
+            cell.classList.toggle('is-dim', dim);
+          });
+        });
+      });
+    });
+  </script>
+</body>
+</html>

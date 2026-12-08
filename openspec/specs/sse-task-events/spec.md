@@ -1,4 +1,8 @@
-## ADDED Requirements
+## Purpose
+
+规定 SSE 事件的扩展解析、计划状态管理与向后兼容，确保新增事件不破坏既有客户端；调用受白名单与治理约束，失败时保留可诊断字段与用户可读的下一步。
+
+## Requirements
 
 ### Requirement: SSE 事件扩展解析
 

@@ -15,6 +15,7 @@ import { Group as ResizeGroup, Panel as ResizePanel, Separator as ResizeSeparato
 import SessionList from "@/components/agent/SessionList";
 import { WorkbenchRailPortal, useWorkbenchRailControls } from "@/components/shell/WorkbenchShell";
 import { useAgentConversation } from "@/components/agent/use-agent-conversation";
+import { resolveActiveGuidedSession, taskLabelZh } from "@/lib/agent/guided-session-state";
 
 export type { CompletionInfo, EvalBlockProgress } from "@/components/agent/AgentDomainCards";
 export type { AgentPhase } from "@/components/agent/assistant-chat";
@@ -61,6 +62,11 @@ function AgentPageInner() {
     setResultQuality,
     sessionLoadError,
     setSessionLoadError,
+    sessionListError,
+    retrySessionList,
+    sessionNotice,
+    setSessionNotice,
+    runConnectionState,
     storedRunNotice,
     setActiveRunNotice,
     activeRunNotice,
@@ -102,6 +108,7 @@ function AgentPageInner() {
     handlePauseActiveRun,
     handleRollbackLatestProposal,
     handleCancelActiveRun,
+    handleExitGuidedTask,
     sendMessage,
     handleStopStreaming,
     handleNewSession,
@@ -114,6 +121,10 @@ function AgentPageInner() {
     displayMessages,
   } = useAgentConversation();
   const { closeMobileRail } = useWorkbenchRailControls();
+  const guidedSession = resolveActiveGuidedSession({
+    agentState: currentSession?.agentState,
+    interviewState: currentSession?.interviewState,
+  });
   const journeyRailNode = (
     <SessionList
       sessions={sessions}
@@ -130,6 +141,8 @@ function AgentPageInner() {
       onUndoDelete={handleUndoDelete}
       onPin={handlePinSession}
       showUndoToast={undoToast}
+      loadError={sessionListError}
+      onRetry={retrySessionList}
     />
   );
 
@@ -206,10 +219,28 @@ function AgentPageInner() {
           <AgentPhaseTrack phase={phase} streaming={streaming} criteria={programProgress} />
         </div>
 
-        {!conversationReady && (
-          <div role={sessionLoadError ? "alert" : "status"} className="py-2 text-sm text-[var(--color-muted)]">
-            {sessionLoadError || "正在加载对话…"}
-            {sessionLoadError && <button type="button" onClick={() => window.location.reload()} className="ml-3 underline">重试</button>}
+        {!conversationReady && !sessionLoadError && (
+          <div role="status" className="py-2 text-sm text-[var(--color-muted)]">正在加载对话…</div>
+        )}
+
+        {!conversationReady && sessionLoadError && (
+          <div role="alert" className="py-2 text-sm text-[var(--color-muted)]">
+            {sessionLoadError}
+            <button type="button" onClick={() => window.location.reload()} className="ml-3 underline">重试</button>
+          </div>
+        )}
+
+        {sessionNotice && (
+          <div role="alert" className="flex items-center justify-between gap-3 rounded-[var(--radius-sm)] border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/30 dark:text-amber-200">
+            <span>{sessionNotice}</span>
+            <button type="button" onClick={() => setSessionNotice(null)} className="text-xs underline">知道了</button>
+          </div>
+        )}
+
+        {activeRunNotice && showActiveRunToolbar && runConnectionState === "reconnecting" && (
+          <div role="status" className="flex items-center gap-2 rounded-[var(--radius-sm)] border border-sky-200 bg-sky-50 px-3 py-2 text-sm text-sky-900 dark:border-sky-900/60 dark:bg-sky-950/30 dark:text-sky-200">
+            <span className="h-2 w-2 animate-pulse rounded-full bg-sky-500" />
+            连接中断，正在重连…
           </div>
         )}
 
@@ -256,6 +287,8 @@ function AgentPageInner() {
           onSend={sendMessage}
           onGateDecision={handleGateDecision}
           onStop={handleStopStreaming}
+          guidedTask={guidedSession ? { taskType: guidedSession.taskType, label: taskLabelZh(guidedSession.taskType) } : null}
+          onExitGuidedTask={handleExitGuidedTask}
           emptyState={null}
           />
           );

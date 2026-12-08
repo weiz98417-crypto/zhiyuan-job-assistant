@@ -3,8 +3,7 @@
 ## Purpose
 
 Provide side-by-side comparison of two CV versions with diff highlighting, change statistics, and in-view operations.
-
-## ADDED Requirements
+## Requirements
 
 ### Requirement: 简历版本并排对比
 

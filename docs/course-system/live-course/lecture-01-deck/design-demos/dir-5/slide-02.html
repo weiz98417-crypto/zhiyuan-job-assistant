@@ -1,0 +1,275 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=1920, height=1080">
+<title>方向 E · 吕敬人东方书籍对开版式 · 十模块全景卷</title>
+<style>
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+  :root {
+    --desk: #E7E1D6;
+    --page: #FCF9F2;
+    --page-right: #F8F4EB;
+    --ink: #1F1C18;
+    --ink-muted: #5A5349;
+    --cinnabar: #A83828;
+    --pine: #2B5D4E;
+    --hair: rgba(31, 28, 24, 0.16);
+    --serif: "Noto Serif SC", "Source Han Serif SC", "STSong", "SimSun", Georgia, serif;
+    --sans: "Microsoft YaHei", "PingFang SC", "Noto Sans SC", sans-serif;
+  }
+  html, body {
+    width: 1920px;
+    height: 1080px;
+    overflow: hidden;
+    background: var(--desk);
+    color: var(--ink);
+    font-family: var(--sans);
+  }
+  .slide {
+    width: 1920px;
+    height: 1080px;
+    padding: 36px 50px;
+    background: radial-gradient(circle at 50% 50%, #EBE5DA, #DDD6C8);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .spread {
+    position: relative;
+    width: 100%;
+    height: 100%;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    background: var(--page);
+    box-shadow: 0 24px 64px rgba(31, 28, 24, 0.16);
+    overflow: hidden;
+  }
+  .spread::after {
+    content: "";
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 50%;
+    width: 68px;
+    transform: translateX(-50%);
+    background: linear-gradient(
+      to right,
+      transparent 0%,
+      rgba(31, 28, 24, 0.05) 44%,
+      rgba(31, 28, 24, 0.13) 50%,
+      rgba(31, 28, 24, 0.05) 56%,
+      transparent 100%
+    );
+    pointer-events: none;
+    z-index: 5;
+  }
+  .page {
+    position: relative;
+    padding: 50px 66px 46px 66px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+  }
+  .page.right {
+    background: var(--page-right);
+    padding-left: 72px;
+    padding-right: 78px;
+  }
+  .vert-margin {
+    position: absolute;
+    right: 24px;
+    top: 56px;
+    writing-mode: vertical-rl;
+    font-family: var(--serif);
+    font-size: 18px;
+    letter-spacing: 5px;
+    color: var(--cinnabar);
+  }
+  .page-head {
+    padding-bottom: 18px;
+    border-bottom: 1.5px solid var(--ink);
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+  }
+  .page-head h1, .page-head h2 {
+    font-family: var(--serif);
+    font-size: 40px;
+    font-weight: 700;
+    color: var(--ink);
+  }
+  .page-tag {
+    font-size: 18px;
+    font-weight: 700;
+    color: var(--cinnabar);
+  }
+  .list {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    margin: 18px 0;
+  }
+  .entry {
+    padding: 16px 20px;
+    border-bottom: 1px solid var(--hair);
+    cursor: pointer;
+    transition: background 0.18s ease;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .entry:last-child {
+    border-bottom: none;
+  }
+  .entry:hover, .entry.active {
+    background: rgba(168, 56, 40, 0.07);
+  }
+  .entry.active {
+    box-shadow: inset 4px 0 0 var(--cinnabar);
+  }
+  .entry-top {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  .entry-name {
+    font-family: var(--serif);
+    font-size: 28px;
+    font-weight: 700;
+    color: var(--ink);
+  }
+  .entry-route {
+    font-family: Consolas, monospace;
+    font-size: 16px;
+    color: var(--pine);
+    background: rgba(43, 93, 78, 0.09);
+    padding: 3px 10px;
+  }
+  .entry-desc {
+    font-size: 24px;
+    line-height: 1.4;
+    color: var(--ink-muted);
+  }
+  .page-foot {
+    padding-top: 16px;
+    border-top: 1px solid var(--hair);
+    font-size: 20px;
+    color: var(--ink-muted);
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  .note-box {
+    background: #1F1C18;
+    color: #FCF9F2;
+    padding: 15px 22px;
+    font-size: 24px;
+    line-height: 1.42;
+  }
+  .note-box strong {
+    color: #F2A294;
+    margin-right: 10px;
+  }
+</style>
+</head>
+<body>
+  <section class="slide">
+    <div class="spread">
+      <!-- 左书页：上卷 · 前场发现、评估与 Agent 中枢（5 模块） -->
+      <div class="page left">
+        <header class="page-head">
+          <h1>上卷：入口与投前决策</h1>
+          <span class="page-tag">前五模块</span>
+        </header>
+
+        <div class="list">
+          <article class="entry" data-k="每日工作台" data-v="用今日优先行动队列与横向机会旅程建立每天打开的仪式感。">
+            <div class="entry-top"><span class="entry-name">每日工作台</span><span class="entry-route">/</span></div>
+            <p class="entry-desc">今日行动队列、横向机会旅程与行业公司动态。</p>
+          </article>
+
+          <article class="entry active" data-k="Agent 双面画布" data-v="左栏对话引导与审批卡，右栏按需展开报告、Diff 与岗位池，支持截图与语音。">
+            <div class="entry-top"><span class="entry-name">Agent 双面画布</span><span class="entry-route">/agent</span></div>
+            <p class="entry-desc">求职旅程栏、截图判别、审批卡与回合制语音对话。</p>
+          </article>
+
+          <article class="entry" data-k="岗位发现与精选" data-v="多源扫描与强链接指纹去重；机会池独立于 JD 库；支持定期无人值守推送精选。">
+            <div class="entry-top"><span class="entry-name">岗位发现与精选</span><span class="entry-route">/discover</span></div>
+            <p class="entry-desc">强指纹去重、独立机会池与周期无人值守岗位精选。</p>
+          </article>
+
+          <article class="entry" data-k="JD 深度评估" data-v="文本/链接/截图产出 A–G 七维报告；单份 JD 独立控制是否对照简历。">
+            <div class="entry-top"><span class="entry-name">JD 深度评估</span><span class="entry-route">/evaluate</span></div>
+            <p class="entry-desc">A–G 七维结构化报告、单 JD 匹配开关与薪资基准。</p>
+          </article>
+
+          <article class="entry" data-k="简历版本工作台" data-v="多格式解析+原文留存；修改走审批提案与回滚；数字 100% 溯源硬门+视觉反测。">
+            <div class="entry-top"><span class="entry-name">简历版本工作台</span><span class="entry-route">/cv</span></div>
+            <p class="entry-desc">可审批回滚提案、数字溯源硬门与 PDF 视觉反测。</p>
+          </article>
+        </div>
+
+        <footer class="page-foot">
+          <span>左卷：从机会发现到简历资产打磨</span>
+          <span style="color: var(--cinnabar); font-weight: 700;">点击任意条目查看眉批</span>
+        </footer>
+      </div>
+
+      <!-- 右书页：下卷 · 面试、Offer、复盘与治理底座（5 模块） -->
+      <div class="page right">
+        <div class="vert-margin">全周期十模块功能卷</div>
+
+        <header class="page-head">
+          <h2>下卷：成交与长程底座</h2>
+          <span class="page-tag">后五模块</span>
+        </header>
+
+        <div class="list">
+          <article class="entry" data-k="模拟面试教练" data-v="强绑定 JD 与简历，一题一答+有界追问；评分必须引用回答原文，无证据作废。">
+            <div class="entry-top"><span class="entry-name">模拟面试教练</span><span class="entry-route">/interview</span></div>
+            <p class="entry-desc">带出处题库、语音面试、原文锚点评分与故事册。</p>
+          </article>
+
+          <article class="entry" data-k="Offer 决策对比" data-v="已知条件、未知条件与估算假设三态分离；没写的奖金福利老实标未知，绝不脑补。">
+            <div class="entry-top"><span class="entry-name">Offer 决策对比</span><span class="entry-route">/compare</span></div>
+            <p class="entry-desc">单/多 Offer 拆解、三态诚实标注与谈薪问询清单。</p>
+          </article>
+
+          <article class="entry" data-k="投递追踪与复盘" data-v="区分当前阶段分布与真实历史到达漏斗，绝不从终态倒推伪造转化率；拒信可回流。">
+            <div class="entry-top"><span class="entry-name">投递追踪与复盘</span><span class="entry-route">/tracker</span></div>
+            <p class="entry-desc">阶段分布、真实到达漏斗、跟进提醒与拒信回流。</p>
+          </article>
+
+          <article class="entry" data-k="职业画像与记忆" data-v="双时间轴事实账本，闲聊先进候选池待确认，显性偏好优先，支持跨层真定向清除。">
+            <div class="entry-top"><span class="entry-name">职业画像与记忆</span><span class="entry-route">/memory</span></div>
+            <p class="entry-desc">候选确认入库、双时间轴账本与跨层定向清除。</p>
+          </article>
+
+          <article class="entry" data-k="多用户治理后台" data-v="注册审批、账号级数据与本地缓存隔离、团队参考简历审核、生产 Trace 只落脱敏元数据。">
+            <div class="entry-top"><span class="entry-name">多用户治理后台</span><span class="entry-route">/admin/*</span></div>
+            <p class="entry-desc">账号审批隔离、团队审核、运行复盘与脱敏监控。</p>
+          </article>
+        </div>
+
+        <div class="note-box" id="bookNote">
+          <strong>眉批｜Agent 双面画布</strong>左栏承接对话与审批，右栏展开报告与 Diff，支持截图语音。
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <script>
+    const entries = document.querySelectorAll('.entry');
+    const note = document.getElementById('bookNote');
+    entries.forEach(e => {
+      e.addEventListener('click', () => {
+        entries.forEach(x => x.classList.remove('active'));
+        e.classList.add('active');
+        note.innerHTML = '<strong>眉批｜' + e.dataset.k + '</strong>' + e.dataset.v;
+      });
+    });
+  </script>
+</body>
+</html>

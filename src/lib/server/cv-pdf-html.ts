@@ -107,7 +107,7 @@ export function buildCvHtml(input: BuildCvHtmlInput): string {
   if (!fs.existsSync(templatePath)) throw new Error("CV 模板文件未找到");
   let html = fs.readFileSync(templatePath, "utf-8");
 
-  const name = profile.fullName || "Your Name";
+  const name = profile.fullName || "候选人";
   html = html
     .replace(/{{LANG}}/g, "zh-CN")
     .replace(/{{NAME}}/g, name)
@@ -119,17 +119,17 @@ export function buildCvHtml(input: BuildCvHtmlInput): string {
     .replace(/{{PORTFOLIO_URL}}/g, profile.portfolioUrl ? `https://${profile.portfolioUrl}` : "")
     .replace(/{{PORTFOLIO_DISPLAY}}/g, profile.portfolioUrl || "")
     .replace(/{{PAGE_WIDTH}}/g, "210mm")
-    .replace(/{{SECTION_SUMMARY}}/g, "Professional Summary")
+    .replace(/{{SECTION_SUMMARY}}/g, "个人简介")
     .replace(/{{SUMMARY_TEXT}}/g, summaryText || " ")
-    .replace(/{{SECTION_COMPETENCIES}}/g, "Skills")
+    .replace(/{{SECTION_COMPETENCIES}}/g, "核心技能")
     .replace(/{{COMPETENCIES}}/g, skillsText
       ? skillsText.split(/[,，\n]/).filter(Boolean).map((s) => `<span class="competency-tag">${s.trim()}</span>`).join("\n")
       : " ")
-    .replace(/{{SECTION_EXPERIENCE}}/g, "Experience")
+    .replace(/{{SECTION_EXPERIENCE}}/g, "工作经历")
     .replace(/{{EXPERIENCE}}/g, buildJobHtml(getSection(sections, "experience").split(/\n\n+/)))
-    .replace(/{{SECTION_PROJECTS}}/g, "Projects")
+    .replace(/{{SECTION_PROJECTS}}/g, "项目经历")
     .replace(/{{PROJECTS}}/g, buildJobHtml(getSection(sections, "projects").split(/\n\n+/)))
-    .replace(/{{SECTION_EDUCATION}}/g, "Education")
+    .replace(/{{SECTION_EDUCATION}}/g, "教育背景")
     .replace(/{{EDUCATION}}/g, educationText
       ? educationText.split("\n").filter(Boolean).map((l) => `<p>${l}</p>`).join("\n")
       : " ")

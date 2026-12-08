@@ -1,4 +1,8 @@
-## MODIFIED Requirements
+## Purpose
+
+规定应用外壳布局、导航入口与响应式行为，确保页面切换不丢状态、窄屏下仍可完成主要操作；页面状态以服务端数据为准，空态与失败态分开表达。
+
+## Requirements
 
 ### Requirement: App Shell Layout
 
@@ -46,8 +50,6 @@
 - **THEN** 内容区最大宽度为 `max-w-6xl` (1152px)
 - **AND** 内容区水平居中，两侧自动留白
 - **AND** 在 1280px+ 屏幕上内容区利用率提升至约 80%
-
-## ADDED Requirements
 
 ### Requirement: 导航入口更新
 

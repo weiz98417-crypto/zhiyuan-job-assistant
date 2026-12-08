@@ -58,6 +58,13 @@ export function hasReadBackVerificationEvidence(result: Pick<ToolResult, "verifi
   return false;
 }
 
+function mineProfileResultIsGuidance(result: Pick<ToolResult, "data" | "rawData" | "uiPayload">): boolean {
+  const data = isRecord(result.data) ? result.data : {};
+  const rawData = isRecord(result.rawData) ? result.rawData : {};
+  const prompt = typeof data.prompt === "string" ? data.prompt : typeof rawData.prompt === "string" ? rawData.prompt : "";
+  return (data.done === false || rawData.done === false) && prompt.trim().length > 0;
+}
+
 export function getReadBackRequirementStatus(toolName: string, result: ToolResult): ReadBackRequirementStatus {
   const required = requiresReadBackVerification(toolName);
   if (!required) return { required: false, satisfied: false, deferred: false };
@@ -67,6 +74,17 @@ export function getReadBackRequirementStatus(toolName: string, result: ToolResul
       satisfied: true,
       deferred: false,
       reason: "scan_portals returned a non-mutating confirmation or opportunity-pool response.",
+    };
+  }
+  // Ask-only profile guidance is a read/question step, not a profile write; only the
+  // completed save carries read-back evidence.
+  if ((toolName === "mine_profile" || toolName === "guide_profile" || toolName === "save_profile")
+    && mineProfileResultIsGuidance(result)) {
+    return {
+      required: false,
+      satisfied: true,
+      deferred: false,
+      reason: `${toolName} returned a guidance question, not a profile write.`,
     };
   }
   if (result._streaming) {

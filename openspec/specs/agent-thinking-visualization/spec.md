@@ -1,4 +1,8 @@
-## ADDED Requirements
+## Purpose
+
+规定思考内容的展示方式、阶段指示器与计划卡在 ReAct 中的呈现，确保过程可见但不泄露内部提示；页面状态以服务端数据为准，空态与失败态分开表达。
+
+## Requirements
 
 ### Requirement: Thinking content displayed to user
 The frontend SHALL display the agent's reasoning text during Think and Reflect phases. Thinking content SHALL be rendered in a distinct visual style (italicized, muted background) to differentiate from the final response.

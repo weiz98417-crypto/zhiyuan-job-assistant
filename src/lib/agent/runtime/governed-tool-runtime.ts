@@ -14,6 +14,7 @@ import { PostgresAgentBackgroundJobStore } from "@/lib/agent/runtime/postgres-ba
 import { getDurableAgentRuntime } from "@/lib/agent/runtime/runtime-factory";
 import { hashToolInput } from "@/lib/agent/runtime/tool-attempt-identity";
 import { freezeResumeEditProposalForUser } from "@/lib/server/resume-edit-proposal-service";
+import { freezeResumeDraftCommitForUser } from "@/lib/server/resume-draft-service";
 import type { AgentTaskContract } from "@/lib/agent/task-contract";
 import { requiresUserWriteApproval } from "@/lib/agent/tool-governance";
 import { resolveJobDiscoveryToolInput } from "@/lib/server/job-discovery-confirmation";
@@ -84,6 +85,16 @@ export async function executeGovernedRuntimeTool(input: GovernedRuntimeToolInput
       input = { ...input, args: await freezeResumeEditProposalForUser(input.principal, input.args) };
     } catch (error) {
       input = { ...input, policyDenial: { success: false, data: null, error: error instanceof Error ? error.message : "提案核对失败",
+        errorCategory: "need_user_input", recoverable: false } };
+    }
+  }
+  if (!input.policyDenial && input.allowlist.includes(input.toolName) && input.toolName === "commit_resume_draft"
+    && contextToolAllowed(intersectContextReadScopes(currentAgentReadScope(), input.contextReadScope || unrestrictedContextReadScope()), input.toolName, input.args)) {
+    try {
+      const frozen = await freezeResumeDraftCommitForUser(input.principal, input.args);
+      input = { ...input, args: { ...frozen } };
+    } catch (error) {
+      input = { ...input, policyDenial: { success: false, data: null, error: error instanceof Error ? error.message : "基础简历草稿核对失败",
         errorCategory: "need_user_input", recoverable: false } };
     }
   }

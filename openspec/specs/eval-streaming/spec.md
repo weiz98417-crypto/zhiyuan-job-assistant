@@ -1,4 +1,8 @@
-## ADDED Requirements
+## Purpose
+
+规定流式评估端点、搜索增强与分块调用编排，确保评估过程可观察、结果可拼装且失败可定位；调用受白名单与治理约束，失败时保留可诊断字段与用户可读的下一步。
+
+## Requirements
 
 ### Requirement: 流式评估 SSE 端点
 

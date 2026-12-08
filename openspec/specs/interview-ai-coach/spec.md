@@ -1,9 +1,10 @@
 # Spec: Interview AI Coach
 
 ## Purpose
-TBD
 
-## ADDED Requirements
+规定面试 AI 教练的出题、追问与反馈边界，确保题目绑定目标岗位与简历版本，反馈基于本次作答而不是通用模板。
+
+## Requirements
 
 ### Requirement: 动态面试出题
 

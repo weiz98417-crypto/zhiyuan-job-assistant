@@ -1,6 +1,9 @@
 # Spec: JD Library Storage
+## Purpose
 
-## ADDED Requirements
+规定 JD 数据模型、与报告的关联及本地库迁移，确保 JD 与报告不串源、升级不丢数据；写入路径唯一且幂等，每笔变更都可独立读回核对。
+
+## Requirements
 
 ### Requirement: JD 数据模型
 

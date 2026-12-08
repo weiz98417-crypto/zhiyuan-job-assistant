@@ -41,6 +41,7 @@ const worker = new AgentWorker({
     inspectImages: inspectDocumentImages,
   }),
   attemptDeadlineMs: positiveInteger(process.env.AGENT_WORKER_ATTEMPT_DEADLINE_MS, 180_000),
+  runStatusPollMs: positiveInteger(process.env.AGENT_WORKER_RUN_STATUS_POLL_MS, 1_000),
   reconcileOutstanding: reconcileGovernedRuntimeTools,
   shouldPauseClaims: () => truthy(process.env.AGENT_WORKER_PAUSE_CLAIMS),
 });
@@ -126,6 +127,7 @@ try {
 
 process.send?.("ready");
 
+let fatal = false;
 try {
   await Promise.all([
     worker.runForever({
@@ -141,13 +143,19 @@ try {
     }),
   ]);
 } catch (error) {
+  fatal = true;
   const message = error instanceof Error ? error.message : "Agent Worker failed";
-  console.error(`[agent-worker] ${message}`);
-  process.exitCode = 1;
+  console.error(`[agent-worker] fatal: ${message}`);
 } finally {
   clearInterval(observerTimer);
   clearInterval(retentionTimer);
-  await wakeSource.close();
+  clearInterval(schedulerTimer);
+  await wakeSource.close().catch(() => undefined);
+}
+if (fatal) {
+  // A process that stays alive without claiming runs is invisible to the process
+  // manager; exit loudly so it can be restarted.
+  process.exit(1);
 }
 
 function positiveInteger(value: string | undefined, fallback: number): number {

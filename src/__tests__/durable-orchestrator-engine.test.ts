@@ -9,9 +9,9 @@ import { createAgentTaskContract, type AgentTaskType } from "@/lib/agent/task-co
 import * as intentEnvelope from "@/lib/agent/intent-envelope";
 import { fixtureToolReceipt as toolReceipt } from "./fixtures/tool-receipt";
 
+// 定位引导在首轮允许用开场问题兜底（有意的 user delivery），不作为“仅工具结果”失败样本。
 const ADVISORY_TASKS: AgentTaskType[] = [
   "general_chat",
-  "career_positioning_guidance",
   "interview_coaching",
 ];
 

@@ -1,0 +1,158 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=1920, height=1080">
+<title>临门一脚｜模拟面试教练与 Offer 决策</title>
+<link rel="stylesheet" href="book-theme.css">
+<style>
+  .s09-blocks {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    margin-top: 24px;
+  }
+  .s09-card {
+    background: #FFFFFF;
+    border: 1px solid var(--hair);
+    padding: 22px 26px;
+  }
+  .s09-card.emph {
+    background: #FFF8F6;
+    border-color: var(--cinnabar);
+  }
+  .s09-card h3 {
+    font-family: var(--serif);
+    font-size: 28px;
+    color: var(--ink);
+    margin-bottom: 8px;
+  }
+  .s09-card.emph h3 { color: var(--cinnabar); }
+  .s09-card p {
+    font-size: 24px;
+    line-height: 1.46;
+    color: var(--ink-2);
+  }
+  /* 右页：Offer 已知与未知分离矩阵 */
+  .s09-tristate {
+    display: flex;
+    flex-direction: column;
+    gap: 18px;
+    margin: 24px 24px 20px 0;
+  }
+  .s09-state {
+    padding: 22px 26px;
+    border: 1.5px solid var(--hair);
+    background: #FFFFFF;
+    display: grid;
+    grid-template-columns: 168px 1fr;
+    gap: 20px;
+    align-items: center;
+  }
+  .s09-st-badge {
+    font-family: var(--serif);
+    font-size: 26px;
+    font-weight: 700;
+    padding: 10px 14px;
+    text-align: center;
+  }
+  .st-known .s09-st-badge { background: var(--pine-soft); color: var(--pine); }
+  .st-unknown .s09-st-badge { background: var(--cinnabar); color: #FCF9F2; }
+  .st-assume .s09-st-badge { background: var(--ochre-soft); color: var(--ochre); }
+  .s09-state p {
+    font-size: 24px;
+    line-height: 1.45;
+    color: var(--ink);
+  }
+  .s09-offer-tools {
+    margin-right: 24px;
+    background: #1E1B17;
+    color: #FCF9F2;
+    padding: 24px 28px;
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 18px;
+  }
+  .s09-ot strong {
+    display: block;
+    font-family: var(--serif);
+    font-size: 24px;
+    color: #F3A395;
+    margin-bottom: 6px;
+  }
+  .s09-ot span {
+    font-size: 20px;
+    line-height: 1.4;
+    color: #E4DED3;
+  }
+</style>
+</head>
+<body>
+  <section class="book-slide" aria-label="模拟面试教练与 Offer 决策">
+    <div class="spread">
+      <div class="page">
+        <header class="page-head">
+          <h1>模拟面试教练</h1>
+        </header>
+
+        <div class="s09-blocks">
+          <div class="s09-card">
+            <h3>强绑定材料 + 带出处题库</h3>
+            <p>锁定目标 JD 与简历；题库按岗位族 × 轮次 × 难度组织，每题标注生成、开源语料或面经出处。</p>
+          </div>
+          <div class="s09-card">
+            <h3>一题一答与有界追问</h3>
+            <p>严格区分主问题、归属原题的有界追问、结尾反问练习，以及暂停/跳题等控制指令。</p>
+          </div>
+          <div class="s09-card emph">
+            <h3>评分锚点：无原文证据作废</h3>
+            <p>每个分数档位必须引用候选人当前回答原文，缺有效证据显示未评分，绝不凭空打分。</p>
+          </div>
+          <div class="s09-card">
+            <h3>语音面试与经历故事册</h3>
+            <p>支持回合制语音作答与播报，复盘有效证据经用户确认沉淀为可复用「经历故事册」。</p>
+          </div>
+        </div>
+      </div>
+
+      <div class="page right">
+        <div class="vert-folio">面试与 Offer 决策</div>
+        <header class="page-head">
+          <h2>Offer 评估：已知与未知分开算</h2>
+        </header>
+
+        <div class="s09-tristate">
+          <div class="s09-state st-known">
+            <div class="s09-st-badge">已知条件</div>
+            <p>有录用材料或用户明确陈述为据；严格区分保证发放与非保证奖金。</p>
+          </div>
+          <div class="s09-state st-unknown">
+            <div class="s09-st-badge">未知条件</div>
+            <p>材料未写的奖金、社保、公积金或试用期保持未知，绝不按行规脑补或填零。</p>
+          </div>
+          <div class="s09-state st-assume">
+            <div class="s09-st-badge">计算假设</div>
+            <p>估算总包时明确标注待证实前提，绝不伪装成已核实的录用事实。</p>
+          </div>
+        </div>
+
+        <div class="s09-offer-tools">
+          <div class="s09-ot">
+            <strong>单/多 Offer 拆解</strong>
+            <span>薪酬、福利与风险项并行对比</span>
+          </div>
+          <div class="s09-ot">
+            <strong>谈薪策略</strong>
+            <span>基于既有报告生成只读谈判建议</span>
+          </div>
+          <div class="s09-ot">
+            <strong>HR 问询清单</strong>
+            <span>针对全部未知条件反推核实问题</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+</body>
+</html>

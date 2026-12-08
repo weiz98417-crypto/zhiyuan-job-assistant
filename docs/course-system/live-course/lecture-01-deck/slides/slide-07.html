@@ -1,0 +1,178 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=1920, height=1080">
+<title>入口工作区｜每日工作台与 Agent 主工作区</title>
+<link rel="stylesheet" href="book-theme.css">
+<style>
+  .s06-art {
+    height: 390px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    margin: 18px 0;
+  }
+  .s06-art img {
+    max-height: 100%;
+    max-width: 100%;
+    object-fit: contain;
+    mix-blend-mode: multiply;
+  }
+  .s06-points {
+    display: flex;
+    flex-direction: column;
+    gap: 18px;
+  }
+  .s06-pt {
+    padding: 18px 22px;
+    background: #FFFFFF;
+    border: 1px solid var(--hair);
+  }
+  .s06-pt h3 {
+    font-family: var(--serif);
+    font-size: 26px;
+    color: var(--ink);
+    margin-bottom: 6px;
+  }
+  .s06-pt p {
+    font-size: 24px;
+    line-height: 1.45;
+    color: var(--ink-muted);
+  }
+  /* 右页：Agent 主工作区结构示意图 */
+  .s06-wire {
+    margin: 22px 24px 20px 0;
+    background: #FFFFFF;
+    border: 1.5px solid var(--ink);
+    padding: 20px;
+    display: grid;
+    grid-template-columns: 148px 1fr 1fr;
+    gap: 14px;
+    height: 410px;
+  }
+  .w-col {
+    background: var(--page);
+    border: 1px solid var(--hair);
+    padding: 16px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+  }
+  .w-col.w-analysis {
+    background: #FFF9F7;
+    border-color: var(--cinnabar-line);
+  }
+  .w-head {
+    font-family: var(--serif);
+    font-size: 22px;
+    font-weight: 700;
+    color: var(--ink);
+    padding-bottom: 10px;
+    border-bottom: 1px solid var(--hair);
+  }
+  .w-analysis .w-head { color: var(--cinnabar); }
+  .w-chip {
+    background: #FFFFFF;
+    border: 1px solid var(--hair);
+    padding: 10px 12px;
+    font-size: 19px;
+    color: var(--ink-2);
+    line-height: 1.35;
+  }
+  .w-chip.gate {
+    background: #1E1B17;
+    color: #FCF9F2;
+    border-color: #1E1B17;
+  }
+  .s06-caps {
+    margin-right: 24px;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 18px;
+  }
+  .s06-cap {
+    padding: 20px 22px;
+    background: #FFFFFF;
+    border: 1px solid var(--hair);
+  }
+  .s06-cap strong {
+    display: block;
+    font-family: var(--serif);
+    font-size: 26px;
+    color: var(--cinnabar);
+    margin-bottom: 8px;
+  }
+  .s06-cap p {
+    font-size: 24px;
+    line-height: 1.42;
+    color: var(--ink-2);
+  }
+</style>
+</head>
+<body>
+  <section class="book-slide" aria-label="每日工作台与 Agent 主工作区">
+    <div class="spread">
+      <div class="page">
+        <header class="page-head">
+          <h1>每日工作台</h1>
+        </header>
+
+        <div class="s06-art">
+          <img src="../assets/journal-complete.png" alt="纸鸢完成态手账插画">
+        </div>
+
+        <div class="s06-points">
+          <div class="s06-pt">
+            <h3>今日优先行动队列</h3>
+            <p>按待面试、待跟进与已评估自动排序，打开即明确第一步。</p>
+          </div>
+          <div class="s06-pt">
+            <h3>横向机会旅程与动态</h3>
+            <p>用阶段节点图取代冷冰冰表格，叠加目标行业与公司动态。</p>
+          </div>
+        </div>
+      </div>
+
+      <div class="page right">
+        <div class="vert-folio">入口双引擎拆解</div>
+        <header class="page-head">
+          <h2>纸鸢 Agent 主工作区</h2>
+        </header>
+
+        <div class="s06-wire" aria-label="双面画布界面结构示意">
+          <div class="w-col">
+            <div class="w-head">旅程栏</div>
+            <div class="w-chip">JD 评估</div>
+            <div class="w-chip">简历提案</div>
+            <div class="w-chip">面试准备</div>
+          </div>
+          <div class="w-col">
+            <div class="w-head">对话面</div>
+            <div class="w-chip">核心结论摘要</div>
+            <div class="w-chip">过程状态轨道</div>
+            <div class="w-chip gate">Run Gate 审批卡</div>
+          </div>
+          <div class="w-col w-analysis">
+            <div class="w-head">分析面</div>
+            <div class="w-chip">完整 A–G 报告</div>
+            <div class="w-chip">简历 Diff 预览</div>
+            <div class="w-chip">岗位机会池</div>
+          </div>
+        </div>
+
+        <div class="s06-caps">
+          <div class="s06-cap">
+            <strong>多模态截图直达</strong>
+            <p>上传截图前置判别 JD、Offer 或简历，不混作普通聊天。</p>
+          </div>
+          <div class="s06-cap">
+            <strong>MiMo 回合制语音</strong>
+            <p>按住说话与逐句播报，语音作答自动转文字入复盘。</p>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+</body>
+</html>

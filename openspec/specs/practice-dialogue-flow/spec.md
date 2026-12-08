@@ -2,9 +2,8 @@
 
 ## Purpose
 
-TBD — defines the practice initiation and save behaviors for the interview coach panel.
-
-## ADDED Requirements
+defines the practice initiation and save behaviors for the interview coach panel.
+## Requirements
 
 ### Requirement: User-first practice initiation
 

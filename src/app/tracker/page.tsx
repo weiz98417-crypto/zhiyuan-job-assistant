@@ -150,7 +150,7 @@ function TrackerPageInner() {
       setApplications(json.data.map(serverApplicationToClient));
     } catch (error) {
       console.error("[tracker] load failed:", error);
-      setLoadError(error instanceof Error ? error.message : "load failed");
+      setLoadError("投递记录加载失败，请重试。");
       setApplications([]);
     } finally {
       setMounted(true);

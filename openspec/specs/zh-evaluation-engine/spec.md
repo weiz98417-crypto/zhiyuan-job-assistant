@@ -1,4 +1,8 @@
-## MODIFIED Requirements
+## Purpose
+
+规定中文评分引擎的维度、权重与 Modes 知识源的使用方式，确保评分可复算、知识来源单一可维护；调用受白名单与治理约束，失败时保留可诊断字段与用户可读的下一步。
+
+## Requirements
 
 ### Requirement: Chinese scoring engine
 
@@ -23,8 +27,6 @@ The system SHALL provide a Chinese-language scoring engine at `modes/zh/_shared.
 - **WHEN** the system evaluates a Chinese JD
 - **THEN** it SHALL detect and flag: 996/大小周 work schedules, 五险一金 at minimum base, excessive 竞业限制 scope, 试用期 longer than 6 months, vague 年终奖 terms, and unclear 劳动合同 type (外包/本部/劳务派遣)
 - **AND** each flag SHALL include a severity level and explanation
-
-## ADDED Requirements
 
 ### Requirement: Modes 文件作为共享知识源
 

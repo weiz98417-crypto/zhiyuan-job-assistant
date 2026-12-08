@@ -1,4 +1,8 @@
-## ADDED Requirements
+## Purpose
+
+规定画像存储的数据源、信号表与字段扩展，确保读写只有一条权威路径，不出现双写；写入路径唯一且幂等，每笔变更都可独立读回核对。
+
+## Requirements
 
 ### Requirement: SQLite 为单一数据源
 

@@ -74,7 +74,7 @@ export async function createResumeEditProposalForUser(
   const cvRow = await repositories.cv.get(principal.userId);
   const active = getActiveVersion(parseCvDataJson(cvRow?.data_json));
   if (!active) {
-    throw new ResumeProposalServiceError("invalid_input", "CV 数据为空，请先在 CV 页面创建简历");
+    throw new ResumeProposalServiceError("invalid_input", "当前还没有简历；请先在对话里采集事实并生成零起点草稿，不要要求用户先去别的页面手工创建");
   }
   const section = active.version.sections?.find((item) => item.id === sectionId);
   if (!section) {

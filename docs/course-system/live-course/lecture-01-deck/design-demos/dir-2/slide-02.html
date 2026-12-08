@@ -1,0 +1,300 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=1920, height=1080">
+<title>方向 B · 暗夜精密舞台 · 全景架构剖面</title>
+<style>
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+  :root {
+    --bg: #0D1016;
+    --surface: #141923;
+    --surface-hi: #1C2433;
+    --ink: #F4F0E8;
+    --ink-muted: #9FA9B8;
+    --cinnabar: #E45740;
+    --mint: #34D399;
+    --amber: #F5B041;
+    --line: rgba(244, 240, 232, 0.13);
+    --sans: "Microsoft YaHei", "PingFang SC", "Noto Sans SC", sans-serif;
+  }
+  html, body {
+    width: 1920px;
+    height: 1080px;
+    overflow: hidden;
+    background: var(--bg);
+    color: var(--ink);
+    font-family: var(--sans);
+  }
+  .slide {
+    width: 1920px;
+    height: 1080px;
+    padding: 50px 84px 48px;
+    display: flex;
+    flex-direction: column;
+    gap: 24px;
+    background:
+      linear-gradient(to right, rgba(244,240,232,0.03) 1px, transparent 1px),
+      linear-gradient(to bottom, rgba(244,240,232,0.03) 1px, transparent 1px),
+      var(--bg);
+    background-size: 96px 96px;
+  }
+  .header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  h1 {
+    font-size: 46px;
+    font-weight: 800;
+    letter-spacing: -0.5px;
+    color: var(--ink);
+    white-space: nowrap;
+  }
+  /* 交互聚光筛选器 */
+  .filter-bar {
+    display: flex;
+    gap: 10px;
+    background: var(--surface);
+    padding: 8px;
+    border-radius: 12px;
+    border: 1px solid var(--line);
+    flex-shrink: 0;
+  }
+  .filter-btn {
+    border: none;
+    background: transparent;
+    color: #C7CFD9;
+    font-family: var(--sans);
+    font-size: 19px;
+    font-weight: 600;
+    padding: 10px 18px;
+    border-radius: 8px;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: all 0.2s ease;
+  }
+  .filter-btn.active {
+    background: #B83A25;
+    color: #FFFFFF;
+  }
+  /* 三层精密建筑剖面 */
+  .layers {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 20px;
+  }
+  .layer {
+    display: grid;
+    grid-template-columns: 230px 1fr;
+    gap: 24px;
+    background: rgba(20, 25, 35, 0.88);
+    border: 1.5px solid var(--line);
+    border-radius: 18px;
+    padding: 22px 26px;
+    transition: opacity 0.25s ease, border-color 0.25s ease, transform 0.25s ease;
+  }
+  .layer.dimmed {
+    opacity: 0.28;
+  }
+  .layer.focused {
+    border-color: var(--cinnabar);
+    box-shadow: 0 0 0 1px rgba(228, 87, 64, 0.35), 0 18px 42px rgba(0, 0, 0, 0.45);
+  }
+  .layer-label {
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    padding-right: 20px;
+    border-right: 1px solid var(--line);
+  }
+  .layer-badge {
+    font-size: 18px;
+    font-weight: 700;
+    margin-bottom: 10px;
+  }
+  .layer[data-layer="front"] .layer-badge { color: var(--amber); }
+  .layer[data-layer="core"] .layer-badge { color: var(--cinnabar); }
+  .layer[data-layer="base"] .layer-badge { color: var(--mint); }
+  .layer-title {
+    font-size: 30px;
+    font-weight: 800;
+    line-height: 1.25;
+    margin-bottom: 8px;
+  }
+  .layer-sub {
+    font-size: 18px;
+    color: var(--ink-muted);
+    line-height: 1.4;
+  }
+  .cards-4 {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 18px;
+  }
+  .cards-3 {
+    display: grid;
+    grid-template-columns: 1.3fr 1fr 1fr;
+    gap: 18px;
+  }
+  .cards-2 {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 18px;
+  }
+  .node {
+    background: var(--surface-hi);
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    padding: 18px 20px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .node.hero-node {
+    background: rgba(228, 87, 64, 0.14);
+    border-color: rgba(228, 87, 64, 0.55);
+  }
+  .node-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+  }
+  .node-name {
+    font-size: 26px;
+    font-weight: 700;
+    color: var(--ink);
+  }
+  .node-path {
+    font-size: 16px;
+    font-family: Consolas, monospace;
+    color: var(--ink-muted);
+    background: rgba(13, 16, 22, 0.65);
+    padding: 4px 10px;
+    border-radius: 6px;
+  }
+  .node-body {
+    font-size: 24px;
+    line-height: 1.4;
+    color: #CDD5E0;
+  }
+  .node-foot {
+    margin-top: auto;
+    font-size: 17px;
+    font-weight: 600;
+    color: var(--mint);
+  }
+</style>
+</head>
+<body>
+  <section class="slide">
+    <header class="header">
+      <h1>纸鸢十模块系统剖面：工作台、Agent 中枢与安全底座</h1>
+      <div class="filter-bar" role="tablist">
+        <button class="filter-btn active" data-target="all">全景视图</button>
+        <button class="filter-btn" data-target="front">前场工作台</button>
+        <button class="filter-btn" data-target="core">核心协作层</button>
+        <button class="filter-btn" data-target="base">记忆与安全底座</button>
+      </div>
+    </header>
+
+    <div class="layers">
+      <!-- 第一层：前场业务资产工作台 -->
+      <div class="layer" data-layer="front">
+        <div class="layer-label">
+          <div class="layer-badge">前场业务层</div>
+          <div class="layer-title">四大决策与资产工作台</div>
+          <div class="layer-sub">承载持久化资产，避免聊天框刷屏</div>
+        </div>
+        <div class="cards-4">
+          <div class="node">
+            <div class="node-head"><span class="node-name">每日工作台</span><span class="node-path">/</span></div>
+            <p class="node-body">今日优先行动队列、横向机会旅程与公司动态。</p>
+          </div>
+          <div class="node">
+            <div class="node-head"><span class="node-name">岗位发现池</span><span class="node-path">/discover</span></div>
+            <p class="node-body">多源扫描、强指纹去重、独立机会池与周期精选。</p>
+          </div>
+          <div class="node">
+            <div class="node-head"><span class="node-name">JD 深度评估</span><span class="node-path">/evaluate</span></div>
+            <p class="node-body">文本/链接/截图输入，产出 A–G 七维报告与薪资基准。</p>
+          </div>
+          <div class="node">
+            <div class="node-head"><span class="node-name">投递复盘</span><span class="node-path">/tracker</span></div>
+            <p class="node-body">区分当前分布与真实到达漏斗，拒信结局回流。</p>
+          </div>
+        </div>
+      </div>
+
+      <!-- 第二层：中枢协作与临门执行层 -->
+      <div class="layer" data-layer="core">
+        <div class="layer-label">
+          <div class="layer-badge">核心协作层</div>
+          <div class="layer-title">双面画布与高危交付引擎</div>
+          <div class="layer-sub">六大专家 Agent 协同推进关键交付</div>
+        </div>
+        <div class="cards-3">
+          <div class="node hero-node">
+            <div class="node-head"><span class="node-name">纸鸢 Agent 双面画布</span><span class="node-path">/agent</span></div>
+            <p class="node-body">左栏对话与审批卡，右栏展开报告/Diff/岗位池；支持截图路由、旅程栏与语音对话。</p>
+            <div class="node-foot">全链路统一调度入口</div>
+          </div>
+          <div class="node">
+            <div class="node-head"><span class="node-name">简历版本事务</span><span class="node-path">/cv</span></div>
+            <p class="node-body">多格式解析、可审批回滚提案、数字 100% 溯源硬门与 PDF 视觉反测。</p>
+          </div>
+          <div class="node">
+            <div class="node-head"><span class="node-name">面试与 Offer</span><span class="node-path">/interview</span></div>
+            <p class="node-body">绑定 JD/简历的一题一答与原文锚点评分；Offer 已知/未知三态分离。</p>
+          </div>
+        </div>
+      </div>
+
+      <!-- 第三层：长周期记忆与多用户安全底座 -->
+      <div class="layer" data-layer="base">
+        <div class="layer-label">
+          <div class="layer-badge">数据治理底座</div>
+          <div class="layer-title">记忆账本与多用户隔离</div>
+          <div class="layer-sub">保障跨月成长与生产安全边界</div>
+        </div>
+        <div class="cards-2">
+          <div class="node">
+            <div class="node-head"><span class="node-name">职业画像与分层记忆治理</span><span class="node-path">/profile /memory</span></div>
+            <p class="node-body">双时间轴事实账本、闲聊提取先进候选池待确认、显性偏好覆盖推断、支持跨层定向清除。</p>
+          </div>
+          <div class="node">
+            <div class="node-head"><span class="node-name">多用户权限与可观测后台</span><span class="node-path">/admin/*</span></div>
+            <p class="node-body">注册审批、账号级数据与本地缓存隔离、团队参考简历审核、生产 Trace 只存脱敏元数据。</p>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <script>
+    const btns = document.querySelectorAll('.filter-btn');
+    const layers = document.querySelectorAll('.layer');
+    btns.forEach(btn => {
+      btn.addEventListener('click', () => {
+        btns.forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        const target = btn.dataset.target;
+        layers.forEach(l => {
+          if (target === 'all') {
+            l.classList.remove('dimmed', 'focused');
+          } else if (l.dataset.layer === target) {
+            l.classList.remove('dimmed');
+            l.classList.add('focused');
+          } else {
+            l.classList.remove('focused');
+            l.classList.add('dimmed');
+          }
+        });
+      });
+    });
+  </script>
+</body>
+</html>

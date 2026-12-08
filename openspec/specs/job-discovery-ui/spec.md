@@ -1,6 +1,9 @@
 # Spec: Job Discovery UI
+## Purpose
 
-## ADDED Requirements
+规定岗位发现的条件解析、确认卡展示与扫描结果分类，确保用户原句逐字段忠实，空结果与来源不可用可区分。
+
+## Requirements
 
 ### Requirement: 扫描配置
 

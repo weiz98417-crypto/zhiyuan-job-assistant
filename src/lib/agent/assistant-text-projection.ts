@@ -15,9 +15,9 @@ interface AssistantTextScan extends AssistantTextProjection {
 
 const INTERNAL_TAGS = new Set([
   "think", "thinking", "analysis", "reasoning", "tool_call", "tool_calls",
-  "function_call", "function_calls", "invoke", "parameter", "parameters",
+  "function_call", "function_calls", "call", "calls", "invoke", "parameter", "parameters",
 ]);
-const TOOL_PROTOCOL_TAGS = new Set(["tool_call", "tool_calls", "function_call", "function_calls", "invoke"]);
+const TOOL_PROTOCOL_TAGS = new Set(["tool_call", "tool_calls", "function_call", "function_calls", "call", "calls", "invoke"]);
 const SENSITIVE_VALUE = /(?:bearer\s+[a-z0-9._-]{12,}|sk-[a-z0-9_-]{12,}|postgres(?:ql)?:\/\/[^\s]+|-----begin [^-]+ key-----)/i;
 const PENDING_CREDENTIAL = /(?:sk-[a-z0-9_-]*|(?:authorization\s*:\s*)?bearer\s+[a-z0-9._-]*)$/i;
 
@@ -134,7 +134,7 @@ function scanAssistantText(value: unknown, onToolProtocol?: (block: string) => v
     if (end < 0) {
       if (/^<\/?[a-zA-Z|｜▁_]/.test(text.slice(index)) || /^<\/?$/.test(text.slice(index))) {
         internalProtocolDetected = true;
-        if (/DSML|tool[_-]?calls?|function[_-]?calls?|invoke/i.test(text.slice(index))) {
+        if (/DSML|tool[_-]?calls?|function[_-]?calls?|invoke|<\/?\s*calls?\b/i.test(text.slice(index))) {
           toolProtocolDetected = true;
           incompleteToolProtocol = true;
         }
@@ -145,7 +145,7 @@ function scanAssistantText(value: unknown, onToolProtocol?: (block: string) => v
       continue;
     }
     const tag = text.slice(index, end + 1);
-    const normalized = tag.slice(1, -1).replace(/[|｜▁]/g, "").replace(/^(\/?)(?:DSML)[:_]*/i, "$1");
+    const normalized = tag.slice(1, -1).replace(/[|｜▁]/g, "").replace(/^(\/?)\s*(?:DSML)[:_\s-]*/i, "$1").trim();
     const name = /^\/?([\w-]+)/.exec(normalized)?.[1]?.toLowerCase();
     if (name && INTERNAL_TAGS.has(name)) {
       internalProtocolDetected = true;

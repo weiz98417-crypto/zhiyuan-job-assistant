@@ -48,6 +48,11 @@ export function resolveTaskOperation(
   if (/^(?:确认|批准|同意).{0,12}(?:应用|写入|执行)/.test(text) && constraints.writePolicy === "allowed") {
     return { operation: "approve", phase: "execute", writeScope: [...TASK_WRITE_DOMAINS[taskType]] };
   }
+  // 撤回已长期保存的事实：会话级写禁令只拦新增，撤回仍需一个可执行的写入范围。
+  if (constraints.profileRetractAllowed
+    && (TASK_WRITE_DOMAINS[taskType].includes("profile") || taskType === "career_positioning_guidance")) {
+    return { operation: "execute", phase: "execute", writeScope: ["profile"] };
+  }
   const explicitWrite = constraints.writePolicy === "allowed" && text.split(/[，,。；;\n]/).some((clause) => (
     !/(?:不要|禁止|不允许|不保存|不用|不应用|别|do not|don't)/i.test(clause)
     && (!/解释|为什么|如何|怎么|功能|explain/i.test(clause)

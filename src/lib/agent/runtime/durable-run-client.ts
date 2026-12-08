@@ -89,7 +89,11 @@ export interface DurableRunObserverOptions {
   pollIntervalMs?: number;
   onEvents(events: AgentRunEvent[], cursor: number): void;
   onError?(error: unknown): void;
+  /** Transport state for the UI: SSE lost -> reconnecting; polling success -> connected. */
+  onConnectionState?(state: DurableRunConnectionState): void;
 }
+
+export type DurableRunConnectionState = "connected" | "reconnecting";
 
 const RUN_EVENT_TYPES = [
   "message",
@@ -287,7 +291,14 @@ export function observeDurableAgentRun(
   let polling = false;
   let timer: ReturnType<typeof setTimeout> | null = null;
   let source: EventSource | null = null;
+  let usingPolling = typeof EventSource === "undefined";
+  let connectionState: DurableRunConnectionState = "connected";
   const pollIntervalMs = Math.max(1, options.pollIntervalMs || 1_500);
+  const notifyConnection = (state: DurableRunConnectionState) => {
+    if (stopped || connectionState === state) return;
+    connectionState = state;
+    options.onConnectionState?.(state);
+  };
 
   const deliver = (events: AgentRunEvent[]) => {
     if (stopped) return;
@@ -307,8 +318,12 @@ export function observeDurableAgentRun(
       if (!batch) throw new Error("Durable Agent Run event polling failed");
       deliver(batch.events);
       cursor = Math.max(cursor, batch.cursor);
+      if (usingPolling) notifyConnection("connected");
     } catch (error) {
-      if (!stopped) options.onError?.(error);
+      if (!stopped) {
+        if (usingPolling) notifyConnection("reconnecting");
+        options.onError?.(error);
+      }
     } finally {
       polling = false;
       if (!stopped) timer = setTimeout(() => void poll(), pollIntervalMs);
@@ -326,6 +341,10 @@ export function observeDurableAgentRun(
     source = new EventSource(
       `/api/agent/runs/${encodeURIComponent(runId)}/events?after=${cursor}`,
     );
+    source.onopen = () => {
+      usingPolling = false;
+      notifyConnection("connected");
+    };
     const receive = (message: MessageEvent<string>) => {
       try {
         deliver([JSON.parse(message.data) as AgentRunEvent]);
@@ -339,6 +358,8 @@ export function observeDurableAgentRun(
     source.onerror = () => {
       source?.close();
       source = null;
+      usingPolling = true;
+      notifyConnection("reconnecting");
       startPolling();
     };
   }

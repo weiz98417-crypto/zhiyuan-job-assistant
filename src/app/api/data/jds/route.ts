@@ -3,6 +3,8 @@ import { type JDRow } from "@/lib/server-data-types";
 import { getCurrentUser } from "@/lib/auth";
 import { getDataRepositories } from "@/lib/data-repositories";
 import { getAgentReadService } from "@/lib/agent/runtime/agent-read-service";
+import { fetchJDTextFromUrl } from "@/lib/server/durable-jd-evaluation";
+import { extractJdHeader } from "@/lib/server/jd-save-service";
 
 function toClientJD(jd: JDRow) {
   return {
@@ -59,18 +61,27 @@ export async function POST(request: Request) {
     const body = await request.json() as Partial<JDRow> & {
       sourceType?: string;
       sourceUrl?: string;
+      url?: string;
       keywords?: string[];
       reportId?: number;
     };
+    const sourceUrl = String(body.source_url || body.sourceUrl || body.url || "").trim();
+    // A link-only save fetches the JD body server-side (same SSRF/readability guards
+    // as the evaluation path) so /evaluate can offer paste / link / OCR entry.
+    const jdBody = String(body.body || "").trim() || (sourceUrl ? await fetchJDTextFromUrl(sourceUrl) : "");
+    const header = extractJdHeader(jdBody);
     const row: JDRow = {
-      company: body.company || "",
-      role: body.role || "",
-      source_type: body.source_type || body.sourceType || "paste",
-      source_url: body.source_url || body.sourceUrl || "",
-      body: body.body || "",
+      company: body.company || header.company,
+      role: body.role || header.role,
+      source_type: body.source_type || body.sourceType || (sourceUrl ? "url" : "paste"),
+      source_url: sourceUrl,
+      body: jdBody,
       keywords_json: body.keywords_json || JSON.stringify(body.keywords || []),
       report_id: body.report_id || body.reportId,
     };
+    if (row.body.trim().length < 50) {
+      return NextResponse.json({ success: false, error: "JD 正文太短，请提供至少 50 字的完整职位描述" }, { status: 400 });
+    }
     const user = await getCurrentUser();
     const repos = getDataRepositories();
     const reusable = await repos.jds.findReusable({ source_url: row.source_url, body: row.body }, user.userId);

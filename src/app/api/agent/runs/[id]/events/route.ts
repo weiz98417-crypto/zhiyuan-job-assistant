@@ -54,7 +54,7 @@ function streamRunEvents(
         if (closed) return;
         closed = true;
         if (timer) clearTimeout(timer);
-        try { controller.close(); } catch {}
+        try { controller.close(); } catch { /* failure-observability-allow: closing an already-ended SSE stream is expected */ }
       };
       request.signal.addEventListener("abort", close, { once: true });
 

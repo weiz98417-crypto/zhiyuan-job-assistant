@@ -30,11 +30,12 @@ import {
   resolveTaskContractRunOutcome,
   type AgentTaskContract,
 } from "@/lib/agent/task-contract";
-import { buildCareerPositioningArtifact, buildCareerPositioningFallback, isCareerPositioningConfirmation, parseCareerPositioningScene, scopeCareerPositioningMessages, type PositioningMessage } from "@/lib/agent/career-positioning-result";
+import { buildCareerPositioningFallback, parseCareerPositioningScene, scopeCareerPositioningMessages, type PositioningMessage } from "@/lib/agent/career-positioning-result";
 import { loadCareerPositioningScene } from "@/lib/server/career-positioning-service";
 import { buildServerRunContextDirectives } from "@/lib/agent/runtime/server-run-context-directives";
 import { buildContractForTask, constrainTaskContract } from "@/lib/agent/run-admission";
 import { taskAgentId } from "@/lib/agent/guided-session-state";
+import { isZeroStartResumeRequest } from "@/lib/agent/resume-intent";
 import { deriveIntentConstraints } from "@/lib/agent/intent-constraints";
 import type { VerifiedActionResult } from "@/lib/agent/verified-action";
 import { projectDurableUiEvent } from "@/lib/agent/runtime/run-event-projection";
@@ -357,7 +358,9 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
       budgets: input.checkpoint?.budgets || input.run.budgets,
       factRefs: rebuiltContext.factRefs,
     });
-    await this.saveConversation(principal, input.run.conversationId, conversationMessages).catch(() => undefined);
+    await this.saveConversation(principal, input.run.conversationId, conversationMessages).catch((error: unknown) => {
+      console.warn("[durable-engine] pre-model conversation save failed; tools may read a stale transcript", error);
+    });
     await this.options.runtime.consumeInputs({
       runId: input.run.id,
       workerId: input.run.ownerId!,
@@ -382,7 +385,9 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
       const priorEvents = await this.options.runtime.listEvents(principal, input.run.id, 0);
       admittedBinding = priorEvents.find((event) => event.type === "run.contract_bound")?.payload.admitted as Record<string, unknown> | undefined;
       eventSequenceCursor = Math.max(eventSequenceCursor, ...priorEvents.map((item) => item.sequence), 0);
-    } catch {}
+    } catch (error) {
+      console.warn("[durable-engine] prior event read failed during recovery; continuing from the run cursor", error);
+    }
     let pendingRecoverableFailure = "";
     const activeToolCalls = new Map<string, { name: string; argsHash: string }>();
     let terminalToolFailure: StoredToolFailure | undefined;
@@ -391,6 +396,12 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
     let waitingUserToolName: string | undefined;
     let hasUserVisibleArtifact = false;
     let latestSuccessfulToolResult: {
+      name: string;
+      result: string;
+      success: true;
+      data?: unknown;
+    } | null = null;
+    let latestPositioningToolResult: {
       name: string;
       result: string;
       success: true;
@@ -411,14 +422,18 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
     let clarificationQuestion: string | null = goalHandoffScopeChanged
       ? "本轮读取范围已收紧，旧交接材料已停用。请说明仅用本轮输入的新目标，或重新明确授权需要继续使用的来源。"
       : null;
-    const needsPositioningScope = contract?.taskType === "career_positioning_guidance"
-      || (isCareerPositioningConfirmation(latestInput) && Boolean(conversationMessages.findLast((message) => message.role === "assistant")?.content.includes("来源证据")));
+    const needsPositioningScope = contract?.taskType === "career_positioning_guidance";
     let sessionDirectives = await buildServerRunContextDirectives({
       principal,
       conversationId: restrictedContext || goalHandoff ? null : input.run.conversationId,
       content: latestInput,
       includePositioningScene: needsPositioningScope,
     });
+    // 零起点采集是跨轮状态：上一轮已进入采集后，用户逐段回答不能又被判成 resume_edit。
+    // 只有用户明确要求生成/保存时才退出采集态。
+    const conversationIntentText = [...executionContext.messages.map((message) => message.content || ""), latestInput].join("\n");
+    const zeroStartCollecting = isZeroStartResumeRequest(conversationIntentText)
+      && !/生成|初稿|开始写|成稿|保存|导出|优化|可以了|按这个来|就用这个/.test(latestInput);
     const resumeProposalAction = !specialistHandoff && !goalHandoff && !restrictedContext
       ? buildResumeEditProposalActionPlan(conversationMessages) : null;
     const resumeProposalDenied = pendingInputs.length === 0 && resumeProposalAction
@@ -455,17 +470,22 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
             },
           },
         });
-        if (envelope.kind === "clarify") {
+        const commandBound = Boolean(contract?.routing?.command);
+        if (!commandBound && envelope.kind === "clarify") {
           clarificationQuestion = envelope.question;
           contract = {
             ...buildContractForTask("general_chat", latestInput, undefined, contract?.routing?.intentConstraints || envelope.envelope.constraints),
             phase: "clarify",
             successCriteria: ["clarification question asked"],
           };
-        } else if (!envelope.envelope.primaryTask) {
+        } else if (!commandBound && !envelope.envelope.primaryTask) {
           contract = buildContractForTask("general_chat", latestInput, undefined, contract?.routing?.intentConstraints || envelope.envelope.constraints);
         } else if (
-          // Only a confident source may redirect the contract; the regex
+          !commandBound
+          && envelope.envelope.primaryTask
+          // 零起点简历必须先采集；LLM 把它误判成 resume_edit 时不切换契约。
+          && !(envelope.envelope.primaryTask === "resume_edit" && zeroStartCollecting)
+          && // Only a confident source may redirect the contract; the regex
           // fallback records its guess as audit but never mutates the run.
           (envelope.source === "llm" || envelope.source === "fast_path")
           && (envelope.envelope.primaryTask !== contract?.taskType
@@ -491,6 +511,20 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
     } catch {
       // Envelope failures must never block execution — the admitted contract stands.
     }
+    if (contract?.taskType === "resume_edit" && zeroStartCollecting && !resumeProposalAction) {
+      contract = constrainTaskContract(createAgentTaskContract({
+        taskType: "resume_query",
+        target: latestInput,
+        operationPlan: { operation: "prepare", phase: "respond", writeScope: [] },
+        routing: contract.routing ? {
+          ...contract.routing,
+          command: undefined,
+          commandTool: undefined,
+          commandArgs: undefined,
+        } : undefined,
+      }), contract.routing?.intentConstraints || deriveIntentConstraints(latestInput));
+      effectiveAgentId = "resume";
+    }
     if (resumeProposalAction) {
       const actionContract = buildContractForTask("resume_edit", latestInput, undefined, contract?.routing?.intentConstraints);
       contract = constrainTaskContract(createAgentTaskContract({ taskType: "resume_edit", target: latestInput,
@@ -501,7 +535,7 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
       effectiveAgentId = "resume";
       completedCriteria.clear();
     }
-    if (contract && !specialistHandoff && !goalHandoff && !clarificationQuestion && !isTaskContinuation(latestInput)) {
+    if (contract && !zeroStartCollecting && !contract.routing?.command && !specialistHandoff && !goalHandoff && !clarificationQuestion && !isTaskContinuation(latestInput)) {
       const currentOperation = buildContractForTask(contract.taskType, latestInput, contract.journey?.artifacts, contract.routing?.intentConstraints || deriveIntentConstraints(latestInput));
       if (currentOperation.successCriteria.includes("operation response generated")
         || currentOperation.operation === "draft" && contract.resumeEditMode !== currentOperation.resumeEditMode) {
@@ -542,16 +576,6 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
         ? [{ role: message.role, content: message.content, itemId: message.itemId || message.id, toolName: message.toolName, toolResult: message.toolResult }]
         : []
     )), sessionDirectives.positioningScene) : [];
-    const positioningArtifact = isCareerPositioningConfirmation(latestInput)
-      ? buildCareerPositioningArtifact(positioningMessages) : null;
-    const displayedPositioning = positioningMessages.findLast((message) => message.role === "assistant")?.content || "";
-    const positioningConfirmation = Boolean(positioningArtifact?.sourceEvidence.length
-      && positioningArtifact.sourceEvidence.every((evidence) => displayedPositioning.includes(evidence.evidenceId))
-      && displayedPositioning.includes("来源证据"));
-    if (positioningConfirmation && !specialistHandoff && !goalHandoff) {
-      contract = buildContractForTask("profile_update", latestInput, undefined, contract?.routing?.intentConstraints);
-      effectiveAgentId = taskAgentId("profile_update");
-    }
     const legacyMigration = asRecord(input.checkpoint?.context.legacyMigration);
     const legacyChecks = Array.isArray(legacyMigration.requiredChecks) ? legacyMigration.requiredChecks
       : Array.isArray(input.checkpoint?.plan.legacyRequiredChecks) ? input.checkpoint.plan.legacyRequiredChecks : [];
@@ -688,6 +712,13 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
       rebindContext: effectiveAgentId === "interview" ? sessionDirectives.rebindContext : "",
       guidedDirective: continuesGuidedTask ? sessionDirectives.guidedDirective : "",
     } : undefined;
+    const positioningConvergeDirective = contract?.taskType === "career_positioning_guidance"
+      && /(收敛|定位卡|定位预览|预览|主方向|备选方向|阶段计划|下一步计划)/.test(latestInput)
+      ? "\n用户要求收敛定位。必须调用 preview_positioning：用已记录事实的原话作为各方向的 factRefs；summary、targetRoles、alternatives、excluded、unknowns、nextActions 都要填。草稿生成后立即调用 save_profile 并原样传入 draftHash，由确认卡批准保存。不要只在正文里写预览。"
+      : "";
+    const profileFactDirective = contract?.routing?.command === "save_profile" && !contract.routing.commandTool
+      ? "\n本轮用户明确要求把个人事实记录到画像。必须调用 save_profile_facts：facts 每条 sourceQuote 必须是用户本轮原话的逐字截取；技能 detail 用 {name, level}，底线用 {field, value}；用户要求保存到画像时 scope 用 profile。不要调用 guide_profile 或 save_profile_constraints；save_profile_facts 成功后直接用一段话向用户确认，不要再调用 get_profile/get_profile_insights。"
+      : "";
     const stream = this.orchestrate({
       content: modelLatestInput,
       messages: executionContext.messages,
@@ -706,12 +737,10 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
       attachmentMaterial: attachment.envelope?.kind === "resolved" ? attachment.material : undefined,
       interviewState: directives?.interviewState,
       interviewRebindAction: directives?.interviewRebindAction || undefined,
-      promptContextInjection: directives
-        ? `${directives.interviewContext}${directives.rebindContext}${directives.guidedDirective}`
-        : undefined,
+      promptContextInjection: `${directives ? `${directives.interviewContext}${directives.rebindContext}${directives.guidedDirective}` : ""}${profileFactDirective}${positioningConvergeDirective}` || undefined,
       frozenToolCall: applicationFollowup
         ? { name: "get_application_context", args: { id: applicationFollowup.applicationId, offerIntent: applicationFollowup.intent } }
-        : positioningConfirmation ? { name: "mine_profile", args: { action: "complete" } } : latestApprovedGate
+        : latestApprovedGate
         ? {
             name: String(latestApprovedGate.request?.toolName || latestApprovedGate.toolName),
             args: latestApprovedGate.request?.args as Record<string, unknown>,
@@ -849,8 +878,11 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
               success: true,
               data: event.data,
             };
+            if (["self_positioning", "guide_profile", "mine_profile", "save_profile", "save_profile_constraints"].includes(latestSuccessfulToolResult.name)) {
+              latestPositioningToolResult = latestSuccessfulToolResult;
+            }
             const positioningData = asRecord(latestSuccessfulToolResult.data);
-            if (latestSuccessfulToolResult.name === "mine_profile" && positioningData.reset === true && positioningData.readBackVerified === true) {
+            if (["mine_profile", "guide_profile"].includes(latestSuccessfulToolResult.name) && positioningData.reset === true && positioningData.readBackVerified === true) {
               const resetScene = parseCareerPositioningScene(positioningData.careerPositioningScene);
               if (!resetScene) throw new Error("成功的定位重置缺少来源场次边界");
               positioningResetInLoop = true;
@@ -952,10 +984,13 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
               : []
           )), positioningScene),
           assistantText,
-          toolResult: latestSuccessfulToolResult,
         })
       : null;
     if (careerPositioningFallback) assistantText = careerPositioningFallback;
+    if (contract?.taskType === "career_positioning_guidance" && assistantText.includes("<!-- system:task-incomplete -->")) {
+      // 停止守卫的内部标记只用于调度/审计，不能原样出现在用户对话里。
+      assistantText = "我先把已记录的事实放在这儿。接下来你想先推进哪一步：确认主方向、比较备选，还是先补充一条经历或底线？";
+    }
 
     if (
       waitingUserRequested
@@ -1023,8 +1058,20 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
     const contractRecoveryPending = contractOutcome?.status === "failed"
       && !terminalToolFailure
       && !contractNoticeRequired;
+    const isFidelityGapFailure = Boolean(
+      terminalToolFailure
+      && /(忠实度校验|数字溯源|具体证据缺口|编造判定)/.test(terminalToolFailure.message),
+    );
     if ((contractNoticeRequired || terminalToolFailure && contractOutcome?.replaceAssistantMessage) && contractOutcome?.safeMessage) {
-      assistantText = contractOutcome.safeMessage;
+      if (isFidelityGapFailure && terminalToolFailure) {
+        assistantText = assistantText.trim()
+          ? (assistantText.includes("忠实度") || assistantText.includes("证据缺口") || assistantText.includes("保守表达")
+            ? assistantText
+            : `${assistantText}\n\n${terminalToolFailure.message}`)
+          : `${contractOutcome.safeMessage}\n\n${terminalToolFailure.message}`;
+      } else {
+        assistantText = contractOutcome.safeMessage;
+      }
     } else if (contractOutcome?.status === "waiting_user" && !assistantText.trim() && contractOutcome.safeMessage) {
       assistantText = contractOutcome.safeMessage;
     }
@@ -1247,14 +1294,18 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
 }
 
 function asTaskContract(value: unknown): AgentTaskContract | null {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
-  const record = value as Record<string, unknown>;
+  let parsed: unknown = value;
+  if (typeof value === "string") {
+    try { parsed = JSON.parse(value); } catch { return null; }
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+  const record = parsed as Record<string, unknown>;
   if (
     typeof record.taskType !== "string"
     || !Array.isArray(record.successCriteria)
     || !Array.isArray(record.validators)
   ) return null;
-  return value as AgentTaskContract;
+  return parsed as AgentTaskContract;
 }
 
 function asRecord(value: unknown): Record<string, unknown> {

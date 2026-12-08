@@ -69,10 +69,14 @@ async function handler(
       const needsInput = error instanceof ResumeOptimizationInputError;
       const providerFailure = error instanceof ResumeOptimizationProviderError ? error : null;
       const recoverable = providerFailure?.retryable ?? false;
+      const message = error instanceof Error ? error.message : "优化失败";
       return {
         success: false,
         data: null,
-        error: error instanceof Error ? error.message : "优化失败",
+        error: message,
+        llmSummary: needsInput
+          ? `${message}（请向用户如实说明具体证据缺口，不要泛化报错或虚构补齐，并询问用户是要补充材料还是按保守表达继续。）`
+          : undefined,
         errorCategory: needsInput ? "need_user_input" : recoverable ? "transient" : "permanent",
         recoverable: needsInput ? false : recoverable,
       };
