@@ -34,6 +34,8 @@ export interface AgentReadServiceAdapter {
   getJd?(id: number, userId: string): Promise<JDRow | undefined>;
   listReports?(userId: string): Promise<ReportRow[]>;
   getReport?(reportNum: number, userId: string): Promise<ReportRow | undefined>;
+  listOffers?(userId: string): Promise<Record<string, unknown>[]>;
+  listOfferReports?(userId: string): Promise<Record<string, unknown>[]>;
   getOfferReport?(id: number, userId: string): Promise<Record<string, unknown> | undefined>;
 }
 
@@ -312,6 +314,16 @@ export class AgentReadService {
     return report || null;
   }
 
+  async listOffers(principal: ExecutionPrincipal): Promise<Record<string, unknown>[]> {
+    assertAgentSourceRead("offer", "AgentReadService.listOffers", principal.userId);
+    return requireAdapter(this.adapter.listOffers, "listOffers")(principal.userId);
+  }
+
+  async listOfferReports(principal: ExecutionPrincipal): Promise<Record<string, unknown>[]> {
+    assertAgentSourceRead("offer_report", "AgentReadService.listOfferReports", principal.userId);
+    return requireAdapter(this.adapter.listOfferReports, "listOfferReports")(principal.userId);
+  }
+
   async getOfferReport(
     principal: ExecutionPrincipal,
     id: number,
@@ -372,6 +384,8 @@ export function getAgentReadService(): AgentReadService {
     getJd: (id, userId) => repositories.jds.get(id, userId),
     listReports: (userId) => repositories.reports.list(userId),
     getReport: (reportNum, userId) => repositories.reports.get(reportNum, userId),
+    listOffers: (userId) => repositories.offers.list(userId),
+    listOfferReports: (userId) => repositories.offerReports.list(userId),
     getOfferReport: (id, userId) => repositories.offerReports.get(id, userId),
   });
 }

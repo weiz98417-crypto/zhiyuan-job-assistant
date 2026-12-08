@@ -65,9 +65,9 @@ export const ACTION_TOOL_RISK_AUDIT: ActionToolRiskRecord[] = [
   },
   {
     toolName: "compare_offers_deep",
-    risk: "read-only",
-    targets: [],
-    summary: "Compares supplied or fetched offers without durable persistence.",
+    risk: "low-risk-write",
+    targets: ["offer", "application"],
+    summary: "Compares supplied or fetched offers and optionally persists comparison membership.",
     requiresVerifiedWrite: false,
   },
   {
@@ -243,6 +243,20 @@ export const ACTION_TOOL_RISK_AUDIT: ActionToolRiskRecord[] = [
     risk: "high-risk-write",
     targets: ["cv"],
     summary: "Restores original resume section content for an applied proposal when rollback can be verified safely.",
+    requiresVerifiedWrite: true,
+  },
+  {
+    toolName: "manage_application_reminder",
+    risk: "low-risk-write",
+    targets: ["application"],
+    summary: "Creates or cancels an application follow-up reminder with read-back evidence.",
+    requiresVerifiedWrite: true,
+  },
+  {
+    toolName: "save_application_interview",
+    risk: "low-risk-write",
+    targets: ["application"],
+    summary: "Saves or updates an application interview schedule round with read-back evidence.",
     requiresVerifiedWrite: true,
   },
   {

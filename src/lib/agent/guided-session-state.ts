@@ -333,7 +333,7 @@ export function inferRequestedTaskFromText(content: string): AgentTaskType | nul
       || /(找|搜|搜索|推荐|发现|扫描|扫).{0,16}(岗位|职位|工作|JD|jd|招聘|机会)/i.test(text))
     && !/(评估|分析|看看|看下|评价|打分|匹配).{0,16}(JD|jd|职位|岗位|招聘|这个)/i.test(text)
   ) return "job_search";
-  if (/(评估|分析|看看|看下).{0,16}(offer|录用|薪资|合同|待遇)|\boffer\b/i.test(text)) return "offer_evaluation";
+  if (/(评估|分析|看看|看下|录入|对比|比较|加入对比|谈薪|谈判|核实).{0,16}(offer|录用|薪资|合同|待遇)|\boffer\b/i.test(text)) return "offer_evaluation";
   if (resumeDiagnosisIntent) return "resume_diagnosis";
   const negatedJd = /(?:不提供|不要|无需|没有|不用|不依赖).{0,8}\bjd\b/i.test(text);
   if (!negatedJd && !referencesSavedJdForResumeOrMaterial && (/(评估|分析|看看|看下|打分|测评).{0,16}(JD|jd|职位|岗位|招聘|job description)|(JD|jd|职位描述|岗位描述).{0,12}(评估|分析|打分|怎么样)/i.test(text) || (/^\s*(?:帮我)?(?:看|分析|评)?.*?\bjd\b/i.test(text) && !/(?:简历|草稿|提案|开场白|求职信|打招呼|ATS)/i.test(text)))) return "jd_evaluation";

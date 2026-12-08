@@ -36,11 +36,16 @@ async function handler(params: Record<string, unknown>, context?: ToolExecutionC
       };
     }
     const app = json.data || {};
+    const statusUnchangedHint = json.event?.id
+      ? `新事件 ID ${json.event.id}`
+      : typeof params.note === "string" && params.note.trim()
+        ? "状态未变，幂等跳过重复事件且本次 note 未写入；如需在保持当前状态不变的前提下记录决定或备注，请先读取现有备注再用 track_application 更新 notes（保留原有备注并追加新决定）"
+        : "状态未变，幂等跳过重复事件";
     return {
       success: true,
       data: json,
       errorCategory: "ok",
-      llmSummary: `已更新投递状态：${app.company || ""} - ${app.role || ""} => ${app.status || ""}，记录 ID ${app.id || ""}（${json.event?.id ? `新事件 ID ${json.event.id}` : "状态未变，幂等跳过重复事件"}）。写入已完成并读回校验，请直接向用户汇报结果，不要重复调用 update_application_status。`,
+      llmSummary: `已更新投递状态：${app.company || ""} - ${app.role || ""} => ${app.status || ""}，记录 ID ${app.id || ""}（${statusUnchangedHint}）。写入已完成并读回校验，请直接向用户汇报结果，不要重复调用 update_application_status。`,
       uiPayload: { type: "application_status_updated", readBackVerified: true, application: app, ...json },
       rawData: json,
     };
@@ -66,7 +71,7 @@ export const updateApplicationStatusTool: ToolDefinition = {
     role: { type: "string", required: false, description: "岗位名称，用于匹配记录" },
     reportNum: { type: "number", required: false, description: "报告编号，用于匹配记录" },
     jdId: { type: "number", required: false, description: "JD ID，用于匹配记录" },
-    status: { type: "string", required: true, description: "目标状态: evaluated/applied/responded/interview/offer/rejected/discarded/skip" },
+    status: { type: "string", required: true, description: "目标状态: evaluated/applied/responded/interview/offer/rejected/discarded/skip。注意：当前无 accepted/onboarded 状态；用户接受 Offer 须保持 offer 并用 track_application 在 notes 记录决定且如实告知状态缺口；用户主动放弃/不接受 Offer 须用 discarded（不能记成 rejected 公司拒绝）。" },
     note: { type: "string", required: false, description: "状态变更备注，例如 HR 回复内容" },
   },
   category: "action",

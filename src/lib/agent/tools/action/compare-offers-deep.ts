@@ -6,6 +6,7 @@ import {
   OfferAgentInputError,
   type OfferComparisonInput,
 } from "@/lib/server/offer-agent-service";
+import { withAgentToolWriteScope } from "@/lib/server/agent-write-authorization";
 import type { ToolDefinition, ToolExecutionContext, ToolResult } from "../types";
 
 interface OfferData extends Partial<OfferSnapshot> {
@@ -100,17 +101,24 @@ async function handler(
 ): Promise<ToolResult> {
   if (context) {
     try {
-      const { reports, ranking } = await compareOffersForAgent(
+      const runCompare = () => compareOffersForAgent(
         context.principal,
         params as OfferComparisonInput,
       );
+      const { reports, ranking, comparisonSavedApplicationIds = [] } = params.saveToComparison === true
+        ? await withAgentToolWriteScope(context, "compare_offers_deep", params, runCompare)
+        : await runCompare();
+      const savedNote = comparisonSavedApplicationIds.length
+        ? `已将投递 ${comparisonSavedApplicationIds.map((id) => `#${id}`).join("、")} 加入 Offer 对比列表。`
+        : "";
       return {
         success: true,
-        data: { reports, ranking },
+        data: { reports, ranking, comparisonSavedApplicationIds },
         errorCategory: "ok",
-        llmSummary: comparisonSummary(reports, ranking),
+        llmSummary: `${savedNote}${comparisonSummary(reports, ranking)}`,
         uiPayload: {
           type: "offer_comparison",
+          comparisonSavedApplicationIds,
           offers: reports.map((report) => ({
             offerId: report.offerId,
             company: report.company,
@@ -121,7 +129,7 @@ async function handler(
           })),
           winner: ranking[0]?.company,
         },
-        rawData: { reports, ranking },
+        rawData: { reports, ranking, comparisonSavedApplicationIds },
       };
     } catch (error) {
       const needsInput = error instanceof OfferAgentInputError;
@@ -192,7 +200,8 @@ export const compareOffersDeep: ToolDefinition = {
   matchHints: ["对比", "比较", "选哪个", "两个offer", "2个offer", "多个offer", "和另一个offer比"],
   parameters: {
     offers: { type: "array", required: false, description: "Offer 列表；至少 2 个。" },
-    offerIds: { type: "array", required: false, description: "已保存 Offer 的 ID 列表；至少 2 个。" },
+    offerIds: { type: "array", required: false, description: "已保存 Offer 的 ID 列表（offers.id，非投递记录 ID）；至少 2 个。" },
+    saveToComparison: { type: "boolean", required: false, description: "是否把关联投递记录的 Offer 加入工作台对比列表（/compare）；仅对比不保存时传 false。" },
   },
   category: "action",
   toolCtxCap: 900,

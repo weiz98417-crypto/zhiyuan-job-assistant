@@ -201,6 +201,20 @@ const DEFAULT_VALIDATORS: Record<AgentTaskType, string[]> = {
   job_digest: ["digest_generated", "digest_persisted"],
 };
 
+function classifyOfferSubtask(target: string): "compare" | "guidance" | "evaluate" {
+  const text = target.trim();
+  if (!text) return "evaluate";
+  if (/(?:加入对比|加入比较|对比|比较|选哪个|二选一).{0,24}(?:offer|两家|这两份|这几个)?/i.test(text)
+    && !/(?:录入|独立|重新|按新条件)完整?评估/.test(text)) {
+    return "compare";
+  }
+  if (/(?:HR|hr|人事).{0,16}(?:核实|问询|问题|清单)|(?:谈薪|谈判|怎么谈|策略|筹码)|(?:条件性.*建议|选择建议|下一步行动)/.test(text)
+    && !/(?:独立|重新|按新条件)完整?评估|(?:录入|评估).{0,12}offer/i.test(text)) {
+    return "guidance";
+  }
+  return "evaluate";
+}
+
 export function createAgentTaskContract(input: {
   operationPlan?: TaskOperationPlan;
   taskType: AgentTaskType;
@@ -229,6 +243,19 @@ export function createAgentTaskContract(input: {
   const binding = bindTaskProgram(input.taskType, input.operationPlan);
   const pendingMemory = input.operationPlan?.writeScope.includes("memory_candidate");
   const applicationWrite = input.operationPlan?.writeScope.includes("application");
+  const offerSubtask = input.taskType === "offer_evaluation" && !conversational && !pendingMemory && !applicationWrite
+    ? classifyOfferSubtask(input.target)
+    : "evaluate";
+  const offerSubtaskCriteria = offerSubtask === "compare"
+    ? ["offers compared"]
+    : offerSubtask === "guidance"
+      ? ["offer guidance generated"]
+      : undefined;
+  const offerSubtaskValidators = offerSubtask === "compare"
+    ? ["offer_comparison_complete"]
+    : offerSubtask === "guidance"
+      ? ["source_grounded_response"]
+      : undefined;
   return {
     ...input.operationPlan,
     taskType: input.taskType,
@@ -238,8 +265,8 @@ export function createAgentTaskContract(input: {
     resumeEditMode,
     baseVersion: input.baseVersion,
     baseHash: input.baseHash,
-    successCriteria: input.successCriteria || (pendingMemory ? ["pending memory candidate created"] : applicationWrite ? ["application write read-back verification passes"] : operationCriteria) || (proposalOnly ? ["pending proposal read-back verification passes"] : draftOnly ? ["draft generated", "draft read-back verification passes"] : [...taskProgram.successCriteria]) || DEFAULT_SUCCESS_CRITERIA[input.taskType],
-    validators: input.validators || (pendingMemory ? ["pending_candidate_receipt"] : applicationWrite ? ["application_read_back", "transition_event"] : operationCriteria ? ["operation_response", ...(operationNeedsSource(input.taskType, input.operationPlan!.operation, input.target) ? ["source_content_present"] : [])] : draftOnly ? ["draft_read_back"] : [...taskProgram.validators]) || DEFAULT_VALIDATORS[input.taskType],
+    successCriteria: input.successCriteria || (pendingMemory ? ["pending memory candidate created"] : applicationWrite ? ["application write read-back verification passes"] : operationCriteria) || offerSubtaskCriteria || (proposalOnly ? ["pending proposal read-back verification passes"] : draftOnly ? ["draft generated", "draft read-back verification passes"] : [...taskProgram.successCriteria]) || DEFAULT_SUCCESS_CRITERIA[input.taskType],
+    validators: input.validators || (pendingMemory ? ["pending_candidate_receipt"] : applicationWrite ? ["application_read_back", "transition_event"] : operationCriteria ? ["operation_response", ...(operationNeedsSource(input.taskType, input.operationPlan!.operation, input.target) ? ["source_content_present"] : [])] : offerSubtaskValidators) || (draftOnly ? ["draft_read_back"] : [...taskProgram.validators]) || DEFAULT_VALIDATORS[input.taskType],
     routing: input.routing,
     journey: input.journey,
     createdAt: new Date().toISOString(),
@@ -469,16 +496,25 @@ export function inferCompletedCriteriaFromToolResult(
     }
   }
 
-  if (contract.taskType === "offer_evaluation" && signals.toolName === "evaluate_offer") {
-    completed.add("offer content extracted or fetched");
-    if (hasOfferModules(signals.data, uiPayload)) {
-      completed.add("offer modules generated");
+  if (contract.taskType === "offer_evaluation") {
+    if (signals.toolName === "evaluate_offer") {
+      completed.add("offer content extracted or fetched");
+      if (hasOfferModules(signals.data, uiPayload)) {
+        completed.add("offer modules generated");
+      }
+      if (typeof data.id === "number" || typeof uiPayload.reportId === "number") {
+        completed.add("offer/report persisted");
+      }
+      if (signals.readBackVerified === true || uiPayload.readBackVerified === true) {
+        completed.add("saved offer/report read-back verification passes");
+      }
     }
-    if (typeof data.id === "number" || typeof uiPayload.reportId === "number") {
-      completed.add("offer/report persisted");
+    if (signals.toolName === "compare_offers_deep" && Array.isArray(data.reports) && data.reports.length >= 2) {
+      completed.add("offers compared");
+      completed.add("offer guidance generated");
     }
-    if (signals.readBackVerified === true || uiPayload.readBackVerified === true) {
-      completed.add("saved offer/report read-back verification passes");
+    if (["generate_offer_hr_question_list", "generate_offer_negotiation_strategy", "read_offer_report"].includes(signals.toolName || "")) {
+      completed.add("offer guidance generated");
     }
   }
 

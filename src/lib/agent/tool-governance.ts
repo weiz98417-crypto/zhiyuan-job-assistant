@@ -190,6 +190,7 @@ export const TOOL_GOVERNANCE_REGISTRY: Record<string, ToolGovernance> = {
     userVisibleNameZh: "保存为正式简历",
   }),
   compare_offers_deep: meta({
+    writeDomain: "report",
     name: "compare_offers_deep",
     effect: "read",
     allowedTaskTypes: ["offer_evaluation", "general_chat"],
@@ -197,7 +198,7 @@ export const TOOL_GOVERNANCE_REGISTRY: Record<string, ToolGovernance> = {
     documentTypes: ["offer"],
     requiresUserConfirmation: false,
     requiresReadBack: false,
-    successContract: "Compare offers without mutating saved offers.",
+    successContract: "Compare offers; only persist comparison membership when saveToComparison=true.",
     userVisibleNameZh: "Offer 深度对比",
   }),
   create_resume_draft: meta({
@@ -943,6 +944,9 @@ export function listToolNamesForTask(taskType: ToolTaskType): string[] {
 
 export function resolveToolEffectForCall(toolName: string, params: Record<string, unknown>): ToolEffect {
   if (toolName === "scan_portals" && params.confirmed !== true && params.userConfirmed !== true) return "guide";
+  if (toolName === "compare_offers_deep") {
+    return params.saveToComparison === true ? "write" : "read";
+  }
   if (toolName === "save_profile_facts") {
     // Session facts only feed the conversation draft; profile facts are a real write.
     return params.scope === "profile" ? "high_risk_write" : "guide";

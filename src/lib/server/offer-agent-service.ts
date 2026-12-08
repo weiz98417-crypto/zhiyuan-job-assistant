@@ -12,9 +12,11 @@ import { inspectDocumentImages } from "@/lib/server-image-intake";
 import type { OfferEvaluationReport, OfferSnapshot } from "@/types";
 import type { ToolExecutionContext } from "@/lib/agent/tools/types";
 import { assertAgentWriteAllowed, withAgentToolWriteScope } from "@/lib/server/agent-write-authorization";
+import { mutateApplicationEntity } from "@/lib/server/application-entity-service";
 
 export interface OfferAgentEvaluationInput extends Record<string, unknown> {
   offerId?: number;
+  applicationId?: number;
   offerText?: string;
   images?: string[];
   company?: string;
@@ -24,6 +26,7 @@ export interface OfferAgentEvaluationInput extends Record<string, unknown> {
 export interface OfferComparisonInput extends Record<string, unknown> {
   offerIds?: unknown[];
   offers?: Array<Record<string, unknown>>;
+  saveToComparison?: boolean;
 }
 
 export interface OfferReportReadModel {
@@ -126,10 +129,12 @@ export async function evaluateOfferForAgent(
   options.signal?.throwIfAborted();
   const resolved = await resolveOfferSnapshot(principal, input, adapters);
   options.signal?.throwIfAborted();
-  const offerInput = resolved.offerRow || snapshotToRow(resolved.snapshot);
-  const saved = resolved.snapshot.offerId
-    ? { id: resolved.snapshot.offerId }
-    : await adapters.repositories.offers.upsert(offerInput, principal.userId);
+  const offerInput = snapshotToRow(resolved.snapshot);
+  const saved = resolved.offerRow && resolved.updatedExisting
+    ? (await adapters.repositories.offers.update(Number(resolved.offerRow.id), offerInput, principal.userId)) || { id: resolved.offerRow.id }
+    : resolved.offerRow
+      ? { id: Number(resolved.offerRow.id) }
+      : await adapters.repositories.offers.upsert(offerInput, principal.userId);
   const offerId = Number(saved.id);
   const offerRow = await adapters.repositories.offers.get(offerId, principal.userId);
   if (!offerReadBackMatches(offerRow, offerInput, offerId)) {
@@ -179,8 +184,17 @@ export async function reconcileOfferEvaluationForAgent(principal: ExecutionPrinc
 export async function compareOffersForAgent(
   principal: ExecutionPrincipal,
   input: OfferComparisonInput,
-): Promise<{ reports: OfferEvaluationReport[]; ranking: OfferEvaluationReport[] }> {
-  const repositories = getDataRepositories();
+  options: {
+    repositories?: Pick<DataRepositories, "offers">;
+    mutateApplicationEntity?: typeof mutateApplicationEntity;
+  } = {},
+): Promise<{
+  reports: OfferEvaluationReport[];
+  ranking: OfferEvaluationReport[];
+  comparisonSavedApplicationIds: number[];
+}> {
+  const repositories = options.repositories || getDataRepositories();
+  const mutateAppEntity = options.mutateApplicationEntity || mutateApplicationEntity;
   const offerIds = Array.isArray(input.offerIds)
     ? input.offerIds.map((value) => numberValue(value)).filter((value) => value > 0)
     : [];
@@ -201,8 +215,20 @@ export async function compareOffersForAgent(
   if (snapshots.length < 2) {
     throw new OfferAgentInputError("Offer 对比至少需要 2 个可解析 Offer");
   }
+  const comparisonSavedApplicationIds: number[] = [];
+  if (input.saveToComparison === true) {
+    const appIds = [...new Set(snapshots.map((s) => s.applicationId).filter((id): id is number => typeof id === "number" && id > 0))];
+    for (const appId of appIds) {
+      await mutateAppEntity(principal.userId, { id: appId, action: "add_comparison" });
+      comparisonSavedApplicationIds.push(appId);
+    }
+  }
   const reports = snapshots.map(evaluateOfferSnapshot);
-  return { reports, ranking: [...reports].sort((left, right) => right.overallScore - left.overallScore) };
+  return {
+    reports,
+    ranking: [...reports].sort((left, right) => right.overallScore - left.overallScore),
+    comparisonSavedApplicationIds,
+  };
 }
 
 export async function getOfferReportForAgent(
@@ -228,18 +254,75 @@ export async function getOfferReportForAgent(
   };
 }
 
+function hasOfferUpdateFields(input: Record<string, unknown>): boolean {
+  const patchKeys = [
+    "company", "role", "location", "level", "monthlySalary", "monthsPerYear", "annualBonus",
+    "annualBonusUnit", "annualBonusIncludedInSalary", "hasSocialInsurance", "socialInsuranceBaseType",
+    "socialInsuranceBaseK", "housingFundRate", "probationMonths", "startDate", "otherBenefits",
+    "options", "employmentForm", "employerName", "contractMonths", "overtimePolicy", "bonusGuarantee",
+    "equityType", "equityVesting", "commuteMinutes", "cityCostLevel", "jobNature", "applicationId",
+  ];
+  return patchKeys.some((key) => input[key] !== undefined && input[key] !== null && input[key] !== "");
+}
+
+function mergeOfferSnapshots(
+  existing: OfferSnapshot,
+  incoming: OfferSnapshot,
+  rawInput: Record<string, unknown>,
+  offerText: string,
+): OfferSnapshot {
+  const hasText = offerText.trim().length >= 10;
+  const keepUnknownEnum = <T extends string>(val: T | undefined, fallback: T | undefined): T | undefined =>
+    val && val !== "unknown" ? val : fallback;
+  const pickNullableNum = (val: number | null, existingVal: number | null): number | null =>
+    val !== null ? val : existingVal;
+  const pickNullableBool = (val: boolean | null, existingVal: boolean | null): boolean | null =>
+    val !== null ? val : existingVal;
+  const bonusUpdated = rawInput.annualBonus !== undefined || (hasText && incoming.annualBonus !== null);
+  return normalizeOfferSnapshot({
+    ...existing,
+    offerId: existing.offerId,
+    company: stringValue(rawInput.company) || (incoming.company && incoming.company !== "未知公司" ? incoming.company : existing.company),
+    role: stringValue(rawInput.role) || (incoming.role && incoming.role !== "未知岗位" ? incoming.role : existing.role),
+    location: incoming.location || existing.location,
+    level: incoming.level || existing.level,
+    monthlySalary: incoming.monthlySalary > 0 ? incoming.monthlySalary : existing.monthlySalary,
+    monthsPerYear: rawInput.monthsPerYear !== undefined || (hasText && /(1[2-6])\s*(?:薪|个月)|[kK]\s*(?:\*|x|×)\s*(1[2-6])/.test(offerText))
+      ? incoming.monthsPerYear
+      : existing.monthsPerYear,
+    annualBonus: bonusUpdated ? incoming.annualBonus : existing.annualBonus,
+    annualBonusUnit: bonusUpdated ? incoming.annualBonusUnit : existing.annualBonusUnit,
+    annualBonusIncludedInSalary: rawInput.annualBonusIncludedInSalary !== undefined || (hasText && incoming.annualBonusIncludedInSalary)
+      ? incoming.annualBonusIncludedInSalary
+      : existing.annualBonusIncludedInSalary,
+    hasSocialInsurance: pickNullableBool(incoming.hasSocialInsurance, existing.hasSocialInsurance),
+    socialInsuranceBaseType: keepUnknownEnum(incoming.socialInsuranceBaseType, existing.socialInsuranceBaseType) || "unknown",
+    socialInsuranceBaseK: incoming.socialInsuranceBaseK || existing.socialInsuranceBaseK,
+    housingFundRate: pickNullableNum(incoming.housingFundRate, existing.housingFundRate),
+    probationMonths: pickNullableNum(incoming.probationMonths, existing.probationMonths),
+    startDate: incoming.startDate || existing.startDate,
+    otherBenefits: incoming.otherBenefits || existing.otherBenefits,
+    options: incoming.options || existing.options,
+    employmentForm: keepUnknownEnum(incoming.employmentForm, existing.employmentForm) || "unknown",
+    employerName: incoming.employerName || existing.employerName,
+    contractMonths: incoming.contractMonths || existing.contractMonths,
+    overtimePolicy: keepUnknownEnum(incoming.overtimePolicy, existing.overtimePolicy) || "unknown",
+    bonusGuarantee: keepUnknownEnum(incoming.bonusGuarantee, existing.bonusGuarantee) || "unknown",
+    equityType: keepUnknownEnum(incoming.equityType, existing.equityType) || "unknown",
+    equityVesting: incoming.equityVesting || existing.equityVesting,
+    commuteMinutes: incoming.commuteMinutes || existing.commuteMinutes,
+    cityCostLevel: keepUnknownEnum(incoming.cityCostLevel, existing.cityCostLevel) || "unknown",
+    jobNature: incoming.jobNature || existing.jobNature,
+    applicationId: incoming.applicationId || existing.applicationId,
+  });
+}
+
 async function resolveOfferSnapshot(
   principal: ExecutionPrincipal,
   input: OfferAgentEvaluationInput,
   adapters: OfferAgentAdapters,
-): Promise<{ snapshot: OfferSnapshot; offerText: string; offerRow?: Record<string, unknown> }> {
+): Promise<{ snapshot: OfferSnapshot; offerText: string; offerRow?: Record<string, unknown>; updatedExisting?: boolean }> {
   const offerId = numberValue(input.offerId);
-  if (offerId > 0) {
-    const row = await adapters.repositories.offers.get(offerId, principal.userId);
-    if (!row) throw new OfferAgentInputError(`未找到 Offer #${offerId}`);
-    return { snapshot: rowToSnapshot(row), offerText: "", offerRow: row };
-  }
-
   let offerText = stringValue(input.offerText);
   let enriched: Record<string, unknown> = { ...input };
   const images = Array.isArray(input.images)
@@ -254,13 +337,50 @@ async function resolveOfferSnapshot(
       throw new OfferAgentInputError(`未能从截图中提取到有效 Offer 信息${details ? `（${details}）` : ""}`);
     }
   }
+
+  if (offerId > 0) {
+    const row = await adapters.repositories.offers.get(offerId, principal.userId);
+    if (!row) throw new OfferAgentInputError(`未找到 Offer #${offerId}`);
+    const existingSnapshot = rowToSnapshot(row);
+    const hasPatch = offerText.length >= 10 || hasOfferUpdateFields(enriched);
+    if (!hasPatch) {
+      return { snapshot: existingSnapshot, offerText: "", offerRow: row, updatedExisting: false };
+    }
+    const patchSnapshot = offerText.length >= 10
+      ? parseOfferText(offerText, enriched)
+      : normalizeOfferSnapshot(paramsToSnapshot(enriched));
+    return {
+      snapshot: mergeOfferSnapshots(existingSnapshot, patchSnapshot, enriched, offerText),
+      offerText,
+      offerRow: row,
+      updatedExisting: true,
+    };
+  }
+
+  let incomingSnapshot: OfferSnapshot | null = null;
   if (offerText.length >= 10) {
-    return { snapshot: parseOfferText(offerText, enriched), offerText };
+    incomingSnapshot = parseOfferText(offerText, enriched);
+  } else if (hasOfferFields(enriched)) {
+    incomingSnapshot = normalizeOfferSnapshot(paramsToSnapshot(enriched));
   }
-  if (hasOfferFields(enriched)) {
-    return { snapshot: normalizeOfferSnapshot(paramsToSnapshot(enriched)), offerText };
+  if (!incomingSnapshot) {
+    throw new OfferAgentInputError("请提供 offerId、Offer 原文/截图，或公司、岗位和薪资等关键字段");
   }
-  throw new OfferAgentInputError("请提供 offerId、Offer 原文/截图，或公司、岗位和薪资等关键字段");
+
+  const existingOffers = await adapters.repositories.offers.list(principal.userId);
+  const existingRow = existingOffers.find(
+    (row) => stringValue(row.company).toLowerCase() === incomingSnapshot!.company.trim().toLowerCase()
+      && stringValue(row.role).toLowerCase() === incomingSnapshot!.role.trim().toLowerCase(),
+  );
+  if (existingRow) {
+    return {
+      snapshot: mergeOfferSnapshots(rowToSnapshot(existingRow), incomingSnapshot, enriched, offerText),
+      offerText,
+      offerRow: existingRow,
+      updatedExisting: true,
+    };
+  }
+  return { snapshot: incomingSnapshot, offerText };
 }
 
 async function reconcileLatestReport(
@@ -326,12 +446,46 @@ function defaultAdapters(): OfferAgentAdapters {
   };
 }
 
+function parseOvertimePolicy(text: string, explicitValue: unknown): OfferSnapshot["overtimePolicy"] {
+  if (typeof explicitValue === "string" && ["none", "occasional", "common", "intense"].includes(explicitValue)) {
+    return explicitValue as OfferSnapshot["overtimePolicy"];
+  }
+  if (/大小周|996|高强度/.test(text)) return "intense";
+  if (/(?:双休|周末双休|不加班)/.test(text) && !/不(?:确定|明确)是否双休/.test(text)) return "none";
+  return "unknown";
+}
+
+function parseContractMonths(text: string, explicitValue: unknown): number | undefined {
+  const explicit = optionalNumber(explicitValue);
+  if (explicit) return explicit;
+  const yearMatch = text.match(/合同(?:期限)?(?:签|为|是|[：:\s])*\s*(\d+(?:\.\d+)?)\s*年/);
+  if (yearMatch) {
+    const months = Math.round(Number(yearMatch[1]) * 12);
+    if (months > 0) return months;
+  }
+  const monthMatch = text.match(/合同(?:期限)?(?:签|为|是|[：:\s])*\s*(\d+)\s*(?:个)?月/);
+  if (monthMatch) {
+    const months = Number(monthMatch[1]);
+    if (months > 0) return months;
+  }
+  return undefined;
+}
+
+function parseSocialInsuranceBaseType(text: string, explicitValue: unknown): OfferSnapshot["socialInsuranceBaseType"] {
+  if (typeof explicitValue === "string" && ["full_salary", "minimum_base"].includes(explicitValue)) {
+    return explicitValue as OfferSnapshot["socialInsuranceBaseType"];
+  }
+  if (/full\s*-?\s*(salary|base)|actual\s+salary|全额|足额|按实际工资|按工资全额/i.test(text)) return "full_salary";
+  if (/minimum\s*-?\s*base|lowest\s*-?\s*base|low\s*-?\s*base|最低|下限|最低基数|低基数/i.test(text)) return "minimum_base";
+  return "unknown";
+}
+
 function parseOfferText(text: string, params: Record<string, unknown>): OfferSnapshot {
   const salaryMatch = text.match(/(\d+(?:\.\d+)?)\s*[kK]\s*(?:\*|x|×)?\s*(1[2-6])?/);
   const salaryWanMatch = text.match(/月薪\s*(\d+(?:\.\d+)?)\s*万/);
   const monthsMatch = text.match(/(1[2-6])\s*(?:薪|个月)/);
-  const fundMatch = text.match(/公积金\s*(\d{1,2})\s*%/);
-  const probationMatch = text.match(/试用期\s*(\d)\s*(?:个月|月)/);
+  const fundMatch = text.match(/公积金[^\d\n]{0,12}(\d{1,2})\s*%/);
+  const probationMatch = text.match(/试用期[^\d\n]{0,6}(\d)\s*(?:个)?月/);
   return normalizeOfferSnapshot({
     ...paramsToSnapshot(params),
     company: stringValue(params.company) || extractCompany(text) || "未知公司",
@@ -341,13 +495,17 @@ function parseOfferText(text: string, params: Record<string, unknown>): OfferSna
     monthsPerYear: numberValue(params.monthsPerYear, salaryMatch?.[2] ? Number(salaryMatch[2]) : monthsMatch ? Number(monthsMatch[1]) : 12),
     ...parseOfferBonus(text, params),
     hasSocialInsurance: offerSocialInsuranceFromText(text, params.hasSocialInsurance),
+    socialInsuranceBaseType: parseSocialInsuranceBaseType(text, params.socialInsuranceBaseType),
     housingFundRate: nullableOfferNumber(params.housingFundRate ?? fundMatch?.[1]),
     probationMonths: nullableOfferNumber(params.probationMonths ?? probationMatch?.[1]),
+    contractMonths: parseContractMonths(text, params.contractMonths),
     otherBenefits: stringValue(params.otherBenefits) || text.slice(0, 1000),
     options: stringValue(params.options) || text.match(/(?:期权|RSU|股票)[:：]?\s*([^\n]+)/i)?.[1]?.trim() || "",
-    employmentForm: offerEmploymentFromText(text),
+    employmentForm: params.employmentForm && params.employmentForm !== "unknown"
+      ? params.employmentForm as OfferSnapshot["employmentForm"]
+      : offerEmploymentFromText(text),
     equityType: offerEquityType(text, params.equityType),
-    overtimePolicy: enumValue(params.overtimePolicy, ["none", "occasional", "common", "intense", "unknown"], /大小周|996|高强度/.test(text) ? "intense" : "unknown") as OfferSnapshot["overtimePolicy"],
+    overtimePolicy: parseOvertimePolicy(text, params.overtimePolicy),
   });
 }
 

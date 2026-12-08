@@ -188,14 +188,22 @@ function isApplicationInterviewOrReminderCommand(source: string): boolean {
 
 function isRichApplicationStatusUpdate(source: string): boolean {
   if (isApplicationQueryOnly(source)) return false;
-  return /(?:更新|改为|改成|标记为|推进到|推进).{0,20}(?:状态|已回复|responded|面试中|interview|二面|终面|已拒绝|已放弃|offer)/i.test(source)
+  if (/(?:录入|评估|分析(?!师)|对比|比较|加入对比|谈薪|谈判|核实清单).{0,20}(?:offer|录用)|(?:offer|录用).{0,20}(?:录入|评估|分析(?!师)|对比|比较|加入对比|谈薪|谈判|核实清单)/i.test(source)) {
+    return false;
+  }
+  const offerDecisionRecord = /(?:接受|放弃|不接受|拒掉).{0,32}(?:\boffer\b|录用)|(?:\boffer\b|录用).{0,24}(?:接受|放弃|不接受|拒掉)/i.test(source)
+    && /(?:最终)?决定|记录|更新|标记|保存|写入|变更|改状态/.test(source)
+    && !/(?:建议|推荐|选哪个|该选|该怎么选|该不该|是否接受|如果|假设|只问|不用记录|不要记录|别记录)/.test(source);
+  return offerDecisionRecord
+    || /(?:更新|改为|改成|标记为|推进到|推进).{0,20}(?:状态|已回复|responded|面试中|interview|二面|终面|已拒绝|已放弃|offer)/i.test(source)
     || /(?:收到|录入|记录).{0,16}(?:HR|面试官).{0,12}(?:回复|回应|反馈)/i.test(source);
 }
 
 function isApplicationRegistration(source: string): boolean {
   if (isApplicationQueryOnly(source)) return false;
-  // 排除把名词“投递记录/申请记录”误当成动词“记录”
-  const stripped = source.replace(/(?:投递|申请|跟踪|追踪|历史)记录/g, "投递条目");
+  // 排除把名词“投递记录/申请记录”误当成动词“记录”，也排除 Offer 录入/评估场景
+  const stripped = source.replace(/(?:投递|申请|跟踪|追踪|历史)记录/g, "记录条目");
+  if (/\boffer\b|录用/i.test(stripped)) return false;
   const hasRegisterVerb = /登记|记录|录入|新增|添加|记一下|建一条/.test(stripped);
   const mentionsApplication = /投递|申请|投了|投过|已投/.test(stripped);
   return hasRegisterVerb && mentionsApplication;
