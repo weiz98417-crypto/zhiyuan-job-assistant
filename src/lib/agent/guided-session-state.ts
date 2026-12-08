@@ -287,7 +287,12 @@ export function isActiveRunCancelIntent(content: string): boolean {
 
 export function isExplicitGuidedTaskCancel(content: string): boolean {
   const text = content.trim();
-  return /(取消|结束|退出|停止|先不做|不做了|暂停).{0,8}(当前|这个|自我定位|面试|引导|任务)?/.test(text);
+  if (!text) return false;
+  if (text.length <= 24 && /^(?:请|帮我|我先|先)?(?:取消|结束|退出|停止|先不做|不做了|暂停)(?:吧|了|一下|当前|这个|本次)?(?:流程|任务|面试|引导|定位)?[。.!！\s]*$/.test(text)) {
+    return true;
+  }
+  return /(?:^|[，,。；;\n]\s*)(?:请|帮我|我想|我要|先)?(?:取消|结束|退出|停止|先不做|不做了|暂停)(?:当前|这个|本次|这场)(?:的)?(?:自我定位|模拟面试|面试|引导|流程|任务)/.test(text)
+    || /(?:^|[，,。；;\n]\s*)(?:请|帮我|我想|我要|先)?(?:取消|结束|退出|停止|先不做|不做了|暂停)(?:自我定位|模拟面试|引导流程|当前任务)(?:吧|了)?(?=$|[，,。；;！!？?\n])/.test(text);
 }
 
 export function isConfirmedGuidedTaskSwitch(content: string): boolean {

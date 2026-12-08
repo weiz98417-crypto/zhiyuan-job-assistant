@@ -704,10 +704,15 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
     const continuesGuidedTask = sessionDirectives?.activeGuidedSession?.taskType === contract?.taskType;
     const applicationFollowup = !specialistHandoff && contract?.taskType === "offer_evaluation"
       ? readApplicationOfferFollowup(latestInput) : null;
+    const activeInterviewState = sessionDirectives?.interviewState
+      && sessionDirectives.interviewState.status !== "abandoned"
+      && sessionDirectives.interviewState.status !== "completed"
+      ? sessionDirectives.interviewState
+      : undefined;
     const directives = sessionDirectives ? {
       ...sessionDirectives,
       interviewContext: effectiveAgentId === "interview" ? sessionDirectives.interviewContext : "",
-      interviewState: effectiveAgentId === "interview" ? sessionDirectives.interviewState : undefined,
+      interviewState: effectiveAgentId === "interview" ? activeInterviewState : undefined,
       interviewRebindAction: effectiveAgentId === "interview" ? sessionDirectives.interviewRebindAction : null,
       rebindContext: effectiveAgentId === "interview" ? sessionDirectives.rebindContext : "",
       guidedDirective: continuesGuidedTask ? sessionDirectives.guidedDirective : "",

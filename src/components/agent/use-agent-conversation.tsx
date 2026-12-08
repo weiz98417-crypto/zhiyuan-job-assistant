@@ -116,6 +116,7 @@ import {
   taskAgentId,
   type GuidedSessionState,
 } from "@/lib/agent/guided-session-state";
+import { classifyInterviewControl } from "@/lib/agent/interview/engine";
 import type { ResumeEditProposalDTO } from "@/lib/agent/resume-edit-proposals";
 import { getReadBackRequirementStatus } from "@/lib/agent/tools/readback-verification";
 import { projectAgentMessages, projectToolResultForUser, sanitizeSafeReasoningSummary } from "@/lib/agent/surface-projection";
@@ -1084,7 +1085,10 @@ export function useAgentConversation() {
     if (!isCurrent() || !session) return;
     const agentState = { ...(session.agentState || {}) };
     delete agentState.guidedSession;
-    await updateSession(sessionId, { agentState }).catch(() => undefined);
+    const interviewState = session.interviewState && session.interviewState.status !== "completed" && session.interviewState.status !== "abandoned"
+      ? { ...session.interviewState, status: "abandoned" as const }
+      : session.interviewState;
+    await updateSession(sessionId, { agentState, ...(interviewState ? { interviewState } : {}) }).catch(() => undefined);
     if (!isCurrent()) return;
     if (activeRunNotice?.conversationId === sessionId && NON_TERMINAL_DURABLE_RUN_STATUSES.has(activeRunNotice.status)) {
       const cancelled = await requestDurableAgentRunCancelClient(activeRunNotice.id, createBrowserRequestId()).catch(() => null);
@@ -1282,7 +1286,11 @@ export function useAgentConversation() {
         && isGuidedTaskType((cancellableActiveRun.contractTaskType || cancellableActiveRun.taskType) as AgentTaskType)
           ? cancellableActiveRun
           : null;
-      if ((activeGuidedForSubmit || guidedActiveRun || (cancellableActiveRun && isActiveRunCancelIntent(content)))
+      const isActiveInterviewSession = activeGuidedForSubmit?.taskType === "interview_coaching"
+        || (guidedActiveRun?.contractTaskType || guidedActiveRun?.taskType) === "interview_coaching";
+      const isInterviewFinishControl = isActiveInterviewSession && classifyInterviewControl(content) === "finish";
+      if (!isInterviewFinishControl
+        && (activeGuidedForSubmit || guidedActiveRun || (cancellableActiveRun && isActiveRunCancelIntent(content)))
         && (isExplicitGuidedTaskCancel(content) || isActiveRunCancelIntent(content))) {
         await handleExitGuidedTask();
         setStreaming(false);

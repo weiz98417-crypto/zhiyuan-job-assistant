@@ -457,7 +457,9 @@ export async function handleInterviewSessionTurnForAgent(
           evidence: interviewStateEvidence(input.conversationId!, existingSession, "started"),
         };
       }
-      throw new Error("当前会话已有面试记录，请继续当前面试或新建会话");
+      if (existingSession.status !== "abandoned" && existingSession.status !== "completed" && existingSession.phase !== "done") {
+        throw new Error("当前会话已有面试记录，请继续当前面试或新建会话");
+      }
     }
     const sourceSnapshot = parseJsonUnknownObject(parseJsonUnknownObject(targetConversation?.interview_state_json).planSnapshot);
     const preparedJd = parseJsonUnknownObject(sourceSnapshot.jdSnapshot);
@@ -480,6 +482,9 @@ export async function handleInterviewSessionTurnForAgent(
       cvText: stringValue(input.cvText).slice(0, 4000) || undefined,
       memoryContext: memory.llmSummary,
     }) as DurableInterviewSession;
+    if (existingSession?.checkpointVersion) {
+      session.checkpointVersion = existingSession.checkpointVersion;
+    }
     session.difficulty = ["normal", "hard", "pressure", "junior", "mid", "senior", "staff"].includes(stringValue(input.difficulty))
       ? input.difficulty as InterviewSession["difficulty"] : "mid";
     session.focus = stringValue(input.focus) || "all";
@@ -511,7 +516,8 @@ export async function handleInterviewSessionTurnForAgent(
       createdAt: session.createdAt,
     };
     session.questions.push(session.currentQuestion);
-    session.checkpointVersion = 1;
+    const expectedVersion = existingSession?.checkpointVersion || 0;
+    session.checkpointVersion = expectedVersion + 1;
     const sessionFields = {
       title: `${company} ${role} 模拟面试`,
       interviewState: session,
@@ -529,7 +535,7 @@ export async function handleInterviewSessionTurnForAgent(
       sessionId = input.conversationId;
       const updated = await repositories.sessions.update(sessionId, principal.userId, {
         ...sessionFields,
-        expectedInterviewCheckpointVersion: 0,
+        expectedInterviewCheckpointVersion: expectedVersion,
       });
       if (!updated) throw new InterviewCheckpointConflictError();
     } else {
@@ -955,7 +961,11 @@ export async function continueDurableInterviewForAgent(
 ): Promise<InterviewSessionTurnResult | undefined> {
   const row = await getDataRepositories().sessions.get(input.conversationId, principal.userId);
   if (!row) return undefined;
-  if (parseInterviewSession(row.interview_state_json)) {
+  const existingSession = parseInterviewSession(row.interview_state_json);
+  if (existingSession) {
+    if (existingSession.status === "abandoned" || existingSession.status === "completed" || existingSession.phase === "done") {
+      return undefined;
+    }
     return handleInterviewSessionTurnForAgent(principal, {
       sessionId: String(input.conversationId), answer: input.content, requestKey: input.requestKey,
       materialAction: input.materialAction,
