@@ -189,3 +189,194 @@
 ### 结论
 
 本轮真实浏览器已覆盖 A–LX 主线（压缩时间线），D/E/F/G/H/LX 的核心数据层大多通过；仍不能算“全量 78 任务通过”，因为 C 组扫描入口、真实反馈写入、重复投递、写后读一致性仍未过。以上 N-11–N-20 未再修复，留待下一轮。
+
+## 9. N-01–N-20 续修（2026-12-09，未做浏览器复跑）
+
+本节记录代码层修复与单元/集成验证。**除特别标注外，均未重新做真实浏览器复跑**，因此不能把浏览器场景改判为“通过”。
+
+| # | 处理 | 改动与测试 |
+|---|---|---|
+| N-01 / N-10 | 已修 | `mergeIntentConstraints` 取更严格并集；admission 与 worker envelope 重定向不再“后者覆盖前者”，显式“不要写入画像”不会再被 envelope 的 `allowed` 覆盖。测试：`agent-intent-write-boundary.regression.test.ts`（5/5） |
+| N-04 | 已修（聊天路径） | `save_profile_constraints` 识别“撤回/撤销…排除项‘X’”，按 `retractDetails` 真正撤回，不再从上一轮原文重新加回；`recordProfileFacts` 支持按字段+值撤回。测试：`save-profile-constraints-retraction.regression.test.ts` |
+| N-05 | 已修 | `waiting_user` 工具条只保留“取消”，不再显示“暂停/恢复”；流式观察器已在 `waiting_user/blocked` 清 streaming。测试：`agent-waiting-run-toolbar.regression-1.test.ts`（2/2） |
+| N-11 | **原判断有误 + 已补强** | 证据复核：LF-23 卡片点击后 Run `21c4d7db` 打开 gate、批准后 `scan_portals` 成功，`scan_queue 3232f478` 27/27 完成；`LF-23-settle.json` 也显示了批准与进度卡。真正的问题是**用户打字“开始岗位发现”**（不点卡片）时只再返回一张确认卡。现允许“开始岗位发现”作为已有卡片的确认（仍校验最新卡片/hash），并新增拒绝“有凭据但读不到历史”的 `policy_denied`。测试：`fix12-job-discovery.test.ts` 12/12；`fix12-job-discovery.postgres.test.ts` 3/4（1 条既有失败见下） |
+| N-12 | 已修 | `isSaveJdOnlyIntent` 只要同句还要求评估/分析（且未被否定），就不绑定 `save_jd` 单命令；“先保存再评估”“存起来顺便评估”都会进入 jd_evaluation。测试：`agent-write-command.regression.test.ts` 24/24 |
+| N-14 | 已修 | 面试教练加入 `save_application_interview` / `manage_application_reminder`；`interview_coaching` 写入范围增加 `application`。测试：`agent-policy.test.ts` 17/17 |
+| N-15 | 已修 | `track_application` 在精确匹配失败时，按 `jdId/reportNum` + 公司前缀+岗位包含找唯一相似记录并合并；多条相似则返回 `ambiguous/need_user_input`，不再静默新建。已存在记录只允许状态“前进”（applied→offer），不会把 interview 回退成 evaluated。测试：`application-pipeline-workflow.test.ts` 17/17、`fix19-application-entities.postgres.test.ts` 全绿 |
+| N-16 | 已修 | 同一 Run 内成功写入后，只读工具改用新的写入代际 key，不再重放写前快照；无写入时仍保留只读复用以维持权限/缓存语义。测试：`governed-tool-attempt.test.ts`（含 N-16 用例，12/12） |
+| N-17 | 已修 | `buildResumeEditProposalActionPlan` 接受卡片按钮文案“提交审批并应用/批准并应用”，会把 general_chat 覆盖为 resume_edit + apply。测试：`resume-save-guard.test.ts` 19/19 |
+| N-18 | 已修 | Offer 工作制区分 996/007 与大小周/单休：文案优先于模型近似值，大小周记为 `common`；底线命中按工作制分别判断，不再把大小周同时算成 996。测试：`offer-evaluation-model.test.ts` 20/20 |
+| N-20 | 已修 | 导出工件统一把标签笔误“美元对比/美元差额”改为“金额对比/金额差额”。测试：`server-export-artifact.test.ts` 4/4 |
+| N-19 / N-21 | 未改 | 报告编号两套命名空间仍是已知体验问题；时间线矛盾已确认是测试压缩造成的正确检查。 |
+
+### 验证
+
+- `npx tsc --noEmit`：通过。
+- 目标回归 17 文件 **291/291**；`application-pipeline-workflow` 18/18；`fix24-application-followup.postgres` 16/16；`fix12-job-discovery.postgres` 3/4。
+- **既有失败（非本轮引入）**：`fix12-job-discovery.postgres.test.ts > does not promote model defaults or a disallowed historical card into user conditions` 在 HEAD 上同样失败（该用例期望 `policy_denied`，实际先被 gate 拦成 `need_user_input`）；`save-profile-constraints.test.ts` 旧夹具缺 `sessions` 依赖。两处均未计入通过。
+
+### 仍未完成
+
+- 以上修复都还缺真实浏览器复跑；C 组扫描入口、面试反馈写回、重复投递、写后读一致性需要在同一账号上重走 LF-22 → LX-06。
+- N-19 报告编号命名空间、N-21 时间线压缩属于已知解释项。
+- 尚未提交（工作区改动待 review 后决定 commit 范围）。
+
+## 10. 真实浏览器复跑（2026-12-09 晚，账号 lifecycle1208 / 会话 347）
+
+环境：源码重新 build（web `next start -p 3411`、worker `build/agent-worker.mjs`）、Chromium CDP 9336、PostgreSQL 55440。证据在 `.private/lifecycle-2026-12-08/steps/R1209-*.json` 与对应 `db/R1209-*-after.json`。
+
+### 结果
+
+| 场景 | 判定 | 证据 |
+|---|---|---|
+| N-01/N-10 定位分析不被 fallback 覆盖 | **通过** | Run `c23c367a` succeeded；回复是完整三方向分析，明确“本次只做分析，没有保存”；契约 `operation=query, writeScope=[]` |
+| N-04 撤回误记排除项 | **通过（有残留体验问题）** | 先写入 7 条排除项（含“当前薪资”），再撤回：`goals.dealBreakers` 变为 6 条，不含“当前薪资”；run `218cec4a` succeeded。撤回前两次失败暴露了两个真实 bug，已修（见下） |
+| N-05 waiting_user 工具条 | **通过** | N-11 gate 等待期间 controls 只有 `["取消"]`，无“暂停/恢复”；blocked 时出现“放弃并继续/我已核对/取消” |
+| N-11 打字“开始岗位发现” | **通过** | 打字（不点卡片）→ Run `8b5d824b` 打开 gate → 批准 → `scan_queue` 新增，进度卡 27/27，Run succeeded |
+| N-12 先保存再评估 JD | **通过（修复后）** | 第一次 Run `4fd2558f` `evaluate_jd_full` 因 `finishReason=length` 截断 → blocked；关闭 thinking + 8192 max_tokens 后重跑 Run `1d8c8529` succeeded，报告 #3 生成（3.5/5）。注意：保存与评估分别写了 JD #16 和 JD #17（见 N-27） |
+| N-14 真实面试反馈写回 | **通过（修复后）** | 前两次被 envelope 判成 general_chat（只读）无法写入；加“面试记录”路由/envelope 守卫后，Run `a892fe0a` 以 `interview_coaching` 执行，面试记录 #6（第 2 轮、2026-12-23 15:00）落库，offer 状态未变 |
+| N-15 接受 Offer 不重复建档 | **通过** | Run `feb3f553` succeeded；仍是 #18，未新增 application；重复写入按幂等处理，模型如实说明“系统无 accepted 状态，接受记在备注” |
+| N-16 写后读 | **部分** | 读事件已修复：最新事件从 49 变为 54（此前 `slice(-8)` 取到最旧 8 条）。但“加备注后立刻再读”没有执行成功：该轮被路由为 general_chat（只读），没有备注写入工具（F-10 残留） |
+| N-17“提交审批并应用” | **通过** | 创建提案 `rep_04d59...` 后，聊天发送“提交审批并应用”→ 打开 `apply_resume_edit_proposal` gate → 批准后 `resume_documents v3` active、v2 archived |
+| N-18 大小周不再误记 996 | **通过** | 重评麦禾 Offer：`overtime_policy=common`，报告 #15 只命中“大小周”；回复明确指出旧报告 #13 的 996 是误记 |
+| N-20 导出措辞 | **通过** | 导出 `最终决策包_2026-12-09_复跑.md`（3468 B，sha256 `2a87fa0e...`，readBackVerified）；正文为“金额对比”，无“美元对比” |
+
+### 本轮复跑新发现并已修复的问题
+
+1. **N-04a 撤回 key 不完整仍报成功**：模型传 `constraint:当前薪资`，真实 key 是 `constraint:deal_breaker:当前薪资`；`recordProfileFacts` 把未命中的 key 也列为 `retracted`。已加 `resolveRetractionKeys`（按 key 尾段/detail.value 解析），只报告真正命中的 key。
+2. **N-04b 撤回后 goals 又被加回**：`materializeProfile` 先按 `retractedFacts` 从 `nextGoals.dealBreakers` 删除，随后合并时却用原始 `goals` 作基底，把“当前薪资”重新加回。已改为以 `nextGoals` 为基底。
+3. **N-04c 撤回后同 episode 再保存被判死**：ledger 对“同一 episode 的事实已失效”直接抛 `Memory episode was reused with a different or inactive fact`。已允许失效后重新记录（只拒绝多决策/agent 不一致）。
+4. **N-12 评估截断**：JD 评估未关闭 thinking，思考 token 挤占 max_tokens 导致 JSON 截断；已 `thinking: disabled` + `max_tokens 8192`。
+5. **N-14 路由被 envelope 覆盖**：admission 已判 interview_coaching，但 envelope LLM 又改回 general_chat；已把 `isInterviewRecordIntent` 同时用于 admission 和 envelope 守卫。
+6. **N-16 事件读取取反**：`get_application_context` 用 `slice(-8)`，而 `listEvents` 是 DESC，实际拿到最旧 8 条；已改为 `slice(0, 8)`。
+
+### 仍未修复 / 新记录
+
+> 本节是当时状态；N-22–N-27、F-10 的根因与处置见第 11 节，多数已修并有回归。
+
+- **N-22 单轮工具上限文案**：撤回轮模型重复调用 3 次后触发“已执行 4 次工具调用…达到单轮上限”，把内部调度信息直接展示给用户；结果正确但不是干净答复。
+- **N-23 blocked 恢复会重跑同一失败工具**：N-12 首败后点“放弃并继续”，Run 重新 dispatch `evaluate_jd_full` 并卡在 running，超过 120s 仍未收敛，最后只能“取消”。blocked 期间输入框被禁用，用户必须先处理阻塞。
+- **N-24 草稿校验错误不可行动**：技能草稿含 Markdown 标题时返回英文 `Markdown headings are not allowed in this document field.`，模型随后整轮 failed；改成纯文本后同一请求成功。错误文案应中文且指出如何修正。
+- **N-25 提案卡差异为空**：应用后卡片显示“当前内容 无 / 建议修改 无”，但 v3 已实际写入；属于展示缺口。
+- **N-26 事件总数被截断**：工具只返回最近 8 条且未标注“仅显示最近 8 条/共 N 条”，模型据此回答“总条数 8”，实际 #18 有 9 条。
+- **F-10 残留**：general_chat 仍是 read_only，用户在普通对话里要求“给 #18 加备注/建提醒”时没有写入工具，只能去页面操作。
+- **N-27 保存+评估产生两条 JD**：同一句“先保存再评估”先由 `save_jd` 写 JD #16，评估又建 JD #17（report_id=3）。两条同名同岗记录并存，与此前 LF-29/31 的 #11/#12、#13/#14 是同一模式；应复用刚保存的 JD 或把 report_id 回填到 #16。
+- **N-14 汇报不一致（模型层）**：写入成功后面试记录已含 notes，但回复称“notes 没写进去”；数据正确，陈述不准。
+
+### 复跑结论
+
+- A 组定位、C 组扫描确认/启动、D 组保存+评估、E 组提案应用、H 组 Offer 底线、LX 组导出与事件读取均已在真实浏览器验证到数据层。
+- 仍未过的是：普通对话里的轻量写入（F-10）、blocked 恢复的收敛（N-23）、以及若干展示/文案问题。全量 78 任务仍未重跑。
+
+## 11. 根因与回归（2026-12-09 晚）
+
+原则：先定位根因，再把“原本已经通过的行为”固化成自动化回归；修一个点时跑全部相关套件，避免“改东坏西”。第 10 节里标注为“未修复”的项，本轮已按此原则处理。
+
+### 11.1 根因与处置
+
+| 问题 | 根因（文件） | 处置 | 回归 |
+|---|---|---|---|
+| N-22 工具上限文案暴露内部 | `loop/server-runner.ts` 直接把 `tool:summary [category]` 拼给用户 | 抽 `loop/tool-limit-summary.ts`，用工具中文名+“可能已生效请核对”，不再出现 `[ok]`/内部工具名 | `lifecycle-1209-followups` |
+| N-23 放弃后仍重跑同一工具 | `governed-tool-attempt.ts` 的 `abandonUnknown` 只把 attempt 置失败，恢复后模型再次调用仍会 dispatch | 记录 `runId:tool:argsHash` 到 abandoned 集合；同进程再次调用直接 denied + “已放弃，请换方案”，不再卡死 | `governed-tool-attempt` 13/13 |
+| N-24 校验错误不可行动 | `verified-action.ts` 的 MARKDOWN_CONTROL_PATTERNS 是英文开发文案，被 create_resume_draft 原样透出 | 改成中文并给出修正方式（“去掉 #，改成普通文本后重试”） | `lifecycle-1209-followups` |
+| N-25 提案卡差异为空 | `surface-projection.ts` 的 applied/rolled_back 白名单缺 `previousContent/appliedContent/restoredContent`，而工具实际发这些字段 | 补白名单；卡片不再显示“无” | `lifecycle-1209-followups` |
+| N-26 事件总数被截断 | 工具只发 `slice(0,8)`，没有 total；模型把 8 当总数 | 新增 `latestApplicationEvents`，返回 `eventCount` + “仅列出最近 8 条，共 N 条”；浏览器已验证读到 10/11 条 | `lifecycle-1209-followups` + 浏览器 |
+| N-27 保存+评估双 JD | `jd-evaluation-persistence.ts` 只按 body 精确匹配；save_jd 与评估的正文差 1–4 个字 | 先精确、再公司+岗位+未关联报告，`bodiesLikelyEqual` 用“包含或小编辑距离(≤8%)”判定；浏览器复跑 JD #20 只有一条且 report_id=5 | `lifecycle-1209-followups` + 浏览器 |
+| F-10 普通对话写不了备注 | `TASK_CONTRACT_POLICY.general_chat = read_only`，且没有“加备注”命令；`update_application_status` 同状态直接早退，note 被忽略 | ① 新增 `application_note` 命令，仅授予 `application` 写范围（不放开全局策略）；② 同状态但备注变化时真正落库并写 `updated` 事件；③ 新增 `appendNote` 参数，追加且幂等；④ 工具描述要求“加备注”必须用 appendNote | `agent-write-command` 25/25、`application-pipeline-workflow` 18/18 + 浏览器已验证 notes 追加、事件 57 |
+| N-04 撤回后目标残留/再保存失败 | ① 未命中 key 也报 retracted；② materialize 用原始 goals 合并把撤回项加回；③ ledger 拒绝失效 episode 重记 | ① `resolveRetractionKeys`；② 以 nextGoals 为合并基底；③ 允许失效后重记 | `profile-facts.postgres` 9/9、`profile-retraction-keys`、`save-profile-constraints-retraction` |
+| N-12 JD 评估截断 | 评估未关闭 thinking，思考 token 计入 max_tokens | `thinking: disabled` + `max_tokens 8192` | 浏览器报告 #3/#4/#5 |
+| N-14 面试反馈写不回 | admission 已判 interview_coaching，但 envelope LLM 又改回 general_chat；面试 agent 也缺写入工具 | admission + envelope 都用 `isInterviewRecordIntent`；面试 agent 增加 save_application_interview/manage_application_reminder；interview_coaching 写范围加 application | `agent-run-admission` 17/17、`agent-policy` 17/17、浏览器面试 #6 |
+| N-16 事件读反 | `listEvents` DESC，工具用 `slice(-8)` 拿到最旧 8 条 | 改为 `slice(0,8)`（现由 latestApplicationEvents 统一） | `lifecycle-1209-followups` + 浏览器读到 #54/#57 |
+
+### 11.2 已通过场景的回归锁定
+
+| 场景 | 自动化回归 |
+|---|---|
+| N-01 不因 envelope 漏项放开写入 | `agent-intent-write-boundary`（5） |
+| N-04 撤回/再保存 | `profile-facts.postgres`（9）、`profile-retraction-keys`（2）、`save-profile-constraints-retraction`（1） |
+| N-05 waiting_user 工具条 | `agent-waiting-run-toolbar`（2） |
+| N-11 卡片确认/开始扫描 | `fix12-job-discovery`（12）+ 原 `fix12-job-discovery.postgres` |
+| N-12 保存+评估命令不窄化 | `agent-write-command`（25） |
+| N-14 面试记录路由与工具 | `agent-run-admission`（17）、`agent-policy`（17） |
+| N-15 接受 Offer 去重 | `application-pipeline-workflow`（18）、`fix19-application-entities.postgres` |
+| N-17 “提交审批并应用” | `resume-save-guard`（19） |
+| N-18 大小周不误记 996 | `offer-evaluation-model`（20） |
+| N-20 导出措辞 | `server-export-artifact`（4） |
+| N-22/N-24/N-25/N-26/N-27 | `lifecycle-1209-followups`（5） |
+| N-23 放弃后不重跑 | `governed-tool-attempt`（13） |
+
+### 11.3 验证
+
+- `npx tsc --noEmit` 通过。
+- 单元批量 17 文件 **245/245**；DB 批量 5 文件 **60/60**；`application-pipeline-workflow` 18/18。
+- 浏览器复验：F-10 备注追加成功（notes 两行、事件 57）；N-26 回复“共 10/11 条，仅展示最近 8 条”；N-27 重跑后蓝湾只有 1 条 JD 且 report_id=5。
+
+### 11.4 仍未闭环（新记录）
+
+> 以下三项已在第 12 节处理；本节保留当时的记录。
+
+- **N-28 JD 评估事实门误判（F-09 复发）**：蓝湾首次评估被拒 `Python：关键词已经出现在指定简历中，不能标为缺失`，而简历原文是“Python 未学习”。同参数重试通过；说明事实门仍按“关键词是否出现”而非极性判断，属于 D5 未完全落地。**已修，见 12.1（N-28）**。
+- **N-23 仅进程内防重跑**：worker 重启后 abandoned 集合丢失，仍可能重试；后续可把标记持久化到 attempt 的 observation。**已修，见 12.1（N-23）**。
+- **模型汇报与数据不一致**：N-14 说 notes 没写、F-10 说“覆盖不是追加”，实际数据均正确。属提示词/回读快照问题，未改。**已改为工具回执直接说明写入结果，见 12.1**。
+- blocked 期间输入框仍禁用（必须先处理阻塞），产品取舍待定。
+
+## 12. 第 11.4 节遗留项续修（2026-12-09 夜，未做浏览器复跑）
+
+原则同第 11 节：先定位根因，再补自动化回归。**本节所有结论都来自单元/集成测试，没有重新打开浏览器复跑**，因此不能据此把任何浏览器场景改判为“通过”。
+
+### 12.1 处置
+
+| 问题 | 根因 | 处置 | 回归 |
+|---|---|---|---|
+| **N-28** JD 评估把“Python 未学习”判成“已记载技能不能标缺失” | `jd-evaluation-factuality` 的 `absence` 只认“不会/未掌握”，不认“未学习”；关键词覆盖检查又只看“关键词是否出现”，忽略 `explicitlyAbsent` | `absence`/`hardAbsence` 增加“未学习、没学过、未学过、未接触、零基础”；关键词覆盖矛盾只在 `!explicitlyAbsent` 时成立 | `jd-factuality-jd-clause` 新增 2 条（含反例：CV 写熟练仍拒绝标 missing） |
+| **N-23** abandoned 集合只在进程内 | 只用 `Set`，worker 重启即丢 | 放弃时把 `data.abandonedRetry=true` 写进 attempt 结果；`ToolAttemptStore` 新增可选 `listAbandonedAttempts`（内存 + Postgres 查询 `result_json->'data'->>'abandonedRetry'`），执行前按 run 懒加载一次 | `governed-tool-attempt` 新增“新 executor + 同一 store”的重启用例 |
+| **N-14/F-10 汇报与数据不一致** | 工具回执只说“已更新状态/已保存”，不带备注是否真的写入 | `update_application_status` 回执区分“追加保存/覆盖保存/未产生写入”；`save_application_interview` 回执写明“本轮备注已写入（N 字）” | `server-agent-application-tools` 新增 3 条 |
+| **N-29 审批后重启，写入被判“审批已失效或材料、参数已改变”**（本轮新发现，fix11 既有红） | `4050988` 给审批续跑加了 `requestId:${requestId}:gate:${approvalId}`，使续跑创建新 attempt；Gate 的 scopeHash 绑定的是原 attempt 的 idempotencyKey/attemptId，重算必然不同 | 审批续跑复用原 `requestId`（同一 attempt 身份）；仍保留 `approvedGateScopeHash` | `fix11-write-approval.postgres` 全 13/13（此前 12/13） |
+| **N-30 排除项把整句指令当约束**（既有红） | `normalizeDealBreaker` 的“证据里有 不要/不接受”让整段捕获的“先解、先问清楚再做”通过 | 非直命中且无职业关键词的多子句值直接拒绝；真实并列项（996、大小周）仍保留 | `profile-skill-quality` 16/16 |
+| 定位 fallback 旧用例 | 用例仍在断言已被删除的“React 前端工程师”模板 | 改为锁定 N-10 后的行为：模型有回复时返回 null；空文本只给中性追问 | `profile-skill-quality` |
+| `save-profile-constraints` 旧夹具 | 写入早已迁到事实账本，仍 mock `profiles.upsert` 与读回 JSON | 用例改为验证“用户原话 → 结构化事实”交给账本；画像合并/保留语义移到账本层 | 本文件 3/3；`profile-facts.postgres` 新增“保留已有 salaryTarget.max/skills/dealBreakers”用例 10/10 |
+| `scan_portals` 预检吞掉策略拒绝（既有红） | `governed-tool-runtime` 预解析把 `JobDiscoveryPolicyError` 一律映射成 `need_user_input` | 该类错误改为 `policy_denied`；其他“需要补条件”仍是 `need_user_input` | `fix12-job-discovery.postgres` 4/4（此前 3/4） |
+
+### 12.2 验证
+
+- `npx tsc --noEmit`：通过。
+- 单元批量 20 文件 **214/214**（新增/更新：`jd-factuality-jd-clause` 10、`governed-tool-attempt` 14、`server-agent-application-tools` 6、`profile-skill-quality` 16、`save-profile-constraints` 3）。
+- DB/集成批量：`fix11-write-approval.postgres` 13/13、`fix12-job-discovery.postgres` 4/4、`profile-facts.postgres` 10/10、`application-pipeline-workflow` 18/18、`fix24-application-followup.postgres` 13/13、`fix19-application-entities.postgres`、`fix11-background-takeover`、`fix05-tool-result-binding`、`postgres-tool-attempt-store` 均通过。
+- 另行通过：`agent-worker-recovery` 13、`durable-orchestrator-engine` 46、`durable-agent-run-routes` 24、`agent-dual-canvas-ui`。
+- 未能运行：`durable-collaboration-postgres.integration` 需要 `127.0.0.1:55440/spec40_collaboration` 专用库，本机没有该库（不计入通过）。
+
+### 12.3 仍需真实浏览器验证 / 未改
+
+- 本轮全部为代码层修复，**没有浏览器复跑**：N-28 的 JD 评估、N-29 的“审批后重启再写入”、N-23 的“放弃后重启不重跑”、N-14/F-10 的回执文案都还缺真实端到端证据。
+- **N-19** 报告编号两套命名空间、**N-21** 时间线压缩属已知解释项，未改。
+- blocked 期间输入框仍禁用；这是产品取舍，待确认是否放开。
+- 工作区改动仍未提交（用户未要求 commit）；提交范围需 review。
+
+## 13. 真实浏览器复跑（2026-12-09 深夜，账号 lifecycle1208 / 会话 348）
+
+环境：源码重新 `npm run build:production`；web `APP_ORIGIN=http://127.0.0.1:3411 npx next start -p 3411`；worker `node build/agent-worker.mjs`；Chromium CDP `9336`（新 profile `.private/lifecycle-2026-12-08/chrome-rerun-1209`）；PostgreSQL 55440。证据：`.private/lifecycle-2026-12-08/steps/N28*.json`、`N29*.json`、`N23*.json` 与 `worker-rerun-1209*.log`。
+
+> 环境坑：`next start` 是生产模式，`.env.local` 的 `APP_ORIGIN` 仍是 `:3210` 时登录返回 `ORIGIN_FORBIDDEN`，必须显式传 3411；`next build` 在 Chromium 占着 `.private/.../profiles` 缓存时会被 Turbopack 读文件锁打断，需先停浏览器。
+
+### 13.1 结果
+
+| 场景 | 判定 | 证据 |
+|---|---|---|
+| **N-28** JD 评估不再把“Python 未学习”判成已具备 | **通过（修复后）** | 前两次 Run `43c21b38`、`a1ad05aa` 的 `evaluate_jd_full` 被事实门拒绝；补齐三类误报后 Run `0dc70ab2` **succeeded**，报告 **#6** 落库，正文为“Python / R / 机器学习：未学习” → “❌ 缺口”，没有升级成掌握；worker 日志无事实核对失败 |
+| **N-29** 审批后重启 worker，已批准写入仍成功 | **通过** | Run `fa086ecd`：`evaluate_offer` Gate `35628184` pending → 杀掉 worker → UI 批准 → 启动新 worker → run **succeeded**；attempt `succeeded/verified`，`offers` 新增 **#9**、`offer_reports` 新增 **#16**，`latest_report_id=16`；worker 日志无“审批已失效或材料、参数已改变” |
+| **N-23** 放弃 blocked 工具后重启 worker 不重跑同一工具 | **部分** | 对 `evaluate_jd_full` 在 dispatch 中杀 worker → run **blocked**；停 worker 后点“放弃并继续”；重启 worker：旧 attempt 写入 `failed/unknown + abandonedRetry=true`，**没有**重跑同一 args，`reports` 仍为 6（无重复）。但模型重试时改写了 JD 文本（`argsHash` 不同），新 attempt 被事实门以“贡献”拒绝，run failed。**同参数跨重启守卫未被浏览器端触发**，由 `governed-tool-attempt` 单测覆盖 |
+
+### 13.2 N-28 在浏览器里暴露的三类事实门误报（已修）
+
+1. **两列表格把 JD 要求当候选人主张**：报告写 `| 熟练使用 Python（pandas） | 简历明确写“Python 未学习” |`，整行被当成一句，`熟练使用` 触发了“升级成掌握”。修复：按单元格切分，并丢掉首列的要求列（`stripRequirementTableCells`）。
+2. **无冒号的并列否定不认识**：CV 摘要写 `Python / R / 机器学习未学习`（没有 `：`），旧逻辑只认带冒号的“列表 + 判定”。修复：`isListSharedAbsence` 同时支持带/不带冒号，并把“未学习/未接触/零基础”纳入否定判定。
+3. **准备建议被当成能力主张**：`Python 熟练度？→ 如实说明使用场景` 命中“Python 熟练”。修复：过滤 `？→ / ?->` 形式的核对/准备问句。
+
+回归：`jd-factuality-jd-clause` 13/13（新增 3 条），`fix09-jd-factuality` 21/21；`tsc --noEmit` 通过。
+
+### 13.3 仍未闭环
+
+- **N-23 同参数跨重启**：浏览器里模型会改写工具参数，无法稳定复现“同一 argsHash 重试”；本轮只验证了“不重复、不卡死”，持久化守卫仍以单测为准。若要在浏览器稳定验证，需要能固定模型工具参数（例如由确定性命令构造调用）。
+- **N-31（新观察，未定性）**：N-23 重试的报告被“贡献：协助不能改写为主导/独立负责”拒绝。可能是模型确实夸大了贡献（CV 明确写调度由 IT 负责），也可能是拒绝措辞（“没有独立负责”）被当成主张；本轮未定位。
+- N-28 的评估同时新增了 JD #11、报告 #6；N-29 新增 offer #9、report #16，都是 lifecycle1208 的测试数据。
+- 本轮仍未覆盖全量 78 任务；C–LX 其余场景没有重新打开。
