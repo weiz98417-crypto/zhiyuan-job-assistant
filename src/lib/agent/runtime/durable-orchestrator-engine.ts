@@ -70,6 +70,8 @@ type Orchestrate = (input: {
   userId: string;
   runId: string;
   requestId?: string;
+  /** Request id of the newest consumed input; a resumed Run may differ from requestId (N-34). */
+  latestInputRequestId?: string;
   workerId: string;
   fencingToken: number;
   taskContract: AgentTaskContract | null;
@@ -742,6 +744,7 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
       userId: input.run.userId,
       runId: input.run.id,
       requestId: latestInputRequestId,
+      latestInputRequestId,
       workerId: input.run.ownerId!,
       fencingToken: input.run.fencingToken,
       taskContract: contract,

@@ -30,4 +30,19 @@ describe("Worker interview material continuation", () => {
     expect(events.filter((event) => event.type === "tool_call")).toEqual([]);
     expect(events).toContainEqual({ type: "text", content: "补充材料已保存，仍回答当前题。" });
   });
+
+  it("keys a resumed interview answer by the newest input, not the Run's original request (N-34)", async () => {
+    continuation.mockResolvedValue({ message: "追问：能具体讲一下口径冲突吗？", action: "followup", phase: "intro", status: "active" });
+    const events = [];
+    for await (const event of agentLoopServer({
+      systemPrompt: "interview", messages: [{ role: "user", content: "我负责取数和报告，结论是主管定的。" }],
+      taskContract: createAgentTaskContract({ taskType: "interview_coaching", target: "模拟面试" }),
+      latestInputRequestId: "turn-answer-b",
+      executionContext: { principal: { userId: "owner-a" }, runId: "run-a", conversationId: 42, requestId: "turn-start-a", allowlist: [] },
+    })) events.push(event);
+    expect(continuation).toHaveBeenCalledWith({ userId: "owner-a" }, expect.objectContaining({
+      conversationId: 42, requestKey: "turn-answer-b",
+    }), expect.anything());
+    expect(events).toContainEqual({ type: "text", content: "追问：能具体讲一下口径冲突吗？" });
+  });
 });

@@ -377,6 +377,24 @@ function estimateTokens(messages: { role: string; content: string }[]): number {
   return messages.reduce((sum, m) => sum + m.content.replace(/[\u4e00-\u9fff]/g, 'aa').length, 0);
 }
 
+/**
+ * 面试每一轮都需要独立的幂等键。Run 被新输入续跑时 executionContext.requestId
+ * 仍指向最初那一轮；用它会把上一轮的 checkpoint 当成“同一请求”重放，回答就永远
+ * 进不了面试状态机（N-34）。优先使用本次真正消费的最新输入 requestId。
+ */
+export function interviewTurnRequestKey(input: {
+  latestInputRequestId?: string;
+  runRequestId?: string;
+  runId: string;
+  content: string;
+}): string {
+  const latest = input.latestInputRequestId?.trim();
+  if (latest) return latest;
+  const runRequest = input.runRequestId?.trim();
+  if (runRequest) return runRequest;
+  return `${input.runId}:interview-turn:${createHash("sha256").update(input.content).digest("hex")}`;
+}
+
 export async function* agentLoopServer(opts: {
   agent?: AgentDefinition;
   systemPrompt: string;
@@ -387,6 +405,13 @@ export async function* agentLoopServer(opts: {
   interviewState?: InterviewSessionState;
   interviewRebindAction?: InterviewRebindAction;
   interviewRebindResolution?: InterviewRebindResolution;
+  /**
+   * The request id of the newest user input consumed by this execution. A Run can be
+   * resumed with a later turn (e.g. answering a waiting question); turn-keyed work must
+   * use that input id, not the Run's original requestId, or the previous turn's
+   * checkpoint is replayed instead of processing the new answer (N-34).
+   */
+  latestInputRequestId?: string;
   taskContract?: AgentTaskContract | null;
   executionContext?: ToolExecutionContext;
   modelRecovery?: ModelRecoveryPolicy;
@@ -407,7 +432,12 @@ export async function* agentLoopServer(opts: {
     const { continueDurableInterviewForAgent } = await import("@/lib/server/interview-analysis-service");
     const result = await withAgentCaptureContext(executionContext, () => continueDurableInterviewForAgent(executionContext.principal, {
       conversationId: executionContext.conversationId!, content,
-      requestKey: executionContext.requestId || `${executionContext.runId}:interview-turn:${createHash("sha256").update(content).digest("hex")}`,
+      requestKey: interviewTurnRequestKey({
+        latestInputRequestId: opts.latestInputRequestId,
+        runRequestId: executionContext.requestId,
+        runId: executionContext.runId,
+        content,
+      }),
       materialAction: interviewRebindAction,
       materialResolution: opts.interviewRebindResolution,
     }, { signal }));

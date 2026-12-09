@@ -440,3 +440,54 @@
 - C/D/E 的核心数据层大多能走通；B 评估在 N-32 修复后可完成，A 版本走到 v5。
 - G 组模拟面试存在回答即重开的阻断性缺陷，F2/H/LX 无法在本轮继续；**全量 78 任务仍未完成**。
 - N-33/N-34/N-35 未修；N-32 已修、已加回归并有浏览器证据。
+
+## 15. 根因与方案（2026-12-09，先定性再动手）
+
+本节只写定位过程和设计，不把“打算怎么改”当成已验证。除标注“已落地”的一项外，代码未改。
+
+### 15.1 N-34 模拟面试回答不推进：根因不是“模型重启会话”
+
+**实测证据**（run `711e6fc3`）：
+
+- 事件 58–59：回答输入（requestId `9a473084`）被接受，Run 以新 fencing 重新 claim；
+- 事件 71：`interview_state_updated {action:"followup", questionId:"q_intro_0_1_followup_1", checkpointVersion:2}` —— **确定性面试轮其实执行了**，追问也生成了；
+- 事件 72–77：`done` → `contract_evaluated` → `outcome=waiting_user`，未满足项是 `application write read-back verification passes`；
+- 会话状态里 `currentFollowups` 已有追问全文，但该轮没有产生可渲染的 `text` ui_event，UI 仍停在上一题。
+
+**根因是三层叠加，而不是单一 bug：**
+
+1. **契约与面试轮语义混用**：`interview_coaching` 的 successCriteria 包含 application 写入回读，但“出下一题/追问”本身不写 application；确定性面试轮完成后仍被契约判成 `waiting_user`，且没有“本轮已交付”的终态语义。
+2. **确定性轮的结果没有完整投影**：shortcut 产出 `interview_state_updated`，但追问文本没有可靠落成 `run.ui_event(text)`；客户端只能看到旧题。
+3. **轮次级幂等键用 Run 的 requestId**：同一 Run 被新输入续跑时，旧的 checkpoint 可能按同一 requestKey 重放上一轮（本次已被新的输入 requestId 覆盖，属于防御性修复）。
+
+**方案（按层修，不补文案）：**
+
+- A. 引入“面试轮完成”显式结果：`interview_state_updated` 的 question/control 动作由引擎直接记为 `turnDelivered`，契约评估不再用 application 写入项否决；application 写入项只在确有该工具调用时参与。
+- B. 确定性轮必须同时落一条 `run.ui_event(text)`（与 `interview_state_updated` 同轮），保证刷新/重进后可读；客户端按该文本推进，不再依赖旧题卡。
+- C. 轮次级幂等键统一用“本次消费的最新输入 requestId”（**已落地**：`interviewTurnRequestKey` + engine 透传 `latestInputRequestId`，回归 `agent-interview-material-continuation` 2/2）。
+- D. 面试状态单一事实源：legacy `questions/pendingAnswer` 与 durable `planSnapshot/questionGraph` 在读侧统一投影（现有 `projectDurableInterviewEngineState` 已覆盖大部分），写侧只保留一个 checkpoint 写者。
+
+### 15.2 N-33 定向草稿提交只落一部分：根因是“提交流程不知道哪个产物待处理”
+
+- 现状：`create_resume_draft` 把 summary/experience/skills 写成 `resume_drafts`；用户说“提交保存为正式简历”后，链路走的是 `create_resume_edit_proposal`（按当前 CV 重新提一个 section 提案），草稿里的其他 section 从未进入提案；v4 只改了 skills，经历归属仍是旧的。
+- 根因：**提交意图只由文本/模型选择决定，没有“待处理产物”状态**；draft 与 proposal 是两条写管线。
+- 方案：新增服务端 `resolvePendingResumeArtifact(conversation)`：
+  - 有 draft → “提交/保存为正式简历”强制走 `commit_resume_draft`（整稿提升），不再生成 section 提案；
+  - 只有 proposal → 走 apply/rollback/discard；
+  - 两者都有 → 先问用户选哪一个，禁止静默择一。
+  - 提交后清理/标记 draft，避免二次提交。
+
+### 15.3 N-35 评估自动重复建档：根因是两套 application 去重规则
+
+- 现状：`jd-evaluation-persistence` 直接 `INSERT ... ON CONFLICT (user_id, company, role)`；#18 是“星澜网络科技有限公司”，评估写入“星澜网络科技”，冲突键不相等 → 新建 #28。
+- 根因：**application 的唯一性由原始字符串决定，而 `track_application` 用的是公司前缀+岗位包含+jdId/reportNum 的相似匹配**；评估持久化绕开了后者。
+- 方案：抽一个 `resolveApplicationForEvidence`（jdId → report 关联 → 公司规范化+岗位）供评估持久化和 track_application 共用；规范化只用于匹配，不改展示名称；匹配到多条返回 ambiguous，不静默新建。
+
+### 15.4 LF-22 / LF-27：条件解析与合并语义
+
+- LF-22 根因：`maxResults` 解析没有“N–M 个”区间形态；只认“最多 N 个/N 个”。
+- LF-27 根因：`resolveJobDiscoveryToolInput` 用 `{...base, ...explicit}` 整体覆盖数组，没有“增加/替换”动词语义；“关键词加上 X”被当成替换。
+- 方案：
+  - 解析层支持区间，取上限作为 `maxResults`（保留原文作为 evidence）；
+  - 合并层先判定意图：`加上/再加/补充/同时` → 并集；`改成/改为/只要/只留` → 替换；未带动词时默认保留旧值并只覆盖明确提到的字段；
+  - 所有合并结果回写 `criteriaHash`，旧卡不冒充新条件。
