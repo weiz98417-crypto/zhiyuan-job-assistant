@@ -491,3 +491,33 @@
   - 解析层支持区间，取上限作为 `maxResults`（保留原文作为 evidence）；
   - 合并层先判定意图：`加上/再加/补充/同时` → 并集；`改成/改为/只要/只留` → 替换；未带动词时默认保留旧值并只覆盖明确提到的字段；
   - 所有合并结果回写 `criteriaHash`，旧卡不冒充新条件。
+
+## 16. 按根因修复后的复测（2026-12-09）
+
+本节记录第 15 节方案的落地与真实浏览器复测；只把实际观察到的结果写成通过。
+
+### 16.1 修复
+
+| 问题 | 根因修复 | 回归 |
+|---|---|---|
+| N-34 面试轮文字被吞/停在旧题 | 引擎新增 `interviewTurnDelivered`：出题/追问/控制轮视为“本轮已交付”，不再被 application 写入标准触发的 safeMessage/`contractRecoveryPending` 清空正文；确定性轮文本落 `run.ui_event(text)`；tool 式开场（`start_interview_session` 返回问题）同义处理。轮次幂等键改用最新输入 requestId | `agent-interview-context-continuation` 3/3、`agent-interview-material-continuation` 2/2 |
+| N-33 草稿提交只落一部分 | 新增 `findPendingResumeDraft` + `isResumeDraftSubmitIntent`；有 pending 草稿时“提交/保存为正式简历”冻结 `commit_resume_draft` 整稿提升，不再让模型另开 section 提案 | `resume-save-guard` 20/20 |
+| N-35 评估重复建档 | 新增 `companyNameKey`（去掉法律实体后缀）；评估持久化按“规范化公司名 + 岗位”认领已有投递，多条近似时只存报告不新增 | `persist-eval-jd-verified-write` 5/5（含新用例） |
+| N-31 续：建议/标准被当主张 | `deniesLeadership` 区分否定句、建议/标准句；但“建议把协助改写成独立负责”仍拒绝 | `jd-factuality-jd-clause` 16/16 |
+| LF-22 数量区间 | 支持“先看 3-5 个”，取上限 | `job-discovery-criteria-remediation` 25/25 |
+| LF-27 关键词被替换 | “加上/补充”按并集合并；“改成/只要”才替换 | 类型检查 + 浏览器 |
+
+### 16.2 浏览器复测
+
+| 场景 | 结果 | 证据 |
+|---|---|---|
+| N-34 面试回答推进 | **通过** | 回答后返回“反馈 + 下一题”，再次回答进入追问；run 保持 `waiting_user`（等下一答），`run.ui_event(text)` 已落库（charCount 625），没有重开会话 |
+| N-33 草稿整稿提交 | **通过** | 提交后 Gate 工具为 `commit_resume_draft`（不再是 section 提案）；批准后 v6 active、草稿状态 applied；修正归属的新草稿再提交得到 v7，复购条目落在橙海段 |
+| N-35 同公司不同后缀评估 | **通过** | 以“星澜网络科技”评估同岗位：报告 #10 落库，`applications` 数量保持 9，没有新增重复投递 |
+| LF-22 数量上限 | **通过** | 确认卡“地点 / 上限 = 杭州 / 5” |
+| LF-27 增加关键词 | **通过** | 改条件卡关键词为“业务数据分析师、数据运营、商业分析”，城市/薪资/全职/排除项/上限 5 全部保留 |
+
+### 16.3 新观察
+
+- **N-36（未修）**：会话存在 active 面试时，用户切换到简历/其他任务的消息会被确定性面试轮当成“回答”。本轮为继续测试把测试账号的面试状态标记为 abandoned；产品侧需要“跨领域命令优先于面试轮”的意图仲裁。
+- 账号数据：v7 active；报告 #10 新增；投递仍 9 条，无新增重复。

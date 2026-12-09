@@ -93,6 +93,34 @@ describe("persist-eval JD verified write", () => {
     });
   });
 
+  it("does not create a duplicate application when the company suffix differs (N-35)", async () => {
+    const { db, route } = await loadRouteHarness();
+    await db.query(
+      "INSERT INTO applications (user_id, num, date, company, role, score, status, pdf_generated, report_path, notes, updated_at) VALUES ($1,1,'2026-12-01','深圳评估科技有限公司','AI 产品经理',4,'offer',1,'/evaluate/reports?report=1','已有投递',now())",
+      [TEST_USER_ID],
+    );
+    const jdText = "岗位职责：负责 AI 产品规划、Agent 工作流设计、RAG 知识库建设、评测体系搭建和跨团队落地。任职要求：熟悉大模型应用、数据分析、Prompt Engineering 和产品交付。";
+
+    const response = await route.POST(new Request("http://localhost/api/agent/persist-eval", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        company: "深圳评估科技",
+        role: "AI 产品经理",
+        overallScore: 3.8,
+        archetype: "AI产品经理",
+        legitimacy: "normal",
+        blocks: { a: { content: "方向匹配", score: 4 } },
+        keywords: ["AI产品"],
+        jdText,
+      }),
+    }));
+    expect(response.status).toBe(200);
+    const applications = (await db.query("SELECT id, company, status FROM applications WHERE user_id = $1", [TEST_USER_ID])).rows;
+    expect(applications).toHaveLength(1);
+    expect(applications[0]).toMatchObject({ company: "深圳评估科技有限公司", status: "offer" });
+  });
+
   it("updates a reused JD body when the evaluated text differs slightly (N-32)", async () => {
     const { db, route } = await loadRouteHarness();
     const savedBody = "公司：深圳评估科技\n岗位：AI 产品经理\n职责：负责经营分析、指标体系建设、跨部门协作，并输出经营复盘报告。\n要求：3 年以上数据分析经验，熟练 SQL 与 Excel。";

@@ -42,6 +42,10 @@ describe("worker interview context continuation", () => {
     expect(JSON.stringify(mocks.complete.mock.calls[0][0].messages)).toContain("interview_coaching");
     expect(JSON.stringify(mocks.complete.mock.calls[0][0].messages)).toContain(question);
     expect(result.outcome).toBe("waiting_user");
+    const events = await runtime.listEvents({ userId: "user-context" }, run!.id, 0);
+    const textEvents = events.filter((event) => event.type === "run.ui_event"
+      && (event.payload.event as Record<string, unknown> | undefined)?.type === "text");
+    expect(textEvents.length, JSON.stringify(events.map((event) => [event.type, event.payload]))).toBeGreaterThan(0);
   });
 });
 import { fixtureToolReceipt } from "./fixtures/tool-receipt";

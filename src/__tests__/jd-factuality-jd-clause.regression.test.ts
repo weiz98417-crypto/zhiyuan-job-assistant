@@ -141,6 +141,16 @@ describe("JD factuality distinguishes JD requirements from candidate claims", ()
     expect(errors.join("\n")).not.toContain("贡献");
   });
 
+  it("does not flag advice or promotion criteria as leadership claims (N-31)", () => {
+    const cv = "项目：只协助数据清洗，团队把处理时间从5天降到2天。";
+    const errors = findJDEvaluationContradictions(report({
+      b: "不包装为主导。",
+      e: "明确晋升标准（如独立负责专项分析、Power BI 上线等）。",
+    }), cv, jdText);
+
+    expect(errors.join("\n")).not.toContain("贡献");
+  });
+
   it("still rejects rewriting assistance into independent leadership (N-31 guard)", () => {
     const cv = "项目：只协助数据清洗，团队把处理时间从5天降到2天。";
     const errors = findJDEvaluationContradictions(report({

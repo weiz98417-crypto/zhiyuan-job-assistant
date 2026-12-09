@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   buildResumeEditProposalActionPlan,
+  isResumeDraftSubmitIntent,
   buildResumeSavePlan,
   claimsResumeSaved,
   sanitizeUnsupportedResumeSaveClaim,
@@ -19,6 +20,13 @@ afterEach(() => {
 });
 
 describe("resume save guard", () => {
+  it("distinguishes draft submission from proposal apply (N-33)", () => {
+    expect(isResumeDraftSubmitIntent("把这版定向稿提交保存为正式简历")).toBe(true);
+    expect(isResumeDraftSubmitIntent("提交草稿")).toBe(true);
+    expect(isResumeDraftSubmitIntent("提交审批并应用这个提案")).toBe(false);
+    expect(isResumeDraftSubmitIntent("先不要保存为正式简历")).toBe(false);
+  });
+
   it("builds a real save plan from a pasted revised skills list", () => {
     const plan = buildResumeSavePlan([
       {

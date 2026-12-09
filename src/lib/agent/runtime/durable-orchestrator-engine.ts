@@ -58,7 +58,7 @@ import { resolveRunReadPolicy } from "@/lib/agent/runtime/run-read-policy";
 import { drainAgentReadAccesses, withAgentReadScope } from "@/lib/server/agent-read-scope";
 import { arithmeticResponse, hasOperationSource, isTaskContinuation, operationAttachmentSource, operationSourceTool } from "@/lib/agent/task-operation";
 import { projectSessionPreferences, sessionPreferencesResponse } from "@/lib/agent/runtime/run-session-preferences";
-import { buildResumeEditProposalActionPlan } from "@/lib/agent/resume-save-guard";
+import { buildResumeEditProposalActionPlan, isResumeDraftSubmitIntent } from "@/lib/agent/resume-save-guard";
 import { readApplicationOfferFollowup } from "@/lib/agent/offer-handoff";
 import { verifyGoalHandoff } from "./goal-handoff-admission";
 
@@ -396,6 +396,8 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
     let terminalToolFailure: StoredToolFailure | undefined;
     let waitingUserRequested = false;
     let interviewOutcome: AgentRunExecutionResult["outcome"] | undefined;
+    /** A deterministic interview question/control turn delivered its reply; its text is the turn output. */
+    let interviewTurnDelivered = false;
     let waitingUserToolName: string | undefined;
     let hasUserVisibleArtifact = false;
     let latestSuccessfulToolResult: {
@@ -439,10 +441,16 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
       && !/生成|初稿|开始写|成稿|保存|导出|优化|可以了|按这个来|就用这个/.test(latestInput);
     const resumeProposalAction = !specialistHandoff && !goalHandoff && !restrictedContext
       ? buildResumeEditProposalActionPlan(conversationMessages) : null;
+    // N-33：用户说“提交/保存为正式简历”且服务端确实有 pending 草稿时，必须整稿提升；
+    // 否则模型会按当前 CV 另生成一个 section 提案，草稿里的其他改动被静默丢掉。
+    const resumeDraftCommit = !specialistHandoff && !goalHandoff && !restrictedContext
+      && isResumeDraftSubmitIntent(latestInput)
+      ? await (await import("@/lib/server/resume-draft-service")).findPendingResumeDraft(principal).catch(() => null)
+      : null;
     const resumeProposalDenied = pendingInputs.length === 0 && resumeProposalAction
       && [...durableMaterial.gates].reverse().find((gate) => gate.toolName === `${resumeProposalAction.action}_resume_edit_proposal`
         && asRecord(gate.request?.args).proposalId === resumeProposalAction.proposalId)?.status === "denied";
-    if (!specialistHandoff && !goalHandoff && !resumeProposalAction) try {
+    if (!specialistHandoff && !goalHandoff && !resumeProposalAction && !resumeDraftCommit) try {
       const { resolveIntentEnvelope } = await import("@/lib/agent/intent-envelope");
       const { taskAgentId: envelopeTaskAgentId } = await import("@/lib/agent/guided-session-state");
       const envelope = attachment.envelope || await resolveIntentEnvelope({
@@ -523,7 +531,7 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
     } catch {
       // Envelope failures must never block execution — the admitted contract stands.
     }
-    if (contract?.taskType === "resume_edit" && zeroStartCollecting && !resumeProposalAction) {
+    if (contract?.taskType === "resume_edit" && zeroStartCollecting && !resumeProposalAction && !resumeDraftCommit) {
       contract = constrainTaskContract(createAgentTaskContract({
         taskType: "resume_query",
         target: latestInput,
@@ -537,7 +545,15 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
       }), contract.routing?.intentConstraints || deriveIntentConstraints(latestInput));
       effectiveAgentId = "resume";
     }
-    if (resumeProposalAction) {
+    if (resumeDraftCommit) {
+      const actionContract = buildContractForTask("resume_edit", latestInput, undefined, contract?.routing?.intentConstraints);
+      contract = constrainTaskContract(createAgentTaskContract({ taskType: "resume_edit", target: latestInput,
+        resumeEditMode: "apply", operationPlan: { operation: "request", phase: "await_approval", writeScope: ["resume_proposal", "resume"] },
+        routing: { ...actionContract.routing, resumeEditMode: "apply" },
+      }), contract?.routing?.intentConstraints || deriveIntentConstraints(latestInput));
+      effectiveAgentId = "resume";
+      completedCriteria.clear();
+    } else if (resumeProposalAction) {
       const actionContract = buildContractForTask("resume_edit", latestInput, undefined, contract?.routing?.intentConstraints);
       contract = constrainTaskContract(createAgentTaskContract({ taskType: "resume_edit", target: latestInput,
         resumeEditMode: "apply", operationPlan: { operation: "request", phase: "await_approval", writeScope: ["resume_proposal", "resume"] },
@@ -758,6 +774,8 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
       promptContextInjection: `${directives ? `${directives.interviewContext}${directives.rebindContext}${directives.guidedDirective}` : ""}${profileFactDirective}${positioningConvergeDirective}` || undefined,
       frozenToolCall: applicationFollowup
         ? { name: "get_application_context", args: { id: applicationFollowup.applicationId, offerIntent: applicationFollowup.intent } }
+        : resumeDraftCommit
+        ? { name: "commit_resume_draft", args: { artifactId: resumeDraftCommit.artifactId, label: resumeDraftCommit.title } }
         : latestApprovedGate
         ? {
             name: String(latestApprovedGate.request?.toolName || latestApprovedGate.toolName),
@@ -849,6 +867,7 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
               || action === "done" && status === "completed"
               || action === "cancelled" && status === "abandoned";
             if (questionAction || controlAction) {
+              interviewTurnDelivered = true;
               interviewOutcome = status === "abandoned" ? "cancelled" : status === "completed" ? "succeeded" : "waiting_user";
               completedCriteria.add("JD/resume context bound");
               completedCriteria.add("session state updated without losing context");
@@ -888,7 +907,10 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
             const interviewData = asRecord(event.data);
             if (contract?.taskType === "interview_coaching" && event.name === "start_interview_session"
               && interviewData.readBackVerified === true && typeof interviewData.question === "string" && interviewData.question.trim()) {
+              // 工具式开场的“问题已交付、等用户回答”与确定性面试轮同义：不许被
+              // application 契约的 safeMessage 覆盖（N-34）。
               interviewOutcome = "waiting_user";
+              interviewTurnDelivered = true;
             }
             pendingRecoverableFailure = "";
             hasUserVisibleArtifact ||= safeView.kind !== "silent";
@@ -1080,17 +1102,24 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
     }
     const recoveryActionAttempts = asRecord(input.checkpoint?.budgets.actionAttempts);
     const contractRecoveryExhausted = Number(recoveryActionAttempts.safe_tool_replan || 0) >= 2;
+    // N-34：面试出题/追问轮的原生等待是“等用户回答”，不是“缺少 application 写入”。
+    // 契约（或被投递语境带偏的 write 标准）不能用通用 safeMessage 覆盖已经交付的
+    // 追问正文，否则前端只剩上一题、回答也进不了下一轮。
     const contractNoticeRequired = Boolean(
       contractOutcome?.safeMessage
       && !terminalToolFailure
+      && !interviewTurnDelivered
       && (
         (contractOutcome.status === "waiting_user" && contractOutcome.replaceAssistantMessage)
         || (contractOutcome.status === "failed" && contractRecoveryExhausted)
       ),
     );
+    // N-34：面试轮已经交付问题/追问时，契约里“还缺 application 写入”只是本轮不适用，
+    // 不是要吞掉正文的恢复失败。
     const contractRecoveryPending = contractOutcome?.status === "failed"
       && !terminalToolFailure
-      && !contractNoticeRequired;
+      && !contractNoticeRequired
+      && !interviewTurnDelivered;
     const isFidelityGapFailure = Boolean(
       terminalToolFailure
       && /(忠实度校验|数字溯源|具体证据缺口|编造判定)/.test(terminalToolFailure.message),

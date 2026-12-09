@@ -11,6 +11,7 @@ import { admitMemory } from "@/lib/memory/admission";
 import { isFivePointScore } from "@/lib/score-scale";
 import { reportDetailUrl } from "@/lib/report-links";
 import { AgentWriteAuthorizationError, assertAgentWriteAllowed } from "@/lib/server/agent-write-authorization";
+import { companyNameKey } from "@/lib/company-name-key";
 
 type JsonLike = string | number | boolean | null | undefined | JsonLike[] | { [key: string]: JsonLike };
 
@@ -234,7 +235,20 @@ async function persistPostgresTransaction(
       : Number(reportMax.rows[0]?.max || 0) + 1;
   const rows = buildRows(input, applicationNum, reportNum);
 
-  await client.query(`
+  // N-35：评估持久化是第二条 application 写路径，必须和 track_application 一样
+  // 先按“规范化公司名 + 岗位”认领已有记录；否则“星澜网络科技”/“星澜网络科技有限公司”
+  // 会各建一条。多条近似时不静默择一，只保存报告，不新增投递。
+  const companyKey = companyNameKey(rows.application.company);
+  const similarApplications = ((await client.query(
+    "SELECT id, company FROM applications WHERE user_id = $1 AND lower(role) = lower($2) LIMIT 5",
+    [input.userId, rows.application.role],
+  )).rows as Array<{ id: number; company: string }>).filter((row) => companyNameKey(row.company) === companyKey);
+  if (similarApplications.length > 1) {
+    console.warn("[jd-evaluation-persistence] 多个近似投递记录，跳过自动建档", { company: input.company, role: input.role });
+  } else if (similarApplications.length === 1) {
+    // 已有投递（可能已进入面试/Offer）：只保存报告，不回写/不改状态。
+  } else {
+    await client.query(`
     INSERT INTO applications (user_id, num, date, company, role, score, status, pdf_generated, report_path, notes, updated_at)
     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,now())
     ON CONFLICT (user_id, company, role) DO UPDATE SET
@@ -251,7 +265,8 @@ async function persistPostgresTransaction(
     rows.application.pdf_generated,
     rows.application.report_path,
     rows.application.notes,
-  ]);
+    ]);
+  }
   await client.query(`
     INSERT INTO reports (user_id, report_num, date, company, role, archetype, overall_score, legitimacy, blocks_json, keywords_json, source_hash, salary_data_source)
     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb,$10::jsonb,$11,$12)

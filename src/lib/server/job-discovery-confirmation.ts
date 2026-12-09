@@ -68,7 +68,16 @@ export async function resolveJobDiscoveryToolInput<T extends JobDiscoveryRunInpu
     titleKeywords: Array.isArray(input.titleKeywords) ? input.titleKeywords.filter((title) => source.content.includes(title)) : undefined,
     location: input.location && source.content.includes(input.location) ? input.location : undefined,
   };
-  const criteria = normalizeJobDiscoveryCriteria({ ...base, ...explicit, query: source.content });
+  // LF-27：条件修改要先分清“加上/补充”还是“改成/只要”。增加时不丢旧关键词，
+  // 替换时才整体覆盖；否则“关键词加上数据运营”会把原方向悄悄删掉。
+  const additive = /(?:加上|再加|增加|补充|同时|并且|还要|也要)/.test(source.content);
+  const replacing = /(?:改成|改为|只要|只留|只考虑|换成|替换)/.test(source.content);
+  const merged: JobDiscoveryRunInput = prior && additive && !replacing
+    ? { ...base, ...explicit,
+        titleKeywords: [...new Set([...prior.titlePositive, ...(explicit.titleKeywords || [])])],
+        excludeKeywords: [...new Set([...prior.titleNegative, ...(explicit.excludeKeywords || [])])] }
+    : { ...base, ...explicit };
+  const criteria = normalizeJobDiscoveryCriteria({ ...merged, query: source.content });
   if (prior && explicit.excludeKeywords) {
     criteria.titleNegative = [...new Set([...prior.titleNegative, ...criteria.titleNegative])];
   }

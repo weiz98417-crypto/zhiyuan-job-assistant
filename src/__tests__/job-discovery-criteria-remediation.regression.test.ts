@@ -29,6 +29,16 @@ describe("Job discovery title vocabulary", () => {
   });
 });
 
+describe("Job discovery result-count parsing", () => {
+  it.each([
+    ["先看 3-5 个", 5],
+    ["先看 3 个", 3],
+    ["最多 4 个岗位", 4],
+  ])("extracts maxResults from %s (LF-22)", (text, expected) => {
+    expect(extractJobDiscoveryConditions(text).maxResults).toBe(expected);
+  });
+});
+
 describe("Job discovery salary operators", () => {
   it.each([
     ["月薪22K以上", { min: 22000, max: null }],

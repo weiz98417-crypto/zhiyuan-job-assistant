@@ -14,6 +14,22 @@ import {
 
 export const ZERO_START_DRAFT_APPROACH = "zero_start_base";
 
+/**
+ * N-33：提交“保存为正式简历”时，先用服务端状态判断有没有待提交的草稿。
+ * 有草稿就走 commit_resume_draft 整稿提升；不能靠模型再生成 section 提案。
+ */
+export async function findPendingResumeDraft(
+  principal: ExecutionPrincipal,
+): Promise<{ artifactId: string; title: string } | null> {
+  const rows = await getDataRepositories().resumeDrafts.listLatestByUser(principal.userId, {
+    status: "draft",
+    approach: ZERO_START_DRAFT_APPROACH,
+  });
+  const latest = rows[0];
+  if (!latest?.artifact_id) return null;
+  return { artifactId: latest.artifact_id, title: latest.title || "基础简历" };
+}
+
 const SECTION_TITLES: Record<ResumeSectionId, string> = {
   summary: "个人概述",
   experience: "工作经历",

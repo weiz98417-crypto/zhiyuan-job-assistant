@@ -63,8 +63,12 @@ export function extractJobDiscoveryConditions(text: string): Partial<JobDiscover
   const companyText = text.match(/(?:只看|公司范围[：:]?|公司限定[：:]?)\s*([^，。；\n]+?)(?=[，。；\n]|$)/)?.[1];
   const positiveText = withoutControlClauses.replace(/(?:不接受|排除|不要|不考虑)\s*[^，。；\n]+/g, "");
   const location = keywordList([...positiveText.matchAll(/北京|上海|深圳|广州|杭州|成都|南京|苏州|武汉|远程/g)].map((match) => match[0])).join("、");
-  const count = text.match(/(?:最多|上限|找|要)\s*(\d+)\s*(?:个|条|份|岗位|职位)/)
-    ?? text.match(/(?:数量上限|数量)\s*(\d+)(?![\d.kK千万])/);
+  // “先看 3-5 个”也是数量上限；取区间上限，避免数量丢失（LF-22）。
+  const countRange = text.match(/(?:先看|先来|最多|上限|找|要)\s*(\d+)\s*[-~～—至到]\s*(\d+)\s*(?:个|条|份|岗位|职位)?/);
+  const count = countRange
+    ? [countRange[0], countRange[2]] as unknown as RegExpMatchArray
+    : text.match(/(?:先看|先来|最多|上限|找|要)\s*(\d+)\s*(?:个|条|份|岗位|职位)/)
+      ?? text.match(/(?:数量上限|数量)\s*(\d+)(?![\d.kK千万])/);
   const titles = [...positiveText.matchAll(/(?:(?:AI|AIGC|Agent|大模型|电商|业务|经营|商业|数据|增长|策略|行业|用户|平台|B端|C端)\s*){0,3}(?:产品|运营|分析|开发|测试|算法|销售|市场|设计)\s*(?:经理|负责人|工程师|设计师|分析师|师|专家|总监)?/gi)].map((match) => match[0].trim());
   const excludes = [...withoutControlClauses.matchAll(/(?:不接受|排除|不要|不考虑)\s*([^，。；\n]+)/g)]
     .flatMap((match) => splitExcludeKeywords(match[1]));

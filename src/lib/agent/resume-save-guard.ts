@@ -259,6 +259,16 @@ export function buildResumeEditProposalActionPlan(messages: ResumeSaveGuardMessa
   return { action, proposalId };
 }
 
+/**
+ * N-33：草稿已存在时，“提交/保存为正式简历”是提升草稿，不是再开一个 section 提案。
+ * 只匹配明确指向正式简历的提交句；不匹配“应用这个提案”。
+ */
+export function isResumeDraftSubmitIntent(text: string): boolean {
+  const normalized = text.replace(/\s+/g, "");
+  if (/(?:不要|别|暂不|先不)(?:提交|保存|写入)/.test(normalized)) return false;
+  return /(?:提交|保存|写入|采用).{0,8}(?:为|成|到)?(?:正式简历|正式版本)|提交(?:这版|这个)?草稿|保存(?:这版|这个)?草稿/.test(normalized);
+}
+
 export function claimsResumeSaved(text: string): boolean {
   return SAVE_CLAIM_RE.test(text) || /(?:successfully|already|has been).{0,12}(?:saved|updated|written).{0,20}(?:resume|cv)/i.test(text);
 }

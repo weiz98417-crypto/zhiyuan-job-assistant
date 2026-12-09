@@ -150,7 +150,14 @@ export function findJDEvaluationContradictions(report: EvidenceCheckedReport, cv
  */
 function deniesLeadership(clause: string): boolean {
   const trimmed = clause.trim();
-  if (/^(?:不要|别|勿|不夸大|避免|不得|不应|不能)/.test(trimmed)) return true;
+  // 明确的否定/禁止不是主张（N-31）：
+  // “不包装为主导”“避免说成主导”都属于如实说明边界。
+  if (/^(?:不要|别|勿|不包装|不写成|不称|不夸大|避免|不得|不应|不能)/.test(trimmed)) return true;
+  // 建议/标准/未来条件也不是“本人已主导”的主张；但“建议把协助改写成独立负责”
+  // 仍然是在指导用户虚报，必须继续拒绝。
+  if (/^(?:明确|建议|要求|需要|可以|应该|考虑|争取|补充|准备)/.test(trimmed)) {
+    return !/(?:改写|包装|写成|说成|变成|当成|标成|称为).{0,12}(?:主导|独立负责)/.test(trimmed);
+  }
   const stripped = trimmed.replace(
     /(?:非|不是|并非|没有|没|未|不曾|不能算|不算|谈不上)(?:本人|你|候选人)?的?(?:独立)?(?:主导|独立负责|负责)/g,
     "",
