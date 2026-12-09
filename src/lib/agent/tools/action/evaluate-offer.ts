@@ -522,7 +522,7 @@ export const evaluateOffer: ToolDefinition = {
     contractMonths: { type: "number", required: false, description: "劳动合同期限（月数），例如 3 年传 36。" },
     employmentForm: { type: "string", required: false, description: "direct_hire/dispatch/outsourcing/intern/contractor/unknown。" },
     employerName: { type: "string", required: false, description: "签约用工主体公司全称。" },
-    overtimePolicy: { type: "string", required: false, description: "none/occasional/common/intense/unknown。双休不加班传 none，大小周/996 传 intense。" },
+    overtimePolicy: { type: "string", required: false, description: "none/occasional/common/intense/unknown。双休不加班传 none，大小周/单休传 common，996/007 才传 intense；不要互相替代。" },
     bonusGuarantee: { type: "string", required: false, description: "guaranteed/partial/uncertain/none/unknown。" },
     equityType: { type: "string", required: false, description: "股权/期权类型，明确无传 none，未知传 unknown。" },
     equityVesting: { type: "string", required: false, description: "股权归属或行权条款。" },

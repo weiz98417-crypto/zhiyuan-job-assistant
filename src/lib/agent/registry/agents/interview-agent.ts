@@ -72,7 +72,9 @@ export const interviewAgent: AgentDefinition = {
   intentPatterns: INTERVIEW_INTENT_PATTERNS,
   explicitSwitchPatterns: [/用面试教练/, /切换到面试/, /面试模式/],
   tools: INTERVIEW_TOOLS,
-  toolNames: [...INTERVIEW_TOOLS.map(t => t.name), "start_interview_session", "prepare_interview_full", "read_file", "get_reference_detail", "get_recent_jd_context", "search_applications", "get_report_detail"],
+  toolNames: [...INTERVIEW_TOOLS.map(t => t.name), "start_interview_session", "prepare_interview_full", "read_file", "get_reference_detail", "get_recent_jd_context", "search_applications", "get_report_detail",
+    // N-14: 真实面试反馈要能落回投递/面试记录，而不是只在对话里给建议。
+    "save_application_interview", "manage_application_reminder"],
   knowledgeSubset: ["interview-styles"],
   priority: 10,
   suggestions: INTERVIEW_SUGGESTIONS,

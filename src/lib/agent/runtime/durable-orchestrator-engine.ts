@@ -37,7 +37,7 @@ import { buildServerRunContextDirectives } from "@/lib/agent/runtime/server-run-
 import { buildContractForTask, constrainTaskContract } from "@/lib/agent/run-admission";
 import { taskAgentId } from "@/lib/agent/guided-session-state";
 import { isZeroStartResumeRequest } from "@/lib/agent/resume-intent";
-import { deriveIntentConstraints } from "@/lib/agent/intent-constraints";
+import { deriveIntentConstraints, mergeIntentConstraints } from "@/lib/agent/intent-constraints";
 import type { VerifiedActionResult } from "@/lib/agent/verified-action";
 import { projectDurableUiEvent } from "@/lib/agent/runtime/run-event-projection";
 import { projectAssistantText } from "@/lib/agent/assistant-text-projection";
@@ -456,7 +456,8 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
       if (envelope) {
         const contractIntent = attachment.material?.intake.documentType === "offer" && envelope.envelope.primaryTask === "offer_evaluation"
           ? latestInput + "\nOffer附件" : latestInput;
-        if (contract) contract = constrainTaskContract(contract, envelope.envelope.constraints, contractIntent);
+        if (contract) contract = constrainTaskContract(contract,
+          mergeIntentConstraints(envelope.envelope.constraints, deriveIntentConstraints(contractIntent)), contractIntent);
         await this.options.runtime.recordEvent({
           runId: input.run.id,
           workerId: input.run.ownerId!,
@@ -472,15 +473,23 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
           },
         });
         const commandBound = Boolean(contract?.routing?.command);
+        // D1 safety net: the contract's existing constraints, this turn's
+        // envelope constraints and the deterministic regex result must be
+        // unioned, never "last one wins". An envelope that misses an explicit
+        // "不要写入画像" must not unlock profile writes.
+        const boundedIntentConstraints = mergeIntentConstraints(
+          mergeIntentConstraints(contract?.routing?.intentConstraints, envelope.envelope.constraints),
+          deriveIntentConstraints(contractIntent),
+        );
         if (!commandBound && envelope.kind === "clarify") {
           clarificationQuestion = envelope.question;
           contract = {
-            ...buildContractForTask("general_chat", latestInput, undefined, contract?.routing?.intentConstraints || envelope.envelope.constraints),
+            ...buildContractForTask("general_chat", latestInput, undefined, boundedIntentConstraints),
             phase: "clarify",
             successCriteria: ["clarification question asked"],
           };
         } else if (!commandBound && !envelope.envelope.primaryTask) {
-          contract = buildContractForTask("general_chat", latestInput, undefined, contract?.routing?.intentConstraints || envelope.envelope.constraints);
+          contract = buildContractForTask("general_chat", latestInput, undefined, boundedIntentConstraints);
         } else if (
           !commandBound
           && envelope.envelope.primaryTask
@@ -493,7 +502,7 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
             || contract?.successCriteria.includes("clarification question asked"))
           && envelope.envelope.confidence !== "low"
         ) {
-          contract = buildContractForTask(envelope.envelope.primaryTask, contractIntent, undefined, contract?.routing?.intentConstraints || envelope.envelope.constraints);
+          contract = buildContractForTask(envelope.envelope.primaryTask, contractIntent, undefined, boundedIntentConstraints);
           effectiveAgentId = envelopeTaskAgentId(envelope.envelope.primaryTask);
           await this.options.runtime.recordEvent({
             runId: input.run.id,

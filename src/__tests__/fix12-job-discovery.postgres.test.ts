@@ -129,6 +129,28 @@ describe.skipIf(!connectionString)("FIX-12 persisted discovery confirmation", ()
     await retire(second.input);
   }, 30_000);
 
+  it("accepts a plain “开始岗位发现” as confirmation of the stored card", async () => {
+    const owner = await fixture();
+    const first = await turn(owner, "杭州AI产品经理，月薪不低于20K人民币，最多3个");
+    const card = first.outcome.attempt.result!.uiPayload!;
+    expect(card.type).toBe("job_discovery_confirmation");
+    await retire(first.input);
+
+    const confirm = await turn(owner, "开始岗位发现", { confirmed: true });
+    expect(confirm.outcome.runDirective).toBe("wait_user");
+    expect(await scanCount(owner.principal.userId)).toBe(0);
+    const gate = confirm.outcome.attempt.result!.uiPayload!;
+    await runtime.respondGate(owner.principal, String(gate.gateId), randomUUID(), "approved");
+    const resumed = await claimExactRun(runtime, confirm.input.workerId, confirm.input.runId);
+    confirm.input.fencingToken = resumed!.fencingToken;
+    const completed = await execute(confirm.input);
+    expect(completed.attempt.result?.success, JSON.stringify(completed.attempt.result)).toBe(true);
+    const row = (await independent.query("SELECT * FROM scan_queue WHERE user_id=$1", [owner.principal.userId])).rows[0];
+    expect(row.criteria_hash).toBe(card.criteriaHash);
+    expect(await scanCount(owner.principal.userId)).toBe(1);
+    await retire(confirm.input);
+  }, 30_000);
+
   it("requires a fresh confirmation after edits and cannot reuse an old card or another owner's card", async () => {
     const owner = await fixture();
     const first = await turn(owner, "杭州AI产品经理，月薪不低于20K人民币，最多3个");

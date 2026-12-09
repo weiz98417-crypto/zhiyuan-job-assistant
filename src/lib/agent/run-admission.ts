@@ -13,12 +13,13 @@ import {
   type AgentTaskRouteDecision,
   mapAgentTaskToMemoryTask,
   isDraftOnlyResumeIntent,
+  isInterviewRecordIntent,
 } from "@/lib/agent/task-routing";
 import type { ArtifactKind } from "@/lib/agent/task-journey";
 import { evaluateToolGovernance, getTaskContractPolicy, listToolNamesForTask } from "@/lib/agent/tool-governance";
 import type { AgentRunSnapshot, DurableRunInput } from "@/lib/agent/runtime/durable-agent-run";
 import type { IntentEnvelopeResolution } from "@/lib/agent/intent-envelope";
-import { deriveIntentConstraints, type IntentConstraints } from "@/lib/agent/intent-constraints";
+import { deriveIntentConstraints, mergeIntentConstraints, type IntentConstraints } from "@/lib/agent/intent-constraints";
 import { isZeroStartResumeRequest } from "@/lib/agent/resume-intent";
 import { inferJDResumeMatchingDirective } from "@/lib/agent/jd-resume-scope-intent";
 import { requestsReadOnlyOfferFacts } from "@/lib/agent/runtime/run-read-only-offer-facts";
@@ -174,7 +175,7 @@ export function admitAgentRun(input: AgentRunAdmissionInput): AgentRunAdmissionD
     envelopeAudit,
   });
   const intentConstraints = input.envelope?.kind === "resolved"
-    ? input.envelope.envelope.constraints
+    ? mergeIntentConstraints(input.envelope.envelope.constraints, deriveIntentConstraints(content))
     : deriveIntentConstraints(content);
   const writeCommand = detectExplicitWriteCommand(content);
   const commandAllowed = Boolean(writeCommand
@@ -195,9 +196,15 @@ export function admitAgentRun(input: AgentRunAdmissionInput): AgentRunAdmissionD
   // 零起点没有可编辑正文：纯采集阶段按 prepare 处理；若用户已明确要求生成/保存草稿则放行进入 resume_edit。
   const zeroStartResume = isZeroStartResumeRequest(content)
     && !/生成|初稿|草稿|开始写|成稿|保存|提交|批准|写入|导出/.test(content);
+  // N-14 复跑：真实面试反馈（“记到投递里/写进 #18 的面试记录”）常被路由成
+  // general_chat（只读），导致面试教练的写入工具不可用。这里确定性提升为
+  // interview_coaching，写入范围由该任务类型提供。
+  const interviewRecordIntent = isInterviewRecordIntent(content);
   const taskType = zeroStartResume && (boundedRoute.taskType === "resume_edit" || boundedRoute.taskType === "general_chat")
     ? "resume_query"
-    : boundedRoute.taskType;
+    : interviewRecordIntent && (boundedRoute.taskType === "general_chat" || boundedRoute.taskType === "offer_evaluation")
+      ? "interview_coaching"
+      : boundedRoute.taskType;
   if (!taskType) {
     return {
       kind: "reject",
@@ -231,7 +238,7 @@ export function admitAgentRun(input: AgentRunAdmissionInput): AgentRunAdmissionD
           auditSummary: `command:${writeCommand.kind}`,
         },
       })
-    : createServerOwnedContract(taskType, content, boundedRoute, input.entryHints?.journeyArtifacts, input.envelope?.envelope.constraints);
+    : createServerOwnedContract(taskType, content, boundedRoute, input.entryHints?.journeyArtifacts, intentConstraints);
   const primaryGoal = taskLabelZh(taskType);
   const constraints = boundedRoute.requiresClarification
     ? ["clarification_required"]
@@ -394,6 +401,8 @@ export function constrainTaskContract(contract: AgentTaskContract, constraints: 
       ? { approvalWriteDomains: [...new Set([...(previous?.approvalWriteDomains || []), ...(constraints.approvalWriteDomains || [])])] } : {}),
     ...((previous?.forbiddenWriteDomains?.length || constraints.forbiddenWriteDomains?.length)
       ? { forbiddenWriteDomains: [...new Set([...(previous?.forbiddenWriteDomains || []), ...(constraints.forbiddenWriteDomains || [])])] } : {}),
+    ...((previous?.profileFieldWriteBans?.length || constraints.profileFieldWriteBans?.length)
+      ? { profileFieldWriteBans: [...new Set([...(previous?.profileFieldWriteBans || []), ...(constraints.profileFieldWriteBans || [])])] } : {}),
   };
   if (!previous && combined.writePolicy === "allowed"
     && !combined.noProfileWrite && !combined.noResumeWrite && !combined.noReferenceResumeWrite

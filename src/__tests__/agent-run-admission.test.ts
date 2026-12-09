@@ -163,4 +163,14 @@ describe("Agent Run Admission", () => {
     expect(decision.contract?.requiresUserApproval).toBe(false);
     expect(decision.contract?.successCriteria).toEqual(["draft generated", "draft read-back verification passes"]);
   });
+
+  it("routes real interview feedback to interview_coaching with application write scope (N-14)", () => {
+    const decision = admitAgentRun({ conversationId: 616, input: {
+      content: "面试日期就记 2026-12-23 15:00；一面已通过，二面待进行；不要改 #18 的 offer 状态，帮我写进 #18 的面试记录。",
+    } });
+    expect(decision.taskType).toBe("interview_coaching");
+    expect(decision.contract?.writeScope).toContain("application");
+    expect(evaluateToolGovernance({ toolName: "save_application_interview", taskContract: decision.contract, agentId: "interview" }))
+      .toMatchObject({ allowed: true });
+  });
 });

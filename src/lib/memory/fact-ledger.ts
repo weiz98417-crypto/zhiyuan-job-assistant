@@ -432,11 +432,15 @@ export async function recordFact(
     );
     if (prior.rowCount) {
       const receipt = prior.rows[0];
-      if (prior.rowCount !== 1 || !receipt.same_fact || receipt.agent_id !== options.agentId) {
+      if (prior.rowCount > 1 || receipt.agent_id !== options.agentId) {
         throw new Error("Memory episode was reused with a different or inactive fact");
       }
-      await assertFactReadableForPrincipal(principal, candidate.partition, options.agentId!, options.client);
-      return [{ factId: Number(receipt.result_fact_id), decision: receipt.decision as FactDecision, decisionId: Number(receipt.id) }];
+      if (receipt.same_fact) {
+        await assertFactReadableForPrincipal(principal, candidate.partition, options.agentId!, options.client);
+        return [{ factId: Number(receipt.result_fact_id), decision: receipt.decision as FactDecision, decisionId: Number(receipt.id) }];
+      }
+      // 同一 episode 的事实已被撤回/失效：允许重新记录。否则“撤回后又保存”
+      // 会被判死（N-04 复跑发现）。
     }
     // Conflict resolution must see retained rows hidden by erasure governance.
     // Hiding them here would attempt ADD against the open-fact unique index.

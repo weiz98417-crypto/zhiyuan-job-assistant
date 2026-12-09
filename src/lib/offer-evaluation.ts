@@ -458,10 +458,14 @@ function detectDealBreakerConflicts(snapshot: OfferSnapshot, dealBreakers: reado
   for (const raw of dealBreakers) {
     const breaker = String(raw || "").trim();
     if (!breaker) continue;
-    if (/(?:996|大小周|单休|每周六)/.test(breaker)) {
-      const hit = snapshot.overtimePolicy === "intense"
-        || /(?:大小周|单休|每周六)/.test(breaker) && ["common", "intense"].includes(snapshot.overtimePolicy || "");
-      if (hit) conflicts.push({ breaker, reason: `工作制为 ${snapshot.overtimePolicy}` });
+    // 996 与 大小周 是不同工作制：Offer 只写大小周时，不能把用户的 996 底线
+    // 也算作命中（N-18）。单独判断，不用同一个正则兜底。
+    if (/(?:996|007)/.test(breaker)) {
+      if (snapshot.overtimePolicy === "intense") conflicts.push({ breaker, reason: "工作制为 996/007" });
+    } else if (/(?:大小周|单休|每周六)/.test(breaker)) {
+      if (["common", "intense"].includes(snapshot.overtimePolicy || "")) {
+        conflicts.push({ breaker, reason: `工作制为 ${snapshot.overtimePolicy}` });
+      }
     }
     if (/(?:外包|劳务派遣|派遣)/.test(breaker) && snapshot.employmentForm && snapshot.employmentForm !== "direct_hire") {
       conflicts.push({ breaker, reason: `雇佣形式为 ${snapshot.employmentForm}` });

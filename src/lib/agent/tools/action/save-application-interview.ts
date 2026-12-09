@@ -67,12 +67,14 @@ async function handler(params: Record<string, unknown>, context?: ToolExecutionC
       })
       .join("；");
 
+    // N-14：回执要明确备注是否真的写入，否则模型会凭猜测说“notes 没写进去”。
+    const noteHint = notes ? `，本轮备注已写入（${notes.length} 字）` : "";
     return {
       success: true,
       data: result,
       rawData: result,
       errorCategory: "ok",
-      llmSummary: `已真实保存并回读投递 #${resolved.id}（${String(app.company || "")} - ${String(app.role || "")}）的第 ${round} 轮面试安排（面试记录 ID ${result.entity.id}，时间 ${scheduledAt}，当前状态 ${String(app.status || "")}）。当前全部已保存轮次（共 ${interviews.length} 轮）：${roundSummary}。本轮写入已完成并读回校验，不要重复保存同一轮次。`,
+      llmSummary: `已真实保存并回读投递 #${resolved.id}（${String(app.company || "")} - ${String(app.role || "")}）的第 ${round} 轮面试安排（面试记录 ID ${result.entity.id}，时间 ${scheduledAt}${noteHint}，当前状态 ${String(app.status || "")}）。当前全部已保存轮次（共 ${interviews.length} 轮）：${roundSummary}。本轮写入已完成并读回校验，不要重复保存同一轮次。`,
       uiPayload: {
         type: "application_status_updated",
         readBackVerified: true,

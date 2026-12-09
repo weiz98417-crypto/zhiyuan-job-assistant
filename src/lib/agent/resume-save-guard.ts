@@ -248,6 +248,7 @@ export function buildResumeEditProposalActionPlan(messages: ResumeSaveGuardMessa
       || (Boolean(explicitId) && /(?:废弃|丢弃|删除提案|作废|discard)/i.test(commandText))
       ? "discard"
       : PROPOSAL_APPLY_RE.test(commandText)
+        || /^(?:请|帮我|直接|确认|批准|同意|通过|提交|就|然后|[，,\s])*(?:提交|批准|确认|同意|通过|应用)?(?:审批|批准)?(?:并|后)?(?:应用|保存|写入|采用)/i.test(userText)
         || (Boolean(explicitId) && /(?:正式)?(?:应用|批准|确认|保存|写入|采用|执行|apply)/i.test(commandText))
         ? "apply"
         : null;

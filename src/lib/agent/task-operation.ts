@@ -17,7 +17,9 @@ export interface TaskOperationPlan {
 const TASK_WRITE_DOMAINS: Record<AgentTaskType, TaskWriteDomain[]> = {
   general_chat: [], career_positioning_guidance: [], resume_query: [], resume_diagnosis: [],
   resume_edit: ["resume_proposal", "resume"], jd_evaluation: ["report"], offer_evaluation: ["report"],
-  interview_coaching: ["interview_session"], profile_update: ["profile"],
+  // N-14: 面试教练要能把真实面试反馈写回投递/面试记录，因此允许 application 写入范围；
+  // 具体工具仍受 agent toolNames 与治理白名单限制。
+  interview_coaching: ["interview_session", "application"], profile_update: ["profile"],
   reference_resume_save: ["reference_resume"], file_export: ["file"], job_search: ["job_search"], job_digest: [],
 };
 

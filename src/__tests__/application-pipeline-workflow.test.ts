@@ -84,6 +84,71 @@ describe("application Pipeline evals - baseline", () => {
     expect(updated.event).toMatchObject({ event_type: "status_changed", from_status: "evaluated", to_status: "applied" });
   });
 
+  it("updates notes even when the status does not change (F-10)", async () => {
+    const tracked = await workflow!.trackApplication({ company: "Note Co", role: "PM", status: "offer", notes: "旧备注" }, TEST_USER_ID);
+    const updated = await workflow!.updateApplicationStatus({
+      id: tracked.data!.id,
+      status: "offer",
+      appendNote: "2026-12-09 已接受 Offer（补备注）",
+      source: "agent_chat",
+    }, TEST_USER_ID);
+
+    expect(updated).toMatchObject({ success: true });
+    expect(updated.data).toMatchObject({ id: tracked.data!.id, status: "offer" });
+    expect(updated.data!.notes).toContain("旧备注");
+    expect(updated.data!.notes).toContain("2026-12-09 已接受 Offer（补备注）");
+    expect(updated.event).toMatchObject({ event_type: "updated", from_status: "offer", to_status: "offer" });
+
+    // 相同追加再写一次仍是幂等，不新增事件。
+    const again = await workflow!.updateApplicationStatus({ id: tracked.data!.id, status: "offer", appendNote: "2026-12-09 已接受 Offer（补备注）" }, TEST_USER_ID);
+    expect(again.event).toBeUndefined();
+    expect(again.data!.notes).toContain("旧备注");
+    expect(again.data!.notes).toContain("2026-12-09 已接受 Offer（补备注）");
+  });
+
+  it("N-15 merges an Offer-accept shorthand into the existing application instead of creating a duplicate", async () => {
+    const tracked = await workflow!.trackApplication({
+      company: "星澜网络科技有限公司",
+      role: "电商数据分析师",
+      jdId: 11,
+      status: "applied",
+    }, TEST_USER_ID);
+
+    const accepted = await workflow!.trackApplication({
+      company: "星澜",
+      role: "数据分析师",
+      status: "offer",
+      notes: "已接受 Offer",
+    }, TEST_USER_ID);
+
+    expect(accepted).toMatchObject({ success: true, created: false, updated: true });
+    expect(accepted.data).toMatchObject({ id: tracked.data!.id, status: "offer", jd_id: 11 });
+    const rows = await dataRepositories!.getDataRepositories().applications.list({}, TEST_USER_ID);
+    expect(rows).toHaveLength(1);
+    expect(accepted.event).toMatchObject({ event_type: "updated", to_status: "offer" });
+  });
+
+  it("N-15 asks for clarification when several similar applications match", async () => {
+    // 直接落两行相似记录，避免 trackApplication 自身的合并逻辑把预置数据合成一条。
+    const applications = dataRepositories!.getDataRepositories().applications;
+    for (const [company, role] of [["星澜", "数据分析师"], ["星澜网络科技有限公司", "电商数据分析师"]]) {
+      await applications.upsert({ num: 0, date: "2026-12-09", company, role, score: 0, status: "applied",
+        pdf_generated: 0, report_path: "", notes: "", jd_id: null, metadata_json: "{}" }, TEST_USER_ID);
+    }
+
+    const ambiguous = await workflow!.trackApplication({ company: "星澜网络科技", role: "数据分析师", status: "offer" }, TEST_USER_ID);
+    expect(ambiguous).toMatchObject({ success: false, ambiguous: true, errorCategory: "need_user_input" });
+    const rows = await applications.list({}, TEST_USER_ID);
+    expect(rows).toHaveLength(2);
+  });
+
+  it("N-15 does not merge a different company that only contains the short name", async () => {
+    await workflow!.trackApplication({ company: "Concurrent identity", role: "PM" }, TEST_USER_ID);
+    const created = await workflow!.trackApplication({ company: "Identity", role: "PM", status: "interview" }, TEST_USER_ID);
+    expect(created).toMatchObject({ success: true, created: true });
+    expect(created.data).toMatchObject({ company: "Identity", status: "interview" });
+  });
+
   it("B3 team insights separates current distribution from event-backed history and independent business counts", async () => {
     await workflow!.trackApplication({ company: "Acme AI", role: "AI PM", score: 88 }, TEST_USER_ID);
     await workflow!.trackApplication({ company: "Data Harbor", role: "Data PM", score: 72 }, TEST_USER_ID);

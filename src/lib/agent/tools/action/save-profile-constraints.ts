@@ -30,6 +30,25 @@ interface ParsedConstraints {
   excluded: string[];
 }
 
+/**
+ * N-04：从纠正句里抽出要撤回的排除项，例如
+ * “撤回误记的排除项‘当前薪资’”。没有明确指向排除项时不处理，避免误删。
+ */
+function extractRetractedDealBreakers(text: string): string[] {
+  const values = new Set<string>();
+  const sentences = text.split(/[。；;\n]/).filter((sentence) => (
+    /(撤回|撤销|作废|删除|去掉)/.test(sentence) && /(排除项|排除条件|底线)/.test(sentence)
+  ));
+  for (const sentence of sentences) {
+    for (const match of sentence.matchAll(/[“"'「『]([^”"'」』]+)[”"'」』]/g)) {
+      if (match[1].trim()) values.add(match[1].trim());
+    }
+    const plain = sentence.match(/(?:排除项|排除条件)\s*(?:[“"'「『][^”"'」』]+[”"'」』]|([^\s，,。；;]+))/);
+    if (plain?.[1]?.trim()) values.add(plain[1].trim());
+  }
+  return Array.from(values);
+}
+
 function parseConstraints(text: string): ParsedConstraints {
   const conditions = extractJobDiscoveryConditions(text);
   const excluded = keywordList(conditions.excludeKeywords)
@@ -102,6 +121,46 @@ async function handler(params: Record<string, unknown>, context?: ToolExecutionC
   }
   if (!currentText.trim()) {
     return { success: false, data: null, error: "没有找到包含求职底线的当前用户原文", errorCategory: "need_user_input", recoverable: false };
+  }
+  // N-04：撤回误记的排除项必须真的删除，不能再从上一轮原文里把它重新加回来。
+  const retractedBreakers = extractRetractedDealBreakers(currentText);
+  if (retractedBreakers.length) {
+    const denied: ToolResult = {
+      success: false, data: null,
+      error: "当前会话不允许写入画像，未删除任何内容",
+      errorCategory: "policy_denied", recoverable: false,
+    };
+    try {
+      const result = await withAgentPersonalWrite(
+        context.principal.userId,
+        "profile",
+        () => recordProfileFacts(context.principal, {
+          conversationId: context.conversationId!,
+          facts: [],
+          retractDetails: retractedBreakers.map((value) => ({ field: "deal_breaker", value })),
+          scope: "profile",
+        }),
+        () => null,
+      );
+      if (!result) return denied;
+      const retracted = result.retracted;
+      const summary = retracted.length
+        ? `已撤回排除项：${retractedBreakers.join("、")}；没有新增排除项。`
+        : `没有找到要撤回的排除项：${retractedBreakers.join("、")}；未改动其他底线。`;
+      return {
+        success: true,
+        data: { done: true, readBackVerified: true, summary, retracted, retractedValues: retractedBreakers },
+        llmSummary: summary,
+        uiPayload: { type: "profile_constraints_saved", readBackVerified: true, retracted, summary },
+      };
+    } catch (error) {
+      return {
+        success: false, data: null,
+        error: error instanceof Error ? error.message : String(error),
+        errorCategory: error instanceof ProfileFactError ? error.category : "permanent",
+        recoverable: error instanceof ProfileFactError && error.category === "need_user_input",
+      };
+    }
   }
   let sourceQuote = currentText.trim();
   // “撤销/撤回刚才误记的某条”是纠错指令，不是新的排除项；引号里的旧词也不能当条件。

@@ -51,22 +51,32 @@ export function findJDEvaluationContradictions(report: EvidenceCheckedReport, cv
     ...(report.skillGaps || []).map((item) => `${item.skill} ${item.importance} ${item.substitution}`),
     ...(report.differentiationTips || []).map((item) => `${item.resumeWeakness} ${item.tip}`),
     report.levelMatch?.note || "",
-  ].flatMap(clauses).filter((clause) => !/^(?:JD|岗位|职位|任职|该职位|该岗位|the role|job description).{0,15}(?:要求|需要|requires?)/i.test(clause))
+  ].flatMap((text) => clauses(stripRequirementTableCells(text))).filter((clause) => !/^(?:JD|岗位|职位|任职|该职位|该岗位|the role|job description).{0,15}(?:要求|需要|requires?)/i.test(clause))
     .filter((clause) => !/^(?:不代表|不等于|不能(?:据此)?(?:断言|认定)|(?:不要|不得|不应|不能)(?:把|将|写|称|说))/.test(clause))
+    // “Python 熟练度？→ 如实说明使用场景”是给用户的核对/准备建议，不是本人能力主张。
+    .filter((clause) => !/[？?]\s*(?:→|->)/.test(clause))
     .filter((clause) => !restatesJd(clause));
   const terms = new Set(["SQL", "Python", "React", ...(source.match(/[A-Za-z][A-Za-z0-9+#.]{1,25}/g) || [])]);
   const errors = new Set<string>(marketErrors);
-  // CVs often write a shared verdict after a list: "Python / R / 机器学习：不会".
-  // The per-term regex cannot see across the list separators, so treat a negative
-  // verdict on the whole line as applying to every term named before the colon.
+  // CVs often write a shared verdict after a list: "Python / R / 机器学习：不会"
+  // or "Python / R / 机器学习未学习" (no colon). The per-term regex cannot see
+  // across the list separators, so treat a negative verdict as applying to every
+  // term named in the list.
   const isListSharedAbsence = (clause: string, term: string): boolean => {
-    const separator = clause.search(/[：:]/);
-    if (separator < 0) return false;
-    const list = clause.slice(0, separator);
-    const verdict = clause.slice(separator + 1);
-    if (!/(?:不会|没学过|未学过|零经验|没有经验|不具备|未掌握)/.test(verdict)) return false;
     const escaped = term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    return new RegExp(`(?<![a-z0-9])${escaped}(?![a-z0-9])`, "i").test(list);
+    const mention = new RegExp(`(?<![a-z0-9])${escaped}(?![a-z0-9])`, "i");
+    const verdictPattern = /(?:不会|没学过|未学过|未学习|未接触|零基础|零经验|没有经验|不具备|未掌握|尚未掌握)/;
+    const separator = clause.search(/[：:]/);
+    if (separator >= 0) {
+      if (!verdictPattern.test(clause.slice(separator + 1))) return false;
+      return mention.test(clause.slice(0, separator));
+    }
+    const trailing = clause.match(/^(.*?)(?:不会|没学过|未学过|未学习|未接触|零基础|零经验|没有经验|不具备|未掌握|尚未掌握)$/);
+    if (!trailing) return false;
+    // 无冒号时必须真的是并列列表，避免把“我不会 SQL 但会用 Excel”的外层否定
+    // 套到列表里所有工具上。
+    if (!/[\/／、,，]|和|及/.test(trailing[1])) return false;
+    return mention.test(trailing[1]);
   };
   for (const term of terms) {
     const escaped = term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -77,8 +87,10 @@ export function findJDEvaluationContradictions(report: EvidenceCheckedReport, cv
     const sourceForTerm = sourceLines.join("\n");
     const sourceLine = sourceForTerm;
     const sourceMastery = /(?:精通|熟练|擅长|掌握|会使用|proficient|expert|skilled|familiar)/i.test(sourceForTerm);
-    const absence = new RegExp(`(?:没有|无|缺乏|缺少|不会|不具备|未掌握|尚未掌握|不掌握)\\s*(?:任何|基本的?|相关的?|使用)?\\s*${escaped}|${escaped}\\s*(?:技能|能力|经验|基础)?\\s*(?:缺失|缺乏|缺少|不会|未掌握|尚未掌握|不具备|没有)|\\b(?:lacks?|no|without|missing|cannot use|does not know)\\s+${escaped}\\b`, "i");
-    const hardAbsence = new RegExp(`(?:不会|不具备|未掌握|尚未掌握|不掌握|没有(?:使用|掌握|接触)?过)\\s*(?:任何|基本的?|相关的?|使用)?\\s*${escaped}|${escaped}\\s*(?:技能|能力|经验|基础)?\\s*(?:不会|未掌握|尚未掌握|不具备)|\\b(?:cannot use|does not know|lacks?)\\s+${escaped}\\b`, "i");
+    // N-28：CV 写“Python 未学习”是对本人状态的明确陈述，与“不会/没学过”同级；
+    // 只把它当“关键词出现过”会让事实门反过来要求把真实缺口说成已具备。
+    const absence = new RegExp(`(?:没有|无|缺乏|缺少|不会|不具备|未掌握|尚未掌握|不掌握|未学习|没学过|未学过|未接触|零基础|未使用过)\\s*(?:任何|基本的?|相关的?|使用)?\\s*${escaped}|${escaped}\\s*(?:技能|能力|经验|基础)?\\s*(?:缺失|缺乏|缺少|不会|未掌握|尚未掌握|不具备|没有|未学习|没学过|未学过)|\\b(?:lacks?|no|without|missing|cannot use|does not know)\\s+${escaped}\\b`, "i");
+    const hardAbsence = new RegExp(`(?:不会|不具备|未掌握|尚未掌握|不掌握|未学习|没学过|未学过|未接触|零基础|没有(?:使用|掌握|接触|学习)?过)\\s*(?:任何|基本的?|相关的?|使用)?\\s*${escaped}|${escaped}\\s*(?:技能|能力|经验|基础)?\\s*(?:不会|未掌握|尚未掌握|不具备|未学习|没学过|未学过)|\\b(?:cannot use|does not know|lacks?)\\s+${escaped}\\b`, "i");
     const documentAbsence = new RegExp(`未(?:提及|体现|记载|提供|展示|出现).{0,6}${escaped}|${escaped}\\s*(?:技能|能力|经验)?\\s*未(?:提及|体现|记载|提供|出现)|${escaped}\\s*:\\s*(?:missing|absent)`, "i");
     const mastery = new RegExp(`(?:精通|熟练掌握|熟练使用|擅长|掌握|会使用|proficient in|expert in|skilled in|knows)\\s*${escaped}|${escaped}\\s*(?:技能|能力)?\\s*(?:精通|熟练|娴熟|已掌握|proficient|expert)|(?:具备|拥有|丰富).{0,8}${escaped}.{0,8}(?:经验|能力)|${escaped}.{0,8}(?:经验丰富|开发经验|使用经验)`, "i");
     const explicitlyAbsent = absence.test(sourceLine) || isListSharedAbsence(sourceLine, term);
@@ -94,7 +106,8 @@ export function findJDEvaluationContradictions(report: EvidenceCheckedReport, cv
         errors.add(`${term}：不得把未知、学习中或明确不会升级成掌握。`);
       }
     }
-    if (sourceLines.length && report.keywordCoverage?.items.some((item) => item.keyword.toLowerCase() === term.toLowerCase()
+    // 关键词出现过不等于具备：CV 明确写“未学习/不会”时，标 missing 是正确的。
+    if (sourceLines.length && !explicitlyAbsent && report.keywordCoverage?.items.some((item) => item.keyword.toLowerCase() === term.toLowerCase()
       && /missing|absent|缺失|未提及|未记载/i.test(item.status))) errors.add(`${term}：关键词已经出现在指定简历中，不能标为缺失。`);
     if (sourceLines.length && !explicitlyAbsent && !/在学|学习|入门|learning/i.test(sourceLine)
       && report.skillGaps?.some((gap) => gap.skill.toLowerCase() === term.toLowerCase()
@@ -129,8 +142,24 @@ export function findJDEvaluationContradictions(report: EvidenceCheckedReport, cv
   return [...errors];
 }
 
+/**
+ * 评估报告常用两列表格“JD 要求 | 你的情况”。要求列是 JD 引文，不是候选人主张；
+ * 只保留候选人列再进入事实核对，避免把“熟练使用 Python”读成本人已掌握。
+ */
+function stripRequirementTableCells(text: string): string {
+  return text.split("\n").map((line) => {
+    if (!line.includes("|")) return line;
+    const cells = line.split("|").map((cell) => cell.trim()).filter(Boolean);
+    if (cells.length < 2) return line;
+    if (!/(?:熟练|精通|熟悉|掌握|会使用|要求|负责|至少|年以上|experience|proficient)/i.test(cells[0])) return line;
+    return cells.slice(1).join("；");
+  }).join("\n");
+}
+
 function clauses(text: string): string[] {
-  return text.split(/[，,。；;\n]/).map((clause) => clause.trim()).filter(Boolean);
+  // Markdown 表格一行常把“JD 要求 | 候选人情况”并排放；按单元格切开后，
+  // 要求列能被 restatesJd 识别，不会再被当成候选人能力主张。
+  return text.split(/[，,。；;\n|]/).map((clause) => clause.trim()).filter(Boolean);
 }
 
 function normalizeClause(text: string): string {

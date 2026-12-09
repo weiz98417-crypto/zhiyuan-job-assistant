@@ -160,6 +160,27 @@ export class PostgresToolAttemptStore implements ToolAttemptStore {
       return result.rows.map(normalizeAttempt);
     });
   }
+
+  /** N-23：用户放弃的写操作标记在 result_json.data.abandonedRetry，重启后据此阻止原样重跑。 */
+  async listAbandonedAttempts(
+    principal: { userId: string },
+    runId: string,
+  ): Promise<ToolAttemptRecord[]> {
+    return this.withClient(async (client) => {
+      const result = await client.query(`
+        SELECT attempt.*
+        FROM agent_tool_attempts attempt
+        JOIN agent_runs run ON run.id = attempt.run_id
+        WHERE attempt.run_id = $1
+          AND run.user_id = $2
+          AND attempt.status = 'failed'
+          AND attempt.effect_state = 'unknown'
+          AND attempt.result_json->'data'->>'abandonedRetry' = 'true'
+        ORDER BY attempt.attempt_sequence ASC
+      `, [runId, principal.userId]);
+      return result.rows.map(normalizeAttempt);
+    });
+  }
 }
 
 async function assertRunOwnership(

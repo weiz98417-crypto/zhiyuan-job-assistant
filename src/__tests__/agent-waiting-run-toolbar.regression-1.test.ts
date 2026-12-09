@@ -15,4 +15,12 @@ describe("waiting_user run toolbar regression", () => {
     expect(source).toContain('等待你的回复');
     expect(source).toContain('任务已暂停');
   });
+
+  it("does not offer pause/cancel controls while waiting for the user (N-05)", () => {
+    const source = readFileSync(path.join(process.cwd(), "src/components/agent/AgentRunToolbar.tsx"), "utf8");
+    const waitingBranch = source.slice(source.indexOf('status === "waiting_user" ?'), source.indexOf(") : cancelRequested ?"));
+    expect(waitingBranch).toContain("取消运行");
+    expect(waitingBranch).not.toContain("暂停运行");
+    expect(waitingBranch).not.toContain("恢复运行");
+  });
 });

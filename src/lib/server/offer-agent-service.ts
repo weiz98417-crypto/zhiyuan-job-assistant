@@ -464,10 +464,13 @@ function defaultAdapters(): OfferAgentAdapters {
 }
 
 function parseOvertimePolicy(text: string, explicitValue: unknown): OfferSnapshot["overtimePolicy"] {
+  // 文案优先于模型近似值：Offer 只写大小周时，不能因为模型传了 intense
+  // 就把用户的 996 底线也算成命中（N-18）。
+  if (/(?:^|[^不无没])(?:996|007)/.test(text)) return "intense";
+  if (/大小周|单休|每周六/.test(text)) return "common";
   if (typeof explicitValue === "string" && ["none", "occasional", "common", "intense"].includes(explicitValue)) {
     return explicitValue as OfferSnapshot["overtimePolicy"];
   }
-  if (/大小周|996|高强度/.test(text)) return "intense";
   if (/(?:双休|周末双休|不加班)/.test(text) && !/不(?:确定|明确)是否双休/.test(text)) return "none";
   return "unknown";
 }

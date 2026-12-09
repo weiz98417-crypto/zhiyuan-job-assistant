@@ -115,6 +115,13 @@ SQL / 数据分析
     ])).toEqual({ action: "rollback", proposalId: "rep_refresh_2" });
   });
 
+  it("accepts the card button wording “提交审批并应用” as an apply action", () => {
+    expect(buildResumeEditProposalActionPlan([
+      { role: "tool", content: "已生成简历修改提案 rep_refresh_3（projects），保存前需要你确认。" },
+      { role: "user", content: "提交审批并应用" },
+    ])).toEqual({ action: "apply", proposalId: "rep_refresh_3" });
+  });
+
   it("accepts a single work-internal project shorter than the old 80-char threshold", () => {
     const content = "2022 年会员复购分析：本人负责取数和图表，项目负责人是数据主管李敏。";
 

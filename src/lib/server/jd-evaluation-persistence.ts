@@ -288,8 +288,18 @@ async function persistPostgresTransaction(
        ORDER BY created_at DESC LIMIT 1`,
       [input.userId, rows.jd.company, rows.jd.role, rows.jd.body],
     );
-    if (existingJd.rows[0]?.id) {
-      jdId = Number(existingJd.rows[0].id);
+    // N-27：save_jd 与评估对同一段 JD 的正文可能有几字差异（头部/空白），
+    // 精确 body 匹配不到就再按公司+岗位找“未关联报告且正文互相包含”的唯一候选，
+    // 复用而不是新建第二条同名 JD。
+    const fuzzyCandidate = !existingJd.rows[0]?.id ? (await client.query(
+      `SELECT id, body FROM jds
+       WHERE user_id = $1 AND company = $2 AND role = $3 AND report_id IS NULL
+       ORDER BY created_at DESC LIMIT 5`,
+      [input.userId, rows.jd.company, rows.jd.role],
+    )).rows.filter((row: { body?: string }) => bodiesLikelyEqual(String(row.body || ""), rows.jd!.body)) : [];
+    const reusableJdId = existingJd.rows[0]?.id || (fuzzyCandidate.length === 1 ? fuzzyCandidate[0].id : undefined);
+    if (reusableJdId) {
+      jdId = Number(reusableJdId);
       await client.query(
         `UPDATE jds SET report_id = $1, keywords_json = $2::jsonb WHERE id = $3 AND user_id = $4`,
         [rows.jd.report_id ?? null, rows.jd.keywords_json, jdId, input.userId],
@@ -456,4 +466,42 @@ function sortJson(value: JsonLike): JsonLike {
     }, {});
   }
   return value;
+}
+
+/** 同一条 JD 在 save_jd 与评估路径上可能只差头部/空白；互相包含视为同一段正文。 */
+export function bodiesLikelyEqual(a: string, b: string): boolean {
+  const normalize = (value: string) => value
+    .replace(/(?:公司|岗位|招聘岗位|职位|工作地点|地点)\s*[:：]/g, "")
+    .replace(/\s+/g, "").trim();
+  const left = normalize(a);
+  const right = normalize(b);
+  if (!left || !right) return false;
+  if (left === right) return true;
+  const shorter = left.length <= right.length ? left : right;
+  const longer = shorter === left ? right : left;
+  if (shorter.length >= 20 && longer.includes(shorter)) return true;
+  // 同一 JD 的措辞可能差一两个字（“熟练 SQL” vs “熟练使用 SQL”），
+  // 用小编辑距离判定，而不是要求完全包含。
+  const length = Math.max(left.length, right.length);
+  if (length < 20) return false;
+  return editDistance(left, right) <= Math.max(4, Math.floor(length * 0.08));
+}
+
+function editDistance(a: string, b: string): number {
+  if (a === b) return 0;
+  if (!a.length) return b.length;
+  if (!b.length) return a.length;
+  let previous = Array.from({ length: b.length + 1 }, (_, index) => index);
+  for (let i = 1; i <= a.length; i += 1) {
+    const current = [i];
+    for (let j = 1; j <= b.length; j += 1) {
+      current[j] = Math.min(
+        previous[j] + 1,
+        current[j - 1] + 1,
+        previous[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1),
+      );
+    }
+    previous = current;
+  }
+  return previous[b.length];
 }

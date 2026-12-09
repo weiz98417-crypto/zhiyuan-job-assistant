@@ -7,6 +7,7 @@ export type ExplicitWriteCommandKind =
   | "track_application"
   | "update_application_status"
   | "manage_application_lifecycle"
+  | "application_note"
   | "save_jd"
   | "save_profile"
   | "save_reference_resume";
@@ -75,6 +76,21 @@ export function detectExplicitWriteCommand(text: string): ExplicitWriteCommand |
       toolName: hasDeterministicIdentity ? "track_application" : "",
       writeScope: ["application"],
       args: hasDeterministicIdentity ? args : {},
+    };
+  }
+
+  // F-10：普通对话里的轻量投递写入（加备注/建提醒）不应被 general_chat 的
+  // read_only 策略挡死。命令只授权 application 写入范围，不冻结具体工具。
+  const applicationNote = /(?:给|为|把|在)?\s*#?\d{1,6}\s*(?:这条|这个)?(?:投递|申请)?[^。；;\n]{0,10}(?:加|写|更新|记录|补充)[^。；;\n]{0,6}(?:备注|note)/i.test(source)
+    || (/(?:加|建|创建|设|记)[^。；;\n]{0,6}(?:提醒|reminder)/i.test(source)
+      && /(?:投递|面试|跟进|application|#\d+)/i.test(source));
+  if (applicationNote) {
+    return {
+      kind: "application_note",
+      taskType: "general_chat",
+      toolName: "",
+      writeScope: ["application"],
+      args: {},
     };
   }
 
@@ -150,6 +166,11 @@ function isSaveJdOnlyIntent(source: string): boolean {
     || /(?:不要|不|先不|暂不)\s*(?:评估|分析)[^。；]{0,20}(?:只|先|仅)?\s*(?:保存|存|入库)/.test(source)
     || /(?:保存|存|放入|加入|录入)(?:到|进|入)\s*JD\s*库/i.test(source);
   if (!saveOnly) return false;
+  // N-12: 只要同一句还要求评估/分析，就不能把任务窄化成“只保存”。
+  // “先不评估，只保存”仍然算保存，因为评估被明确否定。
+  const asksEvaluation = /(?:评估|分析|打分|评分|匹配度|给.{0,4}结论)/.test(source);
+  const negatesEvaluation = /(?:不要|不|无需|不用|先不|暂不|别)\s*(?:做|进行|先)?\s*(?:评估|分析|打分|评分)/.test(source);
+  if (asksEvaluation && !negatesEvaluation) return false;
   // "保存并评估" is not a save-only request.
   return !/(?:保存|存|入库)[^。；]{0,12}(?:并|然后|再|同时)\s*(?:评估|分析)/.test(source);
 }

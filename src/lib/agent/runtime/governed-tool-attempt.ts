@@ -81,6 +81,26 @@ export interface ToolAttemptStore {
     principal: ExecutionPrincipal,
     runId: string,
   ): Promise<ToolAttemptRecord[]>;
+  /**
+   * N-23：用户选择“放弃并继续”后，同一工具+参数不能再被原样重跑。
+   * 该记录必须落库，否则 worker 重启后进程内集合丢失，恢复时会重跑已放弃的写操作。
+   */
+  listAbandonedAttempts?(
+    principal: ExecutionPrincipal,
+    runId: string,
+  ): Promise<ToolAttemptRecord[]>;
+}
+
+const ABANDONED_RETRY_MARKER = "abandonedRetry";
+
+function abandonedRetryKey(runId: string, toolName: string, argsHash: string): string {
+  return `${runId}:${toolName}:${argsHash}`;
+}
+
+function isAbandonedRetryResult(result: ToolResult | null | undefined): boolean {
+  const data = result?.data;
+  return Boolean(data && typeof data === "object" && !Array.isArray(data)
+    && (data as Record<string, unknown>)[ABANDONED_RETRY_MARKER] === true);
 }
 
 export type ToolAttemptRunOwnershipResolver = (
@@ -132,12 +152,34 @@ export interface ToolRunGateRuntime {
 }
 
 export class GovernedToolAttemptExecutor {
+  /** Per-run write generation: bumped after a successful write so read tools stop replaying pre-write snapshots. */
+  private readonly writeEpochs = new Map<string, number>();
+  /** N-23: attempts the user explicitly abandoned; do not re-dispatch them in this process. */
+  private readonly abandonedRetries = new Set<string>();
+  /** Runs whose persisted abandoned markers have been loaded; survives worker restarts via the store. */
+  private readonly abandonedRetriesLoaded = new Set<string>();
+
   constructor(
     private readonly registry: ToolRegistry,
     private readonly store: ToolAttemptStore,
     private readonly backgroundJobs?: AgentBackgroundJobService,
     private readonly gates?: ToolRunGateRuntime,
   ) {}
+
+  private noteWriteEffect(runId: string, capability: ToolCapability | null | undefined): void {
+    if (capability?.idempotency === "none") return;
+    this.writeEpochs.set(runId, (this.writeEpochs.get(runId) || 0) + 1);
+  }
+
+  /** N-23 持久化：把 attempt 里记录的“已放弃”标记加载进进程内集合，worker 重启后仍然生效。 */
+  private async ensureAbandonedRetriesLoaded(principal: ExecutionPrincipal, runId: string): Promise<void> {
+    if (this.abandonedRetriesLoaded.has(runId)) return;
+    const attempts = await this.store.listAbandonedAttempts?.(principal, runId) || [];
+    for (const attempt of attempts) {
+      this.abandonedRetries.add(abandonedRetryKey(runId, attempt.toolName, attempt.argsHash || hashToolInput(attempt.args || {})));
+    }
+    this.abandonedRetriesLoaded.add(runId);
+  }
 
   async reconcileOutstanding(input: {
     principal: ExecutionPrincipal;
@@ -182,14 +224,23 @@ export class GovernedToolAttemptExecutor {
       }, attempt);
       if (outcome.attempt.effectState === "unknown") {
         if (input.abandonUnknown) {
+          const abandonedResult: ToolResult = {
+            success: false,
+            data: { [ABANDONED_RETRY_MARKER]: true },
+            error: "用户选择放弃该操作并继续",
+            errorCategory: "permanent",
+            recoverable: false,
+          };
           await this.store.finishAttempt(attempt.id, {
             workerId: input.workerId,
             fencingToken: input.fencingToken,
             status: "failed",
             effectState: "unknown",
-            result: attempt.result,
+            result: abandonedResult,
             observation: unknownEffectObservation(attempt.toolName, attempt.id, "用户选择放弃该操作并继续"),
           });
+          // 恢复后不要再把被放弃的工具原样重跑一遍（N-23）；标记同时写进 attempt，重启后仍可加载。
+          this.abandonedRetries.add(abandonedRetryKey(input.runId, attempt.toolName, hashToolInput(attempt.args || {})));
           resolved += 1;
         } else {
           unresolved += 1;
@@ -207,10 +258,16 @@ export class GovernedToolAttemptExecutor {
     if (inheritedScope) input = { ...input, contextReadScope: intersectContextReadScopes(input.contextReadScope, inheritedScope) };
     const tool = this.registry.get(input.toolName);
     const argsHash = hashToolInput(input.args);
-    const legacyIdempotencyKey = input.idempotencyKey
-      || stableHash({ runId: input.runId, toolName: input.toolName, argsHash });
+    // N-16 写后读：只读工具在同一轮内重放旧结果会让“写后读”看到写前快照。
+    // 只读结果仍可复用（同一写入代际内），但本 Run 发生过成功写入后换 key，
+    // 保证后续读取拿到新数据。
+    const replayable = tool?.capability?.idempotency !== "none";
+    const readEpoch = replayable ? 0 : (this.writeEpochs.get(input.runId) || 0);
+    const legacyIdempotencyKey = replayable || readEpoch > 0
+      ? input.idempotencyKey || stableHash({ runId: input.runId, toolName: input.toolName, argsHash })
+      : undefined;
     const idempotencyKey = `tool:v2:${hashToolInput({ userId: input.principal.userId,
-      runId: input.runId, requestId: input.idempotencyKey || null, toolName: input.toolName, argsHash })}`;
+      runId: input.runId, requestId: input.idempotencyKey || null, toolName: input.toolName, argsHash })}${readEpoch > 0 ? `:e${readEpoch}` : ""}`;
     const begun = await this.store.beginAttempt({
       principal: input.principal,
       runId: input.runId,
@@ -246,6 +303,25 @@ export class GovernedToolAttemptExecutor {
         effectState: denied.effectState, result, observation,
       });
       return { attempt, runDirective: input.policyDenial?.errorCategory === "need_user_input" ? "wait_user" : "continue", observation };
+    }
+
+    const abandonedKey = abandonedRetryKey(input.runId, input.toolName, argsHash);
+    if (!this.abandonedRetries.has(abandonedKey)) await this.ensureAbandonedRetriesLoaded(input.principal, input.runId);
+    if (this.abandonedRetries.has(abandonedKey)) {
+      const result: ToolResult = {
+        success: false,
+        data: null,
+        error: "该操作已按你的选择放弃，本轮不再重试。请换一种方案，或如实说明这一步没有完成。",
+        errorCategory: "permanent",
+        recoverable: false,
+      };
+      const observation = governanceObservation(input.toolName, result.error!, begun.attempt.id);
+      const denied = { ...begun.attempt, status: "denied" as const, effectState: "not_dispatched" as const, result, observation };
+      const attempt = begun.replayed ? denied : await this.store.finishAttempt(begun.attempt.id, {
+        workerId: input.workerId, fencingToken: input.fencingToken, status: denied.status,
+        effectState: denied.effectState, result, observation,
+      });
+      return { attempt, runDirective: "continue", observation };
     }
 
     const userApprovalRequired = requiresUserWriteApproval(input.toolName, input.args, input.taskContract);
@@ -468,6 +544,7 @@ export class GovernedToolAttemptExecutor {
     const awaitsGoalAdmission = input.toolName === "transfer_to_agent"
       && result.errorCategory === "need_user_input" && result.uiPayload?.admissionRequired === true;
     const status: ToolAttemptStatus = awaitsGoalAdmission ? "waiting_user" : result.success ? "succeeded" : "failed";
+    if (result.success) this.noteWriteEffect(input.runId, tool?.capability);
     const attempt = await this.store.finishAttempt(begun.attempt.id, {
       workerId: input.workerId,
       fencingToken: input.fencingToken,
@@ -521,6 +598,7 @@ export class GovernedToolAttemptExecutor {
           result,
           observation: null,
         });
+        this.noteWriteEffect(input.runId, attemptRecord.capability);
         return { attempt, runDirective: "continue", observation: null };
       }
       if (reconciled.state === "not_executed") {
@@ -634,6 +712,7 @@ export class GovernedToolAttemptExecutor {
       result,
       observation,
     });
+    if (result.success) this.noteWriteEffect(input.runId, attempt.capability);
     return {
       attempt: finished,
       runDirective: result.success ? "continue" : "recover",
@@ -751,6 +830,15 @@ export class InMemoryToolAttemptStore implements ToolAttemptStore {
     return Array.from(this.attemptsById.values())
       .filter((attempt) => attempt.runId === runId && attempt.userId === principal.userId)
       .filter((attempt) => ["running", "reconciling"].includes(attempt.status) && attempt.effectState === "unknown")
+      .sort((left, right) => left.sequence - right.sequence)
+      .map(cloneAttempt);
+  }
+
+  async listAbandonedAttempts(principal: ExecutionPrincipal, runId: string): Promise<ToolAttemptRecord[]> {
+    return Array.from(this.attemptsById.values())
+      .filter((attempt) => attempt.runId === runId && attempt.userId === principal.userId)
+      .filter((attempt) => attempt.status === "failed" && attempt.effectState === "unknown"
+        && isAbandonedRetryResult(attempt.result))
       .sort((left, right) => left.sequence - right.sequence)
       .map(cloneAttempt);
   }

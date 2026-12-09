@@ -35,7 +35,22 @@ async function handler(params: Record<string, unknown>, context?: ToolExecutionC
   }
 }
 
+/** listEvents 按 newest-first 返回；取最近 N 条并显式给出总数，避免模型把截断当全量。 */
+export function latestApplicationEvents<T extends { id?: unknown }>(
+  events: readonly T[],
+  limit = 8,
+): { events: T[]; total: number; note?: string } {
+  const total = events.length;
+  const latest = events.slice(0, Math.max(0, limit));
+  return {
+    events: latest,
+    total,
+    ...(total > latest.length ? { note: `仅列出最近 ${latest.length} 条，共 ${total} 条` } : {}),
+  };
+}
+
 function applicationEvidenceSummary(ctx: Awaited<ReturnType<typeof getApplicationContext>>): string {
+  const latestEvents = latestApplicationEvents(ctx.events);
   const app = ctx.application!;
   const sources = (ctx.offerSources || []).slice(0, 3).map(({ offer, report }) => ({
     offerId: offer.id, applicationId: offer.application_id,
@@ -64,7 +79,10 @@ function applicationEvidenceSummary(ctx: Awaited<ReturnType<typeof getApplicatio
     offerSources: sources,
     limitations: [...(ctx.offerSources && !ctx.offerSources.length ? ["没有按 application_id 关联的 Offer；不按同公司名称猜测归属。"] : []),
       ...((ctx.offerSources?.length || 0) > sources.length ? ["Offer 来源超出展示预算，请按具体 Offer ID 继续核对。"] : [])],
-    events: ctx.events.slice(-8).map((event) => ({ id: event.id, type: event.event_type, note: bounded(event.note, 300), at: event.created_at })),
+    // 事件按 newest-first 返回；latestApplicationEvents 取头部并标注总数（N-16/N-26）。
+    events: latestEvents.events.map((event) => ({ id: event.id, type: event.event_type, note: bounded(event.note, 300), at: event.created_at })),
+    eventCount: latestEvents.total,
+    ...(latestEvents.note ? { eventsNote: latestEvents.note } : {}),
     jd: ctx.jd ? { id: ctx.jd.id, sourceUrl: ctx.jd.source_url, body: bounded(ctx.jd.body, 2_000) } : null,
     report: ctx.report ? { reportNum: ctx.report.report_num, blocks: bounded(ctx.report.blocks_json, 2_000) } : null,
   });

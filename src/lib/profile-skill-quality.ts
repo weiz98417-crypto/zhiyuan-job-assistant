@@ -434,6 +434,10 @@ export function normalizeDealBreaker(value: unknown, evidence: unknown = value):
   const direct = DEALBREAKER_DIRECT_TERMS.has(raw) || DEALBREAKER_DIRECT_TERMS.has(compactValue);
   const hasCareerKeyword = DEALBREAKER_CAREER_KEYWORDS.test(raw);
   const hasExplicitConstraint = DEALBREAKER_PREFIX_PATTERN.test(raw) || DEALBREAKER_PREFIX_PATTERN.test(evidenceText);
+  // 捕获整句（“不要先解、先问清楚再做”）时，“不要/不接受”只是句子前缀，不能因此
+  // 把后半句指令当成一个排除项。真正的并列排除项（“996、大小周”）自带职业关键词；
+  // 纯销售/纯取数这类短词走 save_profile_constraints 的“排除项=”逐项路径。
+  if (!direct && !hasCareerKeyword && /[，,。；;、]/.test(raw)) return null;
 
   if (/^[\u4e00-\u9fff]{2}$/.test(raw) && !direct) return null;
   if (!direct && !hasCareerKeyword && !hasExplicitConstraint) return null;

@@ -236,6 +236,15 @@ describe("agent tool whitelists", () => {
     expect(evaluateAgent.toolNames).not.toContain("web_search");
   });
 
+  it("interview agent can record real interview feedback and reminders (N-14)", async () => {
+    const { buildContractForTask } = await import("@/lib/agent/run-admission");
+    const { evaluateToolGovernance } = await import("@/lib/agent/tool-governance");
+    const contract = buildContractForTask("interview_coaching", "面试完了，HR 说一面通过，下周三二面");
+    expect(interviewAgent.toolNames).toEqual(expect.arrayContaining(["save_application_interview", "manage_application_reminder"]));
+    expect(evaluateToolGovernance({ toolName: "save_application_interview", taskContract: contract, agentId: "interview" })).toMatchObject({ allowed: true });
+    expect(evaluateToolGovernance({ toolName: "manage_application_reminder", taskContract: contract, agentId: "interview" })).toMatchObject({ allowed: true });
+  });
+
   it("global context tools remain executable even when a stale mode whitelist is narrower", () => {
     expect(isToolAllowedInMode("read_file", ["evaluate_jd_full"])).toBe(true);
     expect(isToolAllowedInMode("get_profile", ["evaluate_jd_full"])).toBe(true);

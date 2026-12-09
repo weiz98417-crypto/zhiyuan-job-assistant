@@ -132,11 +132,36 @@ export async function readPositioningDraft(principal: Principal, conversationId:
   return parsePositioningDraft(parseObject(session.agent_state_json ?? session.agentState).positioningDraft);
 }
 
+function normalizeRetractionValue(value: unknown): string {
+  return String(value ?? "").toLowerCase().replace(/\s+/g, "").replace(/[“”"'「」『』]/g, "");
+}
+
+/** 把模型给的不完整 key 解析成草稿里真实存在的 key；未命中返回空数组。 */
+export function resolveRetractionKeys(
+  facts: ReadonlyArray<Pick<ProfileFactRecord, "key" | "detail">>,
+  requestedKeys: readonly string[],
+): string[] {
+  return requestedKeys.flatMap((requested) => {
+    const exact = facts.filter((fact) => fact.key === requested);
+    if (exact.length) return exact.map((fact) => fact.key);
+    const tail = requested.includes(":") ? requested.slice(requested.indexOf(":") + 1) : requested;
+    const normalizedTail = normalizeRetractionValue(tail);
+    if (!normalizedTail) return [];
+    return facts
+      .filter((fact) => fact.key.endsWith(`:${tail}`)
+        || normalizeRetractionValue((fact.detail || {}).value) === normalizedTail)
+      .map((fact) => fact.key);
+  });
+}
+
 export async function recordProfileFacts(
   principal: Principal,
-  input: { conversationId: number; facts: ProfileFactInput[]; retractKeys?: string[]; retractKinds?: string[]; scope: ProfileFactScope },
+  input: { conversationId: number; facts: ProfileFactInput[]; retractKeys?: string[]; retractKinds?: string[];
+    /** N-04：按事实内容撤回（模型不知道内部 key 时使用）。 */
+    retractDetails?: Array<{ field?: string; value?: string }>;
+    scope: ProfileFactScope },
 ): Promise<{ draft: PositioningDraft; facts: ProfileFactRecord[]; readBackVerified: true; profileWritten: boolean; retracted: string[]; skipped?: Array<{ sourceQuote: string; error: string }> }> {
-  const retracting = Boolean(input.retractKeys?.length || input.retractKinds?.length);
+  const retracting = Boolean(input.retractKeys?.length || input.retractKinds?.length || input.retractDetails?.length);
   if (!input.facts.length && !retracting && input.scope !== "profile") {
     throw new ProfileFactError("没有收到可记录的事实");
   }
@@ -163,11 +188,22 @@ export async function recordProfileFacts(
   const draft = await updateDraft(principal, input.conversationId, (current) => {
     const allFacts = current?.facts || [];
     // 撤回要覆盖已 superseded 的事实：否则重试撤回时找不到旧事实，证据链会残留。
+    const normalize = (value: unknown) => String(value ?? "").toLowerCase().replace(/\s+/g, "").replace(/[“”"'「」『』]/g, "");
+    // 模型/聊天层常用不完整的 key（如 constraint:当前薪资，而真实 key 是
+    // constraint:deal_breaker:当前薪资）。撤回必须先解析到真实事实，不能
+    // 把未命中的 key 当成“已撤回”。
+    const requestedKeys = resolveRetractionKeys(allFacts, input.retractKeys || []);
     const kindKeys = (input.retractKinds || []).flatMap((kind) => allFacts
       .filter((fact) => fact.kind === kind).map((fact) => fact.key));
-    const retractKeys = Array.from(new Set([...(input.retractKeys || []), ...kindKeys]));
-    retractedKeys = retractKeys;
+    const detailKeys = (input.retractDetails || []).flatMap((target) => allFacts
+      .filter((fact) => (!target.field || String((fact.detail || {}).field || "") === target.field)
+        && (!target.value || normalize((fact.detail || {}).value).includes(normalize(target.value))
+          || normalize(fact.statement).includes(normalize(target.value))))
+      .map((fact) => fact.key));
+    const retractKeys = Array.from(new Set([...requestedKeys, ...kindKeys, ...detailKeys]));
     retractedFacts = allFacts.filter((fact) => retractKeys.includes(fact.key));
+    // 只报告真正命中并撤回的 key；未命中的请求不能伪装成成功。
+    retractedKeys = retractedFacts.map((fact) => fact.key);
     retractedFactIds = retractedFacts.map((fact) => fact.id);
     const merged = mergeDraftFacts(current?.facts || [], incoming, retractKeys);
     // 用户明确要求“保存到画像”时，把当前定位草稿里的活跃事实一并转为长期事实；
@@ -340,7 +376,9 @@ export async function materializeProfile(
   if (dealBreakers.length) {
     // dealBreakers 已经按 sourceQuote 归一化；再次 sanitize 会丢掉“纯销售”这类
     // 没有职业关键词、但原句明确写了“排除项＝”的短词。
-    const merged = sanitizeDealBreakers(Array.isArray(goals.dealBreakers) ? goals.dealBreakers as unknown[] : []);
+    // 必须从 nextGoals（已剔除本轮撤回项）继续合并；用原始 goals 会把刚撤回的
+    // 当前薪资重新加回来。
+    const merged = sanitizeDealBreakers(Array.isArray(nextGoals.dealBreakers) ? nextGoals.dealBreakers as unknown[] : []);
     for (const breaker of dealBreakers) {
       if (!merged.some((existing) => existing.includes(breaker) || breaker.includes(existing))) merged.push(breaker);
     }

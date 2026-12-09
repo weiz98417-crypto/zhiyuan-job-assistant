@@ -158,7 +158,7 @@ async function handler(params: Record<string, unknown>, context?: ToolExecutionC
         () => null,
       );
       if (!outcome) return denied;
-      return success(outcome, scope, skippedFields, downgradedFromProfile);
+      return success(outcome, scope, skippedFields, downgradedFromProfile, retracting);
     } catch (error) {
       return failure(error);
     }
@@ -167,7 +167,7 @@ async function handler(params: Record<string, unknown>, context?: ToolExecutionC
     const outcome = await recordProfileFacts(context.principal, {
       conversationId: context.conversationId, facts, retractKeys, retractKinds, scope,
     });
-    return success(outcome, scope, skippedFields, downgradedFromProfile);
+    return success(outcome, scope, skippedFields, downgradedFromProfile, retracting);
   } catch (error) {
     return failure(error);
   }
@@ -178,6 +178,7 @@ function success(
   scope: ProfileFactScope,
   skippedFields: string[] = [],
   downgradedFromProfile = false,
+  retractionRequested = false,
 ): ToolResult {
   const active = outcome.facts;
   const skipped = Array.from(new Set(skippedFields));
@@ -186,7 +187,9 @@ function success(
     ? `${scope === "profile" ? "已从长期画像撤回" : "已从会话草稿撤回"}：${outcome.retracted.join("、")}`
     : active.length
       ? `${scope === "profile" ? "已保存到画像" : "已记录到本次定位草稿"}：${active.map((fact) => fact.statement).join("；")}`
-      : "已按用户要求撤回事实";
+      : retractionRequested
+        ? "没有找到要撤回的画像事实，未改动任何内容"
+        : "已按用户要求撤回事实";
   const summary = [
     downgradedFromProfile ? `本轮没有明确要求长期保存，${baseSummary}` : baseSummary,
     skipped.length ? `按你的要求未写入：${skipped.join("、")}` : "",

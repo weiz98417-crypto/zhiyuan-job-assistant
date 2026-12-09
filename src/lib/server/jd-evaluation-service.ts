@@ -179,7 +179,11 @@ function createDefaultCompletionAdapter(): JDEvaluationCompletionAdapter {
           { role: "user", content: input.userContent },
         ],
         temperature: 0.3,
-        max_tokens: 6_000,
+        // 评估要输出 7 个板块的 JSON；thinking token 也计入 max_tokens，
+        // 开启思考会把正文挤到 finishReason=length（N-12 复跑）。评估不需要
+        // 推理链，和简历生成一样关闭。
+        thinking: { type: "disabled" },
+        max_tokens: 8_192,
         response_format: { type: "json_object" },
         retries: 2,
         fallbackModel: "deepseek-flash",

@@ -1,6 +1,6 @@
 import type { ToolDefinition, ToolExecutionContext, ToolResult } from "@/lib/agent/tools/types";
 import { normalizeJobDiscoveryCriteria, jobDiscoveryInputFromCriteria, type JobDiscoveryRunInput } from "@/lib/job-discovery-criteria";
-import { jobDiscoveryCriteriaHash, resolveJobDiscoveryToolInput } from "@/lib/server/job-discovery-confirmation";
+import { JobDiscoveryPolicyError, jobDiscoveryCriteriaHash, resolveJobDiscoveryToolInput } from "@/lib/server/job-discovery-confirmation";
 
 type ScanPortalsParams = JobDiscoveryRunInput & {
   confirmed?: boolean;
@@ -37,7 +37,15 @@ export const scanPortals: ToolDefinition<ScanPortalsParams> = {
     confirmed: { type: "boolean", required: false, description: "用户是否已经确认开始岗位发现。" },
   },
   async handler(params, context?: ToolExecutionContext) {
-    const resolved = await resolveJobDiscoveryToolInput(params, context);
+    let resolved: Awaited<ReturnType<typeof resolveJobDiscoveryToolInput>>;
+    try {
+      resolved = await resolveJobDiscoveryToolInput(params, context);
+    } catch (error) {
+      if (error instanceof JobDiscoveryPolicyError) {
+        return { success: false, data: null, error: error.message, errorCategory: "policy_denied", recoverable: false };
+      }
+      throw error;
+    }
     const criteria = normalizeJobDiscoveryCriteria(resolved);
     const criteriaHash = jobDiscoveryCriteriaHash(criteria);
     const confirmed = resolved.confirmed === true;

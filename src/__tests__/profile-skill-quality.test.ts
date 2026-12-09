@@ -278,22 +278,23 @@ describe("profile skill quality gate", () => {
     expect(stored.signal?.content_json).toMatchObject({ min, max, status: "candidate" });
   });
 
-  it("forces self-positioning to close into a React frontend positioning card", () => {
-    const result = buildCareerPositioningFallback({
-      assistantText: "你偏哪边？",
-      messages: [
-        { role: "user", content: "帮我做自我定位" },
-        { role: "assistant", content: "你想往哪个方向走？" },
-        { role: "user", content: "我之前一直做前端，也想继续找技术岗" },
-        { role: "assistant", content: "可以再说说你的硬技能吗？" },
-        { role: "user", content: "我精通 React。我不接受 996" },
-      ],
-    });
+  it("keeps the model's positioning reply instead of rebuilding a template card (N-10)", () => {
+    const messages = [
+      { role: "user" as const, content: "帮我做自我定位" },
+      { role: "assistant" as const, content: "你想往哪个方向走？" },
+      { role: "user" as const, content: "我之前一直做前端，也想继续找技术岗" },
+      { role: "assistant" as const, content: "可以再说说你的硬技能吗？" },
+      { role: "user" as const, content: "我精通 React。我不接受 996" },
+    ];
 
-    expect(result).toContain("React 前端工程师");
-    expect(result).toContain("不接受 996");
-    expect(result).toContain("确认");
-    expect(result).toContain("求职画像");
+    // 模型已经给出分析/追问时，代码不能用人物模板把它覆盖成“React 前端工程师”。
+    expect(buildCareerPositioningFallback({ assistantText: "你偏哪边？", messages })).toBeNull();
+
+    // 模型返回空文本时只补中性追问，仍然不合成定位卡。
+    const fallback = buildCareerPositioningFallback({ assistantText: "", messages });
+    expect(fallback).toContain("接下来你想先推进哪一步");
+    expect(fallback).not.toContain("React 前端工程师");
+    expect(fallback).not.toContain("不接受 996");
   });
 });
 

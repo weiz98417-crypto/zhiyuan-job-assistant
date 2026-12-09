@@ -35,6 +35,8 @@ export interface UpdateApplicationStatusInput {
   jdId?: number;
   status: string;
   note?: string;
+  /** “加一条备注”语义：追加到现有备注而不是覆盖。 */
+  appendNote?: string;
   source?: string;
   metadata?: Record<string, unknown>;
 }
@@ -107,6 +109,26 @@ function eventMetadata(input?: Record<string, unknown>): string {
   return JSON.stringify(input || {});
 }
 
+/** “星澜 / 数据分析师” 与 “星澜网络科技有限公司 / 电商数据分析师” 视为同一条投递。 */
+function sameApplicationIdentity(row: Pick<AppRow, "company" | "role">, company: string, role: string): boolean {
+  const normalize = (value: string) => value.toLowerCase().replace(/\s+/g, "");
+  const aCompany = normalize(row.company);
+  const bCompany = normalize(company);
+  const aRole = normalize(row.role);
+  const bRole = normalize(role);
+  // 公司名必须是前缀关系（“星澜” ⊂ “星澜网络科技有限公司”）；
+  // 仅“包含”会把 “Identity” 和 “Concurrent identity” 误判成同一家。
+  const companyMatch = Boolean(aCompany && bCompany) && (aCompany.startsWith(bCompany) || bCompany.startsWith(aCompany));
+  const roleMatch = Boolean(aRole && bRole) && (aRole.includes(bRole) || bRole.includes(aRole));
+  return companyMatch && roleMatch;
+}
+
+function askAmbiguousOrPick(candidates: AppRow[]): AppRow | "ambiguous" | undefined {
+  if (candidates.length === 0) return undefined;
+  if (candidates.length === 1) return candidates[0];
+  return "ambiguous";
+}
+
 async function findExistingApplication(input: ApplicationContextInput, userId: string, applications = getDataRepositories().applications): Promise<{ application?: AppRow; candidates: AppRow[]; ambiguous: boolean }> {
   if (input.id) {
     const application = await applications.get(Number(input.id), userId);
@@ -153,13 +175,36 @@ export async function trackApplication(input: TrackApplicationInput, userId: str
   return withApplicationTransaction(userId, async (applications) => {
     const existing = await applications.list({ company, role, exactIdentity: true }, userId);
     if (existing.length > 1) throw new ApplicationInputError("存在多个同公司同岗位申请，请先核对记录", 409);
-    const before = { application: existing[0] };
+    // N-15：接受 Offer 时模型常用 Offer 上的简称（“星澜 / 数据分析师”）再建一条，
+    // 与 Pipeline 里的完整记录（“星澜网络科技有限公司 / 电商数据分析师”）重复。
+    // 没有精确命中时，先按 jdId / reportNum / 公司+岗位包含关系找唯一候选并合并；
+    // 多于一个候选就要求用户确认，绝不静默新建。
+    let matched: AppRow | undefined = existing[0];
+    if (!matched) {
+      const candidates = await applications.list({ jdId: input.jdId, reportNum: input.reportNum, limit: 200 }, userId);
+      const fuzzy = candidates.filter((row) => sameApplicationIdentity(row, company, role));
+      const chosen = askAmbiguousOrPick(fuzzy);
+      if (chosen === "ambiguous") {
+        return {
+          success: false,
+          created: false,
+          updated: false,
+          ambiguous: true,
+          candidates: fuzzy,
+          error: "找到多条相似的投递记录，请说明要更新哪一条，或提供投递编号。",
+          errorCategory: "need_user_input",
+        };
+      }
+      matched = chosen;
+    }
+    const before = { application: matched };
     const status = normalizeApplicationStatus(input.status);
     const saved = await applications.upsert({
       num: before.application?.num || input.num || 0,
       date: input.date || before.application?.date || today(),
-      company,
-      role,
+      // 相似记录合并时必须沿用库里的完整公司/岗位名，否则 upsert 会按新名字再建一条。
+      company: before.application?.company || company,
+      role: before.application?.role || role,
       score: Number(input.score ?? before.application?.score ?? 0),
       status,
       pdf_generated: before.application?.pdf_generated || 0,
@@ -174,26 +219,57 @@ export async function trackApplication(input: TrackApplicationInput, userId: str
       return { success: false, created: false, updated: false, error: "投递追踪写入后没有读回记录。", errorCategory: "permanent" };
     }
     const created = !before.application || !sameIdentity(before.application, saved);
-    const changed = created || ["num", "status", "score", "report_path", "notes", "jd_id", "source_url"].some((key) => (before.application as unknown as Record<string, unknown>)?.[key] !== (saved as unknown as Record<string, unknown>)[key]);
-    const event = changed ? await applications.insertEvent({
-      application_id: saved.id,
-      event_type: created ? "tracked" : "updated",
-      from_status: before.application?.status || null,
-      to_status: saved.status,
-      note: input.notes || (created ? "加入投递追踪" : "更新投递追踪"),
-      source: input.source || "pipeline",
-      metadata_json: eventMetadata({ ...input.metadata, reportNum: input.reportNum, jdId: input.jdId }),
-    }, userId) : undefined;
-    const events = await applications.listEvents(saved.id, userId);
-    return {
-      success: true,
-      created,
-      updated: !created,
-      data: saved,
-      event,
-      nextActions: suggestNextActions(saved, events),
-    };
+    // 已存在记录：只有明确传入“更靠后”的状态时才前进（接受 Offer → offer）；
+    // 不能用 evaluated/applied 把 interview 等既有阶段回退。
+    if (created || input.status === undefined || !isStatusAdvance(saved.status, status)) {
+      return finishTrackedApplication({ applications, userId, input, before, saved, created });
+    }
+    const restated = await applications.updateStatus(saved.id, status, userId, input.notes);
+    return finishTrackedApplication({ applications, userId, input, before, saved: restated || saved, created });
   });
+}
+
+const APPLICATION_STATUS_RANK: Record<string, number> = {
+  evaluated: 0, applied: 1, interview: 2, offer: 3,
+};
+
+function isStatusAdvance(current: string, next: string): boolean {
+  const currentRank = APPLICATION_STATUS_RANK[normalizeApplicationStatus(current)];
+  const nextRank = APPLICATION_STATUS_RANK[normalizeApplicationStatus(next)];
+  return currentRank !== undefined && nextRank !== undefined && nextRank > currentRank;
+}
+
+async function finishTrackedApplication(params: {
+  applications: DataRepositories["applications"];
+  userId: string;
+  input: TrackApplicationInput;
+  before: { application?: AppRow };
+  saved: AppRow;
+  created: boolean;
+}): Promise<TrackApplicationResult> {
+  const { applications, userId, input, before, saved, created } = params;
+  if (!saved.id) {
+    return { success: false, created: false, updated: false, error: "投递追踪写入后没有读回记录。", errorCategory: "permanent" };
+  }
+  const changed = created || ["num", "status", "score", "report_path", "notes", "jd_id", "source_url"].some((key) => (before.application as unknown as Record<string, unknown>)?.[key] !== (saved as unknown as Record<string, unknown>)[key]);
+  const event = changed ? await applications.insertEvent({
+    application_id: saved.id,
+    event_type: created ? "tracked" : "updated",
+    from_status: before.application?.status || null,
+    to_status: saved.status,
+    note: input.notes || (created ? "加入投递追踪" : "更新投递追踪"),
+    source: input.source || "pipeline",
+    metadata_json: eventMetadata({ ...input.metadata, reportNum: input.reportNum, jdId: input.jdId }),
+  }, userId) : undefined;
+  const events = await applications.listEvents(saved.id, userId);
+  return {
+    success: true,
+    created,
+    updated: !created,
+    data: saved,
+    event,
+    nextActions: suggestNextActions(saved, events),
+  };
 }
 
 export async function updateApplicationStatus(input: UpdateApplicationStatusInput, userId: string): Promise<UpdateApplicationStatusResult> {
@@ -204,8 +280,9 @@ export async function updateApplicationStatus(input: UpdateApplicationStatusInpu
     return { success: false, error: `不支持的投递状态: ${input.status}`, errorCategory: "need_user_input" };
   }
   const result = await withApplicationTransaction(userId, (applications) => updateStatusInTransaction(input, userId, status, applications));
-  if (result.data && result.event) {
-    void recordApplicationOutcomeEvent(userId, result.data, normalizeApplicationStatus(result.event.from_status || "evaluated"), status, input.note || "", result.event.id).catch(() => undefined);
+  // 只有真正的状态迁移才回流记忆账本；补备注（同状态）不是投递结局。
+  if (result.data && result.event && normalizeApplicationStatus(result.event.from_status || "evaluated") !== status) {
+    void recordApplicationOutcomeEvent(userId, result.data, normalizeApplicationStatus(result.event.from_status || "evaluated"), status, result.event.note || "", result.event.id).catch(() => undefined);
   }
   return result;
 }
@@ -225,11 +302,38 @@ async function updateStatusInTransaction(input: UpdateApplicationStatusInput, us
     return { success: false, error: "没有找到可更新的投递追踪记录。", errorCategory: "need_user_input" };
   }
   const beforeStatus = normalizeApplicationStatus(match.application.status);
+  // “加一条备注”要追加，不能覆盖原有薪酬/Offer 细节。
+  const appended = clean(input.appendNote);
+  const existingNotes = String(match.application.notes || "").trim();
+  const effectiveNote = appended && existingNotes.includes(appended)
+    ? existingNotes
+    : appended
+      ? [existingNotes, appended].filter(Boolean).join("\n")
+      : input.note;
   // Spec 29 幂等守卫（eng review S3-2）：同状态重复迁移不重复写事件、不重复入账本
   if (beforeStatus === status) {
+    // 同状态不重复写状态事件（Spec 29 幂等），但用户只补备注时必须真正写入，
+    // 否则“给 #18 加一条备注”会返回成功却什么都没改（F-10 复跑）。
+    const note = clean(effectiveNote);
+    const normalizeNote = (value: unknown) => String(value ?? "").replace(/\s+/g, " ").trim();
+    if (note && normalizeNote(note) !== normalizeNote(match.application.notes)) {
+      const saved = await applications.updateStatus(match.application.id, status, userId, note);
+      if (!saved?.id) return { success: false, error: "备注更新后没有读回记录。", errorCategory: "permanent" };
+      const event = await applications.insertEvent({
+        application_id: saved.id,
+        event_type: "updated",
+        from_status: status,
+        to_status: status,
+        note,
+        source: input.source || "pipeline",
+        metadata_json: eventMetadata(input.metadata),
+      }, userId);
+      const events = await applications.listEvents(saved.id, userId);
+      return { success: true, data: saved, event, nextActions: suggestNextActions(saved, events) };
+    }
     return { success: true, data: match.application, nextActions: suggestNextActions(match.application, await applications.listEvents(match.application.id, userId)) };
   }
-  const saved = await applications.updateStatus(match.application.id, status, userId, input.note);
+  const saved = await applications.updateStatus(match.application.id, status, userId, effectiveNote);
   if (!saved?.id) return { success: false, error: "状态更新后没有读回记录。", errorCategory: "permanent" };
 
   const event = await applications.insertEvent({
@@ -237,7 +341,7 @@ async function updateStatusInTransaction(input: UpdateApplicationStatusInput, us
     event_type: "status_changed",
     from_status: beforeStatus,
     to_status: status,
-    note: input.note || "",
+    note: effectiveNote || "",
     source: input.source || "pipeline",
     metadata_json: eventMetadata(input.metadata),
   }, userId);

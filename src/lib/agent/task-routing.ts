@@ -94,8 +94,15 @@ export function getJobDiscoveryIntent(content: string): {
 }
 
 function hasJobDiscoveryCriteria(text: string): boolean {
-  if (/^确认开始岗位发现\s*\[条件凭据:[a-f0-9]{64}\]\s*$/.test(text.trim())) return true;
+  if (/^(?:确认)?\s*开始岗位发现\s*(?:\[条件凭据:[a-f0-9]{64}\])?\s*$/.test(text.trim())) return true;
   return /(AI|Agent|大模型|产品|运营|数据|增长|策略|商业|用户|平台|B端|C端|经理|实习|校招|社招|北京|上海|深圳|广州|杭州|成都|南京|苏州|武汉|远程|\d+\s*(个|条|份|家)|top\s*\d+)/i.test(text);
+}
+
+/** N-14：真实面试反馈/安排要能写回投递，而不是被当成只读闲聊。 */
+export function isInterviewRecordIntent(content: string): boolean {
+  return /(?:面试|一面|二面|面完)/.test(content)
+    && /(?:记|写|录|保存|更新|通过|安排|结果)/.test(content)
+    && !/[？?]|怎么|如何|为什么/.test(content);
 }
 
 function isResumeProposalIntent(content: string): boolean {

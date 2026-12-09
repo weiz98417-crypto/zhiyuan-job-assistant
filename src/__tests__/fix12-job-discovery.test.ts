@@ -64,6 +64,11 @@ describe("FIX-12 job discovery criteria", () => {
       .toMatchObject({ taskType: "job_search", requiresClarification: false });
   });
 
+  it("treats “开始岗位发现” as confirming the card already shown to the user", () => {
+    expect(routeAgentTask({ agentId: "general", content: "开始岗位发现" }))
+      .toMatchObject({ taskType: "job_search", requiresClarification: false });
+  });
+
   it("keeps the same snapshot and hash when replaying a persisted card", async () => {
     const input = { query: "只看腾讯、网易，杭州AI产品经理，月薪不低于20K人民币，不接受996，最多3个" };
     const first = await scanPortals.handler(input);

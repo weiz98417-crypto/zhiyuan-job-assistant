@@ -33,8 +33,20 @@ describe("server export artifacts", () => {
     expect(denied).toBeNull();
   });
 
-  it("returns the same artifact for an identical export instead of creating a duplicate v1", async () => {
-    const rootDir = await mkdtemp(path.join(tmpdir(), "zhiyuan-artifact-idem-"));
+  it("normalizes the currency-label typo in exported decision packages", async () => {
+    const rootDir = await mkdtemp(path.join(tmpdir(), "zhiyuan-artifact-wording-"));
+    roots.push(rootDir);
+    const created = await createExportArtifact(
+      { userId: "user-1" },
+      { content: "# 决策包\n\n## 美元对比\n\n| 项目 | 金额 |\n| --- | --- |\n| 差额 | 42K |", filename: "决策包", format: "md" },
+      { rootDir },
+    );
+    const readBack = await readExportArtifact({ userId: "user-1" }, created.artifactId, { rootDir });
+    expect(readBack?.bytes.toString("utf8")).toContain("金额对比");
+    expect(readBack?.bytes.toString("utf8")).not.toContain("美元对比");
+  });
+
+  it("returns the same artifact for an identical export instead of creating a duplicate v1", async () => {    const rootDir = await mkdtemp(path.join(tmpdir(), "zhiyuan-artifact-idem-"));
     roots.push(rootDir);
     const input = { content: "# 决策包\n\n同一份内容", filename: "决策包", format: "md" as const };
 

@@ -17,7 +17,7 @@ import { freezeResumeEditProposalForUser } from "@/lib/server/resume-edit-propos
 import { freezeResumeDraftCommitForUser } from "@/lib/server/resume-draft-service";
 import type { AgentTaskContract } from "@/lib/agent/task-contract";
 import { requiresUserWriteApproval } from "@/lib/agent/tool-governance";
-import { resolveJobDiscoveryToolInput } from "@/lib/server/job-discovery-confirmation";
+import { JobDiscoveryPolicyError, resolveJobDiscoveryToolInput } from "@/lib/server/job-discovery-confirmation";
 
 let executor: GovernedToolAttemptExecutor | null = null;
 
@@ -59,8 +59,11 @@ export async function executeGovernedRuntimeTool(input: GovernedRuntimeToolInput
       input = { ...input, captureRequestId: input.captureRequestId || input.requestId,
         args: await resolveJobDiscoveryToolInput(input.args, { ...input }) };
     } catch (error) {
+      // 有确认凭据但读不到历史卡片属于策略拒绝（不能按确认执行，也不能把模型参数
+      // 当成新条件）；只有需要用户补条件时才是 need_user_input。
+      const policyDenied = error instanceof JobDiscoveryPolicyError;
       input = { ...input, policyDenial: { success: false, data: null, error: error instanceof Error ? error.message : "岗位条件核对失败",
-        errorCategory: "need_user_input", recoverable: false } };
+        errorCategory: policyDenied ? "policy_denied" : "need_user_input", recoverable: false } };
     }
   }
   if (!input.policyDenial && input.allowlist.includes(input.toolName) && input.toolName === "evaluate_jd_full"

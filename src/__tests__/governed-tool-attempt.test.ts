@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { hashToolInput } from "@/lib/agent/runtime/tool-attempt-identity";
 import { createHash } from "crypto";
 import {
   GovernedToolAttemptExecutor,
@@ -186,6 +187,46 @@ describe("Governed Tool Attempt", () => {
     });
   });
 
+  it("N-16 re-reads after a successful write instead of replaying the pre-write snapshot", async () => {
+    let profileRevision = 1;
+    let reads = 0;
+    const registry = new ToolRegistry();
+    registry.register({
+      name: "get_profile", description: "Read profile", category: "query", parameters: {},
+      capability: { risk: "low", deadlineClass: "foreground_read", deadlineMs: 30_000,
+        cancellation: "cooperative", idempotency: "none", reconciliation: "none", verification: "none",
+        backgroundCapable: false, workerExecution: "server" },
+      handler: async () => { reads += 1; return { success: true, data: { revision: profileRevision } }; },
+      formatResult: (result) => JSON.stringify(result.data),
+    });
+    registry.register({
+      name: "test_write", description: "Write a test record", category: "action", parameters: {},
+      capability: { risk: "medium", deadlineClass: "verified_write", deadlineMs: 60_000,
+        cancellation: "after_dispatch_reconcile", idempotency: "request_key", reconciliation: "none", verification: "none",
+        backgroundCapable: false, workerExecution: "server" },
+      handler: async () => { profileRevision += 1; return { success: true, data: { revision: profileRevision } }; },
+      formatResult: (result) => JSON.stringify(result.data),
+    });
+    registry.seal();
+    const executor = new GovernedToolAttemptExecutor(registry, new InMemoryToolAttemptStore());
+    const base = { principal: { userId: "user-1" }, runId: "run-read-after-write", workerId: "worker-1", fencingToken: 1 };
+    const readInput = { ...base, toolName: "get_profile", args: {}, allowlist: ["get_profile"], idempotencyKey: "turn-1" };
+
+    const first = await executor.execute(readInput);
+    expect(first.attempt.result?.data).toEqual({ revision: 1 });
+    const beforeWrite = await executor.execute(readInput);
+    expect(beforeWrite.attempt.id).toBe(first.attempt.id);
+    expect(reads).toBe(1);
+
+    const write = await executor.execute({ ...base, toolName: "test_write", args: {}, allowlist: ["test_write"], idempotencyKey: "turn-2" });
+    expect(write.attempt.result?.success).toBe(true);
+    const afterWrite = await executor.execute(readInput);
+
+    expect(afterWrite.attempt.id).not.toBe(first.attempt.id);
+    expect(afterWrite.attempt.result?.data).toEqual({ revision: 2 });
+    expect(reads).toBe(2);
+  });
+
   it("marks an interrupted verified write unknown and requires reconciliation", async () => {
     const registry = new ToolRegistry();
     registry.register({
@@ -353,6 +394,98 @@ describe("Governed Tool Attempt", () => {
       attempt: { status: "succeeded", effectState: "verified" },
       observation: null,
     });
+  });
+
+  it("does not re-dispatch a tool the user abandoned during blocked recovery (N-23)", async () => {
+    let dispatches = 0;
+    const registry = new ToolRegistry();
+    registry.register({
+      name: "flaky_write",
+      description: "Write that previously ended with unknown effect",
+      category: "action",
+      parameters: {},
+      capability: {
+        risk: "medium", deadlineClass: "verified_write", deadlineMs: 60_000,
+        cancellation: "after_dispatch_reconcile", idempotency: "request_key",
+        reconciliation: "manual", verification: "none", backgroundCapable: false, workerExecution: "server",
+      },
+      handler: async () => { dispatches += 1; return { success: true, data: { ok: true } }; },
+      formatResult: (result) => JSON.stringify(result.data),
+    });
+    registry.seal();
+    const args = { jd_text: "same jd" };
+    const uncertain: ToolAttemptRecord = {
+      id: "attempt-abandoned", runId: "run-abandon", userId: "user-1", sequence: 1,
+      toolName: "flaky_write", args, argsHash: hashToolInput(args), idempotencyKey: "turn-1",
+      capability: registry.get("flaky_write")!.capability!, status: "reconciling", effectState: "unknown",
+      result: null, observation: null, workerId: "worker-old", fencingToken: 1,
+      createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
+    };
+    const store: ToolAttemptStore = {
+      listUncertainAttempts: async () => [uncertain],
+      beginAttempt: async () => ({ attempt: { ...uncertain, id: "attempt-retry", idempotencyKey: "turn-2" }, replayed: false }),
+      markAttemptRunning: async () => uncertain,
+      finishAttempt: async (attemptId, update) => ({ ...uncertain, id: attemptId, ...update }),
+    };
+    const executor = new GovernedToolAttemptExecutor(registry, store);
+    await executor.reconcileOutstanding({
+      principal: { userId: "user-1" }, runId: "run-abandon", workerId: "worker-new", fencingToken: 2, abandonUnknown: true,
+    });
+    const retry = await executor.execute({
+      principal: { userId: "user-1" }, runId: "run-abandon", workerId: "worker-new", fencingToken: 2,
+      toolName: "flaky_write", args, allowlist: ["flaky_write"], idempotencyKey: "turn-2",
+    });
+
+    expect(dispatches).toBe(0);
+    expect(retry.attempt.result).toMatchObject({ success: false, recoverable: false });
+    expect(String(retry.attempt.result?.error)).toContain("放弃");
+  });
+
+  it("keeps the abandoned-tool guard after a worker restart (N-23 persistence)", async () => {
+    let dispatches = 0;
+    const registry = new ToolRegistry();
+    registry.register({
+      name: "flaky_write",
+      description: "Write that previously ended with unknown effect",
+      category: "action",
+      parameters: {},
+      capability: {
+        risk: "medium", deadlineClass: "verified_write", deadlineMs: 60_000,
+        cancellation: "after_dispatch_reconcile", idempotency: "request_key",
+        reconciliation: "manual", verification: "none", backgroundCapable: false, workerExecution: "server",
+      },
+      handler: async () => { dispatches += 1; return { success: true, data: { ok: true } }; },
+      formatResult: (result) => JSON.stringify(result.data),
+    });
+    registry.seal();
+
+    const principal = { userId: "user-1" };
+    const runId = "run-restart";
+    const args = { jd_text: "same jd" };
+    const store = new InMemoryToolAttemptStore();
+    const begun = await store.beginAttempt({
+      principal, runId, workerId: "worker-old", fencingToken: 1,
+      toolName: "flaky_write", args, argsHash: hashToolInput(args),
+      idempotencyKey: "turn-1", capability: registry.get("flaky_write")!.capability!,
+    });
+    await store.markAttemptRunning(begun.attempt.id, { workerId: "worker-old", fencingToken: 1, effectState: "unknown" });
+
+    // worker A：用户选择“放弃并继续”，放弃标记写入 attempt。
+    const workerA = new GovernedToolAttemptExecutor(registry, store);
+    await workerA.reconcileOutstanding({
+      principal, runId, workerId: "worker-old", fencingToken: 1, abandonUnknown: true,
+    });
+    expect(await store.listAbandonedAttempts(principal, runId)).toHaveLength(1);
+
+    // worker B：新进程、同一存储；没有进程内集合，仍必须从 attempt 恢复“已放弃”，不得重跑。
+    const workerB = new GovernedToolAttemptExecutor(registry, store);
+    const retry = await workerB.execute({
+      principal, runId, workerId: "worker-new", fencingToken: 2,
+      toolName: "flaky_write", args, allowlist: ["flaky_write"], idempotencyKey: "turn-2",
+    });
+
+    expect(dispatches).toBe(0);
+    expect(String(retry.attempt.result?.error)).toContain("放弃");
   });
 
   it("keeps a replayed unknown-effect attempt in reconciliation without dispatching", async () => {

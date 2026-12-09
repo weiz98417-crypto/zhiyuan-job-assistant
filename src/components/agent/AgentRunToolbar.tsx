@@ -118,6 +118,18 @@ export function AgentRunToolbar({ status, phase, artifacts, action, onResume, on
               {action === "cancel" ? "取消中" : "取消"}
             </button>
           </>
+        ) : status === "waiting_user" ? (
+          // N-05: waiting_user 表示等用户回答，不能继续显示“暂停/取消运行”的控制语义。
+          <button
+            type="button"
+            onClick={onCancel}
+            disabled={action !== null}
+            title="取消运行"
+            className="inline-flex h-7 items-center gap-1 rounded-full px-2 text-red-700 transition-colors hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-50 dark:text-red-300 dark:hover:bg-red-950/30"
+          >
+            <XCircle size={13} />
+            {action === "cancel" ? "取消中" : "取消"}
+          </button>
         ) : cancelRequested ? (
           <button
             type="button"

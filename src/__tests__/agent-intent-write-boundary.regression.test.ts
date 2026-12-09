@@ -1,10 +1,74 @@
 import { describe, expect, it, vi } from "vitest";
-import { admitAgentRun } from "@/lib/agent/run-admission";
+import { admitAgentRun, constrainTaskContract } from "@/lib/agent/run-admission";
+import { mergeIntentConstraints } from "@/lib/agent/intent-constraints";
 import { evaluateToolGovernance } from "@/lib/agent/tool-governance";
 import * as intentEnvelope from "@/lib/agent/intent-envelope";
 import { DurableAgentRunService, InMemoryAgentRunStore } from "@/lib/agent/runtime/durable-agent-run";
 import { DurableOrchestratorExecutionEngine } from "@/lib/agent/runtime/durable-orchestrator-engine";
 import { createAgentTaskContract } from "@/lib/agent/task-contract";
+
+describe("N-01 envelope constraints union with deterministic safety net", () => {
+  const permissive = {
+    writePolicy: "allowed" as const,
+    noProfileWrite: false,
+    noResumeWrite: false,
+    noReferenceResumeWrite: false,
+  };
+
+  it("keeps an explicit profile write ban when the envelope misses it", () => {
+    const content = "帮我做职业定位分析，只做分析不要保存，也不要写入画像。";
+    const admission = admitAgentRun({
+      conversationId: 21,
+      input: { content },
+      envelope: {
+        kind: "resolved",
+        source: "llm",
+        envelope: {
+          primaryTask: "career_positioning_guidance",
+          constraints: permissive,
+          referencedMaterials: [],
+          confidence: "high",
+          audit: ["envelope.llm:career_positioning_guidance:high"],
+        },
+      },
+    });
+
+    expect(admission.taskType).toBe("career_positioning_guidance");
+    expect(admission.contract?.routing?.intentConstraints).toMatchObject({
+      writePolicy: "forbidden",
+      noProfileWrite: true,
+    });
+    expect(evaluateToolGovernance({
+      toolName: "save_profile_facts",
+      taskContract: admission.contract,
+      agentId: "career",
+    })).toMatchObject({ allowed: false });
+  });
+
+  it("unions constraints instead of letting the newer allow win", () => {
+    const merged = mergeIntentConstraints(
+      { ...permissive, noResumeWrite: true, profileFieldWriteBans: ["current_salary"] },
+      { ...permissive, writePolicy: "proposal_only", profileFieldWriteBans: ["city"], forbiddenWriteDomains: ["profile"] },
+    );
+    expect(merged).toMatchObject({
+      writePolicy: "proposal_only",
+      noResumeWrite: true,
+      forbiddenWriteDomains: ["profile"],
+    });
+    expect(merged.profileFieldWriteBans).toEqual(["current_salary", "city"]);
+    expect(mergeIntentConstraints({ ...permissive }, { ...permissive, writePolicy: "forbidden" }).writePolicy).toBe("forbidden");
+    expect(mergeIntentConstraints({ ...permissive, writePolicy: "forbidden" }, { ...permissive }).writePolicy).toBe("forbidden");
+  });
+
+  it("constrainTaskContract preserves field-scoped bans", () => {
+    const contract = createAgentTaskContract({ taskType: "profile_update", target: "记录技能。" });
+    const bounded = constrainTaskContract(contract, {
+      ...permissive,
+      profileFieldWriteBans: ["current_salary"],
+    });
+    expect(bounded.routing?.intentConstraints?.profileFieldWriteBans).toEqual(["current_salary"]);
+  });
+});
 
 describe("AgentChat explicit write restrictions", () => {
   it("keeps Offer fact整理 read-only even when the resolved task normally writes reports", () => {

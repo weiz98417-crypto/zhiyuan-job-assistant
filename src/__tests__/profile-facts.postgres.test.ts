@@ -13,7 +13,7 @@ const TURNS = [
 
 let database: PostgresFixture | undefined;
 
-async function harness() {
+async function harness(turns: string[] = TURNS) {
   vi.resetModules();
   database = await createPostgresFixture();
   await database.database.query(
@@ -24,7 +24,7 @@ async function harness() {
   const service = await import("@/lib/server/profile-fact-service");
   const conversationId = await repositories.sessions.create({
     title: "定位",
-    messages: TURNS.map((content, index) => ({
+    messages: turns.map((content, index) => ({
       role: "user", content, itemId: `turn-${index + 1}`, timestamp: new Date().toISOString(),
     })),
   } as never, USER_ID);
@@ -62,6 +62,24 @@ describe("profile fact ledger", () => {
     expect(await repositories.profiles.get(USER_ID)).toBeUndefined();
   });
 
+  it("retracts a deal-breaker with an incomplete key and can record it again later (N-04)", async () => {
+    const turns = [...TURNS.slice(0, 3), "撤回误记的排除项「996」，其他底线不变。"];
+    const { repositories, service, conversationId } = await harness(turns);
+
+    await service.recordProfileFacts({ userId: USER_ID }, {
+      conversationId, facts: constraints as never[], scope: "profile",
+    });
+    let goals = JSON.parse((await repositories.profiles.get(USER_ID))!.goals_json);
+    expect(goals.dealBreakers).toContain("996");
+
+    const retracted = await service.recordProfileFacts({ userId: USER_ID }, {
+      conversationId, facts: [], retractKeys: ["constraint:996"], scope: "profile",
+    });
+    expect(retracted.retracted).toEqual(["constraint:deal_breaker:996"]);
+    goals = JSON.parse((await repositories.profiles.get(USER_ID))!.goals_json);
+    expect(goals.dealBreakers).not.toContain("996");
+  });
+
   it("writes skills, constraints and provenance to the profile on explicit save", async () => {
     const { repositories, service, conversationId } = await harness();
     const result = await service.recordProfileFacts({ userId: USER_ID }, {
@@ -84,6 +102,29 @@ describe("profile fact ledger", () => {
     );
     expect(facts.rows.some((row) => row.predicate === "skill:sql" && row.invalid_at === null)).toBe(true);
     expect(facts.rows.some((row) => row.predicate === "constraint:salary_min" && JSON.parse(row.object_json).detail.value === 14000)).toBe(true);
+  });
+
+  it("merges new constraints into the existing profile instead of overwriting it", async () => {
+    const { repositories, service, conversationId } = await harness();
+    await repositories.profiles.upsert(USER_ID,
+      JSON.stringify({ skills: [{ name: "SQL", proficiency: 70, source: "manual" }],
+        preferences: { city: "上海", salaryTarget: { min: 12000, max: 20000 } } }),
+      JSON.stringify([{ timestamp: "2026-01-01T00:00:00Z", event: "旧记录", changes: [] }]),
+      JSON.stringify({ dealBreakers: ["通勤超过 1 小时"] }));
+
+    await service.recordProfileFacts({ userId: USER_ID }, {
+      conversationId, facts: constraints as never[], scope: "profile",
+    });
+
+    const profile = await repositories.profiles.get(USER_ID);
+    const data = JSON.parse(profile!.data_json);
+    const goals = JSON.parse(profile!.goals_json);
+    expect(data.skills).toEqual([expect.objectContaining({ name: "SQL" })]);
+    expect(data.preferences).toMatchObject({ city: "杭州", salaryTarget: { min: 14000, max: 20000 } });
+    expect(goals.dealBreakers).toEqual(expect.arrayContaining(["通勤超过 1 小时", "996"]));
+    expect(JSON.parse(profile!.history_json)).toEqual(expect.arrayContaining([
+      expect.objectContaining({ event: "旧记录" }),
+    ]));
   });
 
   it("clamps an overstated level to the user's own quote", async () => {

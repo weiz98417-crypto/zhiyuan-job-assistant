@@ -1,9 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const { getApplicationContext, trackApplication, updateApplicationStatus } = vi.hoisted(() => ({
+const { getApplicationContext, trackApplication, updateApplicationStatus, mutateApplicationEntity } = vi.hoisted(() => ({
   getApplicationContext: vi.fn(),
   trackApplication: vi.fn(),
   updateApplicationStatus: vi.fn(),
+  mutateApplicationEntity: vi.fn(),
 }));
 
 vi.mock("@/lib/application-workflow", () => ({
@@ -11,9 +12,11 @@ vi.mock("@/lib/application-workflow", () => ({
   trackApplication,
   updateApplicationStatus,
 }));
+vi.mock("@/lib/server/application-entity-service", () => ({ mutateApplicationEntity }));
 
 import { trackApplicationTool } from "@/lib/agent/tools/action/track-application";
 import { updateApplicationStatusTool } from "@/lib/agent/tools/action/update-application-status";
+import { saveApplicationInterviewTool } from "@/lib/agent/tools/action/save-application-interview";
 import { getApplicationContextTool } from "@/lib/agent/tools/query/get-application-context";
 
 describe("server Agent application tools", () => {
@@ -21,6 +24,7 @@ describe("server Agent application tools", () => {
     getApplicationContext.mockReset();
     trackApplication.mockReset();
     updateApplicationStatus.mockReset();
+    mutateApplicationEntity.mockReset();
     vi.unstubAllGlobals();
   });
 
@@ -113,5 +117,54 @@ describe("server Agent application tools", () => {
       "user-1",
     );
     expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("tells the model that appendNote was appended instead of overwritten (N-14/F-10)", async () => {
+    updateApplicationStatus.mockResolvedValue({
+      success: true,
+      data: { id: 18, company: "星澜科技", role: "AI 产品经理", status: "interview", notes: "旧备注：已投\n新备注：HR 约二面" },
+      event: { id: 57 },
+      nextActions: [],
+    });
+
+    const result = await updateApplicationStatusTool.handler(
+      { id: 18, status: "interview", appendNote: "新备注：HR 约二面" },
+      { principal: { userId: "user-1" }, runId: "run-1", allowlist: ["update_application_status"] },
+    );
+
+    expect(result.llmSummary).toContain("备注已追加保存");
+    expect(result.llmSummary).toContain("原有备注保留");
+    expect(result.llmSummary).toContain("共 2 行");
+    expect(result.llmSummary).not.toContain("覆盖原备注");
+  });
+
+  it("does not claim a note was written when nothing changed", async () => {
+    updateApplicationStatus.mockResolvedValue({
+      success: true,
+      data: { id: 18, company: "星澜科技", role: "AI 产品经理", status: "interview", notes: "旧备注：已投" },
+      nextActions: [],
+    });
+
+    const result = await updateApplicationStatusTool.handler(
+      { id: 18, status: "interview", appendNote: "旧备注：已投" },
+      { principal: { userId: "user-1" }, runId: "run-1", allowlist: ["update_application_status"] },
+    );
+
+    expect(result.llmSummary).toContain("本次备注未产生写入");
+  });
+
+  it("states that interview notes were written so the model does not deny it (N-14)", async () => {
+    mutateApplicationEntity.mockResolvedValue({
+      data: { company: "星澜科技", role: "AI 产品经理", status: "interview", interviews: [{ round: 2, date: "2026-12-23 15:00" }] },
+      entity: { id: 6 },
+    });
+
+    const result = await saveApplicationInterviewTool.handler(
+      { id: 18, round: 2, scheduledAt: "2026-12-23T15:00:00+08:00", notes: "面试反馈：表达清楚，量化不足" },
+      { principal: { userId: "user-1" }, runId: "run-1", allowlist: ["save_application_interview"] },
+    );
+
+    expect(result.llmSummary).toContain("本轮备注已写入");
+    expect(result.llmSummary).toContain("面试记录 ID 6");
   });
 });

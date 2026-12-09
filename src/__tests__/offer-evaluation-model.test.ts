@@ -210,6 +210,16 @@ describe("Deal-breakers are hard constraints (F-19)", () => {
     expect(report.redFlags.some((flag) => flag.includes("触发个人底线"))).toBe(true);
   });
 
+  it("does not attribute 大小周 to the 996 deal-breaker", () => {
+    const report = evaluateOfferSnapshot({ ...completeOffer, overtimePolicy: "common" }, { dealBreakers: ["大小周", "996"] });
+    expect(report.verdict).toBe("decline");
+    expect(report.summary).toContain("大小周");
+    expect(report.summary).not.toContain("996");
+    const conflicts = report.redFlags.filter((flag) => flag.includes("触发个人底线"));
+    expect(conflicts).toHaveLength(1);
+    expect(conflicts[0]).toContain("大小周");
+  });
+
   it("does not invent a deal-breaker hit without a stated bottom line", () => {
     const report = evaluateOfferSnapshot(intenseOffer);
     expect(report.verdict).not.toBe("decline");

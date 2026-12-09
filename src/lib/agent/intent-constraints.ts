@@ -67,6 +67,47 @@ function hasUnconditionalProfileBan(content: string): boolean {
   ));
 }
 
+const WRITE_POLICY_RANK: Record<IntentWritePolicy, number> = {
+  allowed: 0,
+  proposal_only: 1,
+  forbidden: 2,
+};
+
+/**
+ * 取更严格的并集。
+ *
+ * D1：正则只做安全网，但安全网不能因为 envelope 漏项而失效。任何一侧判定
+ * “不要写”，另一侧的 “allowed” 都不能覆盖它；字段级禁令按字段取并集。
+ */
+export function mergeIntentConstraints(
+  first: IntentConstraints | null | undefined,
+  second: IntentConstraints | null | undefined,
+): IntentConstraints {
+  if (!first) return second ? { ...second } : emptyIntentConstraints();
+  if (!second) return { ...first };
+  const merged: IntentConstraints = {
+    writePolicy: WRITE_POLICY_RANK[first.writePolicy] >= WRITE_POLICY_RANK[second.writePolicy]
+      ? first.writePolicy
+      : second.writePolicy,
+    noProfileWrite: first.noProfileWrite === true || second.noProfileWrite === true,
+    noResumeWrite: first.noResumeWrite === true || second.noResumeWrite === true,
+    noReferenceResumeWrite: first.noReferenceResumeWrite === true || second.noReferenceResumeWrite === true,
+  };
+  if (first.profileRetractAllowed || second.profileRetractAllowed) merged.profileRetractAllowed = true;
+  if (first.approvalAllWrites || second.approvalAllWrites) merged.approvalAllWrites = true;
+  const approvalDomains = [...new Set([...(first.approvalWriteDomains || []), ...(second.approvalWriteDomains || [])])];
+  if (approvalDomains.length) merged.approvalWriteDomains = approvalDomains;
+  const forbiddenDomains = [...new Set([...(first.forbiddenWriteDomains || []), ...(second.forbiddenWriteDomains || [])])];
+  if (forbiddenDomains.length) merged.forbiddenWriteDomains = forbiddenDomains;
+  const fieldBans = [...new Set([...(first.profileFieldWriteBans || []), ...(second.profileFieldWriteBans || [])])];
+  if (fieldBans.length) merged.profileFieldWriteBans = fieldBans;
+  return merged;
+}
+
+export function emptyIntentConstraints(): IntentConstraints {
+  return { writePolicy: "allowed", noProfileWrite: false, noResumeWrite: false, noReferenceResumeWrite: false };
+}
+
 export function deriveIntentConstraints(content: string): IntentConstraints {
   content = content.replace(/```[\s\S]*?```|“[^”]*”|「[^」]*」|『[^』]*』|"[^"\n]*"|`[^`]*`/g, "");
   const constraints: IntentConstraints = {

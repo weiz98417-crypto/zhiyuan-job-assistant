@@ -30,6 +30,8 @@ import type { RunAttachmentMaterial } from "@/lib/agent/runtime/run-attachment-m
 import { ResearchDelegationService, type ResearchDelegationContract } from "@/lib/agent/runtime/research-delegation";
 import { getDurableAgentRuntime } from "@/lib/agent/runtime/runtime-factory";
 import { withAgentCaptureContext } from "@/lib/server/agent-capture-scope";
+import { formatToolLimitSummary } from "@/lib/agent/loop/tool-limit-summary";
+import { getToolDisplay } from "@/lib/agent/tool-display-names";
 
 /* ── Context cap (per-tool) ── */
 const DEFAULT_TOOL_CTX_CAP = 800;
@@ -477,7 +479,6 @@ export async function* agentLoopServer(opts: {
   const completedProgramCriteria = new Set<string>();
   let stopGuardNudged = false;
   let frozenToolCall = opts.frozenToolCall;
-  const frozenApprovalId = opts.frozenToolCall?.approvalId;
   const frozenApprovalScopeHash = opts.frozenToolCall?.approvalScopeHash;
   const positioningConfirmation = Boolean(executionContext?.workerId && (
     opts.frozenToolCall?.name === "save_profile"
@@ -832,9 +833,10 @@ export async function* agentLoopServer(opts: {
             toolName: tc.name,
             args: params,
             allowlist: toolWhitelist || executionContext!.allowlist,
-            requestId: subagentMeta?.delegationId || (frozenApprovalId
-              ? `${executionContext!.requestId}:gate:${frozenApprovalId}`
-              : executionContext!.requestId),
+            // 审批后续跑必须复用同一 attempt 身份：Gate 的 scopeHash 绑定的是原 attempt 的
+            // idempotencyKey/attemptId；改成 `:gate:` 新 key 会让写入授权重算出另一个 scope，
+            // 已批准的操作在恢复后又被判“审批已失效”（fix11）。
+            requestId: subagentMeta?.delegationId || executionContext!.requestId,
             captureRequestId: executionContext!.captureRequestId || executionContext!.requestId,
             approvedGateScopeHash: frozenApprovalScopeHash,
             policyDenial,
@@ -1178,13 +1180,12 @@ export async function* agentLoopServer(opts: {
     state.phase = "responding";
     yield { type: "phase", phase: "responding" };
     if (intermediateSteps.length > 0) {
-      const lines = intermediateSteps.map(s => `- ${s.tool}: ${s.summary} [${s.category}]`);
       const succeeded = intermediateSteps.filter((step) => step.category === "ok").length;
       yield {
         type: "text",
         content: succeeded > 0
-          ? `已执行 ${intermediateSteps.length} 次工具调用（其中 ${succeeded} 次成功），达到单轮上限。以下操作可能已经生效，请先核对结果，再决定是否继续：\n${lines.join("\n")}`
-          : `已尝试 ${intermediateSteps.length} 次工具调用，未能完成任务：\n${lines.join("\n")}\n\n请换个方式提问。`,
+          ? formatToolLimitSummary(intermediateSteps, succeeded)
+          : `已尝试 ${intermediateSteps.length} 次工具调用，未能完成任务：\n${intermediateSteps.map(s => `- ${getToolDisplay(s.tool).label}：${s.summary}`).join("\n")}\n\n请换个方式提问。`,
       };
     } else {
       yield { type: "text", content: "达到处理上限，请重新提问。" };

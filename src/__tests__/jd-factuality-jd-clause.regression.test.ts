@@ -8,13 +8,14 @@ vi.mock("@/lib/server/question-bank", () => ({ familyForRole: () => "tech_genera
 const jdText = "岗位要求：硕士学历优先；精通 Python；熟悉 SQL 查询与数据建模；负责经营分析。";
 const cvText = "学历：本科。技能：SQL查询、数据清洗。项目：协助团队完成报表，处理时间从5天降到2天。";
 
-function report(blocks: Record<string, string>) {
+function report(blocks: Record<string, string>, extra: Record<string, unknown> = {}) {
   return {
     blocks: { a: "", b: "", c: "", d: "", e: "", f: "", g: "", ...blocks },
     skillGaps: [],
     differentiationTips: [],
     levelMatch: { level: "P5", match: "match", note: "" },
     keywordCoverage: { overall: 50, items: [] },
+    ...extra,
   };
 }
 
@@ -70,6 +71,60 @@ describe("JD factuality distinguishes JD requirements from candidate claims", ()
     }), cvText, jdText);
 
     expect(errors.join("\n")).toContain("SQL");
+  });
+
+  it("accepts a missing verdict when the CV explicitly says the skill was not learned (N-28)", () => {
+    const cv = "技能：Excel（数据透视表）：熟练；SQL：熟练；Python 未学习。";
+    const errors = findJDEvaluationContradictions(report({
+      b: "Python 属于明确缺口：简历写明未学习，建议先补基础；SQL 已记载，但建模深度证据不足。",
+    }, {
+      skillGaps: [{ skill: "Python", importance: "high", substitution: "简历明确未学习，需要从基础补起" }],
+      keywordCoverage: { overall: 50, items: [{ keyword: "Python", status: "missing" }] },
+    }), cv, jdText);
+
+    expect(errors.join("\n")).not.toContain("Python");
+  });
+
+  it("treats a colon-less list verdict as explicit absence (N-28)", () => {
+    const cv = "技能：Excel 熟练；SQL 熟练；Power BI 仅做过 demo；Python / R / 机器学习未学习。";
+    const errors = findJDEvaluationContradictions(report({
+      b: "Python 是明确缺口，简历写明未学习；SQL 和 Excel 已记载。",
+    }), cv, jdText);
+
+    expect(errors.join("\n")).not.toContain("Python");
+    expect(errors.join("\n")).not.toContain("R：");
+  });
+
+  it("does not read JD requirements in a two-column report table as candidate claims (N-28)", () => {
+    const cv = "技能：Excel（数据透视表）：熟练；SQL：熟练；Python / R / 机器学习：未学习，目前不具备相关能力。";
+    const errors = findJDEvaluationContradictions(report({
+      b: [
+        "| JD 要求 | 你的情况 |",
+        "| --- | --- |",
+        "| 熟练使用 Python（pandas）处理数据 | 简历明确写“Python 未学习” |",
+        "| 会用 Power BI 做报表 | 只做过 demo，属于了解级 |",
+      ].join("\n"),
+    }), cv, jdText);
+
+    expect(errors.join("\n")).not.toContain("Python");
+  });
+
+  it("ignores proficiency questions written as preparation advice (N-28)", () => {
+    const cv = "技能：Excel：熟练；SQL：熟练；Python / R / 机器学习：未学习，目前不具备相关能力。";
+    const errors = findJDEvaluationContradictions(report({
+      b: "- Python 熟练度？→ 如实说明使用场景\n- 建议先补 pandas 练习",
+    }), cv, jdText);
+
+    expect(errors.join("\n")).not.toContain("Python");
+  });
+
+  it("still rejects marking a skill missing when the CV records it as present (N-28 guard)", () => {
+    const cv = "技能：Excel（数据透视表）：熟练；SQL：熟练；Python：熟练。";
+    const errors = findJDEvaluationContradictions(report({ b: "SQL 深度证据不足。" }, {
+      keywordCoverage: { overall: 50, items: [{ keyword: "Python", status: "missing" }] },
+    }), cv, jdText);
+
+    expect(errors.join("\n")).toContain("Python");
   });
 
   it("treats a list-shared negative verdict as absence for each named term", () => {

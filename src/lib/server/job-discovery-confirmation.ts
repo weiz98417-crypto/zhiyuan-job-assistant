@@ -5,6 +5,8 @@ import { contextSourceAllowed } from "@/lib/agent/context-read-scope";
 import { extractJobDiscoveryConditions, jobDiscoveryInputFromCriteria, normalizeJobDiscoveryCriteria,
   type JobDiscoveryCriteria, type JobDiscoveryRunInput } from "@/lib/job-discovery-criteria";
 
+export class JobDiscoveryPolicyError extends Error {}
+
 export function jobDiscoveryCriteriaHash(criteria: JobDiscoveryCriteria): string {
   return hashScanCriteriaSnapshot(criteria);
 }
@@ -43,7 +45,15 @@ export async function resolveJobDiscoveryToolInput<T extends JobDiscoveryRunInpu
   if (!source.latest) throw new Error("岗位发现条件已有新的用户输入，请核对最新要求后重新确认。");
   const prior = source.previous?.criteria as JobDiscoveryCriteria | undefined;
   const priorHash = source.previous?.criteriaHash;
-  const confirmation = source.content.trim().match(/^确认开始岗位发现(?:\s*\[条件凭据:([a-f0-9]{64})\])?\s*$/);
+  // “开始岗位发现” without the literal 确认 prefix is still a confirmation when it
+  // names the existing card: the hash (or the stored card itself) is the credential.
+  const confirmation = source.content.trim().match(/^(?:确认)?\s*开始岗位发现(?:\s*\[条件凭据:([a-f0-9]{64})\])?\s*$/);
+  if (confirmation && !prior && confirmation[1]
+    && !contextSourceAllowed(context.contextReadScope, "history")) {
+    // 有确认凭据但读不到历史卡片：无法核对凭据来源，不能按确认执行，也不能
+    // 把模型参数当成新条件。明确拒绝，等用户重新出卡。
+    throw new JobDiscoveryPolicyError("岗位发现确认凭据无法在当前读取范围内核对，请重新生成确认卡");
+  }
   if (confirmation && prior && priorHash === jobDiscoveryCriteriaHash(prior)
     && (!confirmation[1] || confirmation[1] === priorHash)) {
     return { ...input, ...jobDiscoveryInputFromCriteria(prior), criteriaHash: priorHash, confirmed: true, userConfirmed: false };

@@ -51,7 +51,9 @@ export async function createExportArtifact(
   input: CreateExportArtifactInput,
   options: { rootDir?: string } = {},
 ): Promise<ExportArtifactRecord> {
-  const content = input.content;
+  // N-20: 模型常把 CNY 金额比较写成“美元对比”。这是标签笔误，不是用户内容，
+  // 统一改成中性的“金额对比/金额差额”。
+  const content = normalizeExportWording(input.content);
   if (!content.trim()) throw new Error("content is required");
   const baseName = sanitizeFilename(input.filename);
   if (!baseName) throw new Error("filename is invalid");
@@ -191,6 +193,13 @@ function artifactMetadataPath(rootDir: string, artifactId: string): string {
 function normalizeFormat(value?: string): ExportArtifactFormat {
   if (value === "pdf" || value === "html" || value === "txt") return value;
   return "md";
+}
+
+/** 只修正明确的币种标签笔误，不改动用户/模型给出的金额与正文。 */
+function normalizeExportWording(content: string): string {
+  return content
+    .replace(/美元对比/g, "金额对比")
+    .replace(/美元差额/g, "金额差额");
 }
 
 function sanitizeFilename(value: string): string {

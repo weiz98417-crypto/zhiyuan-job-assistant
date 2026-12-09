@@ -39,6 +39,7 @@ export const TOOL_DISPLAY: Record<string, ToolDisplay> = {
   guide_profile:        { label: "画像引导" },
   save_profile:         { label: "保存画像" },
   save_profile_constraints: { label: "保存求职底线" },
+  save_profile_facts:   { label: "记录画像事实" },
   evaluate_jd_full:     { label: "JD 完整评估" },
   analyze_jd_risks:     { label: "JD 风险扫描" },
   self_positioning:     { label: "自我定位引导" },

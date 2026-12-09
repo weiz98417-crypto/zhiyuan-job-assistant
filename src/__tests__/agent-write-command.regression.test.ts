@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { admitAgentRun, constrainTaskContract } from "@/lib/agent/run-admission";
+import { evaluateToolGovernance } from "@/lib/agent/tool-governance";
 import { deriveIntentConstraints, detectProfileFieldWriteBans } from "@/lib/agent/intent-constraints";
 import { resolveProfileSignalCapturePolicy } from "@/lib/agent/profile-signal-capture-policy";
 import { detectExplicitWriteCommand } from "@/lib/agent/write-command";
@@ -72,6 +73,27 @@ describe("Explicit write instructions become commands", () => {
 
   it("does not treat save-and-evaluate as save-only", () => {
     expect(detectExplicitWriteCommand("保存这个 JD 并评估它：岗位职责负责经营分析，任职要求三年以上电商经验。")).toBeNull();
+  });
+
+  it("does not narrow a save-then-evaluate request to a save-only command (N-12)", () => {
+    const body = "【测试公司】招聘数据分析师。岗位要求：硕士学历优先；精通 Python；熟悉 SQL。";
+    expect(detectExplicitWriteCommand(`先保存这个 JD，然后帮我评估：${body}`)).toBeNull();
+    expect(detectExplicitWriteCommand(`把这个 JD 先存起来，顺便评估一下：${body}`)).toBeNull();
+    expect(detectExplicitWriteCommand(`只保存这个 JD，不评估：${body}`)).toMatchObject({ kind: "save_jd" });
+  });
+
+  it("grants application scope for a chat note/reminder write (F-10)", () => {
+    const note = detectExplicitWriteCommand("给 #18 星澜加一条备注：2026-12-09 已接受 Offer");
+    expect(note).toMatchObject({ kind: "application_note", taskType: "general_chat", writeScope: ["application"] });
+    const admission = admitAgentRun({ conversationId: 31, input: { content: "给 #18 星澜加一条备注：2026-12-09 已接受 Offer" } });
+    expect(admission.taskType).toBe("general_chat");
+    expect(admission.contract?.writeScope).toContain("application");
+    expect(admission.contract?.routing?.commandTool).toBeUndefined();
+    expect(evaluateToolGovernance({ toolName: "track_application", taskContract: admission.contract, agentId: "general" }).allowed).toBe(true);
+
+    // 提醒已有独立的生命周期命令，只要同样授予 application 写入范围即可。
+    expect(detectExplicitWriteCommand("给 #18 建一个面试提醒，明天下午三点"))
+      .toMatchObject({ writeScope: ["application"] });
   });
 
   it("does not treat a write prohibition as a command", () => {
