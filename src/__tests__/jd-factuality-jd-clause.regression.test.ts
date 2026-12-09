@@ -127,6 +127,29 @@ describe("JD factuality distinguishes JD requirements from candidate claims", ()
     expect(errors.join("\n")).toContain("Python");
   });
 
+  it("does not treat an explicit denial of leadership as a leadership claim (N-31)", () => {
+    const cv = "项目：只协助数据清洗，团队把处理时间从5天降到2天。周报定时调度由 IT 部署，非本人负责。";
+    const errors = findJDEvaluationContradictions(report({
+      b: [
+        "| 维度 | 情况 |",
+        "| --- | --- |",
+        "| 报表自动化 | ⚠️ 部分（自动化非本人主导） |",
+      ].join("\n"),
+      e: "不夸大自动化主导权；面试中明确分工。",
+    }), cv, jdText);
+
+    expect(errors.join("\n")).not.toContain("贡献");
+  });
+
+  it("still rejects rewriting assistance into independent leadership (N-31 guard)", () => {
+    const cv = "项目：只协助数据清洗，团队把处理时间从5天降到2天。";
+    const errors = findJDEvaluationContradictions(report({
+      b: "你独立负责了整个数据清洗项目并主导交付。",
+    }), cv, jdText);
+
+    expect(errors.join("\n")).toContain("贡献");
+  });
+
   it("treats a list-shared negative verdict as absence for each named term", () => {
     const cv = "技能：Excel：熟练；SQL：熟练；Python / R / 机器学习：不会。";
     const errors = findJDEvaluationContradictions(report({

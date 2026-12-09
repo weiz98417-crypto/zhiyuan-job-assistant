@@ -135,11 +135,27 @@ export function findJDEvaluationContradictions(report: EvidenceCheckedReport, cv
     }
     const assertedLeadership = source.replace(/(?:没(?:有)?|未|不曾|并非|不是)(?:独立)?(?:主导|负责)(?:过)?/g, "");
     if (/协助|配合|参与/.test(source) && !/主导|独立负责/.test(assertedLeadership)
-      && /主导|独立负责/.test(clause) && !/不要|不得|不应|不能|不等于|不代表|不足|未确认|待核对|未提供|未记载|不确定/.test(clause)) {
+      && !deniesLeadership(clause)
+      && !/不要|不得|不应|不能|不等于|不代表|不足|未确认|待核对|未提供|未记载|不确定/.test(clause)) {
       errors.add("贡献：协助或团队成果不能改写为本人主导、独立负责。 ");
     }
   }
   return [...errors];
+}
+
+/**
+ * 明确否认主导/独立负责的措辞（“非本人主导”“没有独立负责”）不是能力主张；
+ * 报告在如实说明贡献边界时经常这样写，不能当成“把协助改写成主导”（N-31）。
+ * 注意只剥离紧邻否定，保留“不是协助而是独立主导”这类真实主张。
+ */
+function deniesLeadership(clause: string): boolean {
+  const trimmed = clause.trim();
+  if (/^(?:不要|别|勿|不夸大|避免|不得|不应|不能)/.test(trimmed)) return true;
+  const stripped = trimmed.replace(
+    /(?:非|不是|并非|没有|没|未|不曾|不能算|不算|谈不上)(?:本人|你|候选人)?的?(?:独立)?(?:主导|独立负责|负责)/g,
+    "",
+  );
+  return !/主导|独立负责/.test(stripped);
 }
 
 /**
