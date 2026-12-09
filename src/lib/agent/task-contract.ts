@@ -242,7 +242,11 @@ export function createAgentTaskContract(input: {
     : undefined;
   const binding = bindTaskProgram(input.taskType, input.operationPlan);
   const pendingMemory = input.operationPlan?.writeScope.includes("memory_candidate");
-  const applicationWrite = input.operationPlan?.writeScope.includes("application");
+  // interview_coaching 的 writeScope 含 application 是为了反馈写回，但出题/追问轮
+  // 本身不写 application；把整个 Run 的成功标准压成 application 回读会让每一轮
+  // 面试都判未完成（N-34）。面试轮的完成标准交给面试程序本身。
+  const applicationWrite = input.operationPlan?.writeScope.includes("application")
+    && input.taskType !== "interview_coaching";
   const offerSubtask = input.taskType === "offer_evaluation" && !conversational && !pendingMemory && !applicationWrite
     ? classifyOfferSubtask(input.target)
     : "evaluate";
