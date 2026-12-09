@@ -57,17 +57,20 @@ export function hasExplicitResumeDraftOnlyIntent(content: string): boolean {
 }
 
 export function hasProfileWriteIntent(content: string): boolean {
-  if (detectNegatedWriteIntent(content) === "profile") return false;
-  if (/(更新|保存|写入|记录|沉淀|提取|同步|刷新|完善|加入|修改|生成|建立|做).{0,16}(求职画像|职业画像|个人画像|画像|profile)|(求职画像|职业画像|个人画像|画像|profile).{0,16}(更新|保存|写入|记录|沉淀|提取|同步|刷新|完善|加入|修改|生成|建立)/i.test(content)) return true;
+  // 引号里的“不要写进画像”是引用/说明作用域，不是本轮指令；否则
+  // “我刚才说的‘不要写进画像’只针对当前薪资，其他都可以保存”会被误判为禁令。
+  const directive = content.replace(/```[\s\S]*?```|“[^”]*”|「[^」]*」|『[^』]*』|"[^"\n]*"|`[^`]*`/g, "");
+  if (detectNegatedWriteIntent(directive) === "profile") return false;
+  if (/(更新|保存|写入|记录|沉淀|提取|同步|刷新|完善|加入|修改|生成|建立|做).{0,16}(求职画像|职业画像|个人画像|画像|profile)|(求职画像|职业画像|个人画像|画像|profile).{0,16}(更新|保存|写入|记录|沉淀|提取|同步|刷新|完善|加入|修改|生成|建立)/i.test(directive)) return true;
   // 用户直接陈述或补充长期求职底线时，即使没说“保存到画像”，也属于可落库的个人事实。
   // 但“按/对照/根据/结合/基于我的底线筛选/分析/决策”或“请说明底线与风险”是读取已有底线，绝不能当成画像写入。
-  const readingExistingBaseline = /(?:按|按照|对照|根据|结合|参照|基于|符合|违背|围绕|说明|评估|分析|考虑|用).{0,24}(?:我的|个人|已有|之前)?(?:不可妥协(?:的)?)?底线/.test(content);
+  const readingExistingBaseline = /(?:按|按照|对照|根据|结合|参照|基于|符合|违背|围绕|说明|评估|分析|考虑|用).{0,24}(?:我的|个人|已有|之前)?(?:不可妥协(?:的)?)?底线/.test(directive);
   const statingBaseline = !readingExistingBaseline && (
-    /(?:薪资底线|最低薪资|期望薪资|必须全职)/.test(content)
-    || /(?:补充|设定|设置|更新|记录|写明|加上).{0,6}底线|(?:我的|求职|个人)?底线(?:是|为|[：:]|\s*\d)/.test(content)
+    /(?:薪资底线|最低薪资|期望薪资|必须全职)/.test(directive)
+    || /(?:补充|设定|设置|更新|记录|写明|加上).{0,6}底线|(?:我的|求职|个人)?底线(?:是|为|[：:]|\s*\d)/.test(directive)
   );
   return statingBaseline
-    || /我.{0,8}(不接受|不考虑|不要).{0,12}(996|大小周|外包|纯取数|派遣)/.test(content);
+    || /我.{0,8}(不接受|不考虑|不要).{0,12}(996|大小周|外包|纯取数|派遣)/.test(directive);
 }
 
 export function hasReferenceResumeSaveIntent(content: string): boolean {

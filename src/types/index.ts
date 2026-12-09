@@ -128,6 +128,10 @@ export interface EvaluationReport {
   differentiationTips?: DifferentiationTip[];
   applicationId?: number;
   createdAt: Date;
+  /** 已保存但尚未评估的 JD（F-26）：定向优化只要求 JD，不强制要求报告。 */
+  jdId?: number;
+  jdBody?: string;
+  reportStatus?: "evaluated" | "unevaluated";
   /** D 板块薪资数据来源标注(Spec 30 WP5 reports 列;spec 33 来源卡渲染既有字段) */
   salaryDataSource?: string;
 }

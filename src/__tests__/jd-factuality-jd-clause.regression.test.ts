@@ -71,6 +71,16 @@ describe("JD factuality distinguishes JD requirements from candidate claims", ()
 
     expect(errors.join("\n")).toContain("SQL");
   });
+
+  it("treats a list-shared negative verdict as absence for each named term", () => {
+    const cv = "技能：Excel：熟练；SQL：熟练；Python / R / 机器学习：不会。";
+    const errors = findJDEvaluationContradictions(report({
+      b: "Python、R、机器学习材料未记载或明确不会，属于能力缺口；SQL 和 Excel 已记载。",
+    }), cv, jdText);
+
+    expect(errors.join("\n")).not.toContain("Python：材料未记载不等于本人没有");
+    expect(errors.join("\n")).not.toContain("R：材料未记载不等于本人没有");
+  });
 });
 
 describe("JD evaluation parse failures are diagnosable", () => {

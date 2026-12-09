@@ -11,3 +11,4 @@ export function nextAgentRunStatusForContinuationInput(status: AgentRunStatus): 
 export function nextAgentRunStatusForResolvedGate(status: AgentRunStatus): AgentRunStatus {
   return status === "waiting_user" ? "queued" : status;
 }
+

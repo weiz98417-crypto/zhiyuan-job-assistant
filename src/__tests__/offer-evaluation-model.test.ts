@@ -199,3 +199,28 @@ describe("China offer evaluation model", () => {
     expect(savedReport.offerSnapshot.monthlySalary).toBe(25);
   });
 });
+
+describe("Deal-breakers are hard constraints (F-19)", () => {
+  const intenseOffer: OfferSnapshot = { ...completeOffer, role: "电商运营专员", overtimePolicy: "intense", cityCostLevel: "unknown" };
+
+  it("refuses to outvote 大小周 with a high weighted score", () => {
+    const report = evaluateOfferSnapshot(intenseOffer, { dealBreakers: ["大小周", "996"] });
+    expect(report.verdict).toBe("decline");
+    expect(report.summary).toContain("命中个人底线");
+    expect(report.redFlags.some((flag) => flag.includes("触发个人底线"))).toBe(true);
+  });
+
+  it("does not invent a deal-breaker hit without a stated bottom line", () => {
+    const report = evaluateOfferSnapshot(intenseOffer);
+    expect(report.verdict).not.toBe("decline");
+    expect(report.redFlags.some((flag) => flag.includes("触发个人底线"))).toBe(false);
+  });
+
+  it("keeps the known office location separate from an unknown cost level", () => {
+    const report = evaluateOfferSnapshot({ ...completeOffer, location: "杭州市余杭区", cityCostLevel: "unknown" });
+    const city = moduleById(report, "city");
+    expect(city.evidence).toContain("办公地：杭州市余杭区");
+    expect(city.missingInfo).toContain("城市生活成本档位未提供（办公地已明确）");
+    expect(city.missingInfo).not.toContain("城市/办公地点与生活成本评估");
+  });
+});

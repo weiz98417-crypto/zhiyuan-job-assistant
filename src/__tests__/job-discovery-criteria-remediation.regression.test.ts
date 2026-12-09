@@ -71,6 +71,19 @@ describe("Control sentences are not job criteria", () => {
 
     expect(criteria.titleNegative).toContain("外包");
   });
+
+  it.each([
+    "帮我在杭州找电商数据分析师，先给我确认卡，不要直接扫描",
+    "找杭州数据运营，先别扫，等我确认条件",
+    "找杭州数据运营，不要现在开始扫描",
+  ])("does not turn an operational control into an exclude keyword: %s", (query) => {
+    const criteria = normalizeJobDiscoveryCriteria({ query });
+
+    expect(criteria.titleNegative).not.toContain("直接扫描");
+    expect(criteria.titleNegative).not.toContain("先给我确认卡");
+    expect(criteria.titleNegative).not.toContain("先别扫");
+    expect(criteria.titleNegative).not.toContain("不要现在开始扫描");
+  });
 });
 
 describe("Employment form", () => {

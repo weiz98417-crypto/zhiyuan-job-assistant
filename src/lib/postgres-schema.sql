@@ -350,7 +350,7 @@ CREATE TABLE IF NOT EXISTS agent_runs (
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   CONSTRAINT agent_runs_status_check CHECK (
-    status IN ('planned', 'running', 'waiting_user', 'verifying', 'repairing', 'recovered', 'needs_engineering', 'succeeded', 'failed', 'rolled_back', 'cancelled')
+    status IN ('planned', 'running', 'waiting_user', 'blocked', 'verifying', 'repairing', 'recovered', 'needs_engineering', 'succeeded', 'failed', 'rolled_back', 'cancelled')
   )
 );
 
@@ -377,7 +377,7 @@ ALTER TABLE agent_runs ADD COLUMN IF NOT EXISTS isolation_requested_at TIMESTAMP
 ALTER TABLE agent_runs ADD COLUMN IF NOT EXISTS isolation_reason TEXT NOT NULL DEFAULT '';
 ALTER TABLE agent_runs ADD COLUMN IF NOT EXISTS retention_expires_at TIMESTAMPTZ;
 ALTER TABLE agent_runs ADD CONSTRAINT agent_runs_status_check CHECK (
-  legacy = TRUE OR status IN ('queued', 'running', 'waiting_user', 'paused', 'recovering', 'verifying', 'cancel_requested', 'succeeded', 'failed', 'cancelled')
+  legacy = TRUE OR status IN ('queued', 'running', 'waiting_user', 'blocked', 'paused', 'recovering', 'verifying', 'cancel_requested', 'succeeded', 'failed', 'cancelled')
 );
 
 ALTER TABLE agent_runs DROP CONSTRAINT IF EXISTS agent_runs_user_id_fkey;
@@ -388,11 +388,21 @@ ALTER TABLE agent_runs
 CREATE UNIQUE INDEX IF NOT EXISTS idx_agent_runs_request_id
   ON agent_runs(user_id, request_id)
   WHERE request_id IS NOT NULL;
-CREATE UNIQUE INDEX IF NOT EXISTS idx_agent_runs_one_active_conversation
-  ON agent_runs(user_id, session_id)
-  WHERE legacy = FALSE
-    AND session_id IS NOT NULL
-    AND status IN ('queued', 'running', 'waiting_user', 'recovering', 'verifying', 'cancel_requested');
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_indexes
+    WHERE schemaname = current_schema()
+      AND indexname = 'idx_agent_runs_one_active_conversation_v2'
+  ) THEN
+    CREATE UNIQUE INDEX idx_agent_runs_one_active_conversation_v2
+      ON agent_runs(user_id, session_id)
+      WHERE legacy = FALSE
+        AND session_id IS NOT NULL
+        AND status IN ('queued', 'running', 'waiting_user', 'blocked', 'recovering', 'verifying', 'cancel_requested');
+    DROP INDEX IF EXISTS idx_agent_runs_one_active_conversation;
+  END IF;
+END $$;
 CREATE INDEX IF NOT EXISTS idx_agent_runs_claim
   ON agent_runs(wake_at, created_at)
   WHERE legacy = FALSE

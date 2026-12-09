@@ -1311,7 +1311,16 @@ describe("Durable Orchestrator execution engine", () => {
       signal: new AbortController().signal,
     });
 
-    expect(observedContract).toEqual(contract);
+    // Admission may enrich an empty routing with the task capability set; the
+    // durable contract's identity and success criteria must still be preserved.
+    expect(observedContract).toMatchObject({
+      taskType: contract.taskType,
+      target: contract.target,
+      successCriteria: contract.successCriteria,
+      validators: contract.validators,
+    });
+    expect((observedContract as { routing?: { allowedTools?: string[] } }).routing?.allowedTools)
+      .toContain("create_resume_draft");
   });
 
   it("rebuilds model context from durable plan, gates, attempts, and fact references", async () => {

@@ -108,6 +108,7 @@ function AgentPageInner() {
     handlePauseActiveRun,
     handleRollbackLatestProposal,
     handleCancelActiveRun,
+    handleRecoveryActiveRun,
     handleExitGuidedTask,
     sendMessage,
     handleStopStreaming,
@@ -253,6 +254,7 @@ function AgentPageInner() {
             onResume={handleResumeActiveRun}
             onPause={handlePauseActiveRun}
             onCancel={handleCancelActiveRun}
+            onRecovery={handleRecoveryActiveRun}
           />
         )}
 

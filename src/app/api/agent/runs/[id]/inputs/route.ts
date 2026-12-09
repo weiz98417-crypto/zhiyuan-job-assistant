@@ -6,6 +6,7 @@ import {
 } from "@/lib/agent/runtime/runtime-factory";
 import { admitAgentRun } from "@/lib/agent/run-admission";
 import type { AgentRunAdmissionDecision } from "@/lib/agent/run-admission";
+import { isConfirmedGuidedTaskSwitch } from "@/lib/agent/guided-session-state";
 import { runReceipt } from "@/lib/agent/runtime/run-receipt";
 
 export async function POST(request: Request, { params }: { params: Promise<{ id: string }> }) {
@@ -39,7 +40,12 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
       activeRun: run,
       entryHints: { source: "run_input" },
     });
-    if (admission.kind !== "continue_current_run") {
+    // A waiting Run owns its input: a clarification or answer continues the same Run
+    // even when the classifier would label the sentence as a different task. Only an
+    // explicit, confirmed task switch is deferred to the new-Run path.
+    const waitingRunAcceptsInput = run.status === "waiting_user"
+      && !isConfirmedGuidedTaskSwitch(content);
+    if (!waitingRunAcceptsInput && admission.kind !== "continue_current_run") {
       return NextResponse.json(
         { success: false, error: admission.safeMessage || "Agent Run input does not continue the current goal", data: { admission: admissionReceipt(admission) } },
         { status: 409 },

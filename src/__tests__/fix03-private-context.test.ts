@@ -134,6 +134,12 @@ describe("FIX-03 task-scoped private context at the Worker boundary", () => {
     expect(contextToolAllowed(scope, "get_reference_detail")).toBe(false);
   });
 
+  it("does not block a tool that reads no private source under a narrow read scope", () => {
+    const scope = resolveContextReadScope("仅允许读取当前简历，不要读取画像、记忆或历史对话。");
+    expect(contextToolAllowed(scope, "create_resume_draft")).toBe(true);
+    expect(contextToolAllowed(scope, "save_resume_section")).toBe(true);
+  });
+
   it("inherits a restriction until the user grants a named source, without reopening other sources", () => {
     const closed = resolveContextReadScope("Do not read my private data. Use only this current input.");
     expect(closed.allowedSources).toEqual([]);

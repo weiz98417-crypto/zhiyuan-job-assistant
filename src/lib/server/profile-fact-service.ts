@@ -13,7 +13,7 @@ import {
   type ProfileFactRecord,
 } from "@/lib/agent/profile-facts";
 import { recordEpisode, recordFact, upsertProfileBlock } from "@/lib/memory/fact-ledger";
-import { sanitizeDealBreakers, sanitizeProfileSkills } from "@/lib/profile-skill-quality";
+import { normalizeDealBreaker, sanitizeDealBreakers, sanitizeProfileSkills } from "@/lib/profile-skill-quality";
 import { resolveProfileSignalCapturePolicy } from "@/lib/agent/profile-signal-capture-policy";
 import type { ProfileSkill } from "@/types";
 
@@ -135,7 +135,7 @@ export async function readPositioningDraft(principal: Principal, conversationId:
 export async function recordProfileFacts(
   principal: Principal,
   input: { conversationId: number; facts: ProfileFactInput[]; retractKeys?: string[]; retractKinds?: string[]; scope: ProfileFactScope },
-): Promise<{ draft: PositioningDraft; facts: ProfileFactRecord[]; readBackVerified: true; profileWritten: boolean; retracted: string[] }> {
+): Promise<{ draft: PositioningDraft; facts: ProfileFactRecord[]; readBackVerified: true; profileWritten: boolean; retracted: string[]; skipped?: Array<{ sourceQuote: string; error: string }> }> {
   const retracting = Boolean(input.retractKeys?.length || input.retractKinds?.length);
   if (!input.facts.length && !retracting && input.scope !== "profile") {
     throw new ProfileFactError("没有收到可记录的事实");
@@ -150,10 +150,12 @@ export async function recordProfileFacts(
   if (input.scope === "profile" && retracting && !policy.allowedWriteDomains.includes("profile_retract")) {
     throw new ProfileFactError("当前会话未授权撤回长期事实，未删除任何内容", "policy_denied");
   }
-  const validated = input.facts.map((fact) => validateProfileFact(fact, turns));
-  const failures = validated.filter((item): item is { ok: false; error: string } => !item.ok);
-  if (failures.length) throw new ProfileFactError(failures.map((item) => item.error).join("；"));
-  const incoming = validated.map((item) => ({ ...(item as { ok: true; fact: ProfileFactRecord }).fact, scope: input.scope }));
+  const validated = input.facts.map((fact) => ({ input: fact, result: validateProfileFact(fact, turns) }));
+  const failures = validated.filter((item): item is { input: ProfileFactInput; result: { ok: false; error: string } } => !item.result.ok);
+  const passed = validated.filter((item): item is { input: ProfileFactInput; result: { ok: true; fact: ProfileFactRecord } } => item.result.ok);
+  // 一条坏事实不应让整批用户陈述全部丢失：保存通过校验的部分，并把失败原因如实回传。
+  if (!passed.length && failures.length) throw new ProfileFactError(failures.map((item) => item.result.error).join("；"));
+  const incoming = passed.map((item) => ({ ...item.result.fact, scope: input.scope }));
   const now = new Date().toISOString();
   let retractedKeys: string[] = [];
   let retractedFactIds: string[] = [];
@@ -199,6 +201,7 @@ export async function recordProfileFacts(
     readBackVerified: true,
     profileWritten,
     retracted: retractedKeys,
+    ...(failures.length ? { skipped: failures.map((item) => ({ sourceQuote: String(item.input.sourceQuote || ""), error: item.result.error })) } : {}),
   };
 }
 
@@ -318,14 +321,30 @@ export async function materializeProfile(
   const nextData = { ...data, skills: sanitizedSkills, preferences: nextPreferences };
 
   const nextGoals: Record<string, unknown> = { ...goals };
+  // 撤回必须同时从 goals.dealBreakers 移除，否则页面/Offer 引擎仍会读到已撤回的底线。
+  const retractedDealBreakers = new Set(retractedFacts
+    .filter((fact) => fact.kind === "constraint" && fact.detail.field === "deal_breaker")
+    .map((fact) => String(fact.detail.value || "").trim())
+    .filter(Boolean));
+  if (retractedDealBreakers.size && Array.isArray(nextGoals.dealBreakers)) {
+    nextGoals.dealBreakers = (nextGoals.dealBreakers as unknown[])
+      .map((value) => String(value || "").trim())
+      .filter((value) => value && !retractedDealBreakers.has(value));
+  }
+  // 用户明确写进“排除项”的词要按事实来源原句校验；"纯销售"/"纯取数" 这类
+  // 三字词只凭值本身会被噪声过滤掉，但原句里有“排除项＝”就是明确约束。
   const dealBreakers = facts
     .filter((fact) => fact.kind === "constraint" && fact.detail.field === "deal_breaker")
-    .map((fact) => String(fact.detail.value));
+    .map((fact) => normalizeDealBreaker(fact.detail.value, fact.sourceQuote))
+    .filter((value): value is string => Boolean(value));
   if (dealBreakers.length) {
-    nextGoals.dealBreakers = sanitizeDealBreakers([
-      ...(Array.isArray(goals.dealBreakers) ? goals.dealBreakers as unknown[] : []),
-      ...dealBreakers,
-    ]);
+    // dealBreakers 已经按 sourceQuote 归一化；再次 sanitize 会丢掉“纯销售”这类
+    // 没有职业关键词、但原句明确写了“排除项＝”的短词。
+    const merged = sanitizeDealBreakers(Array.isArray(goals.dealBreakers) ? goals.dealBreakers as unknown[] : []);
+    for (const breaker of dealBreakers) {
+      if (!merged.some((existing) => existing.includes(breaker) || breaker.includes(existing))) merged.push(breaker);
+    }
+    nextGoals.dealBreakers = merged;
   }
   if (city) nextGoals.city = city;
   if (salaryMin !== undefined) {

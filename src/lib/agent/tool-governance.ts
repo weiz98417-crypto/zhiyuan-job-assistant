@@ -960,6 +960,9 @@ export function resolveToolEffectForCall(toolName: string, params: Record<string
 }
 
 export function requiresUserWriteApproval(toolName: string, params: Record<string, unknown>, contract?: Partial<AgentTaskContract> | null): boolean {
+  // “保存前让我确认”约束的是正式落库/应用，不是生成草稿本身。
+  // create_resume_draft 只写 resume_drafts，不改变正式简历，不应要求审批凭证。
+  if (toolName === "create_resume_draft") return false;
   const effect = resolveToolEffectForCall(toolName, params);
   if (!["write", "high_risk_write", "export", "admin"].includes(effect)) return false;
   const constraints = contract?.routing?.intentConstraints;

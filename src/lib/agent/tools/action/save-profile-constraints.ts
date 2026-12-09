@@ -6,7 +6,7 @@
  */
 import type { ToolDefinition, ToolResult, ToolExecutionContext } from "../types";
 import { extractJobDiscoveryConditions, keywordList } from "@/lib/job-discovery-criteria";
-import { detectNegatedWriteIntent } from "@/lib/agent/write-intent";
+import { deriveIntentConstraints } from "@/lib/agent/intent-constraints";
 import { loadProfileSignalCaptureContext } from "@/lib/server/profile-signal-capture-context";
 import { withAgentPersonalWrite } from "@/lib/server/agent-capture-scope";
 import { ProfileFactError, recordProfileFacts } from "@/lib/server/profile-fact-service";
@@ -34,12 +34,15 @@ function parseConstraints(text: string): ParsedConstraints {
   const conditions = extractJobDiscoveryConditions(text);
   const excluded = keywordList(conditions.excludeKeywords)
     .flatMap((entry) => entry.split(/[/／|、]/))
-    .map((entry) => entry.trim())
+    .map((entry) => entry.replace(/^(?:排除)?项\s*(?:是|[=:：])\s*/, "").trim())
     .filter(Boolean);
   const employmentForm = conditions.employmentForm;
-  const employmentType = employmentForm === "full_time" ? "全职"
-    : employmentForm === "contract" ? "合同制"
-      : employmentForm === "intern" ? "实习" : "";
+  // Only emit an employment fact when the user actually named that form. "外包/劳务派遣"
+  // are exclusions, not evidence for "合同制"; mapping them to contract would demand a
+  // literal "合同制" that the user never said.
+  const employmentType = employmentForm === "full_time" && /(全职|正职|full[\s-]?time)/i.test(text) ? "全职"
+    : employmentForm === "contract" && /(合同制|合同工)/.test(text) ? "合同制"
+      : employmentForm === "intern" && /(实习)/.test(text) ? "实习" : "";
   const period = conditions.salary?.period;
   return {
     city: conditions.location?.trim() || undefined,
@@ -84,8 +87,13 @@ async function handler(params: Record<string, unknown>, context?: ToolExecutionC
   const loaded = await loadProfileSignalCaptureContext(
     context.principal.userId, context.conversationId, context.runId, requestId,
   ).catch(() => null);
-  const currentText = (typeof params.text === "string" && params.text.trim()) || loaded?.content || "";
-  if (detectNegatedWriteIntent(currentText) === "profile") {
+  // sourceQuote 必须能回到本轮用户原话。模型偶尔会把工具入参改写成自己的概述，
+  // 导致“雇佣形式=全职”这类显式赋值被改写后无法核对；优先使用真实输入。
+  const provided = typeof params.text === "string" && params.text.trim() ? params.text.trim() : "";
+  const actual = loaded?.content?.trim() || "";
+  const currentText = provided && (!actual || actual.includes(provided)) ? provided : actual || provided;
+  const constraints = deriveIntentConstraints(currentText);
+  if (!constraints.profileFieldWriteBans?.length && constraints.noProfileWrite) {
     return {
       success: false, data: null,
       error: "本轮用户明确要求不要写入画像；请只做读取和说明，不要保存任何内容。",
@@ -96,13 +104,22 @@ async function handler(params: Record<string, unknown>, context?: ToolExecutionC
     return { success: false, data: null, error: "没有找到包含求职底线的当前用户原文", errorCategory: "need_user_input", recoverable: false };
   }
   let sourceQuote = currentText.trim();
-  let facts = toFacts(parseConstraints(currentText), sourceQuote);
+  // “撤销/撤回刚才误记的某条”是纠错指令，不是新的排除项；引号里的旧词也不能当条件。
+  const conditionText = currentText
+    .replace(/```[\s\S]*?```|“[^”]*”|「[^」]*」|『[^』]*』|"[^"\n]*"|`[^`]*`/g, "")
+    .split(/[。；;\n]/)
+    .filter((sentence) => !/(撤回|撤销|删除|去掉|误记|作废)/.test(sentence))
+    .join("。");
+  let parsed = parseConstraints(conditionText);
+  let facts = toFacts(parsed, sourceQuote);
   if (!facts.length && loaded) {
     // “确认保存”本身不含条件：复用最近一次明确陈述的原文与条件。
     for (const prior of [...loaded.priorUserContent].reverse()) {
-      const candidate = toFacts(parseConstraints(prior), prior.trim());
+      const candidateParsed = parseConstraints(prior);
+      const candidate = toFacts(candidateParsed, prior.trim());
       if (candidate.length) {
         facts = candidate;
+        parsed = candidateParsed;
         sourceQuote = prior.trim();
         break;
       }
@@ -140,6 +157,13 @@ async function handler(params: Record<string, unknown>, context?: ToolExecutionC
         done: true,
         readBackVerified: true,
         summary,
+        constraints: {
+          city: parsed.city,
+          salaryMin: parsed.salaryMin,
+          salaryPeriod: parsed.salaryPeriod,
+          employmentType: parsed.employmentType,
+          excluded: parsed.excluded,
+        },
         facts: saved.map((fact) => ({ id: fact.id, key: fact.key, statement: fact.statement, sourceQuote: fact.sourceQuote })),
       },
       llmSummary: summary,

@@ -42,6 +42,18 @@ describe("F-group root cause regressions (LF-44 to LF-51)", () => {
     expect(cmd47?.toolName).toBe("");
   });
 
+  it("LF-47 context-relative reminder grants application writeScope", () => {
+    for (const prompt of [
+      "给这条面试加一个提前一天 18:00 的提醒",
+      "帮我设个提醒，面试前一天晚上六点",
+      "明天提醒我一下",
+    ]) {
+      const command = detectExplicitWriteCommand(prompt);
+      expect(command?.kind, prompt).toBe("manage_application_lifecycle");
+      expect(command?.writeScope, prompt).toEqual(["application"]);
+    }
+  });
+
   it("LF-47 & LF-49: save_application_interview and manage_application_reminder are governed under application writeDomain", () => {
     expect(TOOL_GOVERNANCE_REGISTRY.save_application_interview).toBeDefined();
     expect(TOOL_GOVERNANCE_REGISTRY.manage_application_reminder).toBeDefined();

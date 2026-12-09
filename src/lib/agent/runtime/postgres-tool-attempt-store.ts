@@ -153,8 +153,8 @@ export class PostgresToolAttemptStore implements ToolAttemptStore {
         JOIN agent_runs run ON run.id = attempt.run_id
         WHERE attempt.run_id = $1
           AND run.user_id = $2
-          AND attempt.status IN ('running', 'reconciling')
-          AND attempt.effect_state = 'unknown'
+          AND attempt.status IN ('running', 'reconciling', 'intent_recorded')
+          AND attempt.effect_state IN ('unknown', 'not_dispatched')
         ORDER BY attempt.attempt_sequence ASC
       `, [runId, principal.userId]);
       return result.rows.map(normalizeAttempt);

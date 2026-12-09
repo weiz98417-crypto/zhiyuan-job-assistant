@@ -388,7 +388,7 @@ export async function* agentLoopServer(opts: {
   taskContract?: AgentTaskContract | null;
   executionContext?: ToolExecutionContext;
   modelRecovery?: ModelRecoveryPolicy;
-  frozenToolCall?: { name: string; args: Record<string, unknown> };
+  frozenToolCall?: { name: string; args: Record<string, unknown>; approvalId?: string; approvalScopeHash?: string };
   attachmentMaterial?: RunAttachmentMaterial | null;
   /** Spec 18: receives one report per model call (metadata only, no content). */
   onModelUsage?: (report: ModelUsageReport) => void;
@@ -477,6 +477,8 @@ export async function* agentLoopServer(opts: {
   const completedProgramCriteria = new Set<string>();
   let stopGuardNudged = false;
   let frozenToolCall = opts.frozenToolCall;
+  const frozenApprovalId = opts.frozenToolCall?.approvalId;
+  const frozenApprovalScopeHash = opts.frozenToolCall?.approvalScopeHash;
   const positioningConfirmation = Boolean(executionContext?.workerId && (
     opts.frozenToolCall?.name === "save_profile"
     || opts.frozenToolCall?.name === "save_profile_constraints"
@@ -649,7 +651,11 @@ export async function* agentLoopServer(opts: {
       // M3 stop-guard (ADR-0019): a deterministic Program may not end while any
       // success criterion is unmet. One nudge, then an explicit incomplete
       // response — the model never gets to claim success past this gate.
-      const stopGuard = taskContract ? createTaskProgramStopGuard(taskContract) : null;
+      // 用户明确要求“只分析/不要保存”时，用户指令高于程序的交付门槛：
+      // 不能因为没保存定位版本就把模型已经给出的分析替换成“任务未完成”。
+      const readOnlyTurn = taskContract?.routing?.intentConstraints?.writePolicy === "forbidden"
+        || taskContract?.routing?.intentConstraints?.noProfileWrite === true;
+      const stopGuard = taskContract && !readOnlyTurn ? createTaskProgramStopGuard(taskContract) : null;
       const missingCriteria = stopGuard
         ? stopGuard.missingCriteria(completedProgramCriteria)
         : [];
@@ -826,8 +832,11 @@ export async function* agentLoopServer(opts: {
             toolName: tc.name,
             args: params,
             allowlist: toolWhitelist || executionContext!.allowlist,
-            requestId: subagentMeta?.delegationId || executionContext!.requestId,
+            requestId: subagentMeta?.delegationId || (frozenApprovalId
+              ? `${executionContext!.requestId}:gate:${frozenApprovalId}`
+              : executionContext!.requestId),
             captureRequestId: executionContext!.captureRequestId || executionContext!.requestId,
+            approvedGateScopeHash: frozenApprovalScopeHash,
             policyDenial,
             signal: executionContext!.signal || signal,
             taskContract: taskContract || undefined,
@@ -1170,7 +1179,13 @@ export async function* agentLoopServer(opts: {
     yield { type: "phase", phase: "responding" };
     if (intermediateSteps.length > 0) {
       const lines = intermediateSteps.map(s => `- ${s.tool}: ${s.summary} [${s.category}]`);
-      yield { type: "text", content: `已尝试 ${intermediateSteps.length} 次工具调用，未能完成任务：\n${lines.join("\n")}\n\n请换个方式提问。` };
+      const succeeded = intermediateSteps.filter((step) => step.category === "ok").length;
+      yield {
+        type: "text",
+        content: succeeded > 0
+          ? `已执行 ${intermediateSteps.length} 次工具调用（其中 ${succeeded} 次成功），达到单轮上限。以下操作可能已经生效，请先核对结果，再决定是否继续：\n${lines.join("\n")}`
+          : `已尝试 ${intermediateSteps.length} 次工具调用，未能完成任务：\n${lines.join("\n")}\n\n请换个方式提问。`,
+      };
     } else {
       yield { type: "text", content: "达到处理上限，请重新提问。" };
     }

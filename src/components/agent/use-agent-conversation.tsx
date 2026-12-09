@@ -28,6 +28,7 @@ import {
 import type { AgentTaskType } from "@/lib/agent/task-contract";
 import type { VerifiedActionResult } from "@/lib/agent/verified-action";
 import {
+  abandonGuidedSessionClient,
   createDurableAgentRunClient,
   type DurableRunCreateResponse,
   DurableRunRequestError,
@@ -39,12 +40,13 @@ import {
   requestDurableAgentRunCancelClient,
   requestDurableAgentRunPauseClient,
   requestDurableAgentRunResumeClient,
+  requestDurableAgentRunRecoveryClient,
   respondDurableAgentRunGateClient,
   submitDurableAgentRunInputClient,
 } from "@/lib/agent/runtime/durable-run-client";
 import { reconcileRunGateMessages } from "@/lib/agent/run-gate-message-status";
 import { accumulateDurableTextEvent } from "@/lib/agent/runtime/durable-text-observer";
-import type { AgentRunSnapshot } from "@/lib/agent/runtime/durable-agent-run";
+import type { AgentRunRecoveryAction, AgentRunSnapshot } from "@/lib/agent/runtime/durable-agent-run";
 import type { AgentRunStatus } from "@/lib/agent/run-ledger";
 import {
   buildRunRecoveryMessage,
@@ -185,7 +187,7 @@ export function useAgentConversation() {
   const [sessionSelectionPending, setSessionSelectionPending] = useState(false);
   const [storedRunNotice, setActiveRunNotice] = useState<ActiveRunNotice | null>(null);
   const activeRunNotice = storedRunNotice?.conversationId === currentSessionId ? storedRunNotice : null;
-  const [activeRunAction, setActiveRunAction] = useState<"resume" | "pause" | "cancel" | null>(null);
+  const [activeRunAction, setActiveRunAction] = useState<"resume" | "pause" | "cancel" | AgentRunRecoveryAction | null>(null);
   const [latestRollbackProposal, setLatestRollbackProposal] = useState<ResumeEditProposalDTO | null>(null);
   const [rollbackAction, setRollbackAction] = useState<"rollback" | null>(null);
 
@@ -633,8 +635,8 @@ export function useAgentConversation() {
       setPhase(null);
       return;
     }
-    setStreaming(notice.status !== "waiting_user");
-    if (notice.status === "waiting_user") setPhase(null);
+    setStreaming(notice.status !== "waiting_user" && notice.status !== "blocked");
+    if (notice.status === "waiting_user" || notice.status === "blocked") setPhase(null);
     itemAssemblerRef.current = new AgentItemAssembler(`run:${runId}`);
     assistantItemIdRef.current = `run:${runId}:assistant:initial`;
     setRunConnectionState("connected");
@@ -662,7 +664,10 @@ export function useAgentConversation() {
             if (status) {
               setActiveRunNotice((current) => current?.id === runId ? { ...current, status } : current);
             }
-            if (status === "waiting_user") {
+            if (status === "waiting_user" || status === "blocked") {
+              setStreaming(false);
+              setPhase(null);
+              setExecutingTool(undefined);
               void refreshPersistedMessages();
             }
             if (!NON_TERMINAL_DURABLE_RUN_STATUSES.has(status)) {
@@ -1076,6 +1081,35 @@ export function useAgentConversation() {
     }
   }, [activeRunAction, activeRunNotice?.id, appendAssistantStatusMessage, currentSessionId]);
 
+  const handleRecoveryActiveRun = useCallback(async (recoveryAction: AgentRunRecoveryAction) => {
+    const runId = activeRunNotice?.id;
+    if (!runId || activeRunAction) return;
+    const sessionId = currentSessionId;
+    const generation = sessionGenerationRef.current;
+    const isCurrentAction = () => currentSessionIdRef.current === sessionId && sessionGenerationRef.current === generation;
+    setActiveRunAction(recoveryAction);
+    try {
+      const run = await requestDurableAgentRunRecoveryClient(runId, recoveryAction, createBrowserRequestId());
+      if (!isCurrentAction()) return;
+      if (run) {
+        setActiveRunNotice(activeNoticeFromRun(run));
+        await appendAssistantStatusMessage(
+          recoveryAction === "abandon_and_continue"
+            ? "已放弃未确认的操作并请求继续；系统会重新对账后继续当前任务。"
+            : recoveryAction === "manual_resolve"
+              ? "已按人工核对结果请求继续；系统会保留对账记录并继续当前任务。"
+              : "已请求重新对账；确认无副作用后会继续当前任务。",
+        );
+      } else {
+        await appendAssistantStatusMessage("恢复请求没有完成，任务状态可能已经变化。");
+      }
+    } catch {
+      if (isCurrentAction()) await appendAssistantStatusMessage("恢复请求暂未成功，请稍后重试或取消当前任务。");
+    } finally {
+      if (isCurrentAction()) setActiveRunAction(null);
+    }
+  }, [activeRunAction, activeRunNotice?.id, appendAssistantStatusMessage, currentSessionId]);
+
   const handleExitGuidedTask = useCallback(async () => {
     const sessionId = currentSessionId;
     const generation = sessionGenerationRef.current;
@@ -1083,12 +1117,17 @@ export function useAgentConversation() {
     if (!sessionId) return;
     const session = await getSession(sessionId).catch(() => undefined);
     if (!isCurrent() || !session) return;
-    const agentState = { ...(session.agentState || {}) };
-    delete agentState.guidedSession;
-    const interviewState = session.interviewState && session.interviewState.status !== "completed" && session.interviewState.status !== "abandoned"
-      ? { ...session.interviewState, status: "abandoned" as const }
-      : session.interviewState;
-    await updateSession(sessionId, { agentState, ...(interviewState ? { interviewState } : {}) }).catch(() => undefined);
+    // The server owns guidedSession/interviewState once a durable interview has a
+    // checkpoint; the browser PATCH is rejected with 422 in that case (F-16).
+    const abandoned = await abandonGuidedSessionClient(sessionId);
+    if (!abandoned) {
+      const agentState = { ...(session.agentState || {}) };
+      delete agentState.guidedSession;
+      const interviewState = session.interviewState && session.interviewState.status !== "completed" && session.interviewState.status !== "abandoned"
+        ? { ...session.interviewState, status: "abandoned" as const }
+        : session.interviewState;
+      await updateSession(sessionId, { agentState, ...(interviewState ? { interviewState } : {}) }).catch(() => undefined);
+    }
     if (!isCurrent()) return;
     if (activeRunNotice?.conversationId === sessionId && NON_TERMINAL_DURABLE_RUN_STATUSES.has(activeRunNotice.status)) {
       const cancelled = await requestDurableAgentRunCancelClient(activeRunNotice.id, createBrowserRequestId()).catch(() => null);
@@ -1116,6 +1155,9 @@ export function useAgentConversation() {
       const originalContent = content;
       const isCurrentTurn = () => turnGenerationRef.current === turnGeneration
         && currentSessionIdRef.current === sessionId;
+      if (activeRunNotice?.conversationId === sessionId && activeRunNotice.status === "blocked") {
+        throw new Error("当前任务有未确认的操作，需要先选择“重试对账”或“放弃并继续”。");
+      }
       const hideUserMessage = options?.hideUserMessage === true;
       const explicitForcedAgentId = options?.forcedAgentId;
       const requestImages = [...(images || [])];
@@ -1344,6 +1386,10 @@ export function useAgentConversation() {
       }
 
       if (activeRunNotice?.conversationId === sessionId && confirmedTaskSwitchForSubmit) {
+        // A confirmed guided-task switch is an exit from the previous flow. Clear
+        // its server state first; otherwise the next turn asks for confirmation
+        // again even though this one was accepted (F-16).
+        await abandonGuidedSessionClient(sessionId);
         try {
           const paused = await requestDurableAgentRunPauseClient(activeRunNotice.id, createBrowserRequestId());
           if (!isCurrentTurn()) return;
@@ -1488,6 +1534,11 @@ export function useAgentConversation() {
         const requestedTaskForSwitch = inferRequestedTaskFromText(content);
         const confirmedGuidedSwitch =
           Boolean(activeGuidedSession && requestedTaskForSwitch && requestedTaskForSwitch !== activeGuidedSession.taskType && isConfirmedGuidedTaskSwitch(content));
+        if (confirmedGuidedSwitch && currentSessionId) {
+          // Confirming the switch is the exit decision; persist it server-side so the
+          // next turn does not re-ask the same question (F-16).
+          await abandonGuidedSessionClient(currentSessionId);
+        }
         let rebindResolution: InterviewRebindResolution | null = null;
         if (!explicitForcedAgentId && currentSessionForRun?.interviewState?.planSnapshot) {
           const decision = classifyInterviewMaterialReference(content);
@@ -2219,6 +2270,7 @@ export function useAgentConversation() {
     handlePauseActiveRun,
     handleRollbackLatestProposal,
     handleCancelActiveRun,
+    handleRecoveryActiveRun,
     handleExitGuidedTask,
     sendMessage,
     handleStopStreaming,

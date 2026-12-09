@@ -226,8 +226,11 @@ export async function* orchestrateGen(
       ? agent.tools.map((t) => t.name)
       : registry.getAll().map((t) => t.name);
   const contractTools = ctx.taskContract?.routing?.allowedTools;
+  // The server-owned contract is the capability authority (ADR 0035). The agent's
+  // toolNames list is a prompt hint; intersecting it silently dropped tools the
+  // contract explicitly granted (e.g. create_resume_draft in propose mode).
   const effectiveToolNames = Array.isArray(contractTools)
-    ? toolNames.filter((name) => contractTools.includes(name))
+    ? contractTools.filter((name) => registry.get(name))
     : toolNames;
   const allTools = registry.toOpenAITools(effectiveToolNames, ctx.durable === true);
   const tools = allTools.filter((t) => effectiveToolNames.includes(t.function.name));
@@ -373,8 +376,11 @@ export async function orchestrate(
       ? agent.tools.map((t) => t.name)
       : registry.getAll().map((t) => t.name);
   const contractTools = ctx.taskContract?.routing?.allowedTools;
+  // The server-owned contract is the capability authority (ADR 0035). The agent's
+  // toolNames list is a prompt hint; intersecting it silently dropped tools the
+  // contract explicitly granted (e.g. create_resume_draft in propose mode).
   const effectiveToolNames = Array.isArray(contractTools)
-    ? toolNames.filter((name) => contractTools.includes(name))
+    ? contractTools.filter((name) => registry.get(name))
     : toolNames;
   const allTools = registry.toOpenAITools(effectiveToolNames);
   const tools = allTools.filter((t) => effectiveToolNames.includes(t.function.name));

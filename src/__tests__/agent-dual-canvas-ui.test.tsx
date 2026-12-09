@@ -147,6 +147,18 @@ describe("AgentRunToolbar 状态语义", () => {
     expect(screen.queryByRole("button", { name: /暂停中|暂停$/ })).toBeNull();
   });
 
+  it("blocked 显示需要处理并提供重试对账/放弃并继续", () => {
+    render(createElement(AgentRunToolbar, {
+      status: "blocked", artifacts: [], action: null,
+      onResume: noop, onPause: noop, onCancel: noop, onRecovery: noop,
+    }));
+    expect(screen.getAllByText("需要处理").length).toBeGreaterThan(0);
+    expect(screen.getByRole("button", { name: /重试对账/ })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /放弃并继续/ })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /我已核对，继续/ })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /暂停/ })).toBeNull();
+  });
+
   it("撤销横幅:撤销中禁用并显示进行时", () => {
     render(createElement(RollbackProposalBanner, {
       sectionId: "summary", updatedAt: "2026-09-25", rollingBack: true, disabled: true, onRollback: noop,

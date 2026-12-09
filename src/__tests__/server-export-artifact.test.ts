@@ -33,6 +33,18 @@ describe("server export artifacts", () => {
     expect(denied).toBeNull();
   });
 
+  it("returns the same artifact for an identical export instead of creating a duplicate v1", async () => {
+    const rootDir = await mkdtemp(path.join(tmpdir(), "zhiyuan-artifact-idem-"));
+    roots.push(rootDir);
+    const input = { content: "# 决策包\n\n同一份内容", filename: "决策包", format: "md" as const };
+
+    const first = await createExportArtifact({ userId: "user-1" }, input, { rootDir });
+    const second = await createExportArtifact({ userId: "user-1" }, input, { rootDir });
+
+    expect(second.artifactId).toBe(first.artifactId);
+    expect(second.sha256).toBe(first.sha256);
+  });
+
   it("preserves and verifies a user-scoped PDF artifact", async () => {
     const rootDir = await mkdtemp(path.join(tmpdir(), "zhiyuan-pdf-artifact-"));
     roots.push(rootDir);

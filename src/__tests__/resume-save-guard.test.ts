@@ -115,6 +115,12 @@ SQL / 数据分析
     ])).toEqual({ action: "rollback", proposalId: "rep_refresh_2" });
   });
 
+  it("accepts a single work-internal project shorter than the old 80-char threshold", () => {
+    const content = "2022 年会员复购分析：本人负责取数和图表，项目负责人是数据主管李敏。";
+
+    expect(validateResumeSectionContent("projects", content)).toMatchObject({ valid: true });
+  });
+
   it("rejects placeholder edit instructions instead of treating them as project content", async () => {
     const corrupted = "**工作经历 — 携程**（保持原有详细描述，不动）\n\n**项目经验** → 替换为：";
 

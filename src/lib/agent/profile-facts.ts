@@ -182,6 +182,11 @@ function hasNegation(clause: string): boolean {
   return /(不接受|不能接受|不考虑|不要|拒绝|排斥|坚决不去|不做|不投|排除)/.test(clause);
 }
 
+function hasExplicitEmploymentAssignment(clause: string, employment: string): boolean {
+  const escaped = employment.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`(?:雇佣形式|用工形式|工作形式|合同形式)\\s*[=:：]\\s*${escaped}`).test(clause);
+}
+
 const CONSTRAINT_FIELDS = new Set([
   "city", "salary_min", "salary_max", "salary_period", "employment_type", "deal_breaker",
 ]);
@@ -198,7 +203,10 @@ function normalizeConstraintDetail(detail: Record<string, unknown>, quote: strin
     normalized.value = city;
   }
   if (field === "salary_min" || field === "salary_max") {
-    const amount = Number(value);
+    // 模型常把数值写成 "14K"/"14000元"；只要原句里存在同一数值即可归一。
+    const direct = Number(value);
+    const parsed = Number.isFinite(direct) && direct > 0 ? direct : numberTokens(String(value))[0];
+    const amount = Number(parsed);
     if (!Number.isFinite(amount) || amount <= 0) return { error: "薪资必须是正数" };
     if (!numberTokens(quote).includes(Math.round(amount))) return { error: `原句中没有出现薪资数值 ${amount}，不能写入` };
     const period = String(detail.period || "").trim()
@@ -217,7 +225,12 @@ function normalizeConstraintDetail(detail: Record<string, unknown>, quote: strin
     const employmentAliases: Record<string, string> = { full_time: "全职", part_time: "兼职", contract: "合同制", intern: "实习", internship: "实习" };
     const employment = employmentAliases[String(value).trim()] || String(value).trim();
     if (!normalizeQuote(quote).includes(employment)) return { error: `原句中没有出现“${employment}”，不能写入` };
-    if (!hasNegation(clauseContaining(quote, employment)) && !/(必须|只接受|要求|希望)/.test(clauseContaining(quote, employment))) {
+    const clause = clauseContaining(quote, employment);
+    if (!hasNegation(clause) && !hasExplicitEmploymentAssignment(clause, employment)
+      && !hasExplicitEmploymentAssignment(quote, employment)
+      && !/(必须|只接受|要求|希望)/.test(clause)
+      // “底线：…全职”是整句范围的要求，不因为分句里只有“全职”就判不明。
+      && !/(?:底线|硬性要求|只考虑)/.test(quote)) {
       return { error: `无法确认“${employment}”是要求还是否定，请补充原话` };
     }
     normalized.value = employment;
@@ -303,7 +316,8 @@ export function validateProfileFact(
       statement = statement || `${field === "deal_breaker" ? "排除" : field}：${String(detail.value)}`;
     }
   } else if (kind === "education") {
-    const degree = String(detail.degree || "").trim();
+    const degree = String(detail.degree || "").trim()
+      || (normalizeQuote(sourceQuote).match(/(博士|硕士|本科|大专|专科|高中|中专|MBA)/)?.[1] || "");
     if (!degree) return { ok: false, error: "教育事实缺少 detail.degree" };
     if (!normalizeQuote(sourceQuote).includes(degree)) return { ok: false, error: `原句中没有出现学历“${degree}”` };
     key = key || `education:${slug(degree)}`;

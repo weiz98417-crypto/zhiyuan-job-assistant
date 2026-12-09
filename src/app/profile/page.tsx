@@ -273,7 +273,19 @@ export default function ProfilePage() {
   const hasSkills = skills && skills.length > 0;
   const hasGaps = marketFit?.skillGaps && marketFit.skillGaps.length > 0;
   const hasHistory = profileHistory && profileHistory.length > 0;
-  const hasDealBreakers = goals?.dealBreakers && goals.dealBreakers.length > 0;
+  const goalsExtra = goals as unknown as { city?: string; salaryRange?: { min?: number; max?: number } } | undefined;
+  const prefsExtra = preferences as unknown as { city?: string; employmentType?: string; salaryTarget?: { min?: number } } | undefined;
+  const bottomLineCity = String(goalsExtra?.city || prefsExtra?.city || "").trim();
+  const bottomLineSalaryMin = typeof goalsExtra?.salaryRange?.min === "number"
+    ? goalsExtra.salaryRange.min
+    : typeof prefsExtra?.salaryTarget?.min === "number" && prefsExtra.salaryTarget.min > 0
+      ? Math.round(prefsExtra.salaryTarget.min / 1000)
+      : null;
+  const bottomLineSalaryMax = typeof goalsExtra?.salaryRange?.max === "number" ? goalsExtra.salaryRange.max : null;
+  const bottomLineEmployment = String(prefsExtra?.employmentType || "").trim();
+  const hasExplicitBottomLine = Boolean(bottomLineCity || bottomLineSalaryMin || bottomLineEmployment);
+  const hasDealBreakers = Boolean(goals?.dealBreakers && goals.dealBreakers.length > 0)
+    || hasExplicitBottomLine;
 
   // Company signals
   const likedCompanies = companySignals.filter((s) => s.content_json?.liked).map((s) => s.content_json.company || "").filter(Boolean);
@@ -529,12 +541,33 @@ export default function ProfilePage() {
         </h2>
         {hasDealBreakers || dislikedCompanies.length > 0 ? (
           <div className="space-y-2">
-            {hasDealBreakers && goals!.dealBreakers.map((db, i) => (
+            {bottomLineCity ? (
+              <div className="flex items-start gap-2 text-sm">
+                <span className="mt-0.5 text-emerald-500 flex-shrink-0">✓</span>
+                <span className="text-[var(--color-text)]">工作城市：<span className="font-medium">{bottomLineCity}</span></span>
+              </div>
+            ) : null}
+            {bottomLineSalaryMin ? (
+              <div className="flex items-start gap-2 text-sm">
+                <span className="mt-0.5 text-emerald-500 flex-shrink-0">✓</span>
+                <span className="text-[var(--color-text)]">
+                  薪资底线：<span className="font-medium">{bottomLineSalaryMin}K</span>
+                  {bottomLineSalaryMax && bottomLineSalaryMax > bottomLineSalaryMin ? `–${bottomLineSalaryMax}K` : ""}/月
+                </span>
+              </div>
+            ) : null}
+            {bottomLineEmployment ? (
+              <div className="flex items-start gap-2 text-sm">
+                <span className="mt-0.5 text-emerald-500 flex-shrink-0">✓</span>
+                <span className="text-[var(--color-text)]">雇佣形式：<span className="font-medium">{bottomLineEmployment}</span></span>
+              </div>
+            ) : null}
+            {goals?.dealBreakers?.length ? goals.dealBreakers.map((db, i) => (
               <div key={i} className="flex items-start gap-2 text-sm">
                 <span className="mt-0.5 text-red-400 flex-shrink-0">✗</span>
                 <span className="text-[var(--color-text)]">{db}</span>
               </div>
-            ))}
+            )) : null}
             {dislikedCompanies.map((c, i) => (
               <div key={`dc-${i}`} className="flex items-start gap-2 text-sm">
                 <span className="mt-0.5 text-red-400 flex-shrink-0">✗</span>

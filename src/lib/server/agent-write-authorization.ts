@@ -140,7 +140,8 @@ export async function assertAgentWriteAllowed(domain: TaskWriteDomain, target: D
   if (forbidden) throw new AgentWriteAuthorizationError("用户禁止写入" + domain);
   assertLiveWorker(await runtime.getRun(context.principal, context.runId), context);
   await validateExecution(execution);
-  if (constraints?.approvalAllWrites || constraints?.approvalWriteDomains?.includes(domain)) {
+  const draftCreation = toolName === "create_resume_draft" && domain === "resume_proposal";
+  if (!draftCreation && (constraints?.approvalAllWrites || constraints?.approvalWriteDomains?.includes(domain))) {
     if (!context.writeAuthorization) throw new AgentWriteAuthorizationError("派生写入缺少审批凭证");
   }
 }

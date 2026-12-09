@@ -1,4 +1,4 @@
-import { deriveIntentConstraints } from "@/lib/agent/intent-constraints";
+import { detectProfileFieldWriteBans, deriveIntentConstraints } from "@/lib/agent/intent-constraints";
 import { hasSessionOnlyIntent } from "@/lib/agent/session-only-intent";
 import { hasProfileRetractIntent } from "@/lib/agent/write-intent";
 
@@ -9,6 +9,8 @@ export interface ProfileCapturePolicy {
   subject: "self" | "fictional" | "third_party" | "unknown";
   purpose: "personal_fact" | "practice" | "quotation" | "operation";
   allowedWriteDomains: ProfileCaptureDomain[];
+  /** 只禁这些字段写画像；其他字段仍可采集。 */
+  fieldWriteBans: string[];
   reason: string;
 }
 
@@ -54,14 +56,18 @@ export function resolveProfileSignalCapturePolicy(content: string, priorUserCont
   for (const text of [...priorUserContent, content]) {
     if (!FICTIONAL.test(text) && !THIRD_PARTY.test(text) && explicitlyReauthorizesProfileCapture(text)) blocked = false;
     const constraints = deriveIntentConstraints(text);
-    if (constraints.noProfileWrite || constraints.writePolicy === "forbidden" && !constraints.noResumeWrite && !constraints.noReferenceResumeWrite
+    // A field-scoped ban ("current salary must not be written to the profile") only
+    // withholds that field; it must not freeze the whole profile for the session.
+    const fieldScoped = Boolean(constraints.profileFieldWriteBans?.length);
+    if (!fieldScoped && (constraints.noProfileWrite || constraints.writePolicy === "forbidden" && !constraints.noResumeWrite && !constraints.noReferenceResumeWrite
       || NO_PERSONAL_WRITE.test(text) || hasGenericSaveProhibition(text)
-      || hasEnglishPersonalWriteProhibition(text) || hasSessionOnlyIntent(text) || FICTIONAL.test(text)) blocked = true;
+      || hasEnglishPersonalWriteProhibition(text) || hasSessionOnlyIntent(text) || FICTIONAL.test(text))) blocked = true;
   }
   const fictional = FICTIONAL.test(content);
   const thirdParty = THIRD_PARTY.test(content);
   const operation = OPERATION.test(content);
   const allowed = !blocked && !thirdParty && !operation;
+  const fieldWriteBans = Array.from(new Set([...priorUserContent, content].flatMap((text) => detectProfileFieldWriteBans(text))));
   // 撤回是删除已保存的个人事实，不是新增采集；即使本轮“只用于本次会话”，
   // 用户明确要求的撤回仍必须可执行。短确认（“撤回 B”）需要回看上一轮原话。
   const retractionRequested = !fictional && !thirdParty && (
@@ -74,6 +80,7 @@ export function resolveProfileSignalCapturePolicy(content: string, priorUserCont
     subject: fictional ? "fictional" : thirdParty ? "third_party" : operation ? "unknown" : "self",
     purpose: fictional ? "practice" : thirdParty ? "quotation" : operation ? "operation" : "personal_fact",
     allowedWriteDomains: allowed ? [...PERSONAL_DOMAINS, "profile_retract"] : retractionRequested ? ["profile_retract"] : [],
+    fieldWriteBans,
     reason: blocked ? "personal_capture_forbidden" : thirdParty ? "source_not_self" : operation ? "operation_not_personal_fact" : "candidate_requires_confirmation",
   };
 }

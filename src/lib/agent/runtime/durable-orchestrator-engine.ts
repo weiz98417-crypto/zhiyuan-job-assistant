@@ -27,6 +27,7 @@ import {
 import {
   createAgentTaskContract,
   inferCompletedCriteriaFromToolResult,
+  evaluateTaskContractCompletion,
   resolveTaskContractRunOutcome,
   type AgentTaskContract,
 } from "@/lib/agent/task-contract";
@@ -74,7 +75,7 @@ type Orchestrate = (input: {
   taskContract: AgentTaskContract | null;
   toolAllowlist?: readonly string[];
   modelRecovery?: ModelRecoveryPolicy;
-  frozenToolCall?: { name: string; args: Record<string, unknown> };
+  frozenToolCall?: { name: string; args: Record<string, unknown>; approvalId?: string; approvalScopeHash?: string };
   attachmentMaterial?: RunAttachmentMaterial | null;
   signal: AbortSignal;
   /** M1 gap closure: server-derived interview session state for the loop's tool policy. */
@@ -749,6 +750,8 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
         ? {
             name: String(latestApprovedGate.request?.toolName || latestApprovedGate.toolName),
             args: latestApprovedGate.request?.args as Record<string, unknown>,
+            approvalId: latestApprovedGate.gateId || latestApprovedGate.scopeHash,
+            approvalScopeHash: latestApprovedGate.scopeHash,
           }
         : resumeProposalAction ? { name: `${resumeProposalAction.action}_resume_edit_proposal`, args: { proposalId: resumeProposalAction.proposalId } } : undefined,
       signal: input.signal,
@@ -937,12 +940,20 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
         }
         if (event.type === "tool_error" && event.recoverable === false
           && !(waitingUserRequested && event.category === "need_user_input" && event.name === "apply_resume_edit_proposal")) {
-          terminalToolFailure = {
-            toolName: String(event.name || "tool"),
-            message: String(event.error || "操作未能完成"),
-            category: String(event.category || "permanent"),
-            recoverable: false,
-          };
+          // A failure that happens after every contract criterion is already
+          // satisfied by persisted read-back is noise from a stray extra call,
+          // not a reason to flip the turn to failed.
+          const satisfiedNow = contract
+            ? evaluateTaskContractCompletion(contract, Array.from(completedCriteria)).canClaimSuccess
+            : false;
+          if (!satisfiedNow) {
+            terminalToolFailure = {
+              toolName: String(event.name || "tool"),
+              message: String(event.error || "操作未能完成"),
+              category: String(event.category || "permanent"),
+              recoverable: false,
+            };
+          }
         }
         if (event.type === "run_directive") {
           if (event.directive === "wait_user") waitingUserRequested = true;
@@ -1035,9 +1046,6 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
     }
     const assistantProjection = projectAssistantText(assistantText);
     assistantText = assistantProjection.blockedSensitiveValue ? "" : assistantProjection.text;
-    if (terminalToolFailure && !assistantText.trim()) {
-      assistantText = `操作未能完成：${terminalToolFailure.message}`;
-    }
     if (assistantText.trim()) {
       addAssistantCriteria(contract, completedCriteria);
     }
@@ -1050,6 +1058,14 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
           hasUserVisibleArtifact,
         })
       : null;
+    // The contract gate is the terminal authority (ADR 0007/0013): once every
+    // success criterion is satisfied by persisted, read-back-verified effects, a
+    // later stray tool failure (e.g. the model calling create_resume_edit_proposal
+    // after commit_resume_draft already succeeded) must not flip the turn to failed.
+    const contractSatisfied = Boolean(contractOutcome?.gate.canClaimSuccess);
+    if (terminalToolFailure && !contractSatisfied && !assistantText.trim()) {
+      assistantText = `操作未能完成：${terminalToolFailure.message}`;
+    }
     const recoveryActionAttempts = asRecord(input.checkpoint?.budgets.actionAttempts);
     const contractRecoveryExhausted = Number(recoveryActionAttempts.safe_tool_replan || 0) >= 2;
     const contractNoticeRequired = Boolean(
@@ -1103,23 +1119,28 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
         timestamp,
       })),
     ], contextLimit);
+    // The contract gate is the terminal authority (ADR 0007/0013): once every
+    // success criterion is satisfied by persisted, read-back-verified effects, a
+    // later stray tool failure (e.g. the model calling create_resume_edit_proposal
+    // after commit_resume_draft already succeeded) must not flip the turn to failed.
+    const effectiveTerminalFailure = terminalToolFailure;
     const completion: StoredModelCompletion = {
       contextReadScope,
       id: randomUUID(),
-      outcome: terminalToolFailure
-        ? "failed"
-        : interviewOutcome
-          ? interviewOutcome
-        : contractNoticeRequired
-          ? "waiting_user"
-          : contractOutcome?.status
-        || (waitingUserRequested
-          ? "waiting_user"
-          : assistantText.trim() || projectedMessages.length > 0 ? "succeeded" : "failed"),
+      outcome: interviewOutcome
+        ? interviewOutcome
+        : terminalToolFailure
+          ? "failed"
+          : waitingUserRequested || contractNoticeRequired
+            ? "waiting_user"
+            : contractSatisfied
+              ? "succeeded"
+              : contractOutcome?.status
+                || (assistantText.trim() || projectedMessages.length > 0 ? "succeeded" : "failed"),
       charCount: contractRecoveryPending ? 0 : assistantText.length,
       toolResultCount: contractRecoveryPending ? 0 : projectedMessages.filter((message) => message.role === "tool").length,
       assistantText: contractRecoveryPending ? undefined : assistantText,
-      failure: terminalToolFailure,
+      failure: effectiveTerminalFailure,
       contractEvaluation: contractOutcome
         ? {
             canClaimSuccess: (!interviewOutcome || interviewOutcome === "succeeded") && contractOutcome.gate.canClaimSuccess,
@@ -1270,6 +1291,31 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
         }
         throw new Error(`Run Contract unmet: ${completion.contractEvaluation.unmetCriteria.join(", ")}`);
       }
+    }
+    // ADR 0007/0013: the terminal outcome is a projection of the contract gate and
+    // persisted read-back, recorded once as run.outcome so the UI does not have to
+    // reassemble it from transient stream events.
+    const outcomeRecorded = events.some((event) => (
+      event.type === "run.outcome" && event.payload.completionId === completion.id
+    ));
+    if (!outcomeRecorded) {
+      await this.options.runtime.recordEvent({
+        runId: input.run.id,
+        workerId: input.run.ownerId!,
+        fencingToken: input.run.fencingToken,
+        type: "run.outcome",
+        payload: {
+          completionId: completion.id,
+          status: completion.outcome,
+          completedCriteria: completion.contractEvaluation?.completedCriteria || [],
+          unmetCriteria: completion.contractEvaluation?.unmetCriteria || [],
+          readBackVerified: completion.contractEvaluation?.canClaimSuccess === true,
+          ...(completion.failure ? { blocker: completion.failure.message, blockerTool: completion.failure.toolName } : {}),
+          userMessageKey: completion.outcome === "succeeded" ? "run.outcome.succeeded"
+            : completion.outcome === "waiting_user" ? "run.outcome.waiting_user"
+              : completion.outcome === "cancelled" ? "run.outcome.cancelled" : "run.outcome.failed",
+        },
+      }).catch(() => undefined);
     }
     await this.saveConversation(principal, input.run.conversationId, conversationMessages);
     if (["succeeded", "waiting_user", "cancelled"].includes(completion.outcome) && completion.assistantText?.trim()) {

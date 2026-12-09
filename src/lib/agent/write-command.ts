@@ -182,7 +182,7 @@ function isApplicationQueryOnly(source: string): boolean {
 function isApplicationInterviewOrReminderCommand(source: string): boolean {
   if (isApplicationQueryOnly(source)) return false;
   const interviewWrite = /(?:登记|记录|保存|安排|更新|录入|推进).{0,16}(?:面试|一面|二面|三面|终面|首轮|复试|反馈|轮次)|(?:一面|二面|三面|终面).{0,12}(?:时间定了|安排在|反馈|结果)/i.test(source);
-  const reminderWrite = /(?:设置|创建|新建|添加|建一个|取消).{0,16}(?:提醒|跟进提醒|面试前.{0,6}提醒)/i.test(source);
+  const reminderWrite = /(?:设置|创建|新建|添加|建一个|加一个|加个|设个|取消).{0,40}(?:提醒|跟进提醒|面试前.{0,6}提醒)|(?:给|为).{0,40}(?:面试|投递|申请).{0,40}(?:加|设|创建|添加).{0,10}提醒|(?:提醒我|加个提醒|设个提醒)/i.test(source);
   return interviewWrite || reminderWrite;
 }
 

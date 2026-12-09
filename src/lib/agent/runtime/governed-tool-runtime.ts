@@ -44,6 +44,7 @@ export interface GovernedRuntimeToolInput {
   allowlist: readonly string[];
   requestId?: string;
   captureRequestId?: string;
+  approvedGateScopeHash?: string;
   policyDenial?: ToolResult;
   signal?: AbortSignal;
   taskContract?: Partial<AgentTaskContract>;
@@ -121,6 +122,7 @@ export async function executeGovernedRuntimeTool(input: GovernedRuntimeToolInput
     allowlist: input.allowlist,
     idempotencyKey: input.requestId,
     captureRequestId: input.captureRequestId,
+    approvedGateScopeHash: input.approvedGateScopeHash,
     policyDenial: input.policyDenial,
     signal: input.signal,
     taskContract: input.taskContract,
@@ -135,6 +137,7 @@ export function reconcileGovernedRuntimeTools(input: {
   fencingToken: number;
   signal?: AbortSignal;
   contextReadScope?: ContextReadScope;
-}): Promise<{ resolved: number; unresolved: number }> {
+  abandonUnknown?: boolean;
+}): Promise<{ resolved: number; unresolved: number; unresolvedAttempts: Array<{ id: string; toolName: string; effectState: string }> }> {
   return getExecutor().reconcileOutstanding(input);
 }

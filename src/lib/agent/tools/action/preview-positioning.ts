@@ -3,8 +3,8 @@
  * 返回 draftHash；模型随后调用 save_profile{draftHash}，由审批门完成保存。
  */
 import type { ToolDefinition, ToolResult, ToolExecutionContext } from "../types";
-import { ProfileFactError, savePositioningPreview, type PositioningDirectionInput } from "@/lib/server/profile-fact-service";
-import type { ProfileFactRecord } from "@/lib/agent/profile-facts";
+import { readPositioningDraft, ProfileFactError, savePositioningPreview, type PositioningDirectionInput } from "@/lib/server/profile-fact-service";
+import { activeDraftFacts, type ProfileFactRecord } from "@/lib/agent/profile-facts";
 
 function parseJson<T>(value: unknown, fallback: T): T {
   if (typeof value === "string") {
@@ -77,7 +77,20 @@ async function handler(params: Record<string, unknown>, context?: ToolExecutionC
       },
     };
   } catch (error) {
-    return failure(error);
+    const result = failure(error);
+    // A failed source reference is recoverable only if the model can see the real
+    // keys/quotes. Return the active draft facts as candidates instead of a dead end.
+    if (context?.conversationId) {
+      const draft = await readPositioningDraft(context.principal, context.conversationId).catch(() => null);
+      const refs = draft ? activeDraftFacts(draft.facts).map((fact) => ({
+        id: fact.id, key: fact.key, sourceQuote: fact.sourceQuote, statement: fact.statement,
+      })) : [];
+      if (refs.length) {
+        result.data = { availableRefs: refs };
+        result.llmSummary = `${result.error}；当前可用事实引用（key / 原话）：${refs.slice(0, 20).map((ref) => `${ref.key} / ${ref.sourceQuote}`).join("；")}`;
+      }
+    }
+    return result;
   }
 }
 

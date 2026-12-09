@@ -836,8 +836,24 @@ export async function handleInterviewSessionTurnForAgent(
 
   const completeAnswer = completePendingInterviewAnswer(session);
   const scored = control === "skip"
-    ? { score: null, feedback: "本题已跳过，跳过指令不计入回答或评分。" }
+    ? { score: null, feedback: "本题已跳过，跳过指令不计入回答或评分。", scoringStatus: "unscored" as const }
     : await scoreSessionAnswer(principal, session, completeAnswer, options.signal, sessionId);
+  // 评分是必需阶段（D10）：评分服务不可用时停在当前题，不推进、不计分、不假装完成。
+  // 明确“未评分”（rubric 缺证据）仍是本场有效回答，按既有 Spec 30 语义继续。
+  if (scored.scoringStatus === "unavailable") {
+    session.pendingAnswer = undefined;
+    session.pendingFollowupAnswers = [];
+    session.status = "paused";
+    const result: InterviewSessionTurnResult = {
+      action: "paused", status: "paused", phase: session.phase, sessionId: String(sessionId),
+      question: session.currentFollowups.at(-1) || session.currentQuestion?.text,
+      questionIndex: session.questionIndex, sourceBinding: session.sourceBinding,
+      readBackVerified: true,
+      message: "这一题的评分服务暂时不可用，本题没有计入成绩，也没有推进到下一题。请稍后重新提交这次回答，或发送“继续面试”回到当前题。",
+    };
+    await persistInterviewCheckpoint(principal, sessionId, session, agentState, turnFingerprint, result);
+    return result;
+  }
   if (completeAnswer) session.answers.push({
     questionId: session.currentQuestion?.id || "",
     question: session.currentQuestion?.text || "",
@@ -1091,6 +1107,7 @@ async function scoreSessionAnswer(
 ): Promise<{
   score: number | null;
   feedback: string;
+  scoringStatus?: "scored" | "unscored" | "unavailable";
   rubric?: { bands: Record<string, number>; overallBand: number; evidence: Record<string, string>; states: Record<string, string>; review: { effectiveEvidence: string; mainGaps: string; stateVerdict: string; betterStructure: string } };
 }> {
   try {
@@ -1125,6 +1142,7 @@ async function scoreSessionAnswer(
     return {
       score: rubricData ? Math.round(result.score.overall * 20) / 10 : null,
       feedback,
+      scoringStatus: rubricData ? "scored" : "unscored",
       rubric: rubricData,
     };
   } catch (error) {
@@ -1132,6 +1150,7 @@ async function scoreSessionAnswer(
     return {
       score: null,
       feedback: "回答已保存，但本轮自动评分暂时不可用；会话已继续，不需要重复作答。",
+      scoringStatus: "unavailable",
     };
   }
 }

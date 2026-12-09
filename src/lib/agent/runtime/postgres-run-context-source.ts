@@ -115,7 +115,10 @@ export class PostgresRunContextSource implements DurableRunContextSource {
           content: `charCount=${Number.isFinite(charCount) ? Math.max(0, charCount) : 0}`,
         }];
       }),
-      gates: (restricted ? [] : gates).map((row) => ({
+      // Gates are control-plane state, not a private read source. Hiding them under a
+      // restricted read scope made an approved gate invisible to the engine, so the
+      // run re-opened the same gate instead of executing the approved tool.
+      gates: gates.map((row) => ({
         gateId: String(row.id || ""),
         toolName: String(row.tool_name || ""),
         status: String(row.status || ""),

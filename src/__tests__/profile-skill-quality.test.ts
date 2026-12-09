@@ -201,6 +201,9 @@ describe("profile skill quality gate", () => {
     expect(normalizeDealBreaker("外包公司", "不考虑外包公司")).toBe("外包公司");
     expect(normalizeDealBreaker("双休", "必须双休")).toBe("双休");
     expect(normalizeDealBreaker("outsourcing", "不考虑 outsourcing")).toBe("outsourcing");
+    // 显式“排除项=”是明确约束，不能因为词短或没有职业关键词就被当噪声丢掉。
+    expect(normalizeDealBreaker("纯销售", "排除项=纯销售、纯取数")).toBe("纯销售");
+    expect(normalizeDealBreaker("纯取数", "排除项=纯销售、纯取数")).toBe("纯取数");
 
     const decision = normalizeProfileSignalForStorage({
       source: "auto_scan",

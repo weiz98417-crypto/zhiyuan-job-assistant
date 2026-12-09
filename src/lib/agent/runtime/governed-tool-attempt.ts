@@ -99,6 +99,8 @@ export interface ExecuteGovernedToolAttemptInput {
   requestedArgsHash?: string;
   allowlist: readonly string[];
   idempotencyKey?: string;
+  /** Exact scope hash of an already-approved Run Gate; bypasses arg-drift re-hashing. */
+  approvedGateScopeHash?: string;
   captureRequestId?: string;
   policyDenial?: ToolResult;
   signal?: AbortSignal;
@@ -144,12 +146,28 @@ export class GovernedToolAttemptExecutor {
     fencingToken: number;
     signal?: AbortSignal;
     contextReadScope?: ContextReadScope;
-  }): Promise<{ resolved: number; unresolved: number }> {
+    /** User explicitly chose "abandon and continue": unknown effects become failed, not blocked. */
+    abandonUnknown?: boolean;
+  }): Promise<{ resolved: number; unresolved: number; unresolvedAttempts: Array<{ id: string; toolName: string; effectState: string }> }> {
     const attempts = await this.store.listUncertainAttempts?.(input.principal, input.runId) || [];
     let resolved = 0;
     let unresolved = 0;
+    const unresolvedAttempts: Array<{ id: string; toolName: string; effectState: string }> = [];
     for (const attempt of attempts) {
       assertToolAttemptIdentity(attempt, { ...input, toolName: attempt.toolName, argsHash: hashToolInput(attempt.args) });
+      // A dispatched=false attempt has no side effect; it can never need reconciliation.
+      if (attempt.effectState === "not_dispatched") {
+        await this.store.finishAttempt(attempt.id, {
+          workerId: input.workerId,
+          fencingToken: input.fencingToken,
+          status: "failed",
+          effectState: "not_dispatched",
+          result: attempt.result,
+          observation: notExecutedObservation(attempt.toolName, attempt.id, "工具未分发，按未执行处理"),
+        });
+        resolved += 1;
+        continue;
+      }
       const outcome = await this.reconcileAttempt({
         principal: input.principal,
         runId: input.runId,
@@ -162,10 +180,26 @@ export class GovernedToolAttemptExecutor {
         signal: input.signal,
         contextReadScope: input.contextReadScope || currentAgentReadScope(),
       }, attempt);
-      if (outcome.attempt.effectState === "unknown") unresolved += 1;
-      else resolved += 1;
+      if (outcome.attempt.effectState === "unknown") {
+        if (input.abandonUnknown) {
+          await this.store.finishAttempt(attempt.id, {
+            workerId: input.workerId,
+            fencingToken: input.fencingToken,
+            status: "failed",
+            effectState: "unknown",
+            result: attempt.result,
+            observation: unknownEffectObservation(attempt.toolName, attempt.id, "用户选择放弃该操作并继续"),
+          });
+          resolved += 1;
+        } else {
+          unresolved += 1;
+          unresolvedAttempts.push({ id: attempt.id, toolName: attempt.toolName, effectState: outcome.attempt.effectState });
+        }
+      } else {
+        resolved += 1;
+      }
     }
-    return { resolved, unresolved };
+    return { resolved, unresolved, unresolvedAttempts };
   }
 
   async execute(input: ExecuteGovernedToolAttemptInput): Promise<GovernedToolAttemptOutcome> {
@@ -226,11 +260,12 @@ export class GovernedToolAttemptExecutor {
     const gateScopeHash = gateRequired
       ? createToolGateScope(input.toolName, input.args, tool?.capability?.risk || "high", gateBinding)
       : "";
+    const effectiveGateScopeHash = input.approvedGateScopeHash || gateScopeHash;
     const gateApproved = gateRequired
-      ? await this.gates!.isGateApproved(input.principal, input.runId, gateScopeHash)
+      ? await this.gates!.isGateApproved(input.principal, input.runId, effectiveGateScopeHash)
       : false;
     const gateDenied = gateRequired
-      ? await this.gates!.isGateDenied(input.principal, input.runId, gateScopeHash)
+      ? await this.gates!.isGateDenied(input.principal, input.runId, effectiveGateScopeHash)
       : false;
 
     if (gateDenied && !gateApproved) {

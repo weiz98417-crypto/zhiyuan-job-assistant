@@ -13,6 +13,19 @@ function mockAuth() {
   }));
 }
 
+function mockDeferredAdmission() {
+  vi.doMock("@/lib/agent/run-admission", () => ({
+    admitAgentRun: () => ({
+      kind: "defer_switch",
+      taskType: "general_chat",
+      agentId: "general",
+      currentRunId: "run-1",
+      safeMessage: "当前任务尚未结束",
+      evidence: ["admission.active_run_switch_deferred"],
+    }),
+  }));
+}
+
 function mockRuntime() {
   const run = {
     id: "run-1",
@@ -64,6 +77,7 @@ function mockRuntime() {
     requestCancel: vi.fn(async () => ({ ...run, status: "cancel_requested", eventCursor: 2 })),
     requestPause: vi.fn(async () => ({ ...run, status: "paused", eventCursor: 2 })),
     resumeRun: vi.fn(async () => ({ ...run, status: "queued", eventCursor: 2 })),
+    requestRecovery: vi.fn(async () => ({ ...run, status: "queued", eventCursor: 2, error: { recoveryAction: "retry_reconcile" } })),
     listEvents: vi.fn(async () => ([{
       runId: "run-1",
       userId: TEST_USER.userId,
@@ -109,6 +123,7 @@ afterEach(() => {
   vi.resetModules();
   vi.restoreAllMocks();
   vi.doUnmock("@/lib/auth");
+  vi.doUnmock("@/lib/agent/run-admission");
   vi.doUnmock("@/lib/agent/runtime/runtime-factory");
   vi.doUnmock("@/lib/agent/runtime/runtime-mode");
 });
@@ -487,6 +502,41 @@ describe("durable Agent Run command routes", () => {
     expect(body.length).toBeLessThan(2_000);
   });
 
+  it("accepts a clarification as continuation input for a waiting Run", async () => {
+    vi.resetModules();
+    mockAuth();
+    mockDeferredAdmission();
+    const runtime = mockRuntime();
+    runtime.getRun.mockResolvedValueOnce({
+      ...runtime.run,
+      taskType: "profile_update",
+      status: "waiting_user",
+    });
+    const route = await import("@/app/api/agent/runs/[id]/inputs/route");
+
+    const response = await route.POST(
+      new Request("http://localhost/api/agent/runs/run-1/inputs", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          requestId: "clarify-input-1",
+          input: { content: "只针对当前薪资这一项，其他经历、技能、成果和底线都可以保存。" },
+        }),
+      }),
+      { params: Promise.resolve({ id: "run-1" }) },
+    );
+    const json = await response.json();
+
+    expect(response.status).toBe(201);
+    expect(json.data.admission.kind).not.toBe("continue_current_run");
+    expect(runtime.submitInput).toHaveBeenCalledWith(
+      { userId: TEST_USER.userId },
+      "run-1",
+      "clarify-input-1",
+      { content: "只针对当前薪资这一项，其他经历、技能、成果和底线都可以保存。", images: undefined },
+    );
+  });
+
   it("defers a confirmed new goal submitted to an active Run instead of accepting it as continuation input", async () => {
     vi.resetModules();
     mockAuth();
@@ -714,5 +764,46 @@ describe("durable Agent Run command routes", () => {
 
     expect(patchResponse.status).toBe(405);
     expect(stepResponse.status).toBe(405);
+  });
+});
+
+describe("durable Agent Run recovery route", () => {
+  it("accepts an explicit recovery action for a blocked run", async () => {
+    vi.resetModules();
+    mockAuth();
+    const runtime = mockRuntime();
+    mockWorkerAssignment();
+    const route = await import("@/app/api/agent/runs/[id]/recovery/route");
+
+    const response = await route.POST(new Request("http://localhost/api/agent/runs/run-1/recovery", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ requestId: "recovery-1", action: "retry_reconcile" }),
+    }), { params: Promise.resolve({ id: "run-1" }) });
+    const json = await response.json();
+
+    expect(response.status).toBe(200);
+    expect(json.success).toBe(true);
+    expect(runtime.requestRecovery).toHaveBeenCalledWith(
+      { userId: TEST_USER.userId },
+      "run-1",
+      "retry_reconcile",
+      "recovery-1",
+    );
+  });
+
+  it("rejects an unknown recovery action", async () => {
+    vi.resetModules();
+    mockAuth();
+    mockRuntime();
+    const route = await import("@/app/api/agent/runs/[id]/recovery/route");
+
+    const response = await route.POST(new Request("http://localhost/api/agent/runs/run-1/recovery", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ requestId: "recovery-2", action: "force_succeed" }),
+    }), { params: Promise.resolve({ id: "run-1" }) });
+
+    expect(response.status).toBe(400);
   });
 });

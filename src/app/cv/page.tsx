@@ -455,20 +455,31 @@ export default function CVPage() {
 
   // Load role direction from server-side profile API
   const [profileGoals, setProfileGoals] = useState<Record<string, unknown> | null>(null);
+  const [hasProfileData, setHasProfileData] = useState(false);
   useEffect(() => {
     fetch("/api/data/profile")
       .then(r => r.json())
       .then(d => {
-        if (d.success && d.data?.goals) {
-          setProfileGoals(d.data.goals);
-          const roles: { value: string; label: string }[] = [];
-          if (d.data.goals.targetRoles?.length) {
-            for (const r of d.data.goals.targetRoles) {
-              const name = typeof r === "string" ? r : (r.role || r.name);
-              if (name && !roles.some(x => x.value === name)) roles.push({ value: name, label: name });
+        if (d.success && d.data) {
+          const skills = Array.isArray(d.data.skills) ? d.data.skills : [];
+          const preferences = d.data.preferences && typeof d.data.preferences === "object" ? d.data.preferences : {};
+          setHasProfileData(Boolean(
+            d.data.goals?.targetRoles?.length
+            || skills.length > 0
+            || preferences.city
+            || Number(preferences.salaryTarget?.min) > 0,
+          ));
+          if (d.data.goals) {
+            setProfileGoals(d.data.goals);
+            const roles: { value: string; label: string }[] = [];
+            if (d.data.goals.targetRoles?.length) {
+              for (const r of d.data.goals.targetRoles) {
+                const name = typeof r === "string" ? r : (r.role || r.name);
+                if (name && !roles.some(x => x.value === name)) roles.push({ value: name, label: name });
+              }
             }
+            if (roles.length > 0) setProfileRoleOptions(roles);
           }
-          if (roles.length > 0) setProfileRoleOptions(roles);
         }
       })
       .catch(() => {});
@@ -615,8 +626,8 @@ export default function CVPage() {
 
     // Try to get JD text from JD library for richer analysis
     const jdKeywords = report.keywords || [];
-    let jdText = "";
-    if (jdKeywords.length === 0) {
+    let jdText = report.jdBody || "";
+    if (!jdText && jdKeywords.length === 0) {
       try {
         const response = await fetch("/api/data/jds", { cache: "no-store" });
         const result = await response.json();
@@ -1112,8 +1123,10 @@ export default function CVPage() {
               </div>
               <p className="text-xs text-[var(--color-muted)] mt-1">
                 {roleDirection === "auto"
-                  ? (profileRoleOptions.length > 0
-                    ? `→ 已检测：使用「${profileRoleOptions[0].label}」写作模版`
+                  ? (hasProfileData
+                    ? (profileRoleOptions.length > 0
+                      ? `→ 已检测：使用「${profileRoleOptions[0].label}」写作模版`
+                      : "→ 已检测到求职画像（暂无明确岗位方向），将使用通用优化")
                     : "→ 未检测到求职画像，将使用通用优化")
                   : `→ 使用「${ROLE_DIRECTION_OPTIONS.find(o => o.value === roleDirection)?.label || roleDirection}」写作模版`
                 }
@@ -1352,24 +1365,24 @@ export default function CVPage() {
                 {reports.length > 0 ? (
                   <div className="space-y-2">
                     <p className="text-xs text-[var(--color-muted)]">
-                      选择一个已评估的 JD 开始针对性优化
+                      选择一个已保存的 JD 开始针对性优化；没有评估报告的 JD 也可定向
                     </p>
                     <select
                       value={selectedJDId || ""}
                       onChange={(e) => analyzeJD(Number(e.target.value))}
                       className="w-full bg-[var(--color-bg)] border border-[var(--color-border)] rounded-[var(--radius-sm)] px-3 py-2 text-sm text-[var(--color-text)] focus:outline-none focus:border-[var(--color-primary)]"
                     >
-                      <option value="">选择已评估的 JD...</option>
+                      <option value="">选择目标 JD...</option>
                       {reports.map((r) => (
                         <option key={r.id} value={r.id}>
-                          {r.company} — {r.role}
+                          {r.company} — {r.role}{r.reportStatus === "unevaluated" ? "（未评估）" : ""}
                         </option>
                       ))}
                     </select>
                   </div>
                 ) : (
                   <p className="text-sm text-[var(--color-muted)]">
-                    暂无评估报告。先在 JD 管理中分析岗位，然后回来配对。
+                    暂无已保存的 JD。先在 JD 管理中保存岗位，然后回来定向；评估报告不是前置条件。
                   </p>
                 )}
               </div>

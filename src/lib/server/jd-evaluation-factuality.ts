@@ -56,6 +56,18 @@ export function findJDEvaluationContradictions(report: EvidenceCheckedReport, cv
     .filter((clause) => !restatesJd(clause));
   const terms = new Set(["SQL", "Python", "React", ...(source.match(/[A-Za-z][A-Za-z0-9+#.]{1,25}/g) || [])]);
   const errors = new Set<string>(marketErrors);
+  // CVs often write a shared verdict after a list: "Python / R / 机器学习：不会".
+  // The per-term regex cannot see across the list separators, so treat a negative
+  // verdict on the whole line as applying to every term named before the colon.
+  const isListSharedAbsence = (clause: string, term: string): boolean => {
+    const separator = clause.search(/[：:]/);
+    if (separator < 0) return false;
+    const list = clause.slice(0, separator);
+    const verdict = clause.slice(separator + 1);
+    if (!/(?:不会|没学过|未学过|零经验|没有经验|不具备|未掌握)/.test(verdict)) return false;
+    const escaped = term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    return new RegExp(`(?<![a-z0-9])${escaped}(?![a-z0-9])`, "i").test(list);
+  };
   for (const term of terms) {
     const escaped = term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
     const mention = new RegExp(`(?<![a-z0-9])${escaped}(?![a-z0-9])`, "i");
@@ -69,8 +81,8 @@ export function findJDEvaluationContradictions(report: EvidenceCheckedReport, cv
     const hardAbsence = new RegExp(`(?:不会|不具备|未掌握|尚未掌握|不掌握|没有(?:使用|掌握|接触)?过)\\s*(?:任何|基本的?|相关的?|使用)?\\s*${escaped}|${escaped}\\s*(?:技能|能力|经验|基础)?\\s*(?:不会|未掌握|尚未掌握|不具备)|\\b(?:cannot use|does not know|lacks?)\\s+${escaped}\\b`, "i");
     const documentAbsence = new RegExp(`未(?:提及|体现|记载|提供|展示|出现).{0,6}${escaped}|${escaped}\\s*(?:技能|能力|经验)?\\s*未(?:提及|体现|记载|提供|出现)|${escaped}\\s*:\\s*(?:missing|absent)`, "i");
     const mastery = new RegExp(`(?:精通|熟练掌握|熟练使用|擅长|掌握|会使用|proficient in|expert in|skilled in|knows)\\s*${escaped}|${escaped}\\s*(?:技能|能力)?\\s*(?:精通|熟练|娴熟|已掌握|proficient|expert)|(?:具备|拥有|丰富).{0,8}${escaped}.{0,8}(?:经验|能力)|${escaped}.{0,8}(?:经验丰富|开发经验|使用经验)`, "i");
+    const explicitlyAbsent = absence.test(sourceLine) || isListSharedAbsence(sourceLine, term);
     for (const clause of generated.filter((item) => mention.test(item))) {
-      const explicitlyAbsent = absence.test(sourceLine);
       // "Python 缺失（需核实）" is a legitimate gap for a term the CV never records;
       // only explicit personal inability, or contradiction with the CV, is rejected.
       const absenceClaim = hardAbsence.test(clause) || (absence.test(clause) && sourceLines.length > 0);
@@ -84,7 +96,7 @@ export function findJDEvaluationContradictions(report: EvidenceCheckedReport, cv
     }
     if (sourceLines.length && report.keywordCoverage?.items.some((item) => item.keyword.toLowerCase() === term.toLowerCase()
       && /missing|absent|缺失|未提及|未记载/i.test(item.status))) errors.add(`${term}：关键词已经出现在指定简历中，不能标为缺失。`);
-    if (sourceLines.length && !absence.test(sourceLine) && !/在学|学习|入门|learning/i.test(sourceLine)
+    if (sourceLines.length && !explicitlyAbsent && !/在学|学习|入门|learning/i.test(sourceLine)
       && report.skillGaps?.some((gap) => gap.skill.toLowerCase() === term.toLowerCase()
         && !/深度|复杂|熟练|优化|项目|实战|进阶|advanced|depth|complex/i.test(gap.substitution))) {
       errors.add(`${term}：已记载的技能不能笼统列为缺口，请说明具体深度证据不足。`);

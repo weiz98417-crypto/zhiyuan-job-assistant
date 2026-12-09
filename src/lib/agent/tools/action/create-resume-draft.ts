@@ -1,6 +1,7 @@
-import type { ToolDefinition, ToolExecutionContext, ToolResult } from "../types";
+import type { ToolDefinition, ToolExecutionContext, ToolReconciliationOutcome, ToolResult } from "../types";
 import {
   createResumeDraftForUser,
+  reconcileResumeDraftCreationForUser,
   ResumeDraftServiceError,
 } from "@/lib/server/resume-draft-service";
 import type { ResumeSectionId } from "@/lib/agent/resume-save-guard";
@@ -82,6 +83,39 @@ async function handler(
   }
 }
 
+async function reconcile(
+  params: Record<string, unknown>,
+  context: ToolExecutionContext,
+  previousResult: ToolResult | null,
+): Promise<ToolReconciliationOutcome> {
+  const baseArtifactId = typeof params.baseArtifactId === "string" ? params.baseArtifactId.trim() : undefined;
+  const previousData = previousResult?.data && typeof previousResult.data === "object"
+    ? previousResult.data as Record<string, unknown> : {};
+  const artifactId = typeof previousData.artifactId === "string" ? previousData.artifactId : undefined;
+  try {
+    const outcome = await reconcileResumeDraftCreationForUser(context.principal, {
+      sections: extractSections(params),
+      title: typeof params.title === "string" ? params.title.trim() : undefined,
+      baseArtifactId,
+      artifactId,
+    });
+    if (outcome.state !== "verified" || !outcome.data) return { state: outcome.state, summary: outcome.summary };
+    return {
+      state: "verified",
+      summary: outcome.summary,
+      result: {
+        success: true,
+        data: outcome.data,
+        errorCategory: "ok",
+        llmSummary: outcome.summary,
+        rawData: outcome.data,
+      },
+    };
+  } catch {
+    return { state: "unknown", summary: "基础简历草稿的创建状态暂时无法确认" };
+  }
+}
+
 function formatResult(result: ToolResult): string {
   if (!result.success) return `基础简历草稿生成失败: ${result.error}`;
   const data = result.data as { artifactId?: string; drafts?: Array<{ title: string }> } | null;
@@ -108,5 +142,6 @@ export const createResumeDraft: ToolDefinition = {
     skills: { type: "string", required: false, description: "技能与熟练度正文" },
   },
   handler,
+  reconcile,
   formatResult,
 };

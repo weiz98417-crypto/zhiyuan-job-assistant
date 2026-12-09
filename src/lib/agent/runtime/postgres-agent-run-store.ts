@@ -9,6 +9,7 @@ import type {
   AgentRunEvent,
   AgentRunGate,
   AgentRunInputRecord,
+  AgentRunRecoveryAction,
   AgentRunSnapshot,
   AgentRunStore,
   ClaimAgentRunCommand,
@@ -60,7 +61,7 @@ export class PostgresAgentRunStore implements AgentRunStore {
             )`, [current.id]);
           if (unsafe.rows[0]) throw new Error("当前动作尚未到达安全切换点，请先核对结果或处理待审批动作");
           const other = await client.query(`SELECT 1 FROM agent_runs WHERE user_id=$1 AND session_id=$2 AND id<>$3
-            AND parent_run_id IS NULL AND status IN ('queued','running','waiting_user','recovering','verifying','cancel_requested') LIMIT 1`,
+            AND parent_run_id IS NULL AND status IN ('queued','running','waiting_user','blocked','recovering','verifying','cancel_requested') LIMIT 1`,
           [principal.userId, command.conversationId, current.id]);
           if (other.rows[0]) throw new Error("会话已有其他活动任务，请重新确认交接");
           if (current.status !== "paused") {
@@ -87,7 +88,7 @@ export class PostgresAgentRunStore implements AgentRunStore {
             SELECT COUNT(*)::int AS count
             FROM agent_runs
             WHERE parent_run_id = $1
-              AND status IN ('queued', 'running', 'waiting_user', 'recovering', 'verifying', 'cancel_requested')
+              AND status IN ('queued', 'running', 'waiting_user', 'blocked', 'recovering', 'verifying', 'cancel_requested')
           `, [command.parentRunId]);
           if (Number(activeChildren.rows[0]?.count || 0) >= 4) {
             throw new Error("Agent Run active child limit exceeds 4");
@@ -200,7 +201,7 @@ export class PostgresAgentRunStore implements AgentRunStore {
               WHERE active.user_id = candidate.user_id
                 AND active.id <> candidate.id
                 AND active.legacy = FALSE
-                AND active.status IN ('running', 'recovering', 'verifying', 'cancel_requested')
+                AND active.status IN ('running', 'blocked', 'recovering', 'verifying', 'cancel_requested')
                 AND active.lease_expires_at > $1
                 AND NOT (
                   candidate.task_type = 'delegated_research'
@@ -283,7 +284,7 @@ export class PostgresAgentRunStore implements AgentRunStore {
         }
         const next = transitionAgentRun(current.status, command.nextStatus);
         const terminal = isTerminalAgentRunStatus(next);
-        const releasesOwner = terminal || next === "waiting_user" || next === "queued" || next === "paused";
+        const releasesOwner = terminal || next === "waiting_user" || next === "blocked" || next === "queued" || next === "paused";
         const updated = await client.query(`
           UPDATE agent_runs
           SET status = $2,
@@ -496,7 +497,7 @@ export class PostgresAgentRunStore implements AgentRunStore {
               event_sequence = event_sequence + 1,
               updated_at = now()
           WHERE id IN (SELECT id FROM child_runs)
-            AND status IN ('queued', 'running', 'waiting_user', 'recovering', 'verifying')
+            AND status IN ('queued', 'running', 'waiting_user', 'blocked', 'recovering', 'verifying')
           RETURNING *
         `, [run.id, principal.userId]);
         for (const row of descendants.rows) {
@@ -569,7 +570,7 @@ export class PostgresAgentRunStore implements AgentRunStore {
           const active = await client.query(`
             SELECT 1 FROM agent_runs
             WHERE user_id = $1 AND session_id = $2 AND id <> $3 AND legacy = FALSE
-              AND status IN ('queued', 'running', 'waiting_user', 'recovering', 'verifying', 'cancel_requested')
+              AND status IN ('queued', 'running', 'waiting_user', 'blocked', 'recovering', 'verifying', 'cancel_requested')
             LIMIT 1
           `, [principal.userId, current.conversationId, runId]);
           if (active.rows[0]) throw new Error("Conversation already has an active Agent Run");
@@ -608,6 +609,70 @@ export class PostgresAgentRunStore implements AgentRunStore {
         throw error;
       }
     });
+  }
+
+  async requestRecovery(
+    principal: ExecutionPrincipal,
+    runId: string,
+    action: AgentRunRecoveryAction,
+    requestId: string,
+  ): Promise<AgentRunSnapshot> {
+    return this.withClient(async (client) => {
+      await client.query("BEGIN");
+      try {
+        const selected = await client.query(
+          "SELECT * FROM agent_runs WHERE id = $1 AND user_id = $2 FOR UPDATE",
+          [runId, principal.userId],
+        );
+        if (!selected.rows[0]) throw new Error("Agent Run not found");
+        const current = normalizeRun(selected.rows[0]);
+        if (current.status !== "blocked") {
+          await client.query("COMMIT");
+          return current;
+        }
+        if (current.error?.recoveryRequestId === requestId) {
+          await client.query("COMMIT");
+          return current;
+        }
+        transitionAgentRun(current.status, "queued");
+        const updated = await client.query(`
+          UPDATE agent_runs
+          SET status = 'queued',
+              wake_at = now(),
+              error_json = COALESCE(error_json, '{}'::jsonb)
+                || jsonb_build_object('recoveryAction', $2::text, 'recoveryRequestId', $3::text),
+              snapshot_version = snapshot_version + 1,
+              event_sequence = event_sequence + 1,
+              updated_at = now()
+          WHERE id = $1
+          RETURNING *
+        `, [runId, action, requestId]);
+        const run = normalizeRun(updated.rows[0]);
+        await insertEventAndOutbox(client, {
+          runId: run.id,
+          userId: run.userId,
+          sequence: run.eventCursor,
+          type: "run.recovery_requested",
+          payload: { requestId, action },
+        });
+        await client.query("SELECT pg_notify('agent_run_available', $1)", [run.id]);
+        await client.query("COMMIT");
+        return run;
+      } catch (error) {
+        await client.query("ROLLBACK");
+        throw error;
+      }
+    });
+  }
+
+  async clearRecoveryAction(principal: ExecutionPrincipal, runId: string): Promise<void> {
+    await this.withClient((client) => client.query(`
+      UPDATE agent_runs
+      SET error_json = COALESCE(error_json, '{}'::jsonb) - 'recoveryAction' - 'recoveryRequestId',
+          snapshot_version = snapshot_version + 1
+      WHERE id = $1 AND user_id = $2
+        AND (error_json ? 'recoveryAction' OR error_json ? 'recoveryRequestId')
+    `, [runId, principal.userId]));
   }
 
   async openGate(command: OpenAgentRunGateCommand): Promise<AgentRunGate> {
@@ -973,7 +1038,7 @@ export class PostgresAgentRunStore implements AgentRunStore {
         where.push(`session_id = $${params.length}`);
       }
       if (options.activeOnly) {
-        where.push("status IN ('queued', 'running', 'waiting_user', 'paused', 'recovering', 'verifying', 'cancel_requested')");
+        where.push("status IN ('queued', 'running', 'waiting_user', 'blocked', 'paused', 'recovering', 'verifying', 'cancel_requested')");
       }
       params.push(Math.max(1, Math.min(100, options.limit || 20)));
       const result = await client.query(`

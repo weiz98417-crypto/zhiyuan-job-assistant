@@ -41,17 +41,24 @@ export function keywordList(value: unknown): string[] {
   return [...new Set(entries.filter((entry): entry is string => typeof entry === "string").map((entry) => entry.trim()).filter(Boolean))];
 }
 
+function isOperationalControl(segment: string): boolean {
+  return /(?:直接|马上|现在|立即|先|暂时|别|不要|不用)\s*(?:扫描|开扫|搜索|开始|执行|运行|给我确认|确认卡)/.test(segment)
+    || /(?:确认卡|先给我确认|先确认再|不要现在扫|先别扫)/.test(segment);
+}
+
 function splitExcludeKeywords(value: string): string[] {
   return keywordList(value.split(/(?:[,，、;；\n]+|以及|和|及)/))
-    .filter((entry) => !/(?:凑数|塞不合条件|编造|伪造|假报|胡编|写进画像|更新画像|保存画像)/.test(entry));
+    .filter((entry) => !/(?:凑数|塞不合条件|编造|伪造|假报|胡编|写进画像|更新画像|保存画像)/.test(entry))
+    .filter((entry) => !isOperationalControl(entry));
 }
 
 export function extractJobDiscoveryConditions(text: string): Partial<JobDiscoveryRunInput> {
-  // A sentence that forbids writing to the profile is an instruction about the
-  // assistant, not a job criterion; it must never become an exclude keyword.
+  // A sentence that forbids writing to the profile or asks to confirm before scanning
+  // is an instruction about the assistant, not a job criterion; it must never become
+  // an exclude keyword.
   const withoutControlClauses = text
     .split(/([，,。；;\n])/)
-    .filter((segment) => !detectNegatedWriteIntent(segment))
+    .filter((segment) => !detectNegatedWriteIntent(segment) && !isOperationalControl(segment))
     .join("");
   const companyText = text.match(/(?:只看|公司范围[：:]?|公司限定[：:]?)\s*([^，。；\n]+?)(?=[，。；\n]|$)/)?.[1];
   const positiveText = withoutControlClauses.replace(/(?:不接受|排除|不要|不考虑)\s*[^，。；\n]+/g, "");

@@ -26,8 +26,14 @@ function sessionDate(session: ChatSession): Date {
   return new Date(session.updatedAt || session.createdAt || Date.now());
 }
 
-function countUserTurns(session: ChatSession): number {
-  return (session.messages || []).filter((m) => m.role === "user").length;
+function countInterviewRounds(session: ChatSession): number {
+  const state = session.interviewState;
+  if (!state) return 0;
+  const answeredMain = (state.questionGraph || [])
+    .filter((node) => !node.parentId && ((node.answerTurnIds?.length || 0) > 0 || Boolean(node.score)))
+    .length;
+  if (answeredMain > 0) return answeredMain;
+  return (state.transcript || []).filter((turn) => turn.role === "user").length;
 }
 
 function averageScore(state?: InterviewSessionState): number | null {
@@ -43,7 +49,8 @@ function statusLabel(status?: string): string {
   if (status === "completed") return "已完成";
   if (status === "paused") return "已暂停";
   if (status === "abandoned") return "已中止";
-  return "进行中";
+  if (status === "active") return "进行中";
+  return "未开始";
 }
 
 export default function AgentInterviewHistory({
@@ -134,7 +141,7 @@ export default function AgentInterviewHistory({
                           {date.toLocaleString("zh-CN", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" })}
                         </span>
                         <span className="text-xs text-[var(--color-muted)]">
-                          {countUserTurns(session)} 轮
+                          {countInterviewRounds(session)} 轮
                         </span>
                         {score != null && (
                           <span className="inline-flex items-center gap-1 text-xs text-[var(--color-primary)]">

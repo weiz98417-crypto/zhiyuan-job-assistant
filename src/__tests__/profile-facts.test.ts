@@ -14,6 +14,7 @@ const TURNS: PositioningFactTurn[] = [
   { itemId: "t4", content: "双 11 复盘是我牵头，跑数调度是 IT 同事部署的。我喜欢分析业务为什么变化。" },
   { itemId: "t5", content: "我可以接受 996 和大小周。" },
   { itemId: "t6", content: "更正一下：SQL 我写得很熟练，多表关联和窗口函数都没问题。" },
+  { itemId: "t7", content: "保存画像底线：城市=杭州；最低月薪=14000元（税前）；雇佣形式=全职；排除项=996、大小周、外包、劳务派遣、纯销售、纯取数。" },
 ];
 
 function fact(input: Parameters<typeof validateProfileFact>[0]) {
@@ -99,6 +100,16 @@ describe("profile facts validation", () => {
     expect(() => fact({
       kind: "constraint", sourceQuote: "我可以接受 996 和大小周", detail: { field: "deal_breaker", value: "996" },
     })).toThrow(/没有否定词/);
+  });
+
+  it("accepts an explicit employment-form assignment as a positive constraint", () => {
+    const employment = fact({
+      kind: "constraint",
+      sourceQuote: "雇佣形式=全职",
+      sourceTurnId: "t7",
+      detail: { field: "employment_type", value: "全职" },
+    });
+    expect(employment.detail.value).toBe("全职");
   });
 
   it("rejects a salary value that does not appear in the quote", () => {

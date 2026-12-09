@@ -322,9 +322,14 @@ function cityModule(snapshot: OfferSnapshot): OfferEvaluationModule {
     score: clampScore(score),
     weight: MODULE_WEIGHTS.city,
     confidence: 0.66,
-    evidence: [snapshot.cityCostLevel || "unknown"],
+    evidence: [
+      ...(snapshot.location ? [`办公地：${snapshot.location}`] : []),
+      ...(snapshot.cityCostLevel && snapshot.cityCostLevel !== "unknown" ? [`生活成本档位：${snapshot.cityCostLevel}`] : []),
+    ],
     risks,
-    missingInfo: snapshot.cityCostLevel === "unknown" ? ["城市生活成本评估"] : [],
+    missingInfo: snapshot.cityCostLevel === "unknown"
+      ? [snapshot.location ? "城市生活成本档位未提供（办公地已明确）" : "城市/办公地点与生活成本评估"]
+      : [],
     notes: "只做相对评价，不做绝对生活成本预测",
   };
 }
@@ -428,7 +433,54 @@ export function renderOfferReportMarkdown(report: OfferEvaluationReport): string
   ].join("\n");
 }
 
-export function evaluateOfferSnapshot(input: Offer | OfferSnapshot): OfferEvaluationReport {
+export interface OfferEvaluationOptions {
+  /** 用户明确表达的个人底线（goals.dealBreakers）。底线是硬约束，不参与加权平均。 */
+  dealBreakers?: readonly string[];
+}
+
+interface DealBreakerConflict {
+  breaker: string;
+  reason: string;
+}
+
+function salaryFloorFromBreaker(text: string): number | null {
+  const match = text.match(/(?:低于|不少于|至少|底线|最低)\s*(?:月薪|薪资)?\s*(\d+(?:\.\d+)?)\s*([kK千万])?/)
+    || text.match(/(\d+(?:\.\d+)?)\s*[kK]\s*(?:以下|起|底线)/);
+  if (!match) return null;
+  const amount = Number(match[1]);
+  const unit = match[2];
+  const value = unit === "万" ? amount * 10_000 : unit === "千" || /k/i.test(unit || "") ? amount * 1_000 : amount;
+  return Number.isFinite(value) && value > 0 ? value : null;
+}
+
+function detectDealBreakerConflicts(snapshot: OfferSnapshot, dealBreakers: readonly string[]): DealBreakerConflict[] {
+  const conflicts: DealBreakerConflict[] = [];
+  for (const raw of dealBreakers) {
+    const breaker = String(raw || "").trim();
+    if (!breaker) continue;
+    if (/(?:996|大小周|单休|每周六)/.test(breaker)) {
+      const hit = snapshot.overtimePolicy === "intense"
+        || /(?:大小周|单休|每周六)/.test(breaker) && ["common", "intense"].includes(snapshot.overtimePolicy || "");
+      if (hit) conflicts.push({ breaker, reason: `工作制为 ${snapshot.overtimePolicy}` });
+    }
+    if (/(?:外包|劳务派遣|派遣)/.test(breaker) && snapshot.employmentForm && snapshot.employmentForm !== "direct_hire") {
+      conflicts.push({ breaker, reason: `雇佣形式为 ${snapshot.employmentForm}` });
+    }
+    if (/纯销售/.test(breaker) && /销售/.test(snapshot.role || "")) {
+      conflicts.push({ breaker, reason: "岗位职责偏向纯销售" });
+    }
+    if (/纯取数/.test(breaker) && /取数/.test(snapshot.role || "")) {
+      conflicts.push({ breaker, reason: "岗位职责偏向纯取数" });
+    }
+    const floor = salaryFloorFromBreaker(breaker);
+    if (floor !== null && snapshot.monthlySalary !== null && snapshot.monthlySalary < floor) {
+      conflicts.push({ breaker, reason: `月薪 ${snapshot.monthlySalary} 低于底线 ${floor}` });
+    }
+  }
+  return conflicts;
+}
+
+export function evaluateOfferSnapshot(input: Offer | OfferSnapshot, options: OfferEvaluationOptions = {}): OfferEvaluationReport {
   const snapshot = baseSnapshot(input);
   const modules = [
     completenessModule(snapshot),
@@ -447,7 +499,11 @@ export function evaluateOfferSnapshot(input: Offer | OfferSnapshot): OfferEvalua
   const weightedScore =
     modules.reduce((sum, m) => sum + m.score * m.weight, 0) / Math.max(totalWeight, 1);
 
-  const redFlags = modules.flatMap((m) => m.risks);
+  const dealBreakerConflicts = detectDealBreakerConflicts(snapshot, options.dealBreakers || []);
+  const redFlags = [
+    ...modules.flatMap((m) => m.risks),
+    ...dealBreakerConflicts.map((conflict) => `触发个人底线：${conflict.breaker}（${conflict.reason}）`),
+  ];
   const missingInfo = Array.from(new Set(modules.flatMap((m) => m.missingInfo)));
   const missingPenalty =
     missingInfo.length >= 8 ? 0.6 :
@@ -455,7 +511,9 @@ export function evaluateOfferSnapshot(input: Offer | OfferSnapshot): OfferEvalua
     missingInfo.length >= 3 ? 0.25 : 0;
   const overallScore = clampScore(weightedScore - missingPenalty);
 
-  const verdict: OfferVerdict =
+  // A deal-breaker is a hard constraint: the user's non-negotiable cannot be
+  // outvoted by a high weighted score (F-19).
+  const verdict: OfferVerdict = dealBreakerConflicts.length > 0 ? "decline" :
     overallScore >= 4.3 && redFlags.length === 0 ? "accept" :
     overallScore >= 3.8 ? "accept_after_negotiation" :
     overallScore >= 3.1 ? "proceed_cautiously" :
@@ -464,7 +522,9 @@ export function evaluateOfferSnapshot(input: Offer | OfferSnapshot): OfferEvalua
   const summary = [
     `综合评分 ${overallScore}/5`,
     verdict === "accept" ? "建议接受" : verdict === "accept_after_negotiation" ? "建议谈判后接受" : verdict === "proceed_cautiously" ? "建议谨慎推进" : "不建议直接接受",
-    redFlags.length ? `主要风险：${redFlags.slice(0, 3).join("；")}` : "未发现明显硬伤",
+    dealBreakerConflicts.length
+      ? `命中个人底线：${dealBreakerConflicts.map((conflict) => conflict.breaker).join("；")}`
+      : redFlags.length ? `主要风险：${redFlags.slice(0, 3).join("；")}` : "未发现明显硬伤",
   ].join("；");
 
   const hrQuestions = [

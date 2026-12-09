@@ -8,11 +8,11 @@
  */
 import type { ToolDefinition, ToolResult, ToolExecutionContext } from "../types";
 import { hasProfileWriteIntent } from "@/lib/agent/write-intent";
-import { permitsProfileFactRetraction, permitsProfileSignalCapture } from "@/lib/agent/profile-signal-capture-policy";
+import { permitsProfileFactRetraction, permitsProfileSignalCapture, resolveProfileSignalCapturePolicy } from "@/lib/agent/profile-signal-capture-policy";
 import { loadProfileSignalCaptureContext } from "@/lib/server/profile-signal-capture-context";
 import { withAgentPersonalWrite } from "@/lib/server/agent-capture-scope";
 import { ProfileFactError, recordProfileFacts, type ProfileFactScope } from "@/lib/server/profile-fact-service";
-import type { ProfileFactInput } from "@/lib/agent/profile-facts";
+import { inferFactKind, type ProfileFactInput } from "@/lib/agent/profile-facts";
 
 function parseFacts(value: unknown): ProfileFactInput[] {
   if (Array.isArray(value)) return value as ProfileFactInput[];
@@ -45,6 +45,30 @@ function failure(error: unknown): ToolResult {
   };
 }
 
+const CURRENT_SALARY_TEXT = /(?:当前|目前|现在|现有|眼下)(?:的)?(?:薪资|薪水|月薪|年薪|工资|收入|待遇)|\d{1,3}(?:\.\d)?\s*[kK]\s*[×xX*]\s*\d{1,2}\s*薪/;
+
+function factMatchesFieldBan(fact: ProfileFactInput, bans: readonly string[]): string | null {
+  if (!bans.length) return null;
+  const kind = inferFactKind(fact);
+  const detail = fact.detail && typeof fact.detail === "object" ? fact.detail : {};
+  const text = [fact.key, fact.statement, fact.sourceQuote, fact.value, detail.value]
+    .map((value) => typeof value === "string" ? value : "").join(" ");
+  const constraintField = fact.kind === "constraint" || fact.kind === "底线" ? String(detail.field || "") : "";
+  for (const ban of bans) {
+    if (ban === "current_salary" && CURRENT_SALARY_TEXT.test(text)) return ban;
+    if (ban === "salary" && (constraintField.startsWith("salary") || /(?:薪资|月薪|年薪|工资|收入)/.test(text))) return ban;
+    if (ban === "city" && (constraintField === "city" || /(?:城市|地点|所在地)/.test(text))) return ban;
+    if (ban === "skills" && kind === "skill") return ban;
+    if (ban === "education" && kind === "education") return ban;
+    if (ban === "experience" && kind === "experience") return ban;
+    if (ban === "interests" && kind === "interest") return ban;
+    if (ban === "projects" && kind === "achievement" && /(?:项目)/.test(text)) return ban;
+    if (ban === "deal_breakers" && constraintField === "deal_breaker") return ban;
+    if (ban === "age" && /(?:年龄|\d{2}\s*岁)/.test(text)) return ban;
+  }
+  return null;
+}
+
 async function handler(params: Record<string, unknown>, context?: ToolExecutionContext): Promise<ToolResult> {
   if (!context?.conversationId) {
     return {
@@ -52,11 +76,12 @@ async function handler(params: Record<string, unknown>, context?: ToolExecutionC
       errorCategory: "need_user_input", recoverable: true,
     };
   }
-  const scope: ProfileFactScope = params.scope === "profile" ? "profile" : "session";
-  const facts = parseFacts(params.facts);
+  let scope: ProfileFactScope = params.scope === "profile" ? "profile" : "session";
+  let downgradedFromProfile = false;
+  const requestedFacts = parseFacts(params.facts);
   const retractKeys = parseKeys(params.retractKeys);
   const retractKinds = parseKeys(params.retractKinds);
-  if (!facts.length && !retractKeys.length && !retractKinds.length && scope !== "profile") {
+  if (!requestedFacts.length && !retractKeys.length && !retractKinds.length && scope !== "profile") {
     return { success: false, data: null, error: "没有收到可记录的事实", errorCategory: "need_user_input", recoverable: true };
   }
   const requestId = context.captureRequestId || context.requestId;
@@ -65,11 +90,32 @@ async function handler(params: Record<string, unknown>, context?: ToolExecutionC
     : null;
   const retracting = retractKeys.length > 0 || retractKinds.length > 0;
   // 撤回不是新增采集：只用于本次会话的写禁令不应吞掉用户明确要求的撤回。
-  if (facts.length && capture && !permitsProfileSignalCapture(capture.content, capture.priorUserContent)) {
+  if (requestedFacts.length && capture && !permitsProfileSignalCapture(capture.content, capture.priorUserContent)) {
     return {
       success: false, data: null,
       error: "当前会话明确要求不要保存，未写入任何事实",
       errorCategory: "policy_denied", recoverable: false,
+    };
+  }
+  // Field-scoped bans ("当前薪资不要写进画像") withhold only the named fields; the
+  // rest of the turn's facts are still written and read back.
+  const fieldWriteBans = capture
+    ? resolveProfileSignalCapturePolicy(capture.content, capture.priorUserContent).fieldWriteBans
+    : [];
+  const skippedFields: string[] = [];
+  const facts = requestedFacts.filter((fact) => {
+    const banned = factMatchesFieldBan(fact, fieldWriteBans);
+    if (banned) skippedFields.push(banned);
+    return !banned;
+  });
+  if (requestedFacts.length > 0 && facts.length === 0 && skippedFields.length > 0) {
+    const unique = Array.from(new Set(skippedFields));
+    const summary = `已按你的要求跳过不写入画像的字段：${unique.join("、")}。其他事实没有可写入的条目。`;
+    return {
+      success: true,
+      data: { done: true, readBackVerified: true, scope, profileWritten: false, facts: [], retracted: [], skippedFields: unique, summary },
+      llmSummary: summary,
+      uiPayload: { type: "profile_facts_recorded", scope, profileWritten: false, readBackVerified: true, facts: [], retracted: [], skippedFields: unique, summary },
     };
   }
   const retractionPermitted = Boolean(capture && permitsProfileFactRetraction(capture.content, capture.priorUserContent));
@@ -85,11 +131,17 @@ async function handler(params: Record<string, unknown>, context?: ToolExecutionC
       ? retractionPermitted
       : Boolean(capture && hasProfileWriteIntent(capture.content));
     if (!authorized) {
-      return {
-        success: false, data: null,
-        error: "用户本轮没有明确要求保存到画像；会话内事实请先用 scope=session 记录",
-        errorCategory: "need_user_input", recoverable: true,
-      };
+      if (!facts.length) {
+        return {
+          success: false, data: null,
+          error: "用户本轮没有明确要求保存到画像；会话内事实请先用 scope=session 记录",
+          errorCategory: "need_user_input", recoverable: true,
+        };
+      }
+      // 模型误用 scope=profile 但用户只是在本轮陈述事实：降级为会话草稿，
+      // 不把整轮信息丢掉，也不越过“长期保存需明确授权”的门槛。
+      scope = "session";
+      downgradedFromProfile = true;
     }
     const denied: ToolResult = {
       success: false, data: null,
@@ -106,7 +158,7 @@ async function handler(params: Record<string, unknown>, context?: ToolExecutionC
         () => null,
       );
       if (!outcome) return denied;
-      return success(outcome, scope);
+      return success(outcome, scope, skippedFields, downgradedFromProfile);
     } catch (error) {
       return failure(error);
     }
@@ -115,7 +167,7 @@ async function handler(params: Record<string, unknown>, context?: ToolExecutionC
     const outcome = await recordProfileFacts(context.principal, {
       conversationId: context.conversationId, facts, retractKeys, retractKinds, scope,
     });
-    return success(outcome, scope);
+    return success(outcome, scope, skippedFields, downgradedFromProfile);
   } catch (error) {
     return failure(error);
   }
@@ -124,13 +176,22 @@ async function handler(params: Record<string, unknown>, context?: ToolExecutionC
 function success(
   outcome: Awaited<ReturnType<typeof recordProfileFacts>>,
   scope: ProfileFactScope,
+  skippedFields: string[] = [],
+  downgradedFromProfile = false,
 ): ToolResult {
   const active = outcome.facts;
-  const summary = outcome.retracted?.length
+  const skipped = Array.from(new Set(skippedFields));
+  const skippedFacts = outcome.skipped || [];
+  const baseSummary = outcome.retracted?.length
     ? `${scope === "profile" ? "已从长期画像撤回" : "已从会话草稿撤回"}：${outcome.retracted.join("、")}`
     : active.length
       ? `${scope === "profile" ? "已保存到画像" : "已记录到本次定位草稿"}：${active.map((fact) => fact.statement).join("；")}`
       : "已按用户要求撤回事实";
+  const summary = [
+    downgradedFromProfile ? `本轮没有明确要求长期保存，${baseSummary}` : baseSummary,
+    skipped.length ? `按你的要求未写入：${skipped.join("、")}` : "",
+    skippedFacts.length ? `另有 ${skippedFacts.length} 条未写入：${skippedFacts.map((item) => item.error).join("；")}` : "",
+  ].filter(Boolean).join("。");
   const payloadFacts = active.map((fact) => ({
     id: fact.id,
     key: fact.key,
@@ -148,8 +209,11 @@ function success(
       readBackVerified: true,
       scope,
       profileWritten: outcome.profileWritten,
+      downgradedFromProfile,
       facts: payloadFacts,
       retracted: outcome.retracted,
+      skippedFields: skipped,
+      skippedFacts,
       summary,
     },
     llmSummary: summary,
@@ -160,6 +224,8 @@ function success(
       readBackVerified: true,
       facts: payloadFacts,
       retracted: outcome.retracted,
+      skippedFields: skipped,
+      skippedFacts,
       summary,
     },
   };

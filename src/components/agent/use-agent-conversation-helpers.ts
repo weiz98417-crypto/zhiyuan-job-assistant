@@ -80,6 +80,7 @@ export const NON_TERMINAL_DURABLE_RUN_STATUSES = new Set([
   "queued",
   "running",
   "waiting_user",
+  "blocked",
   "recovering",
   "verifying",
   "cancel_requested",

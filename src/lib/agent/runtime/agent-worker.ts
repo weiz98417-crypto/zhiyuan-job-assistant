@@ -38,7 +38,8 @@ export interface AgentWorkerOptions {
     fencingToken: number;
     signal: AbortSignal;
     contextReadScope?: ContextReadScope;
-  }) => Promise<{ resolved: number; unresolved: number }>;
+    abandonUnknown?: boolean;
+  }) => Promise<{ resolved: number; unresolved: number; unresolvedAttempts?: Array<{ id: string; toolName: string; effectState: string }> }>;
   attemptDeadlineMs?: number;
   /** How often an in-flight attempt re-reads its run status (pause/cancel notice). */
   runStatusPollMs?: number;
@@ -165,6 +166,8 @@ export class AgentWorker {
         budgets: serializeBudgets(budgets),
         factRefs: checkpoint?.factRefs || [],
       });
+      const recoveryAction = run.error?.recoveryAction;
+      if (recoveryAction) await this.options.runtime.clearRecoveryAction(principal, run.id).catch(() => undefined);
       const { scope } = await resolveRunReadPolicy(this.options.runtime, run, checkpoint);
       const reconciliation = await withAgentReadScope(run.userId, scope, async () => {
         try {
@@ -175,6 +178,7 @@ export class AgentWorker {
             fencingToken: run.fencingToken,
             signal: controller.signal,
             contextReadScope: scope,
+            abandonUnknown: recoveryAction === "abandon_and_continue",
           });
         } finally {
           const accesses = drainAgentReadAccesses();
@@ -184,17 +188,32 @@ export class AgentWorker {
         }
       });
       if (reconciliation && reconciliation.unresolved > 0) {
-        await this.options.runtime.transitionRun({
+        // "Unknown effect" is not "waiting for the user". Parking it as
+        // waiting_user hid reconciliation failures and left pending inputs
+        // unconsumed; block the run until an explicit recovery decision.
+        await this.options.runtime.recordEvent({
           runId: run.id,
           workerId: this.options.workerId,
           fencingToken: run.fencingToken,
-          nextStatus: "recovering",
-        });
+          type: "run.blocked",
+          payload: {
+            reason: "unknown_effect",
+            unresolved: reconciliation.unresolved,
+            resolved: reconciliation.resolved,
+          },
+        }).catch((error) => console.warn("[agent-worker] run.blocked event failed", error));
         return this.options.runtime.transitionRun({
           runId: run.id,
           workerId: this.options.workerId,
           fencingToken: run.fencingToken,
-          nextStatus: "waiting_user",
+          nextStatus: "blocked",
+          error: {
+            blocked: {
+              reason: "unknown_effect",
+              unresolved: reconciliation.unresolved,
+              recoveryActions: ["retry_reconcile", "abandon_and_continue", "manual_resolve"],
+            },
+          },
         });
       }
       const execution = this.options.engine.execute({ run, checkpoint, signal: controller.signal });
@@ -221,6 +240,26 @@ export class AgentWorker {
         });
       }
       if (result.outcome === "waiting_user") {
+        // Invariant: waiting_user means "waiting for user", never "user already
+        // answered". A pending input that arrived during this attempt must be
+        // consumed instead of being stranded behind a waiting status.
+        const pendingAfter = await this.options.runtime.listPendingInputs(principal, run.id);
+        if (pendingAfter.length > 0 && currentAfterExecution?.ownerId === this.options.workerId) {
+          await this.options.runtime.recordEvent({
+            runId: run.id,
+            workerId: this.options.workerId,
+            fencingToken: run.fencingToken,
+            type: "run.input_pending_requeued",
+            payload: { inputIds: pendingAfter.map((input) => input.id) },
+          }).catch((error) => console.warn("[agent-worker] run.input_pending_requeued event failed", error));
+          if (currentAfterExecution?.status === "queued") return currentAfterExecution;
+          return this.options.runtime.transitionRun({
+            runId: run.id,
+            workerId: this.options.workerId,
+            fencingToken: run.fencingToken,
+            nextStatus: "queued",
+          });
+        }
         if (currentAfterExecution?.status === "waiting_user" || currentAfterExecution?.status === "queued") {
           return currentAfterExecution;
         }

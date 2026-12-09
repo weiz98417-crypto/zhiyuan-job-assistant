@@ -86,6 +86,8 @@ export interface HeartbeatAgentRunCommand {
   leaseMs?: number;
 }
 
+export type AgentRunRecoveryAction = "retry_reconcile" | "abandon_and_continue" | "manual_resolve";
+
 export interface TransitionAgentRunCommand {
   runId: string;
   workerId: string;
@@ -223,6 +225,8 @@ export interface AgentRunStore {
   ): Promise<AgentRunSnapshot>;
   requestPause(principal: ExecutionPrincipal, runId: string, requestId: string): Promise<AgentRunSnapshot>;
   resumeRun(principal: ExecutionPrincipal, runId: string, requestId: string): Promise<AgentRunSnapshot>;
+  requestRecovery(principal: ExecutionPrincipal, runId: string, action: AgentRunRecoveryAction, requestId: string): Promise<AgentRunSnapshot>;
+  clearRecoveryAction(principal: ExecutionPrincipal, runId: string): Promise<void>;
   openGate(command: OpenAgentRunGateCommand): Promise<AgentRunGate>;
   respondGate(
     principal: ExecutionPrincipal,
@@ -319,6 +323,23 @@ export class DurableAgentRunService {
   resumeRun(principal: ExecutionPrincipal, runId: string, requestId: string): Promise<AgentRunSnapshot> {
     if (!requestId.trim()) throw new Error("Resume requestId is required");
     return this.store.resumeRun(principal, runId, requestId);
+  }
+
+  requestRecovery(
+    principal: ExecutionPrincipal,
+    runId: string,
+    action: AgentRunRecoveryAction,
+    requestId: string,
+  ): Promise<AgentRunSnapshot> {
+    if (!requestId.trim()) throw new Error("Recovery requestId is required");
+    if (!["retry_reconcile", "abandon_and_continue", "manual_resolve"].includes(action)) {
+      throw new Error("Unknown recovery action");
+    }
+    return this.store.requestRecovery(principal, runId, action, requestId);
+  }
+
+  clearRecoveryAction(principal: ExecutionPrincipal, runId: string): Promise<void> {
+    return this.store.clearRecoveryAction(principal, runId);
   }
 
   openGate(command: OpenAgentRunGateCommand): Promise<AgentRunGate> {
@@ -552,7 +573,7 @@ export class InMemoryAgentRunStore implements AgentRunStore {
     if (command.error) run.error = { ...command.error };
     run.snapshotVersion += 1;
     run.updatedAt = new Date().toISOString();
-    if (run.status === "waiting_user" || run.status === "queued" || run.status === "paused") {
+    if (run.status === "waiting_user" || run.status === "blocked" || run.status === "queued" || run.status === "paused") {
       run.ownerId = null;
       run.leaseExpiresAt = null;
     }
@@ -701,6 +722,34 @@ export class InMemoryAgentRunStore implements AgentRunStore {
     if (key) this.activeRunByConversation.set(key, run.id);
     this.appendEvent(run, "run.resumed", { requestId });
     return { ...run };
+  }
+
+  async requestRecovery(
+    principal: ExecutionPrincipal,
+    runId: string,
+    action: AgentRunRecoveryAction,
+    requestId: string,
+  ): Promise<AgentRunSnapshot> {
+    const run = this.runsById.get(runId);
+    if (!run || run.userId !== principal.userId) throw new Error("Agent Run not found");
+    if (run.error?.recoveryRequestId === requestId) return { ...run };
+    if (run.status !== "blocked") return { ...run };
+    run.status = transitionAgentRun(run.status, "queued");
+    run.snapshotVersion += 1;
+    run.error = { ...run.error, recoveryAction: action, recoveryRequestId: requestId };
+    const key = run.conversationId === null ? null : `${run.userId}:${run.conversationId}`;
+    if (key) this.activeRunByConversation.set(key, run.id);
+    this.appendEvent(run, "run.recovery_requested", { requestId, action });
+    return { ...run };
+  }
+
+  async clearRecoveryAction(principal: ExecutionPrincipal, runId: string): Promise<void> {
+    const run = this.runsById.get(runId);
+    if (!run || run.userId !== principal.userId) return;
+    if (!("recoveryAction" in run.error) && !("recoveryRequestId" in run.error)) return;
+    const { recoveryAction: _action, recoveryRequestId: _request, ...rest } = run.error;
+    run.error = rest;
+    run.snapshotVersion += 1;
   }
 
   async openGate(command: OpenAgentRunGateCommand): Promise<AgentRunGate> {

@@ -1,5 +1,6 @@
 import type {
   AgentRunEvent,
+  AgentRunRecoveryAction,
   AgentRunGate,
   AgentRunInputRecord,
   AgentRunSnapshot,
@@ -211,6 +212,18 @@ export async function requestDurableAgentRunPauseClient(
   return result?.data?.run || null;
 }
 
+export async function requestDurableAgentRunRecoveryClient(
+  runId: string,
+  action: AgentRunRecoveryAction,
+  requestId: string,
+): Promise<AgentRunSnapshot | null> {
+  const result = await requestJson<{ run: AgentRunSnapshot }>(
+    `/api/agent/runs/${encodeURIComponent(runId)}/recovery`,
+    { method: "POST", body: JSON.stringify({ action, requestId }) },
+  );
+  return result?.data?.run || null;
+}
+
 export async function requestDurableAgentRunResumeClient(
   runId: string,
   requestId: string,
@@ -232,6 +245,21 @@ export async function respondDurableAgentRunGateClient(
     { method: "POST", body: JSON.stringify({ requestId, decision }) },
   );
   return result?.data?.gate || null;
+}
+
+/**
+ * 退出引导流程：服务端一次性清 guidedSession，并在必要时把面试状态收敛为
+ * abandoned。面试有 durable checkpoint 时浏览器 PATCH 会被 422 拒绝，所以必须走
+ * 这个专用入口（F-16）。
+ */
+export async function abandonGuidedSessionClient(sessionId: number): Promise<boolean> {
+  try {
+    const response = await fetch(`/api/sessions/${sessionId}/guided/abandon`, { method: "POST" });
+    const json = await response.json().catch(() => ({}));
+    return response.ok && json?.success === true;
+  } catch {
+    return false;
+  }
 }
 
 export async function listActiveDurableAgentRunsClient(

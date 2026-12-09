@@ -397,7 +397,12 @@ export function constrainTaskContract(contract: AgentTaskContract, constraints: 
   };
   if (!previous && combined.writePolicy === "allowed"
     && !combined.noProfileWrite && !combined.noResumeWrite && !combined.noReferenceResumeWrite
-    && !combined.approvalAllWrites && !combined.approvalWriteDomains?.length && !combined.forbiddenWriteDomains?.length && !contract.writeScope) return contract;
+    && !combined.approvalAllWrites && !combined.approvalWriteDomains?.length && !combined.forbiddenWriteDomains?.length
+    && !contract.writeScope
+    // A contract without an explicit tool list must still receive the task capability
+    // set; returning it unchanged leaves the runtime with an empty whitelist and every
+    // tool is denied as "not available in this Agent mode".
+    && contract.routing?.allowedTools?.length) return contract;
   const boundedContract: AgentTaskContract = {
     ...contract,
     routing: { ...contract.routing, intentConstraints: combined },

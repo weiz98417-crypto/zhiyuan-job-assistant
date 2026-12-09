@@ -9,6 +9,7 @@
 
 import { Play, Pause, RotateCcw, XCircle } from "lucide-react";
 import type { AgentArtifactRef } from "@/lib/agent/task-journey";
+import type { AgentRunRecoveryAction } from "@/lib/agent/runtime/durable-agent-run";
 
 function runStatusLabel(status: string): string {
   const labels: Record<string, string> = {
@@ -16,6 +17,7 @@ function runStatusLabel(status: string): string {
     planned: "已计划",
     running: "运行中",
     waiting_user: "等待用户",
+    blocked: "需要处理",
     paused: "已暂停",
     recovering: "恢复中",
     cancel_requested: "取消中",
@@ -47,13 +49,14 @@ export interface AgentRunToolbarProps {
   status: string;
   phase?: string;
   artifacts?: AgentArtifactRef[];
-  action: "resume" | "pause" | "cancel" | null;
+  action: "resume" | "pause" | "cancel" | AgentRunRecoveryAction | null;
   onResume: () => void;
   onPause: () => void;
   onCancel: () => void;
+  onRecovery?: (action: AgentRunRecoveryAction) => void;
 }
 
-export function AgentRunToolbar({ status, phase, artifacts, action, onResume, onPause, onCancel }: AgentRunToolbarProps) {
+export function AgentRunToolbar({ status, phase, artifacts, action, onResume, onPause, onCancel, onRecovery }: AgentRunToolbarProps) {
   const cancelRequested = status === "cancel_requested";
   return (
     <div data-testid="agent-run-toolbar" className="mt-2 flex w-full max-w-full flex-shrink-0 flex-col items-stretch gap-2 overflow-hidden text-xs text-[var(--color-muted)] sm:h-8 sm:w-fit sm:flex-row sm:items-center sm:gap-1">
@@ -61,7 +64,9 @@ export function AgentRunToolbar({ status, phase, artifacts, action, onResume, on
         <span className="min-w-0 font-medium text-[var(--color-text)]">
           {status === "waiting_user"
             ? "等待你的回复"
-            : status === "paused"
+            : status === "blocked"
+              ? "需要处理"
+              : status === "paused"
               ? "任务已暂停"
               : cancelRequested
                 ? "正在停止任务"
@@ -72,7 +77,48 @@ export function AgentRunToolbar({ status, phase, artifacts, action, onResume, on
         {artifacts && artifacts.length > 0 && <span>材料 {artifacts.length}</span>}
       </div>
       <div className="flex items-center justify-end gap-1 sm:justify-start">
-        {cancelRequested ? (
+        {status === "blocked" ? (
+          <>
+            <button
+              type="button"
+              onClick={() => onRecovery?.("retry_reconcile")}
+              disabled={action !== null}
+              title="重新核对未确认的操作是否已生效"
+              className="inline-flex h-7 items-center gap-1 rounded-full px-2 text-[var(--color-text)] transition-colors hover:bg-[var(--color-bg)] disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              <RotateCcw size={13} />
+              {action === "retry_reconcile" ? "对账中" : "重试对账"}
+            </button>
+            <button
+              type="button"
+              onClick={() => onRecovery?.("abandon_and_continue")}
+              disabled={action !== null}
+              title="放弃未确认的操作并继续当前任务"
+              className="inline-flex h-7 items-center gap-1 rounded-full px-2 text-[var(--color-text)] transition-colors hover:bg-[var(--color-bg)] disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {action === "abandon_and_continue" ? "继续中" : "放弃并继续"}
+            </button>
+            <button
+              type="button"
+              onClick={() => onRecovery?.("manual_resolve")}
+              disabled={action !== null}
+              title="我已人工核对过，继续当前任务"
+              className="inline-flex h-7 items-center gap-1 rounded-full px-2 text-[var(--color-text)] transition-colors hover:bg-[var(--color-bg)] disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {action === "manual_resolve" ? "继续中" : "我已核对，继续"}
+            </button>
+            <button
+              type="button"
+              onClick={onCancel}
+              disabled={action !== null}
+              title="取消运行"
+              className="inline-flex h-7 items-center gap-1 rounded-full px-2 text-red-700 transition-colors hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-50 dark:text-red-300 dark:hover:bg-red-950/30"
+            >
+              <XCircle size={13} />
+              {action === "cancel" ? "取消中" : "取消"}
+            </button>
+          </>
+        ) : cancelRequested ? (
           <button
             type="button"
             disabled

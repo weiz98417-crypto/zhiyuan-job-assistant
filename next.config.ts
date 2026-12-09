@@ -10,6 +10,10 @@ function localIPv4Hosts(): string[] {
 
 const nextConfig: NextConfig = {
   images: { remotePatterns: [] },
+  // Test evidence, browser profiles, and local build logs live under .private and are
+  // not part of the app. Tracing them makes `next build` fail on locked Chromium cache
+  // files and can leak local test data into the build output.
+  outputFileTracingExcludes: { "*": [".private/**/*"] },
   // pdfjs resolves its worker as a sibling asset at runtime; bundling it moves the
   // module but not the worker file, which breaks every text PDF under `next build`.
   serverExternalPackages: ["@napi-rs/canvas", "pdf-parse", "pdfjs-dist"],

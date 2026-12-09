@@ -276,7 +276,7 @@ const DEALBREAKER_ACTION_NOISE_PATTERNS = [
 ];
 
 const DEALBREAKER_PREFIX_PATTERN =
-  /(?:不接受|不考虑|排斥|拒绝|不去|不要|坚决不|绝对不|必须|一定|得有|要有|需要|要求|只要)/;
+  /(?:不接受|不考虑|排斥|拒绝|不去|不要|坚决不|绝对不|必须|一定|得有|要有|需要|要求|只要|排除|排除项)/;
 
 const DEALBREAKER_CAREER_KEYWORDS =
   /(996|007|大小周|外包|驻场|派遣|加班|双休|单休|社保|五险|公积金|薪资|工资|降薪|年假|调休|远程|办公|通勤|城市|地点|出差|试用|合同|背调|裁员|公司|岗位|行业|职级|歧视|学历|年龄|绩效|KPI|OKR|画饼|PUA|违法|拖欠|报销|管理混乱|野蛮管理|outsourcing|contractor|staffing|vendor|onsite|remote|relocation|commute|salary|benefit)/i;
@@ -436,7 +436,7 @@ export function normalizeDealBreaker(value: unknown, evidence: unknown = value):
   const hasExplicitConstraint = DEALBREAKER_PREFIX_PATTERN.test(raw) || DEALBREAKER_PREFIX_PATTERN.test(evidenceText);
 
   if (/^[\u4e00-\u9fff]{2}$/.test(raw) && !direct) return null;
-  if (!direct && !hasCareerKeyword) return null;
+  if (!direct && !hasCareerKeyword && !hasExplicitConstraint) return null;
   if (!direct && !hasExplicitConstraint && raw.length < 4) return null;
 
   return raw;

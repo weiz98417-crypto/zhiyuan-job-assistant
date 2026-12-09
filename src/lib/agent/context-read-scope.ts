@@ -86,9 +86,13 @@ export function contextToolAllowed(scope: ContextReadScope | undefined, tool: st
   if (!isRestrictedContextReadScope(scope)) return true;
   if (PUBLIC_TOOLS.includes(tool) || tool === "delegate_research" || tool === "transfer_to_agent") return true;
   const sources = contextToolSources(tool, params);
-  return sources.length > 0 && (tool === "get_profile"
+  // The scope restricts private *sources*, not tools. A tool with no private source
+  // (e.g. create_resume_draft) reads nothing private and must not be blocked by a
+  // narrow read scope; the contract/tool whitelist still governs whether it may run.
+  if (sources.length === 0) return true;
+  return tool === "get_profile"
     ? sources.some((source) => contextSourceAllowed(scope, source))
-    : sources.every((source) => contextSourceAllowed(scope, source)));
+    : sources.every((source) => contextSourceAllowed(scope, source));
 }
 
 const PUBLIC_TOOLS = ["web_search", "fetch_jd_content", "get_weather", "search_place", "parse_resume", "decode_black_market_terms", "search_jobs"];

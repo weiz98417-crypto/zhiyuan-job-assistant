@@ -369,7 +369,7 @@ function AgentChatSession({
                 updateDraft(draftKey, (current) => ({ ...current, images: current.images.filter((item) => item.id !== id) }))
               }
               streaming={streaming}
-              disabled={!conversationReady || !draftLoaded || filesLoading || sendPending}
+              disabled={runStatus === "blocked" || !conversationReady || !draftLoaded || filesLoading || sendPending}
               onSendAttachments={() => { void submitMessage(runtime.thread.composer.getState().text); }}
               onStop={onStop}
               maxAttachments={MAX_IMAGES}

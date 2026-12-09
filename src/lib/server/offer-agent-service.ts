@@ -23,6 +23,18 @@ export interface OfferAgentEvaluationInput extends Record<string, unknown> {
   role?: string;
 }
 
+/** The user's deal-breakers are a hard constraint for every offer evaluation. */
+async function loadDealBreakers(
+  principal: ExecutionPrincipal,
+  repositories?: Partial<Pick<DataRepositories, "profiles">>,
+): Promise<string[]> {
+  if (!repositories?.profiles) return [];
+  const profile = await repositories.profiles.get(principal.userId).catch(() => undefined);
+  const goals = parseJsonObject(profile?.goals_json);
+  const values = Array.isArray(goals.dealBreakers) ? goals.dealBreakers : [];
+  return values.map((value) => String(value || "").trim()).filter(Boolean);
+}
+
 export interface OfferComparisonInput extends Record<string, unknown> {
   offerIds?: unknown[];
   offers?: Array<Record<string, unknown>>;
@@ -76,8 +88,9 @@ export async function saveOfferReportForUser(
   const linkedOfferId = numberValue(input.offer_id ?? snapshot.offerId);
   const linkedOffer = linkedOfferId > 0 ? await repositories.offers.get(linkedOfferId, principal.userId) : undefined;
   if (linkedOfferId > 0 && !linkedOffer) throw new OfferAgentInputError("未找到当前用户的 Offer");
-  const evaluated = linkedOffer ? evaluateOfferSnapshot(rowToSnapshot(linkedOffer)) : stringValue(snapshot.company) && stringValue(snapshot.role)
-    ? evaluateOfferSnapshot(snapshot as unknown as OfferSnapshot)
+  const dealBreakers = await loadDealBreakers(principal, repositories);
+  const evaluated = linkedOffer ? evaluateOfferSnapshot(rowToSnapshot(linkedOffer), { dealBreakers }) : stringValue(snapshot.company) && stringValue(snapshot.role)
+    ? evaluateOfferSnapshot(snapshot as unknown as OfferSnapshot, { dealBreakers })
     : null;
   const reportInput = {
     title: stringValue(input.title) || (evaluated ? `${evaluated.company} Offer 评估报告` : "Offer report"),
@@ -103,7 +116,7 @@ export async function saveOfferReportForUser(
 }
 
 interface OfferAgentAdapters {
-  repositories: Pick<DataRepositories, "offers" | "offerReports">;
+  repositories: Pick<DataRepositories, "offers" | "offerReports"> & Partial<Pick<DataRepositories, "profiles">>;
   inspectImages(images: string[]): Promise<{
     offerText: string;
     structured: Record<string, unknown>;
@@ -142,7 +155,7 @@ export async function evaluateOfferForAgent(
   }
 
   const snapshot = normalizeOfferSnapshot({ ...resolved.snapshot, offerId });
-  const report = evaluateOfferSnapshot(snapshot);
+  const report = evaluateOfferSnapshot(snapshot, { dealBreakers: await loadDealBreakers(principal, adapters.repositories) });
   const reportInput = reportToRow(report);
   const persistedReport = await persistOfferReportInput(principal, reportInput, adapters.repositories, offerRow);
   const reportId = persistedReport.id;
@@ -171,7 +184,10 @@ export async function reconcileOfferEvaluationForAgent(principal: ExecutionPrinc
   const candidates = resolved.offerRow ? [resolved.offerRow] : await adapters.repositories.offers.list(principal.userId);
   const offer = candidates.find((row) => offerReadBackMatches(row, expected, Number(row.id)));
   if (!offer) return null;
-  const report = evaluateOfferSnapshot(normalizeOfferSnapshot({ ...resolved.snapshot, offerId: Number(offer.id) }));
+  const report = evaluateOfferSnapshot(
+    normalizeOfferSnapshot({ ...resolved.snapshot, offerId: Number(offer.id) }),
+    { dealBreakers: await loadDealBreakers(principal, adapters.repositories) },
+  );
   const latest = await adapters.repositories.offerReports.get(Number(offer.latest_report_id), principal.userId);
   const storedSnapshot = objectValue(typeof latest?.offer_snapshot_json === "string" ? JSON.parse(latest.offer_snapshot_json) : latest?.offer_snapshot_json);
   if (typeof storedSnapshot.evaluatedAt !== "string") return null;
@@ -185,7 +201,7 @@ export async function compareOffersForAgent(
   principal: ExecutionPrincipal,
   input: OfferComparisonInput,
   options: {
-    repositories?: Pick<DataRepositories, "offers">;
+    repositories?: Pick<DataRepositories, "offers"> & Partial<Pick<DataRepositories, "profiles">>;
     mutateApplicationEntity?: typeof mutateApplicationEntity;
   } = {},
 ): Promise<{
@@ -223,7 +239,8 @@ export async function compareOffersForAgent(
       comparisonSavedApplicationIds.push(appId);
     }
   }
-  const reports = snapshots.map(evaluateOfferSnapshot);
+  const dealBreakers = await loadDealBreakers(principal, repositories);
+  const reports = snapshots.map((snapshot) => evaluateOfferSnapshot(snapshot, { dealBreakers }));
   return {
     reports,
     ranking: [...reports].sort((left, right) => right.overallScore - left.overallScore),

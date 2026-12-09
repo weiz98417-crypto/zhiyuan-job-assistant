@@ -44,7 +44,10 @@ const SECTION_HINTS: Array<[ResumeSectionId, RegExp]> = [
 const SECTION_MIN_COMPACT_LENGTH: Record<ResumeSectionId, number> = {
   summary: 20,
   experience: 80,
-  projects: 80,
+  // A zero-start candidate may have exactly one work-internal project. Requiring 80
+  // characters forced the model to pad or fabricate; placeholder detection below still
+  // rejects "替换为/保持不变" and other non-resume content.
+  projects: 20,
   education: 10,
   skills: 20,
 };

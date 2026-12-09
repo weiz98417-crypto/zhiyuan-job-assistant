@@ -159,7 +159,7 @@ async function handler(
     };
   }
 
-  const reports: OfferEvaluationReport[] = snapshots.map(evaluateOfferSnapshot);
+  const reports: OfferEvaluationReport[] = snapshots.map((snapshot) => evaluateOfferSnapshot(snapshot));
   const ranking = [...reports].sort((a, b) => b.overallScore - a.overallScore);
 
   return {

@@ -5,11 +5,12 @@ import {
 
 const ALLOWED_TRANSITIONS: Readonly<Record<AgentRunStatus, readonly AgentRunStatus[]>> = {
   queued: ["running", "paused", "cancel_requested", "failed"],
-  running: ["waiting_user", "paused", "recovering", "verifying", "cancel_requested", "failed"],
+  running: ["waiting_user", "blocked", "paused", "recovering", "verifying", "cancel_requested", "failed"],
   waiting_user: ["queued", "paused", "cancel_requested", "failed"],
+  blocked: ["queued", "paused", "cancel_requested", "failed"],
   paused: ["queued", "running", "cancel_requested", "failed"],
-  recovering: ["queued", "running", "waiting_user", "paused", "cancel_requested", "failed"],
-  verifying: ["running", "recovering", "waiting_user", "paused", "cancel_requested", "succeeded", "failed"],
+  recovering: ["queued", "running", "waiting_user", "blocked", "paused", "cancel_requested", "failed"],
+  verifying: ["running", "recovering", "waiting_user", "blocked", "paused", "cancel_requested", "succeeded", "failed"],
   cancel_requested: ["cancelled"],
   succeeded: [],
   failed: [],

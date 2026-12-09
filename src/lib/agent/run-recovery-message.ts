@@ -10,6 +10,7 @@ const STATUS_LABELS: Record<string, string> = {
   planned: "已计划",
   running: "运行中",
   waiting_user: "等待你的补充",
+  blocked: "需要处理",
   paused: "已暂停",
   recovering: "恢复中",
   cancel_requested: "正在停止",
@@ -28,7 +29,9 @@ export function buildRunRecoveryMessage(run: AgentRunSnapshot): string {
     ? "任务会从最近的安全检查点继续；查看状态或关闭页面都不会重跑或取消它。"
     : run.status === "waiting_user"
       ? "这次任务正在等待你的补充信息或精确批准，提交后会继续。"
-      : "这次任务已经结束，不会重复执行历史写入动作。";
+      : run.status === "blocked"
+        ? "这次任务有未确认的操作：请选择重试对账、放弃并继续或取消，处理前不会继续执行。"
+        : "这次任务已经结束，不会重复执行历史写入动作。";
   return [
     "已查看当前任务状态。",
     `状态：${STATUS_LABELS[run.status] || "处理中"}。`,

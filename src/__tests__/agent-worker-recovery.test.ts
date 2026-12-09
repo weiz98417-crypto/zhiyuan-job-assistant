@@ -428,7 +428,42 @@ describe("Agent Worker recovery", () => {
     const persisted = await runtime.getRun({ userId: "user-auto-reconcile" }, created.run.id);
 
     expect(executions).toBe(0);
-    expect(result?.status).toBe("waiting_user");
-    expect(persisted?.status).toBe("waiting_user");
+    expect(result?.status).toBe("blocked");
+    expect(persisted?.status).toBe("blocked");
+
+    const events = await runtime.listEvents({ userId: "user-auto-reconcile" }, created.run.id, 0);
+    expect(events.some((event) => event.type === "run.blocked")).toBe(true);
   });
+
+  it("accepts a recovery retry only through an explicit recovery action", async () => {
+    const runtime = new DurableAgentRunService(new InMemoryAgentRunStore());
+    const created = await runtime.createRun(
+      { userId: "user-blocked-recovery" },
+      {
+        requestId: "request-blocked-recovery",
+        conversationId: 104,
+        taskType: "resume_edit",
+        agentId: "resume",
+        input: { content: "继续应用简历修改" },
+      },
+    );
+    let unresolved = 1;
+    const worker = new AgentWorker({
+      workerId: "worker-blocked-recovery",
+      runtime,
+      engine: { execute: async () => ({ outcome: "succeeded" as const }) },
+      reconcileOutstanding: async () => ({ resolved: 0, unresolved }),
+    });
+
+    await worker.runOnce();
+    const blocked = await runtime.getRun({ userId: "user-blocked-recovery" }, created.run.id);
+    expect(blocked?.status).toBe("blocked");
+
+    unresolved = 0;
+    await runtime.requestRecovery({ userId: "user-blocked-recovery" }, created.run.id, "retry_reconcile", "recovery-1");
+    await new AgentWorker({ workerId: "worker-blocked-recovery-2", runtime, engine: { execute: async () => ({ outcome: "succeeded" as const }) }, reconcileOutstanding: async () => ({ resolved: 1, unresolved: 0 }) }).runOnce();
+    const recovered = await runtime.getRun({ userId: "user-blocked-recovery" }, created.run.id);
+    expect(recovered?.status).toBe("succeeded");
+  });
+
 });

@@ -188,6 +188,45 @@ export async function createResumeDraftForUser(
   return buildCreatedResult(artifactId, draftTitle, baseArtifactId || undefined, readBack, previousBySection);
 }
 
+export interface ResumeDraftCreationReconciliation {
+  state: "verified" | "not_executed" | "unknown";
+  summary: string;
+  data?: CreatedResumeDraftResult;
+}
+
+/**
+ * Reconcile a possibly-dispatched create_resume_draft attempt.
+ * Draft creation is a single transaction over resume_drafts; if the exact
+ * merged content is not present, it did not happen. If it is present, the
+ * draft can be reused without creating a duplicate.
+ */
+export async function reconcileResumeDraftCreationForUser(
+  principal: ExecutionPrincipal,
+  input: CreateResumeDraftInput & { artifactId?: string },
+): Promise<ResumeDraftCreationReconciliation> {
+  const repositories = getDataRepositories();
+  // 没有确定 artifactId 时不能靠“最新草稿内容相同”猜测：可能命中另一轮 Run
+  // 的同内容草稿，也可能因后续草稿覆盖而误判未执行。
+  const artifactId = stringValue(input.artifactId);
+  if (!artifactId) {
+    return { state: "unknown", summary: "缺少可核对的草稿 artifactId，无法确认创建是否已生效" };
+  }
+  const rows = await repositories.resumeDrafts.listByArtifact(artifactId, principal.userId);
+  if (rows.length === 0) return { state: "not_executed", summary: `基础简历草稿 ${artifactId} 不存在，创建未执行` };
+  const actual = extractSectionsFromDrafts(rows);
+  const incoming = normalizeSectionMap(input.sections);
+  const expectedHash = computeSectionsContentHash(new Map([...incoming].filter(([, value]) => Boolean(value))));
+  if (computeSectionsContentHash(actual) !== expectedHash) {
+    return { state: "unknown", summary: `基础简历草稿 ${artifactId} 已存在但内容与本次参数不一致` };
+  }
+  const title = stringValue(parseObject(rows[0]?.content_json).draftTitle) || input.title || "通用基础简历草稿";
+  return {
+    state: "verified",
+    summary: `基础简历草稿 ${artifactId} 已存在且内容一致，无需重复创建`,
+    data: buildCreatedResult(artifactId, title, stringValue(input.baseArtifactId) || undefined, rows, new Map()),
+  };
+}
+
 export async function getLatestBaseResumeDraftForUser(
   principal: ExecutionPrincipal,
 ): Promise<{

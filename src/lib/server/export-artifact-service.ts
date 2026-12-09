@@ -112,8 +112,16 @@ async function persistExportArtifact(
   options: { rootDir?: string },
 ): Promise<ExportArtifactRecord> {
   await assertAgentWriteAllowed("file", "file", principal.userId);
-  const artifactId = randomUUID();
+  const contentHash = hash(input.bytes);
+  // Export is a business operation, not a new UUID each time. Identical user +
+  // filename + content must return the same artifact, so a retry cannot create two
+  // "v1" files with the same name and different URLs.
+  const artifactId = deterministicArtifactId(principal.userId, input.filename, contentHash);
   const rootDir = artifactRoot(options.rootDir);
+  const existing = await readExportArtifact(principal, artifactId, { rootDir });
+  if (existing && existing.record.sha256 === contentHash && existing.bytes.length === input.bytes.length) {
+    return { ...existing.record, readBackVerified: true };
+  }
   await mkdir(rootDir, { recursive: true });
   const record: ExportArtifactRecord = {
     artifactId,
@@ -122,7 +130,7 @@ async function persistExportArtifact(
     format: input.format,
     contentType: input.contentType,
     size: input.bytes.length,
-    sha256: hash(input.bytes),
+    sha256: contentHash,
     readBackVerified: false,
     downloadUrl: `/api/agent/artifacts/${artifactId}`,
     createdAt: new Date().toISOString(),
@@ -163,6 +171,11 @@ export async function readExportArtifact(
   }
 }
 
+function deterministicArtifactId(userId: string, filename: string, contentHash: string): string {
+  const digest = hash(`${userId}\u0000${filename}\u0000${contentHash}`);
+  return `${digest.slice(0, 8)}-${digest.slice(8, 12)}-5${digest.slice(13, 16)}-8${digest.slice(17, 20)}-${digest.slice(20, 32)}`;
+}
+
 function artifactRoot(override?: string): string {
   return path.resolve(override || process.env.AGENT_ARTIFACT_DIR || path.join(process.cwd(), "data", "agent-artifacts"));
 }
@@ -191,7 +204,7 @@ function contentType(format: ExportArtifactFormat): string {
   return "text/markdown;charset=utf-8";
 }
 
-function hash(bytes: Buffer): string {
+function hash(bytes: Buffer | string): string {
   return createHash("sha256").update(bytes).digest("hex");
 }
 

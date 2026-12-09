@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { admitAgentRun } from "@/lib/agent/run-admission";
+import { admitAgentRun, constrainTaskContract } from "@/lib/agent/run-admission";
+import { deriveIntentConstraints, detectProfileFieldWriteBans } from "@/lib/agent/intent-constraints";
+import { resolveProfileSignalCapturePolicy } from "@/lib/agent/profile-signal-capture-policy";
 import { detectExplicitWriteCommand } from "@/lib/agent/write-command";
+import { hasProfileWriteIntent } from "@/lib/agent/write-intent";
 import { detectNegatedWriteIntent } from "@/lib/agent/write-intent";
 import { extractJdHeader } from "@/lib/server/jd-save-service";
 import { buildRequiredWriteCommandToolCall } from "@/lib/agent/loop/server-runner";
@@ -78,6 +81,19 @@ describe("Explicit write instructions become commands", () => {
     expect(detectNegatedWriteIntent(text)).toBe("profile");
     const admission = admitAgentRun({ conversationId: 32, input: { content: text } });
     expect(admission.contract?.routing?.command).not.toBe("save_profile");
+  });
+
+  it("fills the task capability set when a contract omits allowedTools", () => {
+    const contract = createAgentTaskContract({
+      taskType: "resume_edit",
+      target: "生成第一份基础简历草稿，先出草稿，保存前让我确认",
+      operationPlan: { operation: "request", phase: "await_approval", writeScope: ["resume_proposal", "resume"] },
+    });
+    const bounded = constrainTaskContract(contract, {
+      writePolicy: "allowed", noProfileWrite: false, noResumeWrite: false, noReferenceResumeWrite: false,
+    }, "生成第一份基础简历草稿");
+
+    expect(bounded.routing?.allowedTools).toContain("create_resume_draft");
   });
 });
 
@@ -182,5 +198,46 @@ describe("Profile guidance is not a high-risk write", () => {
   it("still requires read-back for the completed save", () => {
     expect(getReadBackRequirementStatus("mine_profile", completed)).toMatchObject({ required: true, satisfied: true });
     expect(getReadBackRequirementStatus("save_profile", completed)).toMatchObject({ required: true, satisfied: true });
+  });
+});
+
+describe("Field-scoped profile write bans (F-01)", () => {
+  it("only bars the current salary, not the whole profile", () => {
+    const text = "当前 11K×13 薪只用于这次会话，不要写进画像。";
+    expect(detectProfileFieldWriteBans(text)).toEqual(["current_salary"]);
+
+    const constraints = deriveIntentConstraints(text);
+    expect(constraints.profileFieldWriteBans).toContain("current_salary");
+    expect(constraints.noProfileWrite).toBe(false);
+    expect(constraints.writePolicy).not.toBe("forbidden");
+
+    const policy = resolveProfileSignalCapturePolicy(text);
+    expect(policy.allowedWriteDomains).toContain("profile_signal");
+    expect(policy.fieldWriteBans).toContain("current_salary");
+    expect(policy.reason).not.toBe("personal_capture_forbidden");
+  });
+
+  it("keeps the ban when the same field is retried in a later turn", () => {
+    const policy = resolveProfileSignalCapturePolicy(
+      "把 SQL 熟练和 Excel 熟练记录到画像。",
+      ["当前 11K×13 薪只用于这次会话，不要写进画像。"],
+    );
+    expect(policy.allowedWriteDomains).toContain("profile_signal");
+    expect(policy.fieldWriteBans).toContain("current_salary");
+  });
+
+  it("still freezes capture for an unconditional profile ban", () => {
+    const text = "所有事实都不要写进画像。";
+    const policy = resolveProfileSignalCapturePolicy(text);
+    expect(policy.allowedWriteDomains).not.toContain("profile_signal");
+    expect(policy.reason).toBe("personal_capture_forbidden");
+  });
+});
+
+describe("Quoted prohibitions do not cancel a later explicit profile write", () => {
+  it("treats a quoted earlier ban as scope reference, not the current instruction", () => {
+    const text = "我刚才说的“不要写进画像”只针对当前 11K×13 薪这一项；其他经历、技能、成果和底线都可以保存到画像。请把这些事实记录下来，当前薪资只作会话参考。";
+    expect(hasProfileWriteIntent(text)).toBe(true);
+    expect(deriveIntentConstraints(text).writePolicy).not.toBe("forbidden");
   });
 });

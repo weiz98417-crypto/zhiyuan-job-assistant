@@ -345,11 +345,14 @@ function formatScanStatus(scan: AnyRow, companies: AnyRow[], sourceRuns: ScanSou
 
   const requiresReconfirmation = scan.status === "failed"
     && companyStatus.some((company) => String(company.error || "").includes("重新确认"));
+  // `zero_result_strategy` is a diagnostic marker, not a company source. It stays
+  // visible in the source list but must not make 27 completed companies look like 28.
+  const countedCompanies = companyStatus.filter((company) => company.name !== "zero_result_strategy");
   const companyCounts = {
-    matched: companyStatus.filter((company) => company.status === "success" && Number(company.jobsFound || 0) > 0).length,
-    empty: companyStatus.filter((company) => company.status === "empty"
+    matched: countedCompanies.filter((company) => company.status === "success" && Number(company.jobsFound || 0) > 0).length,
+    empty: countedCompanies.filter((company) => company.status === "empty"
       || (company.status === "success" && Number(company.jobsFound || 0) === 0)).length,
-    failed: companyStatus.filter((company) => ["error", "failed", "blocked", "timeout"].includes(String(company.status))).length,
+    failed: countedCompanies.filter((company) => ["error", "failed", "blocked", "timeout"].includes(String(company.status))).length,
   };
   const outcomeSources = sourceStatus.length
     ? sourceStatus
