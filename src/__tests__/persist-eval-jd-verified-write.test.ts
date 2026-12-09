@@ -93,6 +93,38 @@ describe("persist-eval JD verified write", () => {
     });
   });
 
+  it("updates a reused JD body when the evaluated text differs slightly (N-32)", async () => {
+    const { db, route } = await loadRouteHarness();
+    const savedBody = "公司：深圳评估科技\n岗位：AI 产品经理\n职责：负责经营分析、指标体系建设、跨部门协作，并输出经营复盘报告。\n要求：3 年以上数据分析经验，熟练 SQL 与 Excel。";
+    await db.query(
+      "INSERT INTO jds (user_id, company, role, source_type, source_url, body, keywords_json, report_id) VALUES ($1,$2,$3,'paste','',$4,'[]'::jsonb,NULL)",
+      [TEST_USER_ID, "深圳评估科技", "AI 产品经理", savedBody],
+    );
+    const jdText = "深圳评估科技  AI 产品经理 职责：负责经营分析、指标体系建设、跨部门协作，并输出经营复盘报告。 要求：3 年以上数据分析经验，熟练 SQL 与 Excel。";
+
+    const response = await route.POST(new Request("http://localhost/api/agent/persist-eval", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        company: "深圳评估科技",
+        role: "AI 产品经理",
+        overallScore: 3.6,
+        archetype: "AI产品经理",
+        legitimacy: "normal",
+        blocks: { a: { content: "方向匹配", score: 4 } },
+        keywords: ["AI产品"],
+        jdText,
+      }),
+    }));
+    const json = await response.json();
+
+    expect(response.status).toBe(200);
+    expect(json).toMatchObject({ success: true, jdReadBackVerified: true });
+    const rows = (await db.query("SELECT id, body, report_id FROM jds WHERE user_id = $1", [TEST_USER_ID])).rows;
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ body: jdText, report_id: json.reportNum });
+  });
+
   it("accepts PostgreSQL jsonb read-back values as semantic JSON matches", async () => {
     vi.resetModules();
     process.env.DB_DRIVER = "postgres";

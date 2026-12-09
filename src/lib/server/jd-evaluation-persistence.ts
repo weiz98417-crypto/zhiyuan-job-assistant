@@ -300,9 +300,12 @@ async function persistPostgresTransaction(
     const reusableJdId = existingJd.rows[0]?.id || (fuzzyCandidate.length === 1 ? fuzzyCandidate[0].id : undefined);
     if (reusableJdId) {
       jdId = Number(reusableJdId);
+      // N-32：模糊复用（body 只差几个字/空白）时如果只回填 report_id，读回仍按
+      // 本次评估正文逐字比对，会立即判“JD 持久化后读回校验失败”并回滚。
+      // 复用同一条 JD 时把正文同步成本次评估使用的文本，保证报告与 JD 可互相对上。
       await client.query(
-        `UPDATE jds SET report_id = $1, keywords_json = $2::jsonb WHERE id = $3 AND user_id = $4`,
-        [rows.jd.report_id ?? null, rows.jd.keywords_json, jdId, input.userId],
+        `UPDATE jds SET report_id = $1, keywords_json = $2::jsonb, body = $3 WHERE id = $4 AND user_id = $5`,
+        [rows.jd.report_id ?? null, rows.jd.keywords_json, rows.jd.body, jdId, input.userId],
       );
     } else {
       const inserted = await client.query(`
