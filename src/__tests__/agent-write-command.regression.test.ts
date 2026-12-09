@@ -8,6 +8,8 @@ import { detectNegatedWriteIntent } from "@/lib/agent/write-intent";
 import { extractJdHeader } from "@/lib/server/jd-save-service";
 import { buildRequiredWriteCommandToolCall } from "@/lib/agent/loop/server-runner";
 import { getReadBackRequirementStatus } from "@/lib/agent/tools/readback-verification";
+import { requiresUserWriteApproval } from "@/lib/agent/tool-governance";
+import { getActionToolRisk } from "@/lib/agent/tools/action-tool-risk";
 import { createAgentTaskContract } from "@/lib/agent/task-contract";
 import type { ToolResult } from "@/lib/agent/tools/types";
 
@@ -239,5 +241,21 @@ describe("Quoted prohibitions do not cancel a later explicit profile write", () 
     const text = "我刚才说的“不要写进画像”只针对当前 11K×13 薪这一项；其他经历、技能、成果和底线都可以保存到画像。请把这些事实记录下来，当前薪资只作会话参考。";
     expect(hasProfileWriteIntent(text)).toBe(true);
     expect(deriveIntentConstraints(text).writePolicy).not.toBe("forbidden");
+  });
+});
+
+describe("Resume draft tools are writes without approval gates", () => {
+  it("declares optimize_resume_section's cv write and does not demand a gate for draft generation", () => {
+    expect(getActionToolRisk("optimize_resume_section")?.targets).toContain("cv");
+    const contract = createAgentTaskContract({
+      taskType: "resume_edit",
+      target: "生成定向简历",
+      operationPlan: { operation: "execute", phase: "execute", writeScope: ["resume_proposal", "resume"] },
+      routing: { intentConstraints: {
+        writePolicy: "allowed", noProfileWrite: false, noResumeWrite: false, noReferenceResumeWrite: false, approvalAllWrites: true,
+      } },
+    });
+    expect(requiresUserWriteApproval("optimize_resume_section", {}, contract)).toBe(false);
+    expect(requiresUserWriteApproval("create_resume_draft", {}, contract)).toBe(false);
   });
 });

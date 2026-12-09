@@ -597,7 +597,8 @@ export const TOOL_GOVERNANCE_REGISTRY: Record<string, ToolGovernance> = {
   }),
   optimize_resume_section: meta({
     name: "optimize_resume_section",
-    effect: "guide",
+    writeDomain: "resume_proposal",
+    effect: "write",
     allowedTaskTypes: ["resume_edit", "general_chat"],
     agentAllowlist: ["resume", "general"],
     documentTypes: ["resume"],
@@ -962,7 +963,7 @@ export function resolveToolEffectForCall(toolName: string, params: Record<string
 export function requiresUserWriteApproval(toolName: string, params: Record<string, unknown>, contract?: Partial<AgentTaskContract> | null): boolean {
   // “保存前让我确认”约束的是正式落库/应用，不是生成草稿本身。
   // create_resume_draft 只写 resume_drafts，不改变正式简历，不应要求审批凭证。
-  if (toolName === "create_resume_draft") return false;
+  if (toolName === "create_resume_draft" || toolName === "optimize_resume_section") return false;
   const effect = resolveToolEffectForCall(toolName, params);
   if (!["write", "high_risk_write", "export", "admin"].includes(effect)) return false;
   const constraints = contract?.routing?.intentConstraints;

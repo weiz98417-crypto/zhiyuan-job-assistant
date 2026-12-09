@@ -226,9 +226,9 @@ export const ACTION_TOOL_RISK_AUDIT: ActionToolRiskRecord[] = [
   },
   {
     toolName: "optimize_resume_section",
-    risk: "read-only",
-    targets: [],
-    summary: "Generates resume section draft variants; durable writes must go through save_resume_section.",
+    risk: "low-risk-write",
+    targets: ["cv"],
+    summary: "Persists resume section draft variants in resume_drafts without mutating the canonical CV.",
     requiresVerifiedWrite: false,
   },
   {
