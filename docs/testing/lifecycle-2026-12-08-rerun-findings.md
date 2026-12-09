@@ -395,3 +395,11 @@
 修复：`deniesLeadership` 先剥离紧邻否定（`非本人主导`、`没有独立负责`）和建议前缀（`不夸大/不要/不得`），再判断句子里是否仍主张主导；`不是协助而是独立主导` 这类真实夸大仍会被拒。
 
 回归：`jd-factuality-jd-clause` 15/15、`fix09-jd-factuality` 21/21；浏览器重跑 Run `5a3aa412` **succeeded**，`evaluate_jd_full` `succeeded/verified`，报告 **#7**（3.9/5）落库。
+
+### 13.5 N-23 收尾决定
+
+浏览器端不再追“同参数重试”：模型会改写 JD 文本，无法稳定构造同一 `argsHash`。本轮结论按以下口径收口：
+
+- **产品行为**：放弃后旧 attempt 持久化 `failed/unknown + abandonedRetry=true`；重启 worker 不重复落库（reports 不变）、不卡死、run 在 ~18s 内失败收敛。
+- **自动化保证**：`governed-tool-attempt` 的“新 executor + 同一 store”用例锁定同 args 跨重启不重跑；这是该性质的正式回归。
+- 浏览器证据只作为“不重复、不卡死”的补充，不写成“同参数守卫已端到端验证”。
