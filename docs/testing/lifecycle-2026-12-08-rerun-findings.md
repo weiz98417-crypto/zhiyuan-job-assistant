@@ -129,3 +129,12 @@
 ## 6. 变更文件（未提交）
 
 `src/lib/agent/intent-constraints.ts`、`profile-signal-capture-policy.ts`、`write-intent.ts`、`tools/action/save-profile-facts.ts`、`tools/action/save-profile-constraints.ts`、`profile-facts.ts`、`server/profile-fact-service.ts`、`profile-skill-quality.ts`、`server/offer-agent-service.ts`、`offer-evaluation.ts`、`cv-report-options.ts`、`types/index.ts`、`app/cv/page.tsx`、`runtime/durable-orchestrator-engine.ts`、`server/guided-session-abandon.ts`、`app/api/sessions/[id]/guided/abandon/route.ts`、`server/interview-analysis-service.ts`、`tool-governance.ts`、`server/agent-write-authorization.ts`、`components/agent/use-agent-conversation.tsx`、`agent/runtime/durable-run-client.ts`、`loop/server-runner.ts` 及对应测试。
+
+## 7. N-02 / N-03 修复后复验（2026-12-09）
+
+- 分支：`fix/lifecycle-blocked-recovery`，提交 `4050988`。
+- N-02 端到端：Run `b45a927a` 从 `blocked` → `retry_reconcile` → `queued`；Worker 将旧 `create_resume_draft` attempt 对账为 `failed/not_executed`，消费 pending input `938`，新 attempt `succeeded/verified`，只生成 1 个草稿 artifact。
+- N-03 端到端：LF-20 批准 `commit_resume_draft` Gate 后，`resume_documents v1` status `active`，content_hash `1966a24a...`，Run `79df7a91` `succeeded`；正文保留贡献边界、无项目板块、无 Python/R/ML 升级。
+- 新增测试：`agent-worker-recovery`（blocked/恢复）、`governed-tool-reconciliation`（not_dispatched/unknown/abandon）、`durable-agent-run-routes`（recovery 路由）、`agent-dual-canvas-ui`（blocked 工具栏）。
+- 目标回归：9 文件 110/110；`tsc --noEmit` 通过。
+- 全量 `vitest run`：2366 passed / 187 failed / 510 skipped。失败集中在需要隔离 PostgreSQL/环境夹具的套件，以及既有的 `durable-collaboration-runtime` handoff 工具范围断言；**未全部转绿**，不能把全量套件当门禁。
