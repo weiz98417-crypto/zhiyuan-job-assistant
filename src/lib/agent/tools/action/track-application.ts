@@ -70,7 +70,7 @@ function formatResult(result: ToolResult): string {
 
 export const trackApplicationTool: ToolDefinition = {
   name: "track_application",
-  description: "把 JD、评估报告或岗位发现结果加入求职 Pipeline 投递追踪。必须提供公司和岗位名称；写入后返回读回记录和事件证据。只用于登记新的投递；已存在投递的状态变更（接受/放弃 Offer、面试、拒绝）必须用 update_application_status，不要用本工具另建一条。",
+  description: "把 JD、评估报告或岗位发现结果加入求职 Pipeline 投递追踪。必须提供真实的公司名和岗位名；指令片段、句子或空白不能作为公司/岗位，缺少时不要调用本工具。写入后返回读回记录和事件证据。只用于登记新的投递；已存在投递的状态变更（接受/放弃 Offer、面试、拒绝）或补备注必须用 update_application_status，不要用本工具另建一条。",
   matchHints: ["加入追踪", "扔进追踪", "加入 pipeline", "这个岗位我想跟进", "把刚才发现的岗位加入追踪"],
   parameters: {
     company: { type: "string", required: true, description: "公司名称" },

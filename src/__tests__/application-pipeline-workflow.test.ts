@@ -70,6 +70,20 @@ describe("application Pipeline evals - baseline", () => {
     expect(result.event).toMatchObject({ event_type: "tracked", to_status: "evaluated", source: "agent_chat" });
   });
 
+  it("N-38 rejects an instruction fragment as company/role and creates no application", async () => {
+    const before = await dataRepositories!.getDataRepositories().applications.list({ limit: 200 }, TEST_USER_ID);
+    const result = await workflow!.trackApplication({
+      company: "把刚才两轮面试的反馈写回投递",
+      role: "数据分析师",
+      source: "agent_chat",
+    }, TEST_USER_ID);
+
+    expect(result).toMatchObject({ success: false, created: false, updated: false, errorCategory: "need_user_input" });
+    expect(result.data).toBeUndefined();
+    const after = await dataRepositories!.getDataRepositories().applications.list({ limit: 200 }, TEST_USER_ID);
+    expect(after.length).toBe(before.length);
+  });
+
   it("B2 updateApplicationStatus records applied status plus transition event", async () => {
     const tracked = await workflow!.trackApplication({ company: "Byte Lake", role: "AI PM" }, TEST_USER_ID);
     const updated = await workflow!.updateApplicationStatus({
@@ -82,6 +96,21 @@ describe("application Pipeline evals - baseline", () => {
     expect(updated).toMatchObject({ success: true });
     expect(updated.data).toMatchObject({ id: tracked.data!.id, status: "applied" });
     expect(updated.event).toMatchObject({ event_type: "status_changed", from_status: "evaluated", to_status: "applied" });
+  });
+
+  it("N-40 appends a decision note without restating the status", async () => {
+    const tracked = await workflow!.trackApplication({ company: "Decision Co", role: "Data Analyst", status: "offer", notes: "原备注" }, TEST_USER_ID);
+    const updated = await workflow!.updateApplicationStatus({
+      id: tracked.data!.id,
+      appendNote: "本人最终决定：接受星澜 #7（19K×13），放弃麦禾 #8",
+      source: "agent_chat",
+    }, TEST_USER_ID);
+
+    expect(updated).toMatchObject({ success: true });
+    expect(updated.data).toMatchObject({ id: tracked.data!.id, status: "offer" });
+    expect(updated.data!.notes).toContain("原备注");
+    expect(updated.data!.notes).toContain("本人最终决定");
+    expect(updated.event).toMatchObject({ event_type: "updated", from_status: "offer", to_status: "offer" });
   });
 
   it("updates notes even when the status does not change (F-10)", async () => {

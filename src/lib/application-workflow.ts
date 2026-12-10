@@ -33,7 +33,8 @@ export interface UpdateApplicationStatusInput {
   role?: string;
   reportNum?: number;
   jdId?: number;
-  status: string;
+  /** 只追加备注时可省略：保持当前状态不变（N-40）。 */
+  status?: string;
   note?: string;
   /** “加一条备注”语义：追加到现有备注而不是覆盖。 */
   appendNote?: string;
@@ -129,6 +130,24 @@ function askAmbiguousOrPick(candidates: AppRow[]): AppRow | "ambiguous" | undefi
   return "ambiguous";
 }
 
+const IDENTITY_FRAGMENT_MARKERS = /(?:把|请|帮我|麻烦|然后|接着|继续|另外|这个|那个|上面|下面|刚才|之前|这次|上次|下次|决定|反馈|备注|写回|写到|写进|写入|记录到|更新到|改成|不要|新建|投递|简历|报告|候选人|面试)/;
+const IDENTITY_SENTENCE_PUNCTUATION = /[，。；;！!？?、…]/;
+
+/**
+ * N-38：模型会把“把刚才两轮面试的反馈写回投递”这类指令片段当成公司名，
+ * 凭空建出一条垃圾投递。公司/岗位必须是可辨认的名称，不能是句子。
+ */
+export function isPlausibleApplicationIdentity(value: string, kind: "company" | "role"): boolean {
+  const text = String(value || "").trim();
+  if (!text) return false;
+  if (text.length > (kind === "company" ? 60 : 80)) return false;
+  if (IDENTITY_SENTENCE_PUNCTUATION.test(text)) return false;
+  if (IDENTITY_FRAGMENT_MARKERS.test(text)) return false;
+  // 中文公司名不含空格；英文名（Acme Inc.）允许空格。
+  if (kind === "company" && /\s/.test(text) && /\p{Script=Han}/u.test(text)) return false;
+  return /[\p{L}\p{N}]/u.test(text);
+}
+
 async function findExistingApplication(input: ApplicationContextInput, userId: string, applications = getDataRepositories().applications): Promise<{ application?: AppRow; candidates: AppRow[]; ambiguous: boolean }> {
   if (input.id) {
     const application = await applications.get(Number(input.id), userId);
@@ -168,6 +187,16 @@ export async function trackApplication(input: TrackApplicationInput, userId: str
       created: false,
       updated: false,
       error: "缺少公司或岗位名称，不能创建空的投递追踪记录。",
+      errorCategory: "need_user_input",
+    };
+  }
+  // N-38：指令片段（“把刚才两轮面试…”）不是公司/岗位，不能据此新建投递。
+  if (!isPlausibleApplicationIdentity(company, "company") || !isPlausibleApplicationIdentity(role, "role")) {
+    return {
+      success: false,
+      created: false,
+      updated: false,
+      error: `“${company || "?"} / ${role || "?"}”不像真实的公司/岗位名称，未创建投递记录。请提供真实的公司名和岗位名（或投递编号/报告编号）；已存在的投递请用状态更新或备注工具。`,
       errorCategory: "need_user_input",
     };
   }
@@ -273,21 +302,19 @@ async function finishTrackedApplication(params: {
 }
 
 export async function updateApplicationStatus(input: UpdateApplicationStatusInput, userId: string): Promise<UpdateApplicationStatusResult> {
-  if (!recognizedApplicationStatus(input.status)) throw new ApplicationInputError("不支持的投递状态");
+  const inputStatus = clean(input.status);
+  const appendOnly = !inputStatus && Boolean(clean(input.appendNote));
+  if (!appendOnly && !recognizedApplicationStatus(inputStatus)) throw new ApplicationInputError("不支持的投递状态");
   if (input.id !== undefined) applicationInteger(input.id, "申请编号");
-  const status = normalizeApplicationStatus(input.status);
-  if (!APPLICATION_STATUSES.includes(status)) {
-    return { success: false, error: `不支持的投递状态: ${input.status}`, errorCategory: "need_user_input" };
-  }
-  const result = await withApplicationTransaction(userId, (applications) => updateStatusInTransaction(input, userId, status, applications));
+  const result = await withApplicationTransaction(userId, (applications) => updateStatusInTransaction(input, userId, inputStatus, applications));
   // 只有真正的状态迁移才回流记忆账本；补备注（同状态）不是投递结局。
-  if (result.data && result.event && normalizeApplicationStatus(result.event.from_status || "evaluated") !== status) {
-    void recordApplicationOutcomeEvent(userId, result.data, normalizeApplicationStatus(result.event.from_status || "evaluated"), status, result.event.note || "", result.event.id).catch(() => undefined);
+  if (result.data && result.event && normalizeApplicationStatus(result.event.from_status || "evaluated") !== normalizeApplicationStatus(result.event.to_status || "")) {
+    void recordApplicationOutcomeEvent(userId, result.data, normalizeApplicationStatus(result.event.from_status || "evaluated"), normalizeApplicationStatus(result.event.to_status || ""), result.event.note || "", result.event.id).catch(() => undefined);
   }
   return result;
 }
 
-async function updateStatusInTransaction(input: UpdateApplicationStatusInput, userId: string, status: ApplicationStatus, applications: DataRepositories["applications"]): Promise<UpdateApplicationStatusResult> {
+async function updateStatusInTransaction(input: UpdateApplicationStatusInput, userId: string, statusInput: string, applications: DataRepositories["applications"]): Promise<UpdateApplicationStatusResult> {
   const match = await findExistingApplication(input, userId, applications);
   if (match.ambiguous) {
     return {
@@ -300,6 +327,11 @@ async function updateStatusInTransaction(input: UpdateApplicationStatusInput, us
   }
   if (!match.application?.id) {
     return { success: false, error: "没有找到可更新的投递追踪记录。", errorCategory: "need_user_input" };
+  }
+  // 只追加备注：沿用当前状态，避免模型为了写一条备注去猜状态（N-40）。
+  const status = normalizeApplicationStatus(statusInput || match.application.status);
+  if (!APPLICATION_STATUSES.includes(status)) {
+    return { success: false, error: `不支持的投递状态: ${statusInput || status}`, errorCategory: "need_user_input" };
   }
   const beforeStatus = normalizeApplicationStatus(match.application.status);
   // “加一条备注”要追加，不能覆盖原有薪酬/Offer 细节。

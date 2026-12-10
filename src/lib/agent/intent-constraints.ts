@@ -140,6 +140,9 @@ export function deriveIntentConstraints(content: string): IntentConstraints {
   const forbiddenClauses = content.split(/[，,。；;\n]/).filter((clause) => (
     /(?:不要|禁止|不允许|不得|请勿).{0,10}(?:保存|生成|写入|修改|更新|导入|导出|下载|记录)/.test(clause)
     && !/(?:之前|前|直到|确认后|批准后|审批后)/.test(clause)
+    // N-40：“不要新建投递记录”禁止的是再建一条，不是禁止更新已有投递的备注/状态。
+    // 否则整段 application 写入范围会被误封，决定写回反而无法执行。
+    && !/(?:不要|禁止|不允许|不得|请勿)(?:再|另外|重复)?(?:新建|另建|重复建档|新增|添加)(?:一条|一个|一份)?(?:投递|申请|记录|档案)/.test(clause)
   ));
   const forbiddenDomains = writeDomainsInText(forbiddenClauses.flatMap(extractForbiddenSegments).join("\n"));
   if (forbiddenDomains.length) constraints.forbiddenWriteDomains = forbiddenDomains;

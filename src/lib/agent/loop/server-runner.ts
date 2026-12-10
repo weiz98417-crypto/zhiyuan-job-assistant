@@ -32,6 +32,7 @@ import { getDurableAgentRuntime } from "@/lib/agent/runtime/runtime-factory";
 import { withAgentCaptureContext } from "@/lib/server/agent-capture-scope";
 import { formatToolLimitSummary } from "@/lib/agent/loop/tool-limit-summary";
 import { getToolDisplay } from "@/lib/agent/tool-display-names";
+import { shouldPreemptInterviewTurn } from "@/lib/agent/command-priority";
 
 /* ── Context cap (per-tool) ── */
 const DEFAULT_TOOL_CTX_CAP = 800;
@@ -429,27 +430,33 @@ export async function* agentLoopServer(opts: {
     && !opts.frozenToolCall
   ) {
     const content = messages.findLast((message) => message.role === "user")?.content || "";
-    const { continueDurableInterviewForAgent } = await import("@/lib/server/interview-analysis-service");
-    const result = await withAgentCaptureContext(executionContext, () => continueDurableInterviewForAgent(executionContext.principal, {
-      conversationId: executionContext.conversationId!, content,
-      requestKey: interviewTurnRequestKey({
-        latestInputRequestId: opts.latestInputRequestId,
-        runRequestId: executionContext.requestId,
-        runId: executionContext.runId,
-        content,
-      }),
-      materialAction: interviewRebindAction,
-      materialResolution: opts.interviewRebindResolution,
-    }, { signal }));
-    if (result) {
-      const text = result.message || [
-        result.previousFeedback ? `反馈：${result.previousFeedback}` : "",
-        result.summary || result.question || "",
-      ].filter(Boolean).join("\n\n");
-      if (result.evidence) yield { type: "interview_state_updated", ...result.evidence };
-      yield { type: "text", content: text };
-      yield { type: "done" };
-      return;
+    // N-36：会话里存在 active 面试时，明确的跨领域命令（提交简历、登记投递、
+    // 最终决定、找岗位）不能被确定性面试轮当成“回答”。契约通常已由 envelope
+    // 改路由；这里再兜一层，至少不把命令写进面试状态。
+    const preempted = shouldPreemptInterviewTurn(content);
+    if (!preempted) {
+      const { continueDurableInterviewForAgent } = await import("@/lib/server/interview-analysis-service");
+      const result = await withAgentCaptureContext(executionContext, () => continueDurableInterviewForAgent(executionContext.principal, {
+        conversationId: executionContext.conversationId!, content,
+        requestKey: interviewTurnRequestKey({
+          latestInputRequestId: opts.latestInputRequestId,
+          runRequestId: executionContext.requestId,
+          runId: executionContext.runId,
+          content,
+        }),
+        materialAction: interviewRebindAction,
+        materialResolution: opts.interviewRebindResolution,
+      }, { signal }));
+      if (result) {
+        const text = result.message || [
+          result.previousFeedback ? `反馈：${result.previousFeedback}` : "",
+          result.summary || result.question || "",
+        ].filter(Boolean).join("\n\n");
+        if (result.evidence) yield { type: "interview_state_updated", ...result.evidence };
+        yield { type: "text", content: text };
+        yield { type: "done" };
+        return;
+      }
     }
   }
   // M4: agent identity is mutable — transfer_to_agent hands responsibility to

@@ -28,6 +28,7 @@ import { resolveTaskOperation } from "@/lib/agent/task-operation";
 import { buildResumeEditProposalActionPlan } from "@/lib/agent/resume-save-guard";
 import { readApplicationOfferFollowup } from "@/lib/agent/offer-handoff";
 import { detectExplicitWriteCommand } from "@/lib/agent/write-command";
+import { detectCommandPriority } from "@/lib/agent/command-priority";
 
 export type AgentRunAdmissionKind =
   | "continue_current_run"
@@ -178,10 +179,18 @@ export function admitAgentRun(input: AgentRunAdmissionInput): AgentRunAdmissionD
     ? mergeIntentConstraints(input.envelope.envelope.constraints, deriveIntentConstraints(content))
     : deriveIntentConstraints(content);
   const writeCommand = detectExplicitWriteCommand(content);
+  // N-39：谈薪继续轮里的“目标/底线 + 数字”是谈判参数。当前任务已经是
+  // offer_evaluation（或 envelope 判为谈薪）时，不能把它升级成画像写入。
+  const explicitProfileSave = /(?:记住|保存|写入|记录|记到|记在|存|加到|更新).{0,8}(?:画像|profile)|(?:画像|profile).{0,8}(?:保存|写入|记录|更新)/i.test(content);
+  const negotiationContinuation = !explicitProfileSave
+    && (input.activeRun?.taskType === "offer_evaluation" || envelopeTask === "offer_evaluation")
+    && /(?:\d{2,3}(?:\.\d)?\s*[kK])|(?:目标|底线|期望|谈薪|谈判|涨薪|年包|总包)/.test(content);
   const commandAllowed = Boolean(writeCommand
     && intentConstraints.writePolicy !== "forbidden"
-    && !(writeCommand.kind === "save_profile" && intentConstraints.noProfileWrite)
+    && !(writeCommand.kind === "save_profile" && (intentConstraints.noProfileWrite || negotiationContinuation))
     && !(writeCommand.kind === "save_reference_resume" && intentConstraints.noReferenceResumeWrite));
+  const commandPriority = detectCommandPriority(content);
+  const negotiationRequest = commandPriority?.kind === "salary_negotiation" && commandPriority.explicit;
   const boundedRoute = commandAllowed && writeCommand
     ? {
         ...route,
@@ -192,7 +201,17 @@ export function admitAgentRun(input: AgentRunAdmissionInput): AgentRunAdmissionD
         allowedTools: listToolNamesForTask(writeCommand.taskType),
         auditSummary: `command:${writeCommand.kind}:${route.auditSummary}`,
       }
-    : specializeResumeEditRoute(route, content);
+    : negotiationRequest || negotiationContinuation && route.taskType === "profile_update"
+      ? {
+          ...route,
+          taskType: "offer_evaluation" as const,
+          requiresClarification: false,
+          clarificationQuestion: undefined,
+          blockedReason: undefined,
+          allowedTools: listToolNamesForTask("offer_evaluation"),
+          auditSummary: `${negotiationRequest ? "command:salary_negotiation" : "negotiation_continuation"}:${route.auditSummary}`,
+        }
+      : specializeResumeEditRoute(route, content);
   // 零起点没有可编辑正文：纯采集阶段按 prepare 处理；若用户已明确要求生成/保存草稿则放行进入 resume_edit。
   const zeroStartResume = isZeroStartResumeRequest(content)
     && !/生成|初稿|草稿|开始写|成稿|保存|提交|批准|写入|导出/.test(content);

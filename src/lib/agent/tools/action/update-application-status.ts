@@ -83,7 +83,7 @@ export const updateApplicationStatusTool: ToolDefinition = {
     role: { type: "string", required: false, description: "岗位名称，用于匹配记录" },
     reportNum: { type: "number", required: false, description: "报告编号，用于匹配记录" },
     jdId: { type: "number", required: false, description: "JD ID，用于匹配记录" },
-    status: { type: "string", required: true, description: "目标状态: evaluated/applied/responded/interview/offer/rejected/discarded/skip。注意：当前无 accepted/onboarded 状态；用户接受 Offer 须保持 offer 并用 track_application 在 notes 记录决定且如实告知状态缺口；用户主动放弃/不接受 Offer 须用 discarded（不能记成 rejected 公司拒绝）。" },
+    status: { type: "string", required: false, description: "目标状态: evaluated/applied/responded/interview/offer/rejected/discarded/skip。只追加备注时可省略（保持当前状态）。注意：当前无 accepted/onboarded 状态；用户接受 Offer 须保持 offer 并在 notes 记录决定且如实告知状态缺口；用户主动放弃/不接受 Offer 须用 discarded（不能记成 rejected 公司拒绝）。" },
     note: { type: "string", required: false, description: "状态变更备注，例如 HR 回复内容（会覆盖原备注）" },
     appendNote: { type: "string", required: false, description: "追加备注但保留原有备注。用户说“加一条备注”时必须用它，不能把新备注塞进 note 覆盖原文。" },
   },

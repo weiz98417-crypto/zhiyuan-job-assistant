@@ -526,3 +526,46 @@
 - **N-40（未修）**：最终决定消息（接受 #7、放弃 #8、只改 #18 备注）Run 失败，未落备注/事件。
 - 账号数据：v7 active；报告 #10 新增；投递出现测试垃圾记录 #34（已置 discarded），其余计数以 DB 为准。
 - 面试轮次的契约修复（`interview_coaching` 不再把 application 写入当唯一成功标准）已单独加入，回归 `agent-run-admission`/`agent-policy`/`f-group`/`agent-write-command` 68/68。
+
+## 17. N-36–N-40 根因修复（2026-12-10）
+
+### 17.1 复现与根因（先看证据再改）
+
+- **N-39 / N-40 是同一类路由错误**。`steps/LX-NEGO.json` 与 `steps/LX-DECIDE.json` 的最后一轮 assistant 文本都是“这次事实还没有写入画像……”，说明 Run 被建成了 `profile_update` 并以该契约的 safeMessage 结束：
+  - N-39 的“目标 20K×14、底线 19K×13”命中 `hasProfileWriteIntent` 的“底线+数字”规则，`detectExplicitWriteCommand` 返回 `save_profile`，admission 用它覆盖了谈薪任务；
+  - N-40 的决定句没有 `offer/录用` 字样（写的是“接受星澜 #7、放弃麦禾 #8”），旧的 `offerDecisionRecord` 不认；备注句又是动词在前、编号在后（“记到投递 #18 的备注里”），旧的备注规则只认“给 #18…加备注”。命令识别为空后，LLM envelope 把它判成 `profile_update`。修好路由后还有第二层根因：句尾“不要新建投递记录”里的“记录”被当成 application 写禁令（`forbiddenWriteDomains=["application"]`），契约 allowedTools 因此被过滤掉 `update_application_status`；复测 Run `08bf699f` 的事件里只有读工具，模型无法写回。
+- **N-36**：waiting 的面试 Run 沿用 `interview_coaching` 契约；`agentLoopServer` 只按“契约是面试”进入确定性面试轮，没有看这一句是不是跨领域命令，于是命令被当成回答写进面试状态。
+- **N-37**：`classifyInterviewControl` 全部是整句精确匹配（去标点后 `^…$`），“先结束这场面试，给我复盘和练习计划”不匹配控制词，被当成回答走追问→评分→出题完整链路，超过 300s 被取消。
+- **N-38**：`trackApplication` 只校验公司/岗位非空；模型把“把刚才两轮面试的反馈写回投递”当公司名也能落库。
+
+### 17.2 修复
+
+| 问题 | 修复 | 回归 |
+|---|---|---|
+| N-36 active 面试吞掉跨领域命令 | 新增 `command-priority.ts`：只对明确指令（提交/保存简历、登记/状态/备注、最终决定、找岗位、谈薪准备）返回优先任务。引擎在 envelope 之前固定契约（命令优先、跳过面试上下文改回），`agentLoopServer` 的面试 shortcut 再做一层仲裁；叙述型面试回答（“我会把反馈记录到 #18 备注里”）不抢轮 | `lifecycle-interview-command-preemption` 2/2；`lifecycle-command-priority` 15/15 |
+| N-37 结束/复盘不收敛 | `classifyInterviewControl` 增加“结束/收尾/终止 + 这场/本场面试 + 后续复盘要求”与“复盘/总结和练习计划”两类形态，仍拒绝叙述句（“上一场面试结束时…”） | `lifecycle-command-priority` |
+| N-38 反馈轮误建垃圾投递 | `isPlausibleApplicationIdentity`：公司/岗位不得是句子片段（标点、指令词、中文名含空格、超长），不合法返回 `need_user_input` 且不落库；工具描述明确“指令片段不要调用” | `application-pipeline-workflow` 19/19（含 N-38 DB 用例） |
+| N-39 谈薪被路由成 profile_update | `write-command` 增加 `isSalaryNegotiationStatement`（谈薪/谈判/HR + 目标/底线/数字，且没有明确“保存到画像”）；admission 在 offer 语境下把纯薪资参数保留在 `offer_evaluation`；谈薪准备命令直接判 `offer_evaluation` | `lifecycle-command-priority` |
+| N-40 最终决定 Run 失败 | 备注命令支持“记到/写到/记在… #N 的备注”（动词在前）；决定识别支持 `#N` + 接受/放弃 + 决定/记录/备注，路由到 `general_chat` 且写范围 `application`，不再落到 `profile_update`；决定句带明确“投递 #N 的备注”时冻结 `update_application_status` 的“只追加备注”写命令（`appendNote`，可省略 status）；`intent-constraints` 不再把“不要新建投递记录”当成 application 写禁令 | `lifecycle-command-priority`、`application-pipeline-workflow`（N-40 append-only 用例） |
+
+### 17.3 验证
+
+- `npx tsc --noEmit` 通过。
+- 新增/相关套件：`lifecycle-command-priority` 15、`lifecycle-interview-command-preemption` 2、`application-pipeline-workflow` 20（Postgres 45441；全量跑时 fixture 建库超过默认 10s hook 超时，N-38/N-40 用例用 `--hookTimeout=60000` 单跑通过）、`agent-write-command` 25、`agent-run-admission` 17、`agent-policy` 17、`intent-envelope` 13、`durable-orchestrator-engine` 46、`persist-eval-jd-verified-write` 5、`fix12-job-discovery` 12、`job-discovery-criteria-remediation` 25、`resume-save-guard` 20、`jd-factuality-jd-clause` 16、`fix09-jd-factuality` 21。
+- 发现 5 个与本轮改动无关的既有红测（未改，不伪装成通过）：`agent-task-routing`（`career_positioning_guidance` 的 contractPolicy 期望 `guidance`，现实现为 `verified_write`）、`agent-quality-runtime-foundation`（`mine_profile` 未进 action risk audit）、`agent-runtime-regressions`（`validateResumeSectionContent` 占位符判定）、`agent-gate-resume`/`agent-production-chain-regressions`（frozen Gate 调用新增 `approvalId`/`approvalScopeHash`）、`agent-waiting-user-input`（客户端源码切片断言）。
+
+### 17.4 浏览器复测（2026-12-10，账号 lifecycle1208 / 会话 349）
+
+| 场景 | 结果 | 证据 |
+|---|---|---|
+| N-36 active 面试里的跨领域命令 | **通过** | 先启动新面试并回答一题，Run 停在 `waiting_user`（契约 `interview_coaching`）；随后发送“把 2022 会员复购移到橙海/提交简历”，同一 Run 被改路由为 `resume_query`/agent `resume`，15s 内返回简历归属核对与待补项，明确提示“模拟面试第 1 题还在等你回答”。面试状态保持 `active/intro`、checkpoint 12、answers 0，没有把命令写成回答 |
+| N-37 结束面试 + 复盘 | **通过** | “先结束这场面试，给我复盘和练习计划” 6.7s 收敛（此前 >300s 被取消）；`interview_state` 变为 `completed/done`（checkpoint 11），回复给出 1 道回答的平均分 3.0/4 与重点改进，不再走评分/出题长链路 |
+| N-39 谈薪路由 | **通过** | 会话仍在面试中时先要求确认切换（“暂停模拟面试并切换到 Offer 评估？”），确认后 Run 为 `offer_evaluation`/agent `offer`；结束面试后再发谈薪请求，30s 返回基于已保存 Offer 的筹码、未发送草稿和 5 种回应预案。全程没有再出现“事实还没有写入画像” |
+| N-40 最终决定 | **通过（有残留）** | 新会话 352 发送同一句决定：Run `general_chat`/`commandTool=update_application_status`，22.5s `succeeded`；`applications` 保持 17 条（未新建），`#18` 备注追加“本人最终决定：我决定接受星澜 #7（19K×13），放弃麦禾 #8”（事件 61）。残留：模型在写成功后仍重复调用 4 次同一工具（幂等，备注未重复），最终答复退化为“已执行 5 次工具调用…请先核对”的汇总，不是干净的一句话确认 |
+| 浏览器环境 | 已重建 `node_modules/next/dist` 产物与 `build/agent-worker.mjs`，Web :3411 + Worker + Chromium CDP :9336 + Postgres 55440/45441 | 日志：`build-n40d.log`、`web-n40e.log`、`worker-n40e.log`；步骤：`.private/lifecycle-2026-12-08/steps/LX36B-*.json`、`LX37-FINISH.json`、`LX39-CLEAN.json`、`LX40-FINAL.json` |
+
+### 17.5 残留与说明
+
+- N-40 的写回已幂等落库，但模型在成功回执之后仍重复调用同一工具 4 次，导致最终答复被工具次数汇总覆盖。数据没有重复（appendNote 幂等），下一步可在 `update_application_status` 成功回执后强制结束本轮工具循环。
+- N-36/N-37/N-39 的浏览器证据来自 N-40 约束修复前的构建；这三个场景的代码路径（面试控制词、命令仲裁、谈薪路由）在最终构建里未再改动，但最终构建只复跑了 N-40。
+- 会话 349 的面试已结束；会话 350/351 留有 N-40 首轮复测的 `waiting_user` Run，未清理（不影响新会话）。`applications` 仍为 17 条，#34 等测试垃圾保持 `discarded`。

@@ -45,6 +45,39 @@ export function detectExplicitWriteCommand(text: string): ExplicitWriteCommand |
     };
   }
 
+  // F-10：普通对话里的轻量投递写入（加备注/建提醒）不应被 general_chat 的
+  // read_only 策略挡死。命令只授权 application 写入范围，不冻结具体工具。
+  // N-40：“把这个决定记到投递 #18 的备注里”是动词在前、编号在后的说法，
+  // 旧规则只认“给 #18 …加备注”，于是整句被落到 profile_update。
+  // 备注命令先于“接受/放弃 + 备注”的决定识别：两者都只授权 application 写入，
+  // 但备注句不应被误标成状态迁移。
+  const applicationNote = /(?:给|为|把|在)?\s*#?\d{1,6}\s*(?:这条|这个)?(?:投递|申请)?[^。；;\n]{0,10}(?:加|写|更新|记录|补充)[^。；;\n]{0,6}(?:备注|note)/i.test(source)
+    || /(?:记到|记在|写到|写进|放进|记录到|补充到|加到|更新到|保存到).{0,20}(?:投递|申请|application)?\s*#?\d{1,6}[^。；;\n]{0,8}(?:备注|note)/i.test(source)
+    || (/(?:加|建|创建|设|记)[^。；;\n]{0,6}(?:提醒|reminder)/i.test(source)
+      && /(?:投递|面试|跟进|application|#\d+)/i.test(source));
+  if (applicationNote) {
+    // N-40：最终决定 + 明确备注编号时，服务端直接冻结“只追加备注”的写命令。
+    // 决定句里的 #7/#8 可能指报告/Offer，模型在重复记录里反复核对也无法确定
+    // 应用记录；但“投递 #18 的备注”是明确的写目标，不能再靠模型猜。
+    const noteApplicationId = extractNoteApplicationId(source);
+    if (noteApplicationId && isApplicationFinalDecision(source)) {
+      return {
+        kind: "application_note",
+        taskType: "general_chat",
+        toolName: "update_application_status",
+        writeScope: ["application"],
+        args: { id: noteApplicationId, appendNote: applicationDecisionNote(source) },
+      };
+    }
+    return {
+      kind: "application_note",
+      taskType: "general_chat",
+      toolName: "",
+      writeScope: ["application"],
+      args: {},
+    };
+  }
+
   if (isApplicationInterviewOrReminderCommand(source) || isRichApplicationStatusUpdate(source)) {
     return {
       kind: "manage_application_lifecycle",
@@ -79,20 +112,9 @@ export function detectExplicitWriteCommand(text: string): ExplicitWriteCommand |
     };
   }
 
-  // F-10：普通对话里的轻量投递写入（加备注/建提醒）不应被 general_chat 的
-  // read_only 策略挡死。命令只授权 application 写入范围，不冻结具体工具。
-  const applicationNote = /(?:给|为|把|在)?\s*#?\d{1,6}\s*(?:这条|这个)?(?:投递|申请)?[^。；;\n]{0,10}(?:加|写|更新|记录|补充)[^。；;\n]{0,6}(?:备注|note)/i.test(source)
-    || (/(?:加|建|创建|设|记)[^。；;\n]{0,6}(?:提醒|reminder)/i.test(source)
-      && /(?:投递|面试|跟进|application|#\d+)/i.test(source));
-  if (applicationNote) {
-    return {
-      kind: "application_note",
-      taskType: "general_chat",
-      toolName: "",
-      writeScope: ["application"],
-      args: {},
-    };
-  }
+  // N-39：谈薪语境里的“目标/底线 + 数字”是谈判参数，不是画像事实。即使句子里
+  // 出现“底线 19K”，没有明确“保存到画像/记住”也不能落到 profile_update。
+  if (isSalaryNegotiationStatement(source)) return null;
 
   if (isSaveJdOnlyIntent(source)) {
     const args: Record<string, unknown> = {};
@@ -158,6 +180,17 @@ function matchStatusUpdate(source: string): Record<string, unknown> | null {
   return null;
 }
 
+/**
+ * N-39：谈薪/谈判语境。用户在谈薪时说的“目标 20K×14、底线 19K×13”是谈判
+ * 参数，不是“保存画像”的指令；只有同时明确“记住/保存到画像”才回到画像写入。
+ */
+export function isSalaryNegotiationStatement(source: string): boolean {
+  const negotiationContext = /(谈薪|薪资谈判|薪酬谈判|薪资协商|谈判|涨薪|加薪|要价|和\s*HR\s*谈|找\s*HR\s*谈|HR\s*(?:回应|回复)|回应\s*HR|offer\s*(?:谈判|条件|薪资|待遇)|录用条件|谈offer)/i.test(source);
+  const salaryParameter = /(?:\d{2,3}(?:\.\d)?\s*[kK](?:\s*[×xX*]\s*\d{1,2})?)|(?:目标|底线|期望|要价|底薪|月薪|年包|总包|签约金|签字费)/.test(source);
+  const explicitProfileSave = /(?:保存|写入|记录|记到|记在|加到|更新|存|记住)(?:到|进|入)?\s*(?:求职|职业|个人)?(?:画像|profile)|(?:求职|职业|个人)?(?:画像|profile).{0,8}(?:保存|写入|记录|更新)/i.test(source);
+  return negotiationContext && salaryParameter && !explicitProfileSave;
+}
+
 function isSaveJdOnlyIntent(source: string): boolean {
   const mentionsJd = /JD|职位描述|岗位描述|招聘信息/i.test(source);
   if (!mentionsJd) return false;
@@ -212,9 +245,12 @@ function isRichApplicationStatusUpdate(source: string): boolean {
   if (/(?:录入|评估|分析(?!师)|对比|比较|加入对比|谈薪|谈判|核实清单).{0,20}(?:offer|录用)|(?:offer|录用).{0,20}(?:录入|评估|分析(?!师)|对比|比较|加入对比|谈薪|谈判|核实清单)/i.test(source)) {
     return false;
   }
-  const offerDecisionRecord = /(?:接受|放弃|不接受|拒掉).{0,32}(?:\boffer\b|录用)|(?:\boffer\b|录用).{0,24}(?:接受|放弃|不接受|拒掉)/i.test(source)
-    && /(?:最终)?决定|记录|更新|标记|保存|写入|变更|改状态/.test(source)
-    && !/(?:建议|推荐|选哪个|该选|该怎么选|该不该|是否接受|如果|假设|只问|不用记录|不要记录|别记录)/.test(source);
+  const offerDecisionRecord = (
+    /(?:接受|放弃|不接受|拒掉|接下|不接).{0,32}(?:\boffer\b|录用|投递|申请|#\d+)/i.test(source)
+    || /(?:\boffer\b|录用|投递|申请|#\d+).{0,24}(?:接受|放弃|不接受|拒掉|接下|不接)/i.test(source)
+  )
+    && /(?:最终)?决定|请记录|记录决定|备注|更新|标记|保存|写入|变更|改状态/.test(source)
+    && !/(?:建议|推荐|选哪个|该选|该怎么选|该不该|要不要|是否接受|如果|假设|只问|不用记录|不要记录|别记录)/.test(source);
   return offerDecisionRecord
     || /(?:更新|改为|改成|标记为|推进到|推进).{0,20}(?:状态|已回复|responded|面试中|interview|二面|终面|已拒绝|已放弃|offer)/i.test(source)
     || /(?:收到|录入|记录).{0,16}(?:HR|面试官).{0,12}(?:回复|回应|反馈)/i.test(source);
@@ -239,4 +275,31 @@ function normalizeApplicationStatus(value: string): string {
   if (/回复/.test(status)) return "responded";
   if (/放弃/.test(status)) return "discarded";
   return status;
+}
+
+/** 用户明确作出“接受/放弃”的最终决定（不是询问、建议或普通备注）。 */
+export function isApplicationFinalDecision(source: string): boolean {
+  const acceptOrDiscard = /(?:接受|放弃|不接受|拒掉|接下|不接).{0,32}(?:\boffer\b|录用|投递|申请|#\d+)/i.test(source)
+    || /(?:\boffer\b|录用|投递|申请|#\d+).{0,24}(?:接受|放弃|不接受|拒掉|接下|不接)/i.test(source);
+  return acceptOrDiscard
+    && /(?:我|本人|已)?决定|请记录|记录决定|最终选择/.test(source)
+    && !/(?:建议|推荐|选哪个|该选|该怎么选|该不该|要不要|是否接受|如果|假设|只问|不用记录|不要记录|别记录)/.test(source);
+}
+
+function extractNoteApplicationId(source: string): number | undefined {
+  const patterns = [
+    /投递\s*#(\d{1,6})[^。；;\n]{0,10}备注/,
+    /#(\d{1,6})\s*(?:这条|这个)?(?:投递|申请)?[^。；;\n]{0,8}备注/,
+    /(?:给|为|把)\s*#(\d{1,6})/,
+  ];
+  for (const pattern of patterns) {
+    const match = pattern.exec(source);
+    if (match) return Number(match[1]);
+  }
+  return undefined;
+}
+
+function applicationDecisionNote(source: string): string {
+  const decision = source.split(/[；;\n]/)[0].replace(/\s+/g, " ").trim().replace(/[。.\s]+$/, "");
+  return `本人最终决定：${decision}`;
 }

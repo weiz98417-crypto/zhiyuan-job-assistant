@@ -60,6 +60,8 @@ import { arithmeticResponse, hasOperationSource, isTaskContinuation, operationAt
 import { projectSessionPreferences, sessionPreferencesResponse } from "@/lib/agent/runtime/run-session-preferences";
 import { buildResumeEditProposalActionPlan, isResumeDraftSubmitIntent } from "@/lib/agent/resume-save-guard";
 import { readApplicationOfferFollowup } from "@/lib/agent/offer-handoff";
+import { shouldPreemptInterviewTurn } from "@/lib/agent/command-priority";
+import { listToolNamesForTask } from "@/lib/agent/tool-governance";
 import { verifyGoalHandoff } from "./goal-handoff-admission";
 
 type Orchestrate = (input: {
@@ -450,7 +452,14 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
     const resumeProposalDenied = pendingInputs.length === 0 && resumeProposalAction
       && [...durableMaterial.gates].reverse().find((gate) => gate.toolName === `${resumeProposalAction.action}_resume_edit_proposal`
         && asRecord(gate.request?.args).proposalId === resumeProposalAction.proposalId)?.status === "denied";
-    if (!specialistHandoff && !goalHandoff && !resumeProposalAction && !resumeDraftCommit) try {
+    // N-36：durable 面试 Run 里，明确的跨领域命令不能被确定性面试轮当成回答。
+    // 契约通常在 admission 已改好；这里处理“同一 waiting Run 续跑”的输入，
+    // 并在 envelope 之前固定契约，避免被面试上下文再次改回 interview_coaching。
+    const interviewPreempt = !specialistHandoff && !goalHandoff && !restrictedContext
+      && contract?.taskType === "interview_coaching"
+      ? shouldPreemptInterviewTurn(latestInput)
+      : null;
+    if (!specialistHandoff && !goalHandoff && !interviewPreempt && !resumeProposalAction && !resumeDraftCommit) try {
       const { resolveIntentEnvelope } = await import("@/lib/agent/intent-envelope");
       const { taskAgentId: envelopeTaskAgentId } = await import("@/lib/agent/guided-session-state");
       const envelope = attachment.envelope || await resolveIntentEnvelope({
@@ -530,6 +539,34 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
       }
     } catch {
       // Envelope failures must never block execution — the admitted contract stands.
+    }
+    if (interviewPreempt) {
+      const constraints = mergeIntentConstraints(contract?.routing?.intentConstraints, deriveIntentConstraints(latestInput));
+      const preempted = interviewPreempt.writeScope?.length
+        ? createAgentTaskContract({
+            taskType: interviewPreempt.taskType,
+            target: latestInput,
+            operationPlan: { operation: "execute", phase: "execute", writeScope: interviewPreempt.writeScope },
+            requiresUserApproval: false,
+            routing: {
+              command: interviewPreempt.kind,
+              commandTool: interviewPreempt.toolName || undefined,
+              commandArgs: interviewPreempt.args || {},
+              intentConstraints: constraints,
+              allowedTools: listToolNamesForTask(interviewPreempt.taskType),
+              auditSummary: interviewPreempt.audit,
+            },
+          })
+        : buildContractForTask(interviewPreempt.taskType, latestInput, undefined, constraints);
+      contract = constrainTaskContract(preempted, constraints, latestInput);
+      effectiveAgentId = taskAgentId(interviewPreempt.taskType);
+      await this.options.runtime.recordEvent({
+        runId: input.run.id,
+        workerId: input.run.ownerId!,
+        fencingToken: input.run.fencingToken,
+        type: "run.ui_event",
+        payload: { event: { type: "agent_switch", agentId: effectiveAgentId } },
+      });
     }
     if (contract?.taskType === "resume_edit" && zeroStartCollecting && !resumeProposalAction && !resumeDraftCommit) {
       contract = constrainTaskContract(createAgentTaskContract({
