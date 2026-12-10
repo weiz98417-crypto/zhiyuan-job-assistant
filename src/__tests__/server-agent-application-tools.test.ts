@@ -1,16 +1,18 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const { getApplicationContext, trackApplication, updateApplicationStatus, mutateApplicationEntity } = vi.hoisted(() => ({
+const { getApplicationContext, trackApplication, updateApplicationStatus, mutateApplicationEntity, resolveCanonicalApplication } = vi.hoisted(() => ({
   getApplicationContext: vi.fn(),
   trackApplication: vi.fn(),
   updateApplicationStatus: vi.fn(),
   mutateApplicationEntity: vi.fn(),
+  resolveCanonicalApplication: vi.fn(),
 }));
 
 vi.mock("@/lib/application-workflow", () => ({
   getApplicationContext,
   trackApplication,
   updateApplicationStatus,
+  resolveCanonicalApplication,
 }));
 vi.mock("@/lib/server/application-entity-service", () => ({ mutateApplicationEntity }));
 
@@ -25,6 +27,7 @@ describe("server Agent application tools", () => {
     trackApplication.mockReset();
     updateApplicationStatus.mockReset();
     mutateApplicationEntity.mockReset();
+    resolveCanonicalApplication.mockReset();
     vi.unstubAllGlobals();
   });
 
@@ -166,5 +169,29 @@ describe("server Agent application tools", () => {
 
     expect(result.llmSummary).toContain("本轮备注已写入");
     expect(result.llmSummary).toContain("面试记录 ID 6");
+  });
+
+  it("resolves an interview write to the canonical application instead of an exact-string duplicate (F2-01)", async () => {
+    resolveCanonicalApplication.mockResolvedValue({
+      application: { id: 18, company: "星澜网络科技有限公司", role: "电商数据分析师", status: "offer" },
+      candidates: [],
+      ambiguous: false,
+    });
+    mutateApplicationEntity.mockResolvedValue({
+      data: { company: "星澜网络科技有限公司", role: "电商数据分析师", status: "offer", interviews: [{ round: 2, date: "2026-12-12 15:00" }] },
+      entity: { id: 9 },
+    });
+
+    const result = await saveApplicationInterviewTool.handler(
+      { company: "星澜网络科技", role: "电商数据分析师", round: 2, scheduledAt: "2026-12-12T15:00:00+08:00" },
+      { principal: { userId: "user-1" }, runId: "run-1", allowlist: ["save_application_interview"] },
+    );
+
+    expect(resolveCanonicalApplication).toHaveBeenCalledWith(
+      expect.objectContaining({ company: "星澜网络科技", role: "电商数据分析师" }),
+      "user-1",
+    );
+    expect(mutateApplicationEntity).toHaveBeenCalledWith("user-1", expect.objectContaining({ id: 18, round: 2 }));
+    expect(result.success).toBe(true);
   });
 });

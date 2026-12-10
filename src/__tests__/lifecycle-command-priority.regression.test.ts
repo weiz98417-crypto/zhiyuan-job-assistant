@@ -1,10 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { classifyInterviewControl } from "@/lib/agent/interview/engine";
-import { detectCommandPriority, shouldPreemptInterviewTurn } from "@/lib/agent/command-priority";
+import { detectCommandPriority, shouldBypassInterviewShortcut, shouldPreemptInterviewTurn } from "@/lib/agent/command-priority";
 import { detectExplicitWriteCommand, isSalaryNegotiationStatement } from "@/lib/agent/write-command";
 import { admitAgentRun, constrainTaskContract } from "@/lib/agent/run-admission";
 import { isPlausibleApplicationIdentity } from "@/lib/application-workflow";
 import { deriveIntentConstraints } from "@/lib/agent/intent-constraints";
+import { isCompletedRequiredWriteCommand } from "@/lib/agent/loop/server-runner";
+import { createAgentTaskContract } from "@/lib/agent/task-contract";
 
 describe("N-36 command priority over an active interview turn", () => {
   it("lets an explicit resume command pre-empt the interview shortcut", () => {
@@ -26,6 +28,15 @@ describe("N-36 command priority over an active interview turn", () => {
   it("does not treat interview controls as cross-domain commands", () => {
     expect(shouldPreemptInterviewTurn("先结束这场面试，给我复盘和练习计划")).toBeNull();
     expect(detectCommandPriority("先结束这场面试，给我复盘和练习计划")).toBeNull();
+  });
+
+  it("bypasses the deterministic interview answer turn for a real interview record write (F2)", () => {
+    const content = "把星澜二面的真实反馈记到投递 #18";
+    expect(shouldBypassInterviewShortcut(content)).toMatchObject({ taskType: "interview_coaching", kind: "interview_record" });
+    // 不切换契约：仍由面试任务自己的写工具处理。
+    expect(shouldPreemptInterviewTurn(content)).toBeNull();
+    // 回答句不跳过。
+    expect(shouldBypassInterviewShortcut("我会把反馈记录到投递 #18 的备注里")).toBeNull();
   });
 });
 
@@ -133,5 +144,15 @@ describe("N-40 final decision message is an application command, not a profile w
   it("still reads a note that names the id before the verb", () => {
     expect(detectExplicitWriteCommand("给 #18 星澜加一条备注：2026-12-09 已接受 Offer"))
       .toMatchObject({ kind: "application_note", writeScope: ["application"] });
+  });
+
+  it("ends the tool loop after the deterministic write receipt (N-40 residual)", () => {
+    const admission = admitAgentRun({ conversationId: 72, input: { content: decision } });
+    const contract = admission.contract!;
+    expect(isCompletedRequiredWriteCommand({ callId: "forced-write-command-1", contract, success: true })).toBe(true);
+    // 普通模型调用、失败回执、没有确定性命令时都不提前结束。
+    expect(isCompletedRequiredWriteCommand({ callId: "call-1", contract, success: true })).toBe(false);
+    expect(isCompletedRequiredWriteCommand({ callId: "forced-write-command-1", contract, success: false })).toBe(false);
+    expect(isCompletedRequiredWriteCommand({ callId: "forced-write-command-1", contract: createAgentTaskContract({ taskType: "general_chat", target: "聊聊" }), success: true })).toBe(false);
   });
 });

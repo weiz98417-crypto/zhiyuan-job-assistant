@@ -13,13 +13,14 @@ import {
 import { getDataRepositories } from "@/lib/data-repositories";
 import { llmRetry } from "@/lib/llm-retry";
 import { loadRegistryText } from "@/lib/agent/knowledge/registry/loader";
-import { scoreAnswerWithRubric, type RubricCompletion, type RubricScoredAnswer, type RubricScoringResult } from "@/lib/server/interview-rubric";
+import { rubricFailureStatus, scoreAnswerWithRubric, type RubricCompletion, type RubricScoredAnswer, type RubricScoringResult } from "@/lib/server/interview-rubric";
 import { recordWeaknessEvent, sessionSurrogateFor } from "@/lib/server/interview-trend";
 import { composeInterview, familyForRole, type QuestionBankStore } from "@/lib/server/question-bank";
 import { getPostgresPool } from "@/lib/postgres";
 import { canonicalResumeSectionsJson, stableResumeHash } from "@/lib/resume/document";
 import { COACH_MODES, type AnswerScore, type CoachMode, type InterviewQuestion } from "@/types";
 import { classifyInterviewMaterialReference, type InterviewRebindAction, type InterviewRebindResolution } from "@/lib/agent/interview-rebind-policy";
+import { INTRO_QUESTION, isDuplicateQuestion, isFollowUpLikeQuestion } from "@/lib/agent/interview/question-guard";
 
 /** Spec 26：评分器/题库的测试注入点（与生产默认实现同形）。 */
 export interface InterviewServiceOverrides {
@@ -344,8 +345,7 @@ export async function decideFollowUp(
   }
 }
 
-export async function scoreInterviewAnswerForAgent(
-  principal: ExecutionPrincipal,
+export async function scoreInterviewAnswerForAgent(  principal: ExecutionPrincipal,
   input: ScoreInterviewAnswerInput,
   options: { signal?: AbortSignal; deferTrendWriteback?: boolean } = {},
 ): Promise<{
@@ -381,7 +381,13 @@ export async function scoreInterviewAnswerForAgent(
   let score: AnswerScore;
   if ("unscored" in rubricResult) {
     // 工程原因内部留痕即可，用户看到的是可行动的话术（CEO 审查：文案外泄=事故）
-    console.warn(`[interview-score] unscored: ${(rubricResult as { reason: string }).reason}`);
+    console.warn(`[interview-score] unscored(${rubricResult.failureKind || "unknown"}): ${rubricResult.reason}`);
+    // G-02：评分器输出不合法/解析失败不是“这题没有证据”，不能按未评分继续推进；
+    // 抛给 scoreSessionAnswer 走 unavailable 分支，停在本轮当前题。
+    if (rubricFailureStatus(rubricResult.failureKind) === "unavailable") {
+      // 内部原因已 console.warn 留痕；对外只给可行动的用户话术（不泄露评分器协议细节）。
+      throw new Error("评分服务暂时不可用，请稍后重试");
+    }
     const observations = buildUnscoredObservations(answer);
     observations.push("这一题的评分没跑出来，但不影响继续——下一题正常作答即可");
     score = {
@@ -513,6 +519,7 @@ export async function handleInterviewSessionTurnForAgent(
       phase: session.phase,
       text: question,
       type: questionTypeForPhase(session.phase),
+      kind: "main",
       createdAt: session.createdAt,
     };
     session.questions.push(session.currentQuestion);
@@ -917,6 +924,7 @@ export async function handleInterviewSessionTurnForAgent(
     phase: session.phase,
     text: question,
     type: questionTypeForPhase(session.phase),
+    kind: "main",
     createdAt: new Date().toISOString(),
   };
   session.questions.push(session.currentQuestion);
@@ -1033,7 +1041,23 @@ async function generateSessionQuestion(
   session: DurableInterviewSession,
   signal?: AbortSignal,
 ): Promise<string> {
-  try {
+  // G-01：intro 槽位是真自我介绍，不再落到 categoriesForPhase 的 technical 默认。
+  if (session.phase === "intro" && session.questionIndex === 0 && session.answers.length === 0) return INTRO_QUESTION;
+  const previousAnswer = session.answers.at(-1);
+  const previousQuestion = previousAnswer?.question || session.questions.at(-1)?.text;
+  const previousQuestions = [
+    ...session.answers.map((item) => item.question),
+    ...session.questions.map((item) => item.text),
+  ].filter(Boolean);
+  const baseContext = [
+    getPhasePrompt(session),
+    formatInterviewConfiguration(session),
+    formatSupportingInterviewMaterials(session),
+    session.sourceBinding?.memoryContext ? `长期记忆：${session.sourceBinding.memoryContext}` : "",
+    // G-01：主问题生成器不再拿上一答做上下文，避免把追问写进主问题槽位。
+    "这是新主问题：不要追问、复述或延续上一题/上一答；请换一个与上一题不同的能力点。",
+  ].filter(Boolean).join("\n\n");
+  const ask = async (extra?: string) => {
     const generated = await generateInterviewQuestionsForAgent(principal, {
       company: session.company,
       role: session.role,
@@ -1043,19 +1067,17 @@ async function generateSessionQuestion(
       difficulty: sessionBankDifficulty(session),
       count: 1,
       categories: categoriesForPhase(session.phase),
-      recentQuestions: [
-        ...session.answers.map((item) => item.question),
-        ...session.currentFollowups,
-      ],
-      additionalContext: [
-        getPhasePrompt(session),
-        formatInterviewConfiguration(session),
-        formatSupportingInterviewMaterials(session),
-        session.sourceBinding?.memoryContext ? `长期记忆：${session.sourceBinding.memoryContext}` : "",
-        session.answers.slice(-3).map((item) => `Q: ${item.question}\nA: ${item.answer}\n评分: ${item.score ?? "未评分"}`).join("\n\n"),
-      ].filter(Boolean).join("\n\n"),
+      recentQuestions: [...previousQuestions, ...session.currentFollowups],
+      additionalContext: extra ? `${baseContext}\n\n${extra}` : baseContext,
     }, { signal });
-    return generated.questions[0]?.question || fallbackSessionQuestion(session.phase);
+    return generated.questions[0]?.question || "";
+  };
+  try {
+    const first = await ask();
+    if (first && !isFollowUpLikeQuestion(first, previousQuestion) && !isDuplicateQuestion(first, previousQuestions)) return first;
+    const retry = await ask(`上一次生成「${first || "（空）"}」被判为上一题的追问或重复题，作废。请出一道与上一题不同的全新主问题，不要引用上一答。`);
+    if (retry && !isFollowUpLikeQuestion(retry, previousQuestion) && !isDuplicateQuestion(retry, previousQuestions)) return retry;
+    return fallbackSessionQuestion(session.phase);
   } catch (error) {
     if (signal?.aborted) throw error;
     return fallbackSessionQuestion(session.phase);
@@ -1278,7 +1300,7 @@ async function startReviewedInterviewScene(
   }];
   const question = reviewedQuestion?.text || await generateSessionQuestion(principal, next, signal);
   next.currentQuestion = {
-    id: createQuestionId(next), phase: "intro", text: question, type: "tech", createdAt: next.createdAt,
+    id: createQuestionId(next), phase: "intro", text: question, type: "tech", kind: "main", createdAt: next.createdAt,
     ...(reviewedQuestion ? { reviewedSource: { legacyQuestionId: reviewedQuestion.legacyQuestionId, legacyTurnIds: reviewedQuestion.legacyTurnIds, confirmationId } } : {}),
   };
   next.questions = [next.currentQuestion];
@@ -1390,13 +1412,13 @@ function createQuestionId(session: DurableInterviewSession): string {
 }
 
 function questionTypeForPhase(phase: InterviewPhase): "tech" | "behavioral" | "reverse" {
-  if (phase === "behavioral") return "behavioral";
+  if (phase === "behavioral" || phase === "intro") return "behavioral";
   if (phase === "reverse") return "reverse";
   return "tech";
 }
 
 function categoriesForPhase(phase: InterviewPhase): InterviewQuestion["category"][] {
-  if (phase === "behavioral") return ["behavioral"];
+  if (phase === "behavioral" || phase === "intro") return ["behavioral"];
   if (phase === "reverse") return ["culture"];
   return ["technical"];
 }

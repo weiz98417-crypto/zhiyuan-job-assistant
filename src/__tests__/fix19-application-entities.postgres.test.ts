@@ -211,6 +211,32 @@ describe("FIX-19 application entities", () => {
     expect(read.data[0].status).toBe("offer");
     expect((await fixture.database.query("SELECT count(*)::int AS n FROM application_events WHERE user_id=$1 AND application_id=$2 AND event_type='reminder_cancelled'", [owner, app.data.id])).rows[0].n).toBe(1);
   });
+  it("appends feedback when the same interview round is saved again (F2-02)", async () => {
+    const app = await call("POST", { company: "Append feedback", role: "PM", status: "interview" });
+    const first = await call("PATCH", { action: "save_interview", id: app.data.id, round: 2, scheduledAt: "2030-11-04T07:30:00Z", contact: "HR Chen", location: "Video call", notes: "第一轮反馈：口径清楚" });
+    expect(first.success, first.error).toBe(true);
+
+    // 同轮只补备注时，不能清空已有联系人/地点。
+    const again = await call("PATCH", { action: "save_interview", id: app.data.id, round: 2, scheduledAt: "2030-11-04T07:30:00Z", notes: "补充反馈：量化不足" });
+    expect(again.success, again.error).toBe(true);
+    expect(again.entity.notes).toContain("第一轮反馈");
+    expect(again.entity.notes).toContain("补充反馈");
+    expect(again.entity.contact).toBe("HR Chen");
+    expect(again.entity.location).toBe("Video call");
+
+    // 相同反馈重复写入是幂等的，不产生重复段落。
+    const duplicate = await call("PATCH", { action: "save_interview", id: app.data.id, round: 2, scheduledAt: "2030-11-04T07:30:00Z", notes: "补充反馈：量化不足" });
+    expect((String(duplicate.entity.notes).match(/补充反馈：量化不足/g) || []).length).toBe(1);
+
+    // 空备注不能抹掉已有反馈。
+    const empty = await call("PATCH", { action: "save_interview", id: app.data.id, round: 2, scheduledAt: "2030-11-04T07:30:00Z" });
+    expect(empty.entity.notes).toContain("第一轮反馈");
+    expect(empty.entity.notes).toContain("补充反馈");
+
+    // 显式编辑既有记录才允许覆盖。
+    const edited = await call("PATCH", { action: "save_interview", id: app.data.id, interviewId: first.entity.id, round: 2, scheduledAt: "2030-11-04T07:30:00Z", notes: "只保留这条" });
+    expect(edited.entity.notes).toBe("只保留这条");
+  });
   it("persists one comparison member, binds only the owned target Offer and leaves missing terms unknown", async () => {
     const offered = await call("POST", { company: "Compare ready", role: "PM", status: "offer" });
     const missing = await call("POST", { company: "Compare missing", role: "PM", status: "offer" });

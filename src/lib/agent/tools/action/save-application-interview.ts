@@ -1,4 +1,4 @@
-import { getApplicationContext } from "@/lib/application-workflow";
+import { resolveCanonicalApplication } from "@/lib/application-workflow";
 import { mutateApplicationEntity } from "@/lib/server/application-entity-service";
 import type { ToolDefinition, ToolExecutionContext, ToolResult } from "../types";
 
@@ -10,12 +10,21 @@ async function resolveApplicationId(
   if (Number.isFinite(rawId) && rawId > 0) return { id: rawId };
   const company = typeof params.company === "string" ? params.company.trim() : "";
   const role = typeof params.role === "string" ? params.role.trim() : "";
-  if (!company && !role) {
+  const reportNum = Number(params.reportNum);
+  const jdId = Number(params.jdId);
+  if (!company && !role && !Number.isFinite(reportNum) && !Number.isFinite(jdId)) {
     return { error: "请提供投递记录 ID，或提供公司和岗位名称以定位要登记面试的申请。" };
   }
-  const ctx = await getApplicationContext({ company: company || undefined, role: role || undefined }, userId);
+  // F2-01：复用规范化公司名 + 岗位的身份解析，优先主记录（如 offer），
+  // 不再让原始字符串精确匹配选中历史重复建档。
+  const ctx = await resolveCanonicalApplication({
+    company: company || undefined,
+    role: role || undefined,
+    reportNum: Number.isFinite(reportNum) ? reportNum : undefined,
+    jdId: Number.isFinite(jdId) ? jdId : undefined,
+  }, userId);
   if (ctx.ambiguous) {
-    return { error: "匹配到多条投递记录，请明确指定投递记录 ID。", candidates: ctx.candidates };
+    return { error: "匹配到多条同级投递记录，请明确指定投递记录 ID。", candidates: ctx.candidates };
   }
   if (!ctx.application?.id) {
     return { error: "没有找到对应的投递追踪记录，请先核对公司和岗位名称或记录 ID。" };
@@ -101,12 +110,14 @@ function formatResult(result: ToolResult): string {
 
 export const saveApplicationInterviewTool: ToolDefinition = {
   name: "save_application_interview",
-  description: "为已登记的投递记录真实保存面试安排（轮次、含时区的 ISO 时间、联系人、地点/会议方式、备注与反馈），落库到 application_interviews 并跨页与投递追踪页同步。不同轮次（如第 1 轮、第 2 轮）独立保存互不覆盖。",
+  description: "为已登记的投递记录真实保存面试安排（轮次、含时区的 ISO 时间、联系人、地点/会议方式、备注与反馈），落库到 application_interviews 并跨页与投递追踪页同步。不同轮次独立保存；同一轮再次记录反馈会追加备注，不覆盖旧反馈（显式传 interviewId 编辑时才覆盖）。",
   matchHints: ["登记面试", "约了一面", "二面时间", "终面安排", "保存面试时间", "记录面试轮次"],
   parameters: {
     id: { type: "number", required: false, description: "投递记录 ID（优先提供）" },
     company: { type: "string", required: false, description: "公司名称（无 ID 时用于定位申请）" },
     role: { type: "string", required: false, description: "岗位名称（无 ID 时用于定位申请）" },
+    reportNum: { type: "number", required: false, description: "关联报告编号（无 ID 时优先用它定位申请）" },
+    jdId: { type: "number", required: false, description: "关联 JD ID（无 ID 时用于定位申请）" },
     round: { type: "number", required: true, description: "面试轮次（1=一面，2=二面，3=三面/终面）" },
     totalRounds: { type: "number", required: false, description: "预计总轮次（可选，须 >= round）" },
     scheduledAt: { type: "string", required: true, description: "含时区的 ISO-8601 时间，例如 2026-12-10T15:00:00+08:00" },

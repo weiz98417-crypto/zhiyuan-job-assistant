@@ -1,7 +1,7 @@
 import type { AgentTaskType } from "@/lib/agent/task-contract";
 import type { TaskWriteDomain } from "@/lib/agent/task-operation";
 import { detectExplicitWriteCommand, isSalaryNegotiationStatement } from "@/lib/agent/write-command";
-import { getJobDiscoveryIntent } from "@/lib/agent/task-routing";
+import { getJobDiscoveryIntent, isInterviewRecordIntent } from "@/lib/agent/task-routing";
 import { isResumeDraftSubmitIntent } from "@/lib/agent/resume-save-guard";
 
 /**
@@ -87,11 +87,28 @@ export function detectCommandPriority(content: string): CommandPriority | null {
  * 例如“我会把反馈记录到投递 #18 的备注里”是回答，不是命令。
  */
 export function shouldPreemptInterviewTurn(content: string): CommandPriority | null {
-  const priority = detectCommandPriority(content);
-  if (!priority || priority.taskType === "interview_coaching") return null;
   const text = content.trim();
   const commandFramed = COMMAND_START.test(text) && !NARRATIVE.test(text);
+  // F2：真实面试反馈/轮次的写入是面试任务自己的写命令，不是“换任务”，
+  // 因此不切换契约；由 shouldBypassInterviewShortcut 跳过确定性回答轮。
+  if (commandFramed && isInterviewRecordIntent(text)) return null;
+  const priority = detectCommandPriority(content);
+  if (!priority || priority.taskType === "interview_coaching") return null;
   const decisionCommand = /^我(?:决定|确认|已经决定)/.test(text);
   if (!commandFramed && !decisionCommand) return null;
   return priority;
+}
+
+/**
+ * 面试 shortcut 之前是否要跳过“确定性回答轮”。
+ * - 跨领域命令：切到别的任务，跳过；
+ * - 真实面试反馈/轮次写入：任务仍是面试，但要交给 agent 的工具链，而不是当成回答。
+ */
+export function shouldBypassInterviewShortcut(content: string): CommandPriority | null {
+  const text = content.trim();
+  const commandFramed = COMMAND_START.test(text) && !NARRATIVE.test(text);
+  if (commandFramed && isInterviewRecordIntent(text)) {
+    return { taskType: "interview_coaching", kind: "interview_record", audit: "command:interview_record", explicit: true };
+  }
+  return shouldPreemptInterviewTurn(content);
 }

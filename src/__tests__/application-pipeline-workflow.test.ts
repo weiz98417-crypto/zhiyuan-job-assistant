@@ -84,6 +84,30 @@ describe("application Pipeline evals - baseline", () => {
     expect(after.length).toBe(before.length);
   });
 
+  it("F2-01 resolves the canonical application by normalized company + role, preferring the advanced record", async () => {
+    const db = serverDb!.database;
+    const insert = async (company: string, role: string, status: string) => Number((await db.query(
+      "INSERT INTO applications(user_id,company,role,status) VALUES($1,$2,$3,$4) RETURNING id",
+      [TEST_USER_ID, company, role, status],
+    )).rows[0].id);
+    const canonical = await insert("星澜网络科技有限公司", "电商数据分析师", "offer");
+    await insert("星澜网络科技", "电商数据分析师", "evaluated");
+    await insert("星澜", "数据分析师", "discarded");
+
+    const resolved = await workflow!.resolveCanonicalApplication({
+      company: "星澜网络科技",
+      role: "电商数据分析师",
+    }, TEST_USER_ID);
+    expect(resolved.ambiguous).toBe(false);
+    expect(resolved.application?.id).toBe(canonical);
+
+    // 同级多候选必须返回 ambiguous，不能静默挑一条。
+    await db.query("UPDATE applications SET status='evaluated' WHERE id=$1", [canonical]);
+    const ambiguous = await workflow!.resolveCanonicalApplication({ company: "星澜网络科技" }, TEST_USER_ID);
+    expect(ambiguous.ambiguous).toBe(true);
+    expect(ambiguous.candidates.length).toBeGreaterThan(1);
+  });
+
   it("B2 updateApplicationStatus records applied status plus transition event", async () => {
     const tracked = await workflow!.trackApplication({ company: "Byte Lake", role: "AI PM" }, TEST_USER_ID);
     const updated = await workflow!.updateApplicationStatus({

@@ -37,9 +37,21 @@ export interface UnscoredAnswer {
   unscored: true;
   reason: string;
   scoringVersion: string;
+  /**
+   * 未评分的原因分类：
+   * - missing_evidence：评分器正常，回答里没有可引用的证据 → 合法未评分，可继续；
+   * - invalid_output：评分器连续解析失败/输出不合法 → 评分链路故障，应停在当前题；
+   * - control：控制词不是回答，不参与评分。
+   */
+  failureKind?: "missing_evidence" | "invalid_output" | "control";
 }
 
 export type RubricScoringResult = RubricScoredAnswer | UnscoredAnswer;
+
+/** G-02：只有非法输出/解析失败是评分链路故障；缺证据仍是合法未评分。 */
+export function rubricFailureStatus(failureKind: UnscoredAnswer["failureKind"]): "unscored" | "unavailable" {
+  return failureKind === "invalid_output" ? "unavailable" : "unscored";
+}
 
 /** 规范 veto 代码：HARD_VETO_PATTERNS 必须覆盖（staging-judge.ts 已随 Spec 26 扩展）。 */
 export const MISSING_EVIDENCE_VETO = "missing_evidence_citation";
@@ -221,7 +233,7 @@ export async function scoreAnswerWithRubric(
   input: RubricScoringInput,
   options: { completion?: RubricCompletion } = {},
 ): Promise<RubricScoringResult> {
-  if (classifyInterviewControl(input.answer)) return { unscored: true, reason: "interview_control_is_not_an_answer", scoringVersion: INTERVIEW_SCORING_VERSION };
+  if (classifyInterviewControl(input.answer)) return { unscored: true, reason: "interview_control_is_not_an_answer", scoringVersion: INTERVIEW_SCORING_VERSION, failureKind: "control" };
   const mode: CoachMode = input.mode && input.mode in COACH_MODES ? input.mode : "behavioral";
 
   let parsed = await callRubricOnce(input, mode, options.completion);
@@ -232,13 +244,13 @@ export async function scoreAnswerWithRubric(
       "上一轮返回无法解析为合法 JSON。严格输出单个 JSON 对象：不要 markdown 围栏外的任何文本，字符串值内的双引号必须转义，不要在被截断处停止。");
     reevaluated = true;
     if (!parsed) {
-      return { unscored: true, reason: "重试后仍无法解析为 JSON", scoringVersion: INTERVIEW_SCORING_VERSION };
+      return { unscored: true, reason: "重试后仍无法解析为 JSON", scoringVersion: INTERVIEW_SCORING_VERSION, failureKind: "invalid_output" };
     }
   }
   let missing = findMissingEvidence(parsed, input.answer, input.answerSegments);
   if (missing.length > 0) {
     if (reevaluated) {
-      return { unscored: true, reason: `重评后仍缺有效引用或档位（${MISSING_EVIDENCE_VETO}）：${missing.join("、")}`, scoringVersion: INTERVIEW_SCORING_VERSION };
+      return { unscored: true, reason: `重评后仍缺有效引用或档位（${MISSING_EVIDENCE_VETO}）：${missing.join("、")}`, scoringVersion: INTERVIEW_SCORING_VERSION, failureKind: "missing_evidence" };
     }
     // veto 路径：作废重评一次（仅一次）
     parsed = await callRubricOnce(
@@ -248,11 +260,11 @@ export async function scoreAnswerWithRubric(
       `上一轮评分被判无效（${MISSING_EVIDENCE_VETO}）：以下维度缺少有效回答原文引用或档位——${missing.join("、")}。每个 evidence 字段仅能包含回答中逐字连续的片段，不加引号、点评、解释或省略号，不引用题目、简历、上下文或长期记忆。评价放在 review 中，否则本次评分作废。`,
     );
     if (!parsed) {
-      return { unscored: true, reason: `重评后仍无法解析（${MISSING_EVIDENCE_VETO}）`, scoringVersion: INTERVIEW_SCORING_VERSION };
+      return { unscored: true, reason: `重评后仍无法解析（${MISSING_EVIDENCE_VETO}）`, scoringVersion: INTERVIEW_SCORING_VERSION, failureKind: "invalid_output" };
     }
     missing = findMissingEvidence(parsed, input.answer, input.answerSegments);
     if (missing.length > 0) {
-      return { unscored: true, reason: `重评后仍缺证据引用（${MISSING_EVIDENCE_VETO}）：${missing.join("、")}`, scoringVersion: INTERVIEW_SCORING_VERSION };
+      return { unscored: true, reason: `重评后仍缺证据引用（${MISSING_EVIDENCE_VETO}）：${missing.join("、")}`, scoringVersion: INTERVIEW_SCORING_VERSION, failureKind: "missing_evidence" };
     }
   }
   return buildScored(parsed, mode);

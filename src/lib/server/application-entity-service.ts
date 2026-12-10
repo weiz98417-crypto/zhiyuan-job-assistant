@@ -57,10 +57,30 @@ export async function mutateApplicationEntity(userId: string, body: Record<strin
       const app = await lockApplication(client, userId, id);
       const prior = (await client.query(`SELECT * FROM application_interviews WHERE user_id=$1 AND application_id=$2 AND ${interviewId ? "id=$3" : "round=$3"}`, [userId, id, interviewId || round])).rows[0];
       if (interviewId && !prior) throw new ApplicationInputError("面试记录不存在", 404);
-      const changed = !prior || prior.round !== round || prior.total_rounds !== totalRounds || new Date(prior.scheduled_at).toISOString() !== scheduledAt || prior.contact !== contact || prior.location !== location || prior.notes !== notes;
+      // F2-02：同一轮再次记录反馈时追加备注，不覆盖旧反馈；只有显式传 interviewId
+      // （编辑既有记录）才允许覆盖 notes。空备注也不会抹掉已有备注。
+      const normalizeNote = (value: unknown) => String(value || "").replace(/\s+/g, " ").trim();
+      const priorNotes = prior ? String(prior.notes || "") : "";
+      const incomingNormalized = normalizeNote(notes);
+      const alreadyIncluded = Boolean(incomingNormalized && normalizeNote(priorNotes).includes(incomingNormalized));
+      const appendedNotes = Boolean(prior && !interviewId && notes && priorNotes && !alreadyIncluded);
+      const effectiveNotes = interviewId
+        ? notes
+        : !notes
+          ? priorNotes
+          : !priorNotes
+            ? notes
+            : alreadyIncluded ? priorNotes : `${priorNotes}\n${notes}`;
+      // 同轮追加时，模型常省略联系人/地点/总轮次；空值不能覆盖已有事实。
+      const effectiveContact = contact || (prior && !interviewId ? String(prior.contact || "") : "");
+      const effectiveLocation = location || (prior && !interviewId ? String(prior.location || "") : "");
+      const effectiveTotalRounds = totalRounds === null && prior && !interviewId
+        ? (prior.total_rounds === null || prior.total_rounds === undefined ? null : Number(prior.total_rounds))
+        : totalRounds;
+      const changed = !prior || prior.round !== round || prior.total_rounds !== effectiveTotalRounds || new Date(prior.scheduled_at).toISOString() !== scheduledAt || prior.contact !== effectiveContact || prior.location !== effectiveLocation || prior.notes !== effectiveNotes;
       let entity = prior;
       if (changed) {
-        const args = [userId, id, round, totalRounds, scheduledAt, contact, location, notes];
+        const args = [userId, id, round, effectiveTotalRounds, scheduledAt, effectiveContact, effectiveLocation, effectiveNotes];
         const result = prior
           ? await client.query("UPDATE application_interviews SET round=$3,total_rounds=$4,scheduled_at=$5,contact=$6,location=$7,notes=$8,updated_at=now() WHERE user_id=$1 AND application_id=$2 AND id=$9 RETURNING *", [...args, prior.id])
           : await client.query("INSERT INTO application_interviews(user_id,application_id,round,total_rounds,scheduled_at,contact,location,notes) VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *", args);
@@ -69,7 +89,7 @@ export async function mutateApplicationEntity(userId: string, body: Record<strin
           await client.query("UPDATE applications SET status='interview',updated_at=now() WHERE user_id=$1 AND id=$2", [userId, id]);
           await client.query("INSERT INTO application_events(user_id,application_id,event_type,from_status,to_status,note,source) VALUES($1,$2,'status_changed',$3,'interview','保存面试安排','tracker_page')", [userId, id, app.status]);
         }
-        await client.query("INSERT INTO application_events(user_id,application_id,event_type,from_status,to_status,note,source,metadata_json) SELECT $1,$2,'interview_saved',$3,status,$4,'tracker_page',$5::jsonb FROM applications WHERE user_id=$1 AND id=$2", [userId, id, app.status, notes, JSON.stringify({ interviewId: Number(entity.id), round })]);
+        await client.query("INSERT INTO application_events(user_id,application_id,event_type,from_status,to_status,note,source,metadata_json) SELECT $1,$2,'interview_saved',$3,status,$4,'tracker_page',$5::jsonb FROM applications WHERE user_id=$1 AND id=$2", [userId, id, app.status, effectiveNotes, JSON.stringify({ interviewId: Number(entity.id), round, appendedNotes })]);
       }
       const saved = (await client.query("SELECT * FROM applications WHERE user_id=$1 AND id=$2", [userId, id])).rows[0];
       const data = await readApplication(client, userId, saved);

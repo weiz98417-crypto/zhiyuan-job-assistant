@@ -4,6 +4,7 @@ import { APPLICATION_STATUSES, normalizeApplicationStatus, recognizedApplication
 import { reportDetailUrl, resolveReportDetailUrl } from "@/lib/report-links";
 import { applicationInteger, ApplicationInputError } from "@/lib/application-validation";
 import { assertAgentSourceRead } from "@/lib/server/agent-read-scope";
+import { companyNameKey } from "@/lib/company-name-key";
 
 export interface PipelineAction {
   id: string;
@@ -148,8 +149,53 @@ export function isPlausibleApplicationIdentity(value: string, kind: "company" | 
   return /[\p{L}\p{N}]/u.test(text);
 }
 
-async function findExistingApplication(input: ApplicationContextInput, userId: string, applications = getDataRepositories().applications): Promise<{ application?: AppRow; candidates: AppRow[]; ambiguous: boolean }> {
-  if (input.id) {
+const CANONICAL_STATUS_RANK: Record<string, number> = {
+  evaluated: 0, applied: 1, responded: 1, interview: 2, offer: 3,
+};
+
+function normalizeRoleKey(value: unknown): string {
+  return String(value || "")
+    .toLowerCase()
+    .replace(/[（(][^）)]*[）)]/g, "")
+    .replace(/[\s，。；：、,.!?;:（）()]/g, "");
+}
+
+/**
+ * F2-01：面试/备注等“写入已有投递”的路径必须共用规范化身份，而不是原始字符串精确匹配。
+ * 规则：公司名去法律实体后缀 + 岗位包含关系；排除已放弃/拒稿记录，优先最靠后的状态；
+ * 多条同优先级候选返回 ambiguous，绝不静默挑一条。
+ */
+export async function resolveCanonicalApplication(
+  input: { company?: string; role?: string; reportNum?: number; jdId?: number },
+  userId: string,
+): Promise<{ application?: AppRow; candidates: AppRow[]; ambiguous: boolean }> {
+  const companyKey = companyNameKey(input.company);
+  const roleKey = normalizeRoleKey(input.role);
+  if (!companyKey && !roleKey && !input.reportNum && !input.jdId) return { candidates: [], ambiguous: false };
+  const rows = await getDataRepositories().applications.list({
+    reportNum: input.reportNum,
+    jdId: input.jdId,
+    limit: 200,
+  }, userId);
+  const matched = rows.filter((row) => {
+    if (companyKey && companyNameKey(row.company) !== companyKey) return false;
+    if (roleKey) {
+      const rowRole = normalizeRoleKey(row.role);
+      if (!rowRole.includes(roleKey) && !roleKey.includes(rowRole)) return false;
+    }
+    return true;
+  });
+  const active = matched.filter((row) => CANONICAL_STATUS_RANK[normalizeApplicationStatus(row.status)] !== undefined);
+  const pool = active.length ? active : matched;
+  if (pool.length === 0) return { candidates: [], ambiguous: false };
+  const ranked = pool.map((row) => ({ row, rank: CANONICAL_STATUS_RANK[normalizeApplicationStatus(row.status)] ?? -1 }));
+  const maxRank = Math.max(...ranked.map((entry) => entry.rank));
+  const top = ranked.filter((entry) => entry.rank === maxRank).map((entry) => entry.row);
+  if (top.length === 1) return { application: top[0], candidates: top, ambiguous: false };
+  return { candidates: top, ambiguous: true };
+}
+
+async function findExistingApplication(input: ApplicationContextInput, userId: string, applications = getDataRepositories().applications): Promise<{ application?: AppRow; candidates: AppRow[]; ambiguous: boolean }> {  if (input.id) {
     const application = await applications.get(Number(input.id), userId);
     return { application, candidates: application ? [application] : [], ambiguous: false };
   }

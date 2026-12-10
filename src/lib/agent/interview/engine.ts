@@ -37,6 +37,8 @@ export interface InterviewQuestion {
   phase: InterviewPhase;
   text: string;
   type: "tech" | "behavioral" | "reverse";
+  /** G-01：问题类型是状态的一等字段；追问不能占用主问题槽位。 */
+  kind?: "main" | "followup";
   createdAt?: string;
   reviewedSource?: { legacyQuestionId: string; legacyTurnIds: string[]; confirmationId: string };
 }

@@ -5,7 +5,7 @@
  * 无 key 时自动跳过并提示）。样例：4 维 × 5 档 × AI 产品/算法主力岗位族。
  */
 import { describe, expect, it } from "vitest";
-import { scoreAnswerWithRubric, findMissingEvidence, bandToFiveScale, MISSING_EVIDENCE_VETO, type RubricCompletion } from "@/lib/server/interview-rubric";
+import { scoreAnswerWithRubric, findMissingEvidence, bandToFiveScale, MISSING_EVIDENCE_VETO, rubricFailureStatus, type RubricCompletion } from "@/lib/server/interview-rubric";
 
 function rubricResponse(overrides: Record<string, unknown> = {}): string {
   return JSON.stringify({
@@ -66,7 +66,15 @@ describe("Spec 26: rubric 模块行为（注入 completion）", () => {
     expect("unscored" in result).toBe(true);
     if ("unscored" in result) {
       expect(result.reason).toContain(MISSING_EVIDENCE_VETO);
+      expect(result.failureKind).toBe("missing_evidence");
+      expect(rubricFailureStatus(result.failureKind)).toBe("unscored");
     }
+  });
+
+  it("两次都无法解析 → 标记评分链路故障，不能按合法未评分继续（G-02）", async () => {
+    const result = await scoreAnswerWithRubric(baseInput, { completion: fakeCompletion("not json at all") });
+    expect(result).toMatchObject({ unscored: true, failureKind: "invalid_output" });
+    if ("unscored" in result) expect(rubricFailureStatus(result.failureKind)).toBe("unavailable");
   });
 
   it("rejects plausible evidence copied from the question or context instead of the answer", async () => {

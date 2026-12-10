@@ -32,7 +32,7 @@ import { getDurableAgentRuntime } from "@/lib/agent/runtime/runtime-factory";
 import { withAgentCaptureContext } from "@/lib/server/agent-capture-scope";
 import { formatToolLimitSummary } from "@/lib/agent/loop/tool-limit-summary";
 import { getToolDisplay } from "@/lib/agent/tool-display-names";
-import { shouldPreemptInterviewTurn } from "@/lib/agent/command-priority";
+import { shouldBypassInterviewShortcut } from "@/lib/agent/command-priority";
 
 /* ── Context cap (per-tool) ── */
 const DEFAULT_TOOL_CTX_CAP = 800;
@@ -157,6 +157,18 @@ export function buildRequiredWriteCommandToolCall(input: {
     name: toolName,
     arguments: JSON.stringify(input.contract?.routing?.commandArgs || {}),
   };
+}
+
+export function isCompletedRequiredWriteCommand(input: {
+  callId?: string;
+  contract?: AgentTaskContract | null;
+  success: boolean;
+}): boolean {
+  // N-40：服务端冻结的写命令成功回执后，模型仍会重复调用同一工具，最后被
+  // 工具次数汇总覆盖答复。写成功即本轮完成，不再让模型继续编排同一动作。
+  return input.success
+    && Boolean(input.callId?.startsWith("forced-write-command-"))
+    && Boolean(input.contract?.routing?.command);
 }
 
 export function buildRequiredResumeReadToolCall(input: {
@@ -433,7 +445,7 @@ export async function* agentLoopServer(opts: {
     // N-36：会话里存在 active 面试时，明确的跨领域命令（提交简历、登记投递、
     // 最终决定、找岗位）不能被确定性面试轮当成“回答”。契约通常已由 envelope
     // 改路由；这里再兜一层，至少不把命令写进面试状态。
-    const preempted = shouldPreemptInterviewTurn(content);
+    const preempted = shouldBypassInterviewShortcut(content);
     if (!preempted) {
       const { continueDurableInterviewForAgent } = await import("@/lib/server/interview-analysis-service");
       const result = await withAgentCaptureContext(executionContext, () => continueDurableInterviewForAgent(executionContext.principal, {
@@ -1078,6 +1090,18 @@ export async function* agentLoopServer(opts: {
         }
       } else if (category !== "policy_denied") {
         state.consecutiveFailures++;
+      }
+
+      // N-40：确定性写命令已经成功，直接交付回执，避免模型重复调用同一工具。
+      if (isCompletedRequiredWriteCommand({ callId: tc.id, contract: taskContract, success: toolResult.success })) {
+        state.phase = "responding";
+        yield { type: "phase", phase: "responding" };
+        // 用工具的用户向回执，而不是写给模型的 llmSummary（其中含“不要重复调用”等指令）。
+        const response = formatted || toolResult.llmSummary || "操作完成。";
+        yield { type: "text", content: response };
+        ctx.push({ role: "assistant", content: response });
+        yield { type: "done" };
+        return;
       }
 
       // M3 loop protocol: declared-terminal tools end the run with their own
