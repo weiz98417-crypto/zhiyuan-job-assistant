@@ -65,6 +65,8 @@ async function handler(params: Record<string, unknown>, context?: ToolExecutionC
       location,
       notes,
       ...(params.interviewId !== undefined ? { interviewId: Number(params.interviewId) } : {}),
+      ...(params.allowOutOfOrder === true ? { allowOutOfOrder: true } : {}),
+      ...(params.allowAfterOffer === true ? { allowAfterOffer: true } : {}),
     });
 
     const app = result.data as Record<string, unknown>;
@@ -125,6 +127,8 @@ export const saveApplicationInterviewTool: ToolDefinition = {
     location: { type: "string", required: false, description: "面试地点或线上会议方式（如 腾讯会议线上）" },
     notes: { type: "string", required: false, description: "面试备注、原始反馈或准备重点" },
     interviewId: { type: "number", required: false, description: "编辑已有某轮面试记录时的面试记录 ID" },
+    allowOutOfOrder: { type: "boolean", required: false, description: "用户已确认轮次时间与已有记录不一致时传 true；否则服务端会先返回 need_user_input 要求确认。" },
+    allowAfterOffer: { type: "boolean", required: false, description: "投递已是 offer 阶段、用户确认仍要新增面试轮次时传 true；否则服务端会先返回 need_user_input。" },
   },
   category: "action",
   handler,

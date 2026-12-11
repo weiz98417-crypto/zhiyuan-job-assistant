@@ -642,10 +642,11 @@ export function useAgentConversation() {
     setRunConnectionState("connected");
 
     const stopObserving = observeDurableAgentRun(runId, {
-      afterCursor: Math.max(
-        durableRunCursorsRef.current[runId] || 0,
-        notice.status === "waiting_user" ? notice.eventCursor || 0 : 0,
-      ),
+      // G-06：waiting_user 的 notice 可能已经是本轮结束后的 eventCursor；如果直接
+      // 从这里开始，会跳过“反馈 + 下一题”的 text 事件。优先从已处理游标续读，
+      // 让本轮的 text 先落进 UI；没有持久游标（首次加载）才用 notice 的游标。
+      afterCursor: durableRunCursorsRef.current[runId]
+        ?? (notice.status === "waiting_user" ? notice.eventCursor || 0 : 0),
       onConnectionState(state) {
         if (isCurrentObserver()) setRunConnectionState(state);
       },

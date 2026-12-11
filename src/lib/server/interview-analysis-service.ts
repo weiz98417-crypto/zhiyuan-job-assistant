@@ -21,6 +21,8 @@ import { canonicalResumeSectionsJson, stableResumeHash } from "@/lib/resume/docu
 import { COACH_MODES, type AnswerScore, type CoachMode, type InterviewQuestion } from "@/types";
 import { classifyInterviewMaterialReference, type InterviewRebindAction, type InterviewRebindResolution } from "@/lib/agent/interview-rebind-policy";
 import { INTRO_QUESTION, isDuplicateQuestion, isFollowUpLikeQuestion } from "@/lib/agent/interview/question-guard";
+import { countQuestionThemes, formatThemeCounts, pickFallbackQuestion, saturatedThemeFor, THEME_LABELS } from "@/lib/agent/interview/question-theme";
+import { buildAnswerFeedback } from "@/lib/agent/interview/feedback";
 
 /** Spec 26：评分器/题库的测试注入点（与生产默认实现同形）。 */
 export interface InterviewServiceOverrides {
@@ -1049,6 +1051,10 @@ async function generateSessionQuestion(
     ...session.answers.map((item) => item.question),
     ...session.questions.map((item) => item.text),
   ].filter(Boolean);
+  const themeCounts = countQuestionThemes(previousQuestions);
+  const themeHint = themeCounts.size
+    ? `本场已覆盖主题：${formatThemeCounts(themeCounts)}。同一主题最多 2 题，请优先选择一个未覆盖或未超限的主题。`
+    : "";
   const baseContext = [
     getPhasePrompt(session),
     formatInterviewConfiguration(session),
@@ -1056,7 +1062,12 @@ async function generateSessionQuestion(
     session.sourceBinding?.memoryContext ? `长期记忆：${session.sourceBinding.memoryContext}` : "",
     // G-01：主问题生成器不再拿上一答做上下文，避免把追问写进主问题槽位。
     "这是新主问题：不要追问、复述或延续上一题/上一答；请换一个与上一题不同的能力点。",
+    themeHint,
   ].filter(Boolean).join("\n\n");
+  const acceptable = (question: string) => Boolean(question)
+    && !isFollowUpLikeQuestion(question, previousQuestion)
+    && !isDuplicateQuestion(question, previousQuestions)
+    && !saturatedThemeFor(question, previousQuestions);
   const ask = async (extra?: string) => {
     const generated = await generateInterviewQuestionsForAgent(principal, {
       company: session.company,
@@ -1074,13 +1085,17 @@ async function generateSessionQuestion(
   };
   try {
     const first = await ask();
-    if (first && !isFollowUpLikeQuestion(first, previousQuestion) && !isDuplicateQuestion(first, previousQuestions)) return first;
-    const retry = await ask(`上一次生成「${first || "（空）"}」被判为上一题的追问或重复题，作废。请出一道与上一题不同的全新主问题，不要引用上一答。`);
-    if (retry && !isFollowUpLikeQuestion(retry, previousQuestion) && !isDuplicateQuestion(retry, previousQuestions)) return retry;
-    return fallbackSessionQuestion(session.phase);
+    if (acceptable(first)) return first;
+    const theme = first ? saturatedThemeFor(first, previousQuestions) : null;
+    const reason = theme
+      ? `「${THEME_LABELS[theme]}」主题已问过 2 次，不能再出同主题主问题`
+      : "上一题的追问或重复题";
+    const retry = await ask(`上一次生成「${first || "（空）"}」被判为${reason}，作废。请换一个未超限的主题，出一道全新的主问题，不要引用上一答。`);
+    if (acceptable(retry)) return retry;
+    return pickFallbackQuestion(session.phase, previousQuestions);
   } catch (error) {
     if (signal?.aborted) throw error;
-    return fallbackSessionQuestion(session.phase);
+    return pickFallbackQuestion(session.phase, previousQuestions);
   }
 }
 
@@ -1142,14 +1157,15 @@ async function scoreSessionAnswer(
       sessionId,
       family: familyForRole(session.role),
     }, { signal, deferTrendWriteback: true });
-    // Spec 26 复盘固定格式：三态判定/主要缺口/更好结构优先于泛泛建议
-    const rubric = result.score as AnswerScore & { review?: RubricScoredAnswer["review"] };
-    const reviewParts = rubric.review
-      ? [rubric.review.stateVerdict, rubric.review.mainGaps, rubric.review.betterStructure].filter(Boolean)
-      : [];
-    const feedback = reviewParts.length
-      ? reviewParts.join("；")
-      : result.score.suggestions.join("；") || "回答已记录，请继续保持结构化表达。";
+    // Spec 26 复盘固定格式：三态判定/主要缺口/更好结构优先于泛泛建议；
+    // G-04：review 为空时用 bands/evidence 生成确定性反馈，并在自然句边界收尾。
+    const rubric = result.score as AnswerScore & { review?: RubricScoredAnswer["review"]; bands?: Record<string, number>; evidence?: Record<string, string> };
+    const feedback = buildAnswerFeedback({
+      bands: rubric.bands,
+      evidence: rubric.evidence,
+      review: rubric.review,
+      suggestions: result.score.suggestions,
+    });
     // Spec 30 / WP1：rubric 细节随 score 透传，调用方持久化进 session.answers[].rubric
     const extended = rubric as unknown as { bands?: Record<string, number>; overallBand?: number; evidence?: Record<string, string>; states?: Record<string, string>; review?: RubricScoredAnswer["review"] };
     const rubricData = extended.bands
@@ -1423,13 +1439,6 @@ function categoriesForPhase(phase: InterviewPhase): InterviewQuestion["category"
   return ["technical"];
 }
 
-function fallbackSessionQuestion(phase: InterviewPhase): string {
-  if (phase === "intro") return "请用 1-2 分钟介绍一下你自己，并说明你和这个岗位最相关的一段经历。";
-  if (phase === "behavioral") return "请介绍一次你推动跨团队协作并解决分歧的经历。";
-  if (phase === "reverse") return "你最希望向面试官了解这个岗位或团队的哪一点？";
-  return "请选择一个最相关的项目，说明你的判断、行动和可量化结果。";
-}
-
 function sessionCoachMode(session: DurableInterviewSession): CoachMode {
   if (session.mode && session.mode in COACH_MODES) return session.mode as CoachMode;
   return session.phase === "behavioral" ? "behavioral" : "structured-sme";
@@ -1464,17 +1473,66 @@ function formatSessionBinding(session: DurableInterviewSession): string {
   ].filter(Boolean).join("\n");
 }
 
-function buildInterviewSummary(session: DurableInterviewSession): string {
-  const scored = session.answers.flatMap((answer) => answer.rubric && Number.isFinite(answer.rubric.overallBand) ? [answer.rubric.overallBand] : []);
-  const average = scored.length
-    ? (scored.reduce((total, band) => total + band, 0) / scored.length).toFixed(1)
-    : "暂缺";
-  const suggestions = session.answers.map((answer) => answer.feedback).filter(Boolean).slice(-3);
+/**
+ * G-05：终场复盘从 `answers[].rubric` 全量聚合，而不是拼接最近 3 条反馈。
+ * 输出四象限（准备充分/没准备 × 答得好/答得弱）、维度均分、主要缺口和练习计划。
+ */
+export function buildInterviewSummary(session: DurableInterviewSession): string {
+  const answers = session.answers;
+  const scored = answers.filter((answer) => answer.rubric && Number.isFinite(answer.rubric.overallBand));
+  if (scored.length === 0) {
+    return `模拟面试完成，共记录 ${answers.length} 道回答；评分服务暂不可用或回答缺少可引用证据，回答均已保存，可稍后复盘。`;
+  }
+  const average = (scored.reduce((total, answer) => total + answer.rubric!.overallBand, 0) / scored.length).toFixed(1);
+  const quadrants = { readyGood: 0, readyWeak: 0, unreadyGood: 0, unreadyWeak: 0 };
+  const unscored = answers.length - scored.length;
+  for (const answer of scored) {
+    const states = Object.values(answer.rubric!.states || {});
+    const unprepared = states.some((state) => state === "not_on_resume" || state === "does_not_know");
+    const good = answer.rubric!.overallBand >= 3;
+    if (unprepared) quadrants[good ? "unreadyGood" : "unreadyWeak"] += 1;
+    else quadrants[good ? "readyGood" : "readyWeak"] += 1;
+  }
+  const dimensionLabels: Record<string, string> = { structure: "结构", specificity: "具体性", highlight: "亮点", timing: "时间控制" };
+  const dimensionAverages = Object.entries(dimensionLabels).map(([key, label]) => {
+    const values = scored.flatMap((answer) => Number.isFinite(answer.rubric!.bands?.[key]) ? [answer.rubric!.bands[key]] : []);
+    return { key, label, average: values.length ? values.reduce((total, value) => total + value, 0) / values.length : null };
+  }).filter((entry) => entry.average !== null) as Array<{ key: string; label: string; average: number }>;
+  const weakestDimensions = [...dimensionAverages].sort((a, b) => a.average - b.average).slice(0, 2);
+  const lowest = [...scored]
+    .filter((answer) => answer.rubric)
+    .sort((a, b) => a.rubric!.overallBand - b.rubric!.overallBand)
+    .slice(0, 3);
+  // 在自然分句边界截断，避免把句尾切成“缺少可验…”这类残句。
+  const shorten = (value: unknown, maxLength: number): string => {
+    const text = String(value || "").replace(/\s+/g, " ").trim();
+    if (text.length <= maxLength) return text;
+    const cut = text.slice(0, maxLength);
+    const boundary = Math.max(cut.lastIndexOf("；"), cut.lastIndexOf("。"), cut.lastIndexOf("，"), cut.lastIndexOf(","));
+    return `${(boundary > maxLength * 0.4 ? cut.slice(0, boundary) : cut).trim()}…`;
+  };
+  const firstClauses = (value: unknown, count: number): string => String(value || "")
+    .split("；")
+    .map((clause) => clause.trim())
+    .filter(Boolean)
+    .slice(0, count)
+    .join("；");
+  const gaps = [...new Set(lowest.map((answer) => firstClauses(answer.rubric?.review?.mainGaps, 1)).filter(Boolean))]
+    .slice(0, 3)
+    .map((value) => shorten(value, 90));
+  const practice = [...new Set(lowest.map((answer) => firstClauses(answer.rubric?.review?.betterStructure, 2)).filter(Boolean))]
+    .slice(0, 2)
+    .map((value) => shorten(value, 140));
   return [
-    `模拟面试完成，共记录 ${session.answers.length} 道回答。`,
-    `可用评分平均分：${average}${average === "暂缺" ? "" : "/4"}。`,
-    suggestions.length ? `重点改进：${suggestions.join("；")}` : "评分服务暂不可用，回答均已保存，可稍后复盘。",
-  ].join("\n");
+    `模拟面试完成，共记录 ${answers.length} 道回答；可评分 ${scored.length} 道，平均 ${average}/4。`,
+    `四象限：准备充分且答得好 ${quadrants.readyGood}；准备充分但答得弱 ${quadrants.readyWeak}；没准备但答得好 ${quadrants.unreadyGood}；没准备且答得弱 ${quadrants.unreadyWeak}。`,
+    dimensionAverages.length
+      ? `维度均分：${dimensionAverages.map((entry) => `${entry.label} ${entry.average.toFixed(1)}`).join("、")}。${weakestDimensions.length ? `优先补 ${weakestDimensions.map((entry) => entry.label).join("、")}。` : ""}`
+      : "",
+    gaps.length ? `主要缺口：${gaps.join("；")}` : "",
+    practice.length ? `练习计划：${practice.join("；")}` : "",
+    unscored > 0 ? `另有 ${unscored} 道回答未评分，已在原题保留，不计入平均分。` : "",
+  ].filter(Boolean).join("\n");
 }
 
 function normalizeQuestion(value: unknown): InterviewQuestion[] {

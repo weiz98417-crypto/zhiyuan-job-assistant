@@ -237,6 +237,31 @@ describe("FIX-19 application entities", () => {
     const edited = await call("PATCH", { action: "save_interview", id: app.data.id, interviewId: first.entity.id, round: 2, scheduledAt: "2030-11-04T07:30:00Z", notes: "只保留这条" });
     expect(edited.entity.notes).toBe("只保留这条");
   });
+  it("rejects out-of-order round times unless explicitly allowed (F2-03)", async () => {
+    const app = await call("POST", { company: "Round order", role: "PM", status: "interview" });
+    const first = await call("PATCH", { action: "save_interview", id: app.data.id, round: 1, scheduledAt: "2030-11-05T07:30:00Z" });
+    expect(first.success, first.error).toBe(true);
+
+    const conflict = await call("PATCH", { action: "save_interview", id: app.data.id, round: 2, scheduledAt: "2030-11-04T07:30:00Z" });
+    expect(conflict.status).toBe(409);
+    expect(conflict.error).toContain("轮次时间与已有记录冲突");
+    expect((await fixture.database.query("SELECT count(*)::int AS n FROM application_interviews WHERE user_id=$1 AND application_id=$2", [owner, app.data.id])).rows[0].n).toBe(1);
+
+    const allowed = await call("PATCH", { action: "save_interview", id: app.data.id, round: 2, scheduledAt: "2030-11-04T07:30:00Z", allowOutOfOrder: true });
+    expect(allowed.success, allowed.error).toBe(true);
+    expect(allowed.data.interviews).toHaveLength(2);
+  });
+  it("asks before adding a new round to an offer-stage application (F2-04)", async () => {
+    const app = await call("POST", { company: "Offer round", role: "PM", status: "offer" });
+    const blocked = await call("PATCH", { action: "save_interview", id: app.data.id, round: 1, scheduledAt: "2030-11-05T07:30:00Z" });
+    expect(blocked.status).toBe(409);
+    expect(blocked.error).toContain("offer 阶段");
+    expect((await fixture.database.query("SELECT count(*)::int AS n FROM application_interviews WHERE user_id=$1 AND application_id=$2", [owner, app.data.id])).rows[0].n).toBe(0);
+
+    const allowed = await call("PATCH", { action: "save_interview", id: app.data.id, round: 1, scheduledAt: "2030-11-05T07:30:00Z", allowAfterOffer: true });
+    expect(allowed.success, allowed.error).toBe(true);
+    expect(allowed.data.interviews).toHaveLength(1);
+  });
   it("persists one comparison member, binds only the owned target Offer and leaves missing terms unknown", async () => {
     const offered = await call("POST", { company: "Compare ready", role: "PM", status: "offer" });
     const missing = await call("POST", { company: "Compare missing", role: "PM", status: "offer" });

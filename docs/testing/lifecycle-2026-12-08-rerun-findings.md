@@ -781,3 +781,58 @@ F2/G2 的核心能力（轮次事件、提醒、进展查询、HR 草稿、状�
 - F2 的写入轮仍出现同一工具调用两次（91 字与 257 字两次 save_interview），最终答复退化为“已执行 5 次工具调用”的汇总；数据最终正确（旧反馈保留、无重复），但这是与 N-40 同类的“模型重复调用”问题，后续可对 `save_application_interview` 加成功回执后的循环终止或更强的单次写入约束。
 - 首轮 F2 复测发生在 contact/location 保留修复之前，#18 第 1 轮的联系人/地点被空值覆盖；代码已修，测试账号的这条历史值未回填。
 - 本轮只重建了 worker 做浏览器验证；Web 端的 `next build` 产物尚未包含最新 `application-entity-service`（Tracker PATCH 直连路径），提交前需完整构建一次。
+
+## 22. P1 修复（2026-12-10）
+
+### 22.1 修复
+
+| 问题 | 修复 | 回归 |
+|---|---|---|
+| G-03 同一主题连问 | 新增 `interview/question-theme.ts`：每道主问题归一个主主题（口径/复盘/SQL/BI/报表/跨团队/交付压力/动机/自我介绍/其他），同场同主题最多 2 题；生成时把已覆盖主题写进上下文，超限/重复/追问式题目重试一次，仍不合格用“未被超限主题”的兜底题 | `interview-question-theme` 3/3 |
+| G-05 复盘是拼接 | `buildInterviewSummary` 改为从 `answers[].rubric` 全量聚合：四象限（准备充分/没准备 × 答得好/答得弱）、维度均分与优先补强项、最低分答案的主要缺口（按自然分句截断）、练习计划、未评分数量；无评分时保留诚实兜底 | `interview-summary` 2/2 |
+| F2-03 轮次日期倒挂 | `save_interview` 写入前校验同申请轮次时间单调；冲突返回 409 + `need_user_input`，用户确认后带 `allowOutOfOrder=true` 重试；不再“先写后问” | `fix19-application-entities` 18/18 |
+
+### 22.2 验证
+
+- `tsc --noEmit` 通过；`npm run build:production` 通过。
+- 单测：`interview-question-theme` 3、`interview-summary` 2、`interview-question-guard` 4、`lifecycle-command-priority` 17。
+- DB：`fix19-application-entities` 18（含 F2-03 用例）、`application-pipeline-workflow` 21。
+- 浏览器（会话 357，3 道已评分回答）：
+  - 首题自我介绍；回答后正常评分并出下一主问题（口径 → 双11复盘），没有再次出现同一主题连问；
+  - 终场复盘输出“共记录 3 道回答；可评分 3 道，平均 2.7/4；四象限：准备充分且答得好 2；准备充分但答得弱 1；…；维度均分：结构 2.7、具体性 2.7、亮点 3.0、时间控制 2.7；优先补 结构、具体性；主要缺口：…；练习计划：…”，不再是最近 3 条反馈的拼接。
+- 浏览器（会话 358，1 道未评分回答）：终场复盘走“评分服务暂不可用/缺少可引用证据”的诚实兜底，没有编造分数。
+
+### 22.3 新观察（未修）
+
+| 编号 | 现象 | 证据 | 判断 |
+|---|---|---|---|
+| G-06 | 面试评分后的“反馈 + 下一题”在 live UI 里可能不出现，刷新后才显示 | 会话 357：回答自我介绍后，Run 事件 66 已有完整 text、session 已推进到 `q_tech_0_2`，但 DOM 只到上一题；`driver state` 仍缺，`refresh` 后完整出现 | 运行事件投影/客户端刷新竞态；数据层已正确落库，属展示层问题 |
+| G-04 续 | 单题反馈仍可能截断/空泛 | 第 8 题反馈截断（见 18.2）；本轮未改单题反馈投影 | P2 |
+
+### 22.4 剩余
+
+- P2：G-04 单题反馈从 bands/evidence 生成并做完整性校验；F2-04 状态×轮次写入前联合提示；F2-05 合并时迁移提醒；H-01 比较方向结构化；F2 写回重复调用同一工具、答复退化为工具次数汇总。
+- G-06 live 投影竞态需要单独定位客户端刷新/事件回放。
+
+## 23. P2 修复（2026-12-10）
+
+### 23.1 修复
+
+| 问题 | 修复 | 验证 |
+|---|---|---|
+| G-06 live 投影竞态 | 客户端 observer 不再用 `Math.max(已处理游标, waiting_user notice.eventCursor)` 作为起点；优先从已处理游标续读，让本轮 `text` 事件先落 UI，只有首次加载且无游标时才用 notice 游标 | 浏览器会话 359：回答自我介绍后，“反馈/下一题”实时出现；刷新后仍只有一条，没有重复气泡 |
+| G-04 单题反馈空泛/截断 | 新增 `interview/feedback.ts`：有 review 用 review（裁剪掉被截断的尾句、在自然句边界收尾）；review 为空时用必填的 `bands/evidence/suggestions` 生成确定性反馈，不再退回“回答已记录，请继续保持结构化表达” | `interview-feedback` 3/3 |
+| F2-04 offer 状态下新增轮次 | `save_interview` 在 offer 阶段新增轮次前返回 409 + `need_user_input`；用户确认后带 `allowAfterOffer=true` 重试 | `fix19-application-entities` 20/20；`application-pipeline-workflow` 21/21 |
+
+### 23.2 验证
+
+- `tsc --noEmit` 通过；`npm run build:production` 通过（`build-p2.log`）。
+- 单测/DB：`interview-feedback` 3、`interview-summary` 2、`interview-question-theme` 3、`lifecycle-command-priority` 17、`fix19-application-entities` 20、`application-pipeline-workflow` 21。
+- 浏览器：G-06 已验证实时投影与刷新不重复；G-04 的确定性反馈由单测覆盖，待下一次完整 G 复跑作文本证据；F2-04 由 DB 用例覆盖。
+
+### 23.3 仍未修
+
+- **F2-05 合并迁移提醒**：系统没有 application merge 一等操作；把重复记录标 discarded 时，pending 提醒不会迁移到主记录。需要先定 merge 语义（迁移 interviews/reminders/events、保留原备注）。
+- **H-01 比较方向措辞**：比较数值由工具给出，但“加分/减分”由模型自由文本写；需要一个结构化 polarity 或生成后方向校验。
+- **F2 写回重复工具调用**：模型在同一轮两次调用 `save_application_interview`，最终答复退化为工具次数汇总；数据正确，但需要单次写入/成功回执终止策略。
+- 5 个既有红测（见 17.3）仍未处理。

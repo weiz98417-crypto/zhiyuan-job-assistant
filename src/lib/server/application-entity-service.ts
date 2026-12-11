@@ -57,6 +57,38 @@ export async function mutateApplicationEntity(userId: string, body: Record<strin
       const app = await lockApplication(client, userId, id);
       const prior = (await client.query(`SELECT * FROM application_interviews WHERE user_id=$1 AND application_id=$2 AND ${interviewId ? "id=$3" : "round=$3"}`, [userId, id, interviewId || round])).rows[0];
       if (interviewId && !prior) throw new ApplicationInputError("面试记录不存在", 404);
+      // F2-04：offer 阶段再新增轮次会与“已接受 offer”冲突；先让用户确认。
+      if (!interviewId && app.status === "offer" && body.allowAfterOffer !== true) {
+        const maxRound = Number((await client.query(
+          "SELECT COALESCE(MAX(round),0) AS max_round FROM application_interviews WHERE user_id=$1 AND application_id=$2",
+          [userId, id],
+        )).rows[0]?.max_round || 0);
+        if (round > maxRound) {
+          throw new ApplicationInputError(
+            "该投递已是 offer 阶段，再新增面试轮次会与已接受 offer 冲突。请确认是否重走流程；确认后带 allowAfterOffer=true 重试。",
+            409,
+          );
+        }
+      }
+      // F2-03：轮次时间必须与已有轮次单调一致；冲突时先让用户确认，而不是先写后问。
+      if (body.allowOutOfOrder !== true) {
+        const others = (await client.query(
+          "SELECT round, scheduled_at FROM application_interviews WHERE user_id=$1 AND application_id=$2 AND id<>$3",
+          [userId, id, prior?.id ?? -1],
+        )).rows as Array<{ round: number; scheduled_at: string }>;
+        const currentMs = new Date(scheduledAt).getTime();
+        const conflicts = others.filter((row) => {
+          const otherMs = new Date(row.scheduled_at).getTime();
+          return Number(row.round) < round ? otherMs > currentMs : Number(row.round) > round ? otherMs < currentMs : false;
+        });
+        if (conflicts.length > 0) {
+          const detail = conflicts.map((row) => `第${row.round}轮 ${new Date(row.scheduled_at).toISOString()}`).join("；");
+          throw new ApplicationInputError(
+            `轮次时间与已有记录冲突：${detail}。请确认时间或轮次；确认无误后带 allowOutOfOrder=true 重试。`,
+            409,
+          );
+        }
+      }
       // F2-02：同一轮再次记录反馈时追加备注，不覆盖旧反馈；只有显式传 interviewId
       // （编辑既有记录）才允许覆盖 notes。空备注也不会抹掉已有备注。
       const normalizeNote = (value: unknown) => String(value || "").replace(/\s+/g, " ").trim();
