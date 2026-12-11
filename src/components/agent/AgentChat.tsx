@@ -159,7 +159,12 @@ function AgentChatSession({
   /* ── 附件 ── */
   const addFiles = useCallback((files: File[]) => {
     fileQueue.current = fileQueue.current.then(async () => {
-      if (!activeRef.current || isRunning || sending.current) return;
+      if (!activeRef.current) return;
+      if (isRunning || sending.current) {
+        // 之前这里静默丢弃：用户以为图已经加上，实际没有。
+        setFileFeedback(["任务进行中，附件未添加；请等这轮回复结束后再上传。"]);
+        return;
+      }
       try { assertBrowserOwner(owner); } catch { return; }
       setFilesLoading(true);
       const feedback: string[] = [];
@@ -232,7 +237,11 @@ function AgentChatSession({
   });
 
   async function submitMessage(content: string, images: string[] = []): Promise<void> {
-      if (sending.current || filesLoading || isRunning || !conversationReady || !draftLoaded) return;
+      if (sending.current || isRunning || !conversationReady || !draftLoaded) return;
+      // 附件是异步读成 base64 的；如果用户刚选完图就按发送，等队列落完再取附件，
+      // 否则会把“两张只发了第一张”发出去（演示时踩过）。无附件时该 promise 已 resolve。
+      try { await fileQueue.current; } catch { /* 失败的附件已在反馈里说明 */ }
+      if (!activeRef.current) return;
       assertBrowserOwner(owner);
       // adapter 经 useExternalStoreRuntime 的 setAdapter effect 与最新渲染保持同步,
       // 闭包读到的 draft 即当次提交可见的附件。

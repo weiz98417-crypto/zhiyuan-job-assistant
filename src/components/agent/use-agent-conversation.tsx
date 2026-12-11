@@ -1386,16 +1386,28 @@ export function useAgentConversation() {
         return;
       }
 
+      // 本地 notice 可能滞后（run 在服务端已结束）。先确认一次，避免把新消息提交进
+      // 已经终止的 run：那样会失败并留下“只有图片气泡、没有真正识别”的假象。
+      let activeNoticeForSubmit = activeRunNotice;
+      if (activeNoticeForSubmit?.conversationId === sessionId
+        && NON_TERMINAL_DURABLE_RUN_STATUSES.has(activeNoticeForSubmit.status)) {
+        const fresh = await getDurableAgentRunClient(activeNoticeForSubmit.id).catch(() => null);
+        if (fresh) {
+          activeNoticeForSubmit = NON_TERMINAL_DURABLE_RUN_STATUSES.has(fresh.status) ? activeNoticeFromRun(fresh) : null;
+          setActiveRunNotice(activeNoticeFromRun(fresh));
+        }
+      }
+
       if (
-        activeRunNotice?.conversationId === sessionId
-        && NON_TERMINAL_DURABLE_RUN_STATUSES.has(activeRunNotice.status)
-        && activeRunNotice.status !== "paused"
+        activeNoticeForSubmit?.conversationId === sessionId
+        && NON_TERMINAL_DURABLE_RUN_STATUSES.has(activeNoticeForSubmit.status)
+        && activeNoticeForSubmit.status !== "paused"
         && !confirmedTaskSwitchForSubmit
       ) {
-        const pendingInput = matchingPendingInput?.runId === activeRunNotice.id
+        const pendingInput = matchingPendingInput?.runId === activeNoticeForSubmit.id
           ? matchingPendingInput
           : {
-              runId: activeRunNotice.id,
+              runId: activeNoticeForSubmit.id,
               originalContent,
               originalImages: [...(images || [])],
               submittedContent: content,
@@ -1403,7 +1415,7 @@ export function useAgentConversation() {
             };
         pendingRunInputRef.current = pendingInput;
         try {
-          const submitted = await submitDurableAgentRunInputClient(activeRunNotice.id, {
+          const submitted = await submitDurableAgentRunInputClient(activeNoticeForSubmit.id, {
             requestId: pendingInput.requestId,
             input: {
               content: pendingInput.submittedContent,
@@ -1432,13 +1444,13 @@ export function useAgentConversation() {
         return;
       }
 
-      if (activeRunNotice?.conversationId === sessionId && confirmedTaskSwitchForSubmit) {
+      if (activeNoticeForSubmit?.conversationId === sessionId && confirmedTaskSwitchForSubmit) {
         // A confirmed guided-task switch is an exit from the previous flow. Clear
         // its server state first; otherwise the next turn asks for confirmation
         // again even though this one was accepted (F-16).
         await abandonGuidedSessionClient(sessionId);
         try {
-          const paused = await requestDurableAgentRunPauseClient(activeRunNotice.id, createBrowserRequestId());
+          const paused = await requestDurableAgentRunPauseClient(activeNoticeForSubmit.id, createBrowserRequestId());
           if (!isCurrentTurn()) return;
           if (!paused) throw new Error("当前任务暂停状态未确认");
           setActiveRunNotice(activeNoticeFromRun(paused));
