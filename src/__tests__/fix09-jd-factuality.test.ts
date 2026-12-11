@@ -96,4 +96,11 @@ describe("FIX-09 JD evaluation evidence boundary", () => {
     expect(report.scores.d).toBe(0);
     expect(report.overallScore).toBe(4);
   });
+
+  it("allows an advisory line that explicitly says the candidate did NOT lead", async () => {
+    const report = await evaluateJobDescription({ jdText, cvText }, {
+      completion: { complete: async () => response({ f: "4. 产品全流程 → 如实说明非产品全流程主导。" }) },
+    });
+    expect(report.blocks.f).toContain("非产品全流程主导");
+  });
 });

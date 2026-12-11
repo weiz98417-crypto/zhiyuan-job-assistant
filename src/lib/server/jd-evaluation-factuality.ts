@@ -149,7 +149,8 @@ export function findJDEvaluationContradictions(report: EvidenceCheckedReport, cv
  * 注意只剥离紧邻否定，保留“不是协助而是独立主导”这类真实主张。
  */
 function deniesLeadership(clause: string): boolean {
-  const trimmed = clause.trim();
+  // 去掉“4.”“-”“•”等列表前缀，避免否定/建议规则只看句首而漏判。
+  const trimmed = clause.trim().replace(/^\s*(?:\d{1,2}\s*[.、)）]|[-*•])\s*/, "");
   // 明确的否定/禁止不是主张（N-31）：
   // “不包装为主导”“避免说成主导”都属于如实说明边界。
   if (/^(?:不要|别|勿|不包装|不写成|不称|不夸大|避免|不得|不应|不能)/.test(trimmed)) return true;
@@ -159,7 +160,9 @@ function deniesLeadership(clause: string): boolean {
     return !/(?:改写|包装|写成|说成|变成|当成|标成|称为).{0,12}(?:主导|独立负责)/.test(trimmed);
   }
   const stripped = trimmed.replace(
-    /(?:非|不是|并非|没有|没|未|不曾|不能算|不算|谈不上)(?:本人|你|候选人)?的?(?:独立)?(?:主导|独立负责|负责)/g,
+    // “非产品全流程主导”“不是本人独立负责”这类否定，允许否定词与“主导/负责”
+    // 之间夹着修饰语；只跨越同一分句，避免把“未主导 A，后来主导 B”整段抹掉。
+    /(?:非|不是|并非|没有|没|未|不曾|不能算|不算|谈不上)(?:本人|你|候选人)?的?[^，。；,;：]{0,12}?(?:独立的?)?(?:主导|独立负责|负责)/g,
     "",
   );
   return !/主导|独立负责/.test(stripped);
