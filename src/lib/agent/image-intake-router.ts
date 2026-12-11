@@ -1,4 +1,12 @@
 import type { ImageDocumentType, ImageIntakeResult } from "@/lib/agent/image-intake";
+import {
+  detectJdImageGrouping,
+  detectJdTruncation,
+  differentJdQuestion,
+  jdCompletenessQuestion,
+  userInsistsIncompleteEvaluation,
+  type JdImageGroup,
+} from "@/lib/agent/jd-image-completeness";
 
 export type ImageIntakeRoute =
   | "evaluate_jd"
@@ -18,6 +26,13 @@ export interface ImageIntakeRoutingDecision {
   matchedIntent: ImageDocumentType | "general" | "unknown";
   clarificationQuestion?: string;
   retryHint?: string;
+  /** 截断与多图同岗分析；仅 JD 图片路由填充。 */
+  jdAnalysis?: {
+    truncated: boolean;
+    missingSections: string[];
+    sameJd: boolean | null;
+    groups: JdImageGroup[];
+  };
 }
 
 const JD_INTENT_RE = /(?:\bjd\b|job description|职位|岗位|招聘|任职要求|职责|评估.*jd|分析.*jd)/i;
@@ -265,14 +280,51 @@ export function routeImageIntake(
     }
 
     if (documentType === "jd" && (matchedIntent === "jd" || matchedIntent === "general")) {
+      // 先判断多张截图是否同一岗位，再判断 JD 是否完整；两者都决定能不能直接评估。
+      const grouping = detectJdImageGrouping(intake?.perImage);
+      const truncation = detectJdTruncation(extractedText);
+      const jdAnalysis = {
+        truncated: truncation.truncated,
+        missingSections: truncation.missingSections,
+        sameJd: grouping.sameJd,
+        groups: grouping.groups,
+      };
+      if (grouping.sameJd === false) {
+        return {
+          route: "clarify_intent",
+          reason: `多张 JD 截图不是同一岗位：${grouping.reason}`,
+          clarificationQuestion: differentJdQuestion(grouping),
+          retryHint: "也可以一次只传一个岗位的截图，避免把两个岗位合并评估。",
+          documentType,
+          confidence,
+          quality,
+          matchedIntent,
+          jdAnalysis,
+        };
+      }
+      const insisted = userInsistsIncompleteEvaluation(userText);
+      if (truncation.truncated && !insisted) {
+        return {
+          route: "clarify_intent",
+          reason: `JD 截图不完整：${truncation.reasons.join("；")}`,
+          clarificationQuestion: jdCompletenessQuestion(truncation),
+          retryHint: "补发剩余截图或粘贴缺的文字即可；如果坚持现在评估，回“按现有内容评估”。",
+          documentType,
+          confidence,
+          quality,
+          matchedIntent,
+          jdAnalysis,
+        };
+      }
       return {
         route: "evaluate_jd",
-        reason: `JD 文本意图与 JD 图片一致，进入评估流程${partialReason}`,
+        reason: `${insisted ? "用户明确要求按现有内容评估" : "JD 文本意图与 JD 图片一致"}${partialReason}`,
         retryHint: partialTimeoutHint,
         documentType,
         confidence,
         quality,
         matchedIntent,
+        jdAnalysis,
       };
     }
 

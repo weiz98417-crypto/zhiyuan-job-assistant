@@ -265,6 +265,8 @@ export async function* orchestrateGen(
           fencingToken: ctx.fencingToken,
           taskContract: ctx.taskContract || undefined,
           contextReadScope: ctx.contextReadScope,
+          // F2-08/JD 完整性：本轮用户原话由编排层直接给出，工具用它做确定性判定。
+          latestUserInput: content,
         }
       : undefined,
     onModelUsage: ctx.runId

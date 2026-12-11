@@ -7,6 +7,7 @@ import {
   runDurableJDEvaluation,
 } from "@/lib/server/durable-jd-evaluation";
 import { markScanJobsEvaluatedForJdForUser } from "@/lib/scan-data";
+import { detectJdTruncation, jdCompletenessQuestion, userInsistsIncompleteEvaluation } from "@/lib/agent/jd-image-completeness";
 
 interface EvalJDFullParams {
   jd_text?: string;
@@ -19,6 +20,7 @@ interface EvalJDFullParams {
   allow_web_search?: boolean;
   language?: "zh" | "en";
   jd_id?: number;
+  allow_incomplete?: boolean;
 }
 
 function apiPath(path: string): string {
@@ -134,6 +136,9 @@ async function legacyHandler(params: Record<string, unknown>): Promise<ToolResul
     jdText = await getLatestJDText();
   }
 
+  const incompleteBlock = incompleteEvaluationBlocked(jdText, (params as EvalJDFullParams).allow_incomplete);
+  if (incompleteBlock) return incompleteBlock;
+
   if (!jdText.trim() && !jd_url && imagesForStream.length === 0) {
     return {
       success: false,
@@ -192,12 +197,29 @@ async function legacyHandler(params: Record<string, unknown>): Promise<ToolResul
   };
 }
 
+function incompleteEvaluationBlocked(jdText: string, allowIncomplete: boolean | undefined): ToolResult | null {
+  if (allowIncomplete) return null;
+  const truncation = detectJdTruncation(jdText);
+  if (!truncation.truncated) return null;
+  return {
+    success: false,
+    data: { jdIncomplete: true, missingSections: truncation.missingSections },
+    error: `JD 内容不完整：${truncation.reasons.join("；")}`,
+    errorCategory: "need_user_input",
+    llmSummary: `${jdCompletenessQuestion(truncation)} 只有用户明确回复“按现有内容评估”后，才能带 allow_incomplete=true 重新调用。`,
+  };
+}
+
 async function handler(
   params: Record<string, unknown>,
   context?: ToolExecutionContext,
 ): Promise<ToolResult> {
   if (!context) return legacyHandler(params);
   const input = params as EvalJDFullParams;
+  // 用户本轮原话明确要求“按现有内容评估”时，服务端直接放行，不依赖模型传 flag。
+  const insists = userInsistsIncompleteEvaluation(context.latestUserInput || "");
+  const blocked = incompleteEvaluationBlocked(input.jd_text || "", input.allow_incomplete || insists);
+  if (blocked) return blocked;
   try {
     const result = await runDurableJDEvaluation(context.principal, {
       jdText: input.jd_text || "",
@@ -299,6 +321,7 @@ export const evaluateJDFull: ToolDefinition = {
     cv_version: { type: "string", required: false, description: "用户指定的本人简历版本，如 v1；服务端按当前账号读取原始段落，不使用模型改写的简历文本替代。未指定时读取当前版本。" },
     match_resume: { type: "boolean", required: false, description: "是否匹配用户简历。用户明确说不要匹配简历时传 false；此参数由服务端任务契约强制覆盖。" },
     target_company: { type: "string", required: false, description: "用户在对话中补充的目标公司名。即使 JD 正文没有公司名，也要传入，例如'字节跳动'。" },
+    allow_incomplete: { type: "boolean", required: false, description: "仅当用户明确要求“按现有内容评估”时可传 true；否则截断的 JD 会先要求补全。" },
     jd_id: { type: "number", required: false, description: "来源 JD 库 ID。由已保存 JD 的评估 handoff 传入，用于把关联岗位卡从 evaluating 回写为 evaluated。" },
     images: { type: "array", required: false, description: "JD 截图 base64 数组" },
     allow_web_search: { type: "boolean", required: false, description: "是否允许评估流程联网查薪资/公开信息。默认 false；只有用户明确要求联网查询时才设 true。" },

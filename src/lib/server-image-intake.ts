@@ -534,6 +534,10 @@ export async function inspectDocumentImages(
       extractedTextLength: result.extractedText.length,
       reason: result.reason,
       candidate: result.candidateLabel,
+      company: String(result.structured?.company || result.structured?.target_company || "").trim(),
+      role: String(result.structured?.role || "").trim(),
+      textHead: result.extractedText.slice(0, 240),
+      textTail: result.extractedText.slice(-240),
     });
   }
 

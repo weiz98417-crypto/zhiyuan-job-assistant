@@ -217,7 +217,7 @@ describe("agent task routing", () => {
       documentType: "jd",
       confidence: 0.92,
       quality: "clear",
-      extractedText: "数据产品经理岗位职责：负责数据产品规划、需求分析、数据看板、BI 指标体系和跨团队协作。",
+      extractedText: "数据产品经理 岗位职责：负责数据产品规划、需求分析、数据看板、BI 指标体系和跨团队协作。 任职要求：1、3 年以上数据产品经验；2、熟练 SQL 与 BI 工具。"
     };
 
     const decision = routeAgentTask({

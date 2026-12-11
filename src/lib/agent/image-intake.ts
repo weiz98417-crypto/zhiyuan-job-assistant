@@ -22,6 +22,10 @@ export interface ImageIntakeResult {
     extractedTextLength: number;
     reason?: string;
     candidate?: string;
+    company?: string;
+    role?: string;
+    textHead?: string;
+    textTail?: string;
   }>;
 }
 
@@ -169,6 +173,9 @@ export function buildImageIntakeToolCall(
     const params: Record<string, unknown> = {};
     if (extractedText.length >= 40) params.jd_text = extractedText;
     else if (imageList.length > 0) params.images = imageList;
+    // 用户明确确认“按现有内容评估”时，工具需要知道可以不完整评估。
+    const decision = routeImageIntake(userText, intake);
+    if (decision.route === "evaluate_jd" && decision.jdAnalysis?.truncated) params.allow_incomplete = true;
 
     copyIfPresent(params, structured, "company", "target_company");
     copyIfPresent(params, structured, "target_company");
