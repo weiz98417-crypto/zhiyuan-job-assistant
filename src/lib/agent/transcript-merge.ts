@@ -67,7 +67,16 @@ function sameConversationTurn(left: MergeableMessage, right: MergeableMessage): 
   const rightImages = right.images || [];
   const sameImages = leftImages.length === rightImages.length
     && leftImages.every((image, index) => image === rightImages[index]);
-  if (left.content && left.content === right.content) return sameImages;
+  if (left.content && left.content === right.content) {
+    if (sameImages) return true;
+    // 乐观层保存的是本地原图，服务端 transcript 可能不存图片或重新编码；
+    // 同内容、同时间窗的用户消息按条数与内容对账，避免同一请求显示两遍。
+    if (left.role === "user") {
+      if (leftImages.length === 0 || rightImages.length === 0) return true;
+      return leftImages.length === rightImages.length;
+    }
+    return false;
+  }
   if (left.role === "assistant") {
     // A live stream item (`run:<id>:assistant`) is superseded by the durable
     // transcript item even when the stream stopped at a partial prefix.

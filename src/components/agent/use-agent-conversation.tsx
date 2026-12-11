@@ -1182,6 +1182,26 @@ export function useAgentConversation() {
       if (activeRunNotice?.conversationId === sessionId && activeRunNotice.status === "blocked") {
         throw new Error("当前任务有未确认的操作，需要先选择“重试对账”或“放弃并继续”。");
       }
+      // 同一条请求在上一条还在处理中时被重复提交（双击/回车重复），直接忽略，
+      // 避免会话里并排出现两条一模一样的用户消息。
+      const lastUserMessage = [...messages].reverse().find((message) => message.role === "user");
+      const lastUserImages = lastUserMessage?.images || [];
+      const activeForSession = activeRunNotice?.conversationId === sessionId
+        && NON_TERMINAL_DURABLE_RUN_STATUSES.has(activeRunNotice.status)
+        && activeRunNotice.status !== "paused";
+      const duplicateWhileActive = Boolean(activeForSession && lastUserMessage
+        && lastUserMessage.content === content
+        && lastUserImages.length === (images || []).length
+        && lastUserImages.every((image, index) => image === images?.[index]));
+      if (duplicateWhileActive) {
+        setMessages((current) => [...current, {
+          role: "assistant",
+          itemId: `status:${createBrowserRequestId()}`,
+          content: "上一条相同消息还在处理中，这次重复发送已忽略；等这轮回复结束后再发即可。",
+          timestamp: new Date().toISOString(),
+        }]);
+        return;
+      }
       const hideUserMessage = options?.hideUserMessage === true;
       const explicitForcedAgentId = options?.forcedAgentId;
       const requestImages = [...(images || [])];
@@ -1402,8 +1422,11 @@ export function useAgentConversation() {
           setStreaming(false);
           setPhase(null);
           setExecutingTool(undefined);
-          // Keep the optimistic user message and let the single outer handler
-          // render one safe error notice; do not stack a second prompt here.
+          // 追加到进行中任务的输入没有写入成功：移除乐观用户气泡，避免与已落库的
+          // 上一条相同请求并排显示成“两条一样的消息”。外层只负责渲染一条错误提示。
+          setMessages((current) => current.filter((message) =>
+            !(message.role === "user" && message.timestamp === userMsg.timestamp && message.content === userMsg.content),
+          ));
           throw error;
         }
         return;
@@ -1854,7 +1877,11 @@ export function useAgentConversation() {
         setStreaming(false);
         setPhase(null);
         setMessages((prev) => {
-          const copy = [...prev];
+          // 运行还没创建成功时，这条用户消息并未落库，移除乐观气泡，避免刷新前后
+          // 出现两条看起来一模一样的请求；失败原因由下面的状态提示说明。
+          const copy = durableRunId
+            ? [...prev]
+            : prev.filter((message) => !(message.role === "user" && message.timestamp === userMsg.timestamp && message.content === userMsg.content));
           const last = copy[copy.length - 1];
           if (last && last.role === "assistant" && last.content.trim() === "") {
             copy[copy.length - 1] = { ...last, itemId: `status:${createBrowserRequestId()}`, content: `注意：${errorMsg}` };
