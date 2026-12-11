@@ -1,4 +1,4 @@
-import { fetchJDTextFromUrl } from "@/lib/server/durable-jd-evaluation";
+import { fetchJDTextFromUrl, JDUrlUnavailableError } from "@/lib/server/durable-jd-evaluation";
 import type { ToolDefinition, ToolExecutionContext, ToolResult } from "../types";
 
 async function handler(
@@ -14,6 +14,16 @@ async function handler(
       const text = await fetchJDTextFromUrl(url, context.signal);
       return { success: true, data: { text }, errorCategory: "ok" };
     } catch (error) {
+      if (error instanceof JDUrlUnavailableError) {
+        return {
+          success: false,
+          data: null,
+          error: error.message,
+          errorCategory: "need_user_input",
+          recoverable: false,
+          llmSummary: `链接无法自动读取：${error.message} 请让用户发岗位截图或粘贴文字，不要重复抓取同一链接。`,
+        };
+      }
       return {
         success: false,
         data: null,

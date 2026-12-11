@@ -14,7 +14,7 @@ import {
   type PersistJDEvaluationResult,
 } from "@/lib/server/jd-evaluation-persistence";
 import { scanJDRisks, type JDRiskSignal } from "@/lib/server/jd-risk-service";
-import { assertReadableJDPage } from "@/lib/server/jd-page-validation";
+import { assertReadableJDPage, JD_VERIFICATION_PAGE_ERROR } from "@/lib/server/jd-page-validation";
 import { loadJDResumeEvidence, type JDResumeEvidence } from "./jd-resume-evidence";
 import { stableContentHash } from "@/lib/agent/verified-action";
 import {
@@ -61,6 +61,14 @@ export interface DurableJDEvaluationResult extends Omit<JDEvaluationResult, "blo
   risks: JDRiskSignal[];
   riskSignals: JDRiskSignal[];
   blocks: Record<string, { content: string; score: number }>;
+}
+
+/** 链接无法在服务端读取（App 内页面、需登录、人机验证、JS 渲染）：应让用户改发截图/文字。 */
+export class JDUrlUnavailableError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "JDUrlUnavailableError";
+  }
 }
 
 export class DurableJDEvaluationInputError extends Error {
@@ -202,12 +210,17 @@ async function resolveJDInput(
     };
   }
   if (input.jdUrl?.trim()) {
-    return {
-      jdText: await adapters.fetchJdUrl(input.jdUrl.trim(), signal),
-      company: input.targetCompany?.trim() || "",
-      role: "",
-      source: "url",
-    };
+    try {
+      return {
+        jdText: await adapters.fetchJdUrl(input.jdUrl.trim(), signal),
+        company: input.targetCompany?.trim() || "",
+        role: "",
+        source: "url",
+      };
+    } catch (error) {
+      if (error instanceof JDUrlUnavailableError) throw new DurableJDEvaluationInputError(error.message);
+      throw error;
+    }
   }
   const latest = await adapters.getLatestJd(principal);
   if (!latest?.body.trim()) {
@@ -280,15 +293,36 @@ export async function fetchJDTextFromUrl(rawUrl: string, signal?: AbortSignal): 
       signal: controller.signal,
       headers: { "User-Agent": "Mozilla/5.0 (compatible; ZhiyuanBot/1.0)" },
     });
-    if (!response.ok) throw new Error(`无法获取 JD 内容: HTTP ${response.status}`);
+    if (!response.ok) {
+      if ([401, 403, 404, 429].includes(response.status)) {
+        throw new JDUrlUnavailableError(
+          `这个链接暂时读不到（HTTP ${response.status}，可能需要登录、已失效或限制抓取）。请把岗位详情截图发我，或复制岗位文字粘贴过来。`,
+        );
+      }
+      throw new Error(`无法获取 JD 内容: HTTP ${response.status}`);
+    }
     const html = await response.text();
     const cheerio = await import("cheerio");
     const document = cheerio.load(html);
     const title = document("title").text().replace(/\s+/g, " ").trim();
     document("script, style, nav, footer, header").remove();
     const text = document("body").text().replace(/\s+/g, " ").trim().slice(0, 15_000);
-    assertReadableJDPage(title, text);
-    if (text.length < 50) throw new Error("JD URL 未返回足够的职位正文");
+    try {
+      assertReadableJDPage(title, text);
+    } catch (error) {
+      throw new JDUrlUnavailableError(
+        `${error instanceof Error ? error.message : JD_VERIFICATION_PAGE_ERROR}。也可以直接把岗位详情截图发我。`,
+      );
+    }
+    if (text.length < 50) {
+      const host = url.hostname.toLowerCase();
+      const appOnlyHint = /(^|\.)zhipin\.com$|liepin\.com|51job\.com|lagou\.com/.test(host)
+        ? "；这看起来是招聘 App 的分享链接，网页端通常需要登录或只能在 App 内打开"
+        : "";
+      throw new JDUrlUnavailableError(
+        `服务器读不到这个链接的职位正文${appOnlyHint}。请把岗位详情截图发我，或复制岗位文字粘贴过来。`,
+      );
+    }
     return `URL: ${url.toString()}\n\n${text}`;
   } finally {
     clearTimeout(timer);

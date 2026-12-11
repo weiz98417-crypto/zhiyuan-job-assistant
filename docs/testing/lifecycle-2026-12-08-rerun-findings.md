@@ -1007,3 +1007,29 @@ F2/G2 的核心能力（轮次事件、提醒、进展查询、HR 草稿、状�
 回归：`jd-image-completeness` 8 例、`jd-image-routing`/`server-image-intake`/`image-thumbnail-guard` 共 32 例通过。
 
 备注：OCR 仍会把地图 POI、“竞争力分析”等页面元素写进 JD 正文（IMG-02），目前不影响截断/分组判断，仍是 P2。
+
+## 28. 招聘 App 分享链接（真实链接）测试（2026-12-11）
+
+素材：`https://m.zhipin.com/mpa/html/weijd/weijd-job/def9b8e1de110a4f0nN82d-7EFZW?...`（BOSS 直聘 App 内分享链接）。
+
+### 28.1 结果
+
+| 会话 | 行为 |
+|---|---|
+| 380（修复前） | `fetch_jd_content` 连续 3 次返回“JD URL 未返回足够的职位正文”，随后 `evaluate_jd_full` 也失败，用户只收到“本次任务未成功完成” |
+| 381（修复后） | 只调用一次 `fetch_jd_content`，直接返回“服务器读不到这个链接的职位正文；这看起来是招聘 App 的分享链接，网页端通常需要登录或只能在 App 内打开。请把岗位详情截图发我，或复制岗位文字粘贴过来。”，run 以 waiting_user 结束，无重试、无报告 |
+| 381（用户粘贴文字） | 用户粘贴完整 JD 文字后正常评估（2.7/5）并保存报告 |
+
+### 28.2 根因与修复
+
+- 根因：`fetchJDTextFromUrl` 对 App-only/JS 渲染页面只抛普通 `Error`，工具按 `transient` 处理，模型反复重试同一个链接，最后退化为通用失败；人机验证页也走同一路径。
+- 修复：新增 `JDUrlUnavailableError`，覆盖 HTTP 401/403/404/429、人机验证页、正文 <50 字；`fetch_jd_content` 对其返回 `need_user_input`（不可重试）并给出截图/粘贴指引；`evaluate_jd_full` 的 URL 分支把它转成输入错误（同样需要用户补材料）。招聘站点域名（zhipin/liepin/51job/lagou）附加“App 分享链接”说明。
+- 回归：新增 `jd-url-unavailable` 3 例（App 外壳、403、可读页面正常抓取）。
+
+### 28.3 观察（未改）
+
+- 粘贴文本里已含“20-40K·15薪”，但报告 D（薪资）仍为 0 分，回复解释为“没抓到实质内容”。这与本次链接问题无关，属 D 板块的薪资来源判定，列为 P2 待核。
+
+### 28.4 产品结论
+
+BOSS/猎聘等 App 分享链接在服务端无法稳定取得正文（需要登录/JS/App 环境），当前策略是**不猜测、不编造**，直接要求用户发截图或粘贴文字；这与“截断先补全”的策略一致。
