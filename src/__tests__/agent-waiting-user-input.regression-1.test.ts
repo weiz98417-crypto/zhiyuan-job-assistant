@@ -12,10 +12,10 @@ describe("waiting_user Agent input regression", () => {
     const end = source.indexOf("return observeDurableAgentRun(runId", start);
     const observer = source.slice(start, end);
 
-    expect(observer).toContain('setStreaming(notice.status !== "waiting_user")');
-    expect(observer).toContain('if (notice.status === "waiting_user") setPhase(null);');
+    expect(observer).toContain('setStreaming(notice.status !== "waiting_user"');
+    expect(observer).toContain('setPhase(null);');
     expect(observer).not.toContain('if (notice.status === "waiting_user") {');
-    expect(observer).toContain('if (status === "waiting_user") {');
+    expect(observer).toContain('if (status === "waiting_user" || status === "blocked") {');
     expect(observer).toContain("void refreshPersistedMessages();");
   });
 

@@ -105,4 +105,26 @@ describe("server Offer tools", () => {
     expect(boundaries.getOfferReportForAgent).toHaveBeenCalledTimes(2);
     expect(globalThis.fetch).not.toHaveBeenCalled();
   });
+
+  it("H-01 names the winning company per dimension instead of a bare preference", async () => {
+    const snapshot = (company: string, salary: number, overtime: "none" | "common") => ({
+      offerId: 1, company, role: "数据分析师", monthlySalary: salary, monthsPerYear: 13,
+      hasSocialInsurance: true, housingFundRate: 12, probationMonths: 3, overtimePolicy: overtime,
+      employmentForm: "direct_hire", bonusGuarantee: "guaranteed", cityCostLevel: "medium",
+    });
+    boundaries.compareOffersForAgent.mockResolvedValue({
+      reports: [
+        { company: "星澜", role: "数据分析师", overallScore: 3.9, redFlags: [], offerSnapshot: snapshot("星澜", 19, "none") },
+        { company: "麦禾", role: "运营", overallScore: 3.4, redFlags: [], offerSnapshot: snapshot("麦禾", 14.5, "common") },
+      ],
+      ranking: [{ company: "星澜", overallScore: 3.9 }, { company: "麦禾", overallScore: 3.4 }],
+    });
+    const result = await compareOffersDeep.handler({ offerIds: [7, 8] }, {
+      ...context,
+      allowlist: ["compare_offers_deep"],
+    });
+    expect(result.success).toBe(true);
+    expect(result.llmSummary).toContain("确定年现金优势方=星澜");
+    expect(result.llmSummary).toContain("工作制优势方=星澜");
+  });
 });

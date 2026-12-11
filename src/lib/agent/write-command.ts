@@ -45,6 +45,18 @@ export function detectExplicitWriteCommand(text: string): ExplicitWriteCommand |
     };
   }
 
+  // F2-05：重复投递合并是一等写命令；两个编号按出现顺序视为「来源 → 目标」。
+  if (/合并\s*(?:到|进|至|为)/.test(source) && !/(?:不要|别|不用|先不|暂不)[^。；\n]{0,12}合并/.test(source) && /#\d{1,6}/.test(source)) {
+    const ids = [...source.matchAll(/#(\d{1,6})/g)].map((match) => Number(match[1]));
+    return {
+      kind: "manage_application_lifecycle",
+      taskType: "general_chat",
+      toolName: ids.length >= 2 ? "merge_applications" : "",
+      writeScope: ["application"],
+      args: ids.length >= 2 ? { id: ids[0], targetId: ids[1] } : {},
+    };
+  }
+
   // F-10：普通对话里的轻量投递写入（加备注/建提醒）不应被 general_chat 的
   // read_only 策略挡死。命令只授权 application 写入范围，不冻结具体工具。
   // N-40：“把这个决定记到投递 #18 的备注里”是动词在前、编号在后的说法，

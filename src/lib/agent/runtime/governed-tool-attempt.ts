@@ -126,6 +126,7 @@ export interface ExecuteGovernedToolAttemptInput {
   signal?: AbortSignal;
   taskContract?: Partial<AgentTaskContract>;
   contextReadScope?: ContextReadScope;
+  latestUserInput?: string;
 }
 
 export interface GovernedToolAttemptOutcome {
@@ -514,6 +515,7 @@ export class GovernedToolAttemptExecutor {
       fencingToken: input.fencingToken,
       taskContract: input.taskContract,
       contextReadScope: input.contextReadScope,
+      latestUserInput: input.latestUserInput,
       writeAuthorization,
     });
     const result = await bindToolResult({ ...executedResult,

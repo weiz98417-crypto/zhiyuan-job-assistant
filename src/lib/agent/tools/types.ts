@@ -51,6 +51,8 @@ export interface ToolExecutionContext {
   fencingToken?: number;
   taskContract?: Partial<import("@/lib/agent/task-contract").AgentTaskContract>;
   contextReadScope?: ContextReadScope;
+  /** 本轮用户原话；写前确认凭据只能在该原话是明确确认时兑换（F2-08）。 */
+  latestUserInput?: string;
   writeAuthorization?: import("@/lib/server/agent-write-authorization").ToolWriteAuthorization;
 }
 

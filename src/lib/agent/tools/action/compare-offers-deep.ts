@@ -1,5 +1,5 @@
 import type { OfferEvaluationReport, OfferSnapshot } from "@/types";
-import { evaluateOfferSnapshot, formatOfferComparison, normalizeOfferSnapshot } from "@/lib/offer-evaluation";
+import { compareOfferPolarity, evaluateOfferSnapshot, formatOfferComparison, normalizeOfferSnapshot } from "@/lib/offer-evaluation";
 import { normalizeOfferBonusUnit, nullableOfferBoolean, nullableOfferNumber } from "@/lib/offer-conditions";
 import {
   compareOffersForAgent,
@@ -111,11 +111,12 @@ async function handler(
       const savedNote = comparisonSavedApplicationIds.length
         ? `已将投递 ${comparisonSavedApplicationIds.map((id) => `#${id}`).join("、")} 加入 Offer 对比列表。`
         : "";
+      const polarity = comparisonPolarity(reports);
       return {
         success: true,
-        data: { reports, ranking, comparisonSavedApplicationIds },
+        data: { reports, ranking, comparisonSavedApplicationIds, polarity },
         errorCategory: "ok",
-        llmSummary: `${savedNote}${comparisonSummary(reports, ranking)}`,
+        llmSummary: `${savedNote}${comparisonSummary(reports, ranking)}${polarityText(polarity)}`,
         uiPayload: {
           type: "offer_comparison",
           comparisonSavedApplicationIds,
@@ -162,11 +163,12 @@ async function handler(
   const reports: OfferEvaluationReport[] = snapshots.map((snapshot) => evaluateOfferSnapshot(snapshot));
   const ranking = [...reports].sort((a, b) => b.overallScore - a.overallScore);
 
+  const polarity = comparisonPolarity(reports);
   return {
     success: true,
-    data: { reports, ranking },
+    data: { reports, ranking, polarity },
     errorCategory: "ok",
-    llmSummary: comparisonSummary(reports, ranking),
+    llmSummary: `${comparisonSummary(reports, ranking)}${polarityText(polarity)}`,
     uiPayload: {
       type: "offer_comparison",
       offers: reports.map((r) => ({
@@ -181,6 +183,38 @@ async function handler(
     },
     rawData: { reports, ranking },
   };
+}
+
+interface ComparisonPolarityRow {
+  left: string;
+  against: string;
+  dimensions: ReturnType<typeof compareOfferPolarity>;
+}
+
+function comparisonPolarity(reports: OfferEvaluationReport[]): ComparisonPolarityRow[] {
+  const first = reports[0];
+  if (!first?.offerSnapshot) return [];
+  return reports.slice(1).filter((report) => report.offerSnapshot).map((report) => ({
+    left: first.company,
+    against: report.company,
+    dimensions: compareOfferPolarity({
+      left: first.offerSnapshot!,
+      right: report.offerSnapshot!,
+      leftEstimate: first.takeHomeEstimate,
+      rightEstimate: report.takeHomeEstimate,
+      leftScore: first.overallScore,
+      rightScore: report.overallScore,
+    }),
+  }));
+}
+
+function polarityText(rows: ComparisonPolarityRow[]): string {
+  if (!rows.length) return "";
+  const lines = rows.map((row) => `${row.left} vs ${row.against}：${row.dimensions.map((dimension) => {
+    const winner = dimension.better === "left" ? row.left : dimension.better === "right" ? row.against : dimension.better === "equal" ? "持平" : "方向未知";
+    return `${dimension.label}优势方=${winner}（${row.left} ${dimension.left} vs ${row.against} ${dimension.right}）`;
+  }).join("；")}`).join("。");
+  return `。结构化方向（必须以此为准，禁止把劣势写成加分）：${lines}。`;
 }
 
 function comparisonSummary(reports: OfferEvaluationReport[], ranking: OfferEvaluationReport[]): string {

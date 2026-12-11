@@ -168,7 +168,7 @@ export function isCompletedRequiredWriteCommand(input: {
   // 工具次数汇总覆盖答复。写成功即本轮完成，不再让模型继续编排同一动作。
   return input.success
     && Boolean(input.callId?.startsWith("forced-write-command-"))
-    && Boolean(input.contract?.routing?.command);
+    && Boolean(input.contract?.routing?.command || input.contract?.routing?.commandTool);
 }
 
 export function buildRequiredResumeReadToolCall(input: {
@@ -433,8 +433,14 @@ export async function* agentLoopServer(opts: {
   /** Spec 18: receives one report per model call (metadata only, no content). */
   onModelUsage?: (report: ModelUsageReport) => void;
 }): AsyncGenerator<SSEEvent> {
-  const { systemPrompt, messages, config = DEFAULT_LOOP_CONFIG, signal, interviewState, interviewRebindAction, taskContract, executionContext, modelRecovery, onModelUsage } = opts;
+  const { systemPrompt, messages, config = DEFAULT_LOOP_CONFIG, signal, interviewState, interviewRebindAction, taskContract, modelRecovery, onModelUsage } = opts;
+  let executionContext = opts.executionContext;
   const contextReadScope = executionContext?.contextReadScope || taskContract?.routing?.contextReadScope;
+  // F2-08：写前确认凭据要与“本轮用户原话”绑定，服务端自行判定是否明确确认。
+  const latestUserInput = [...messages].reverse().find((message) => message.role === "user")?.content || "";
+  if (executionContext && executionContext.latestUserInput === undefined) {
+    executionContext = { ...executionContext, latestUserInput };
+  }
   if (
     taskContract?.taskType === "interview_coaching"
     && !isRestrictedContextReadScope(contextReadScope)
@@ -882,6 +888,7 @@ export async function* agentLoopServer(opts: {
             toolName: tc.name,
             args: params,
             allowlist: toolWhitelist || executionContext!.allowlist,
+            latestUserInput: executionContext!.latestUserInput,
             // 审批后续跑必须复用同一 attempt 身份：Gate 的 scopeHash 绑定的是原 attempt 的
             // idempotencyKey/attemptId；改成 `:gate:` 新 key 会让写入授权重算出另一个 scope，
             // 已批准的操作在恢复后又被判“审批已失效”（fix11）。

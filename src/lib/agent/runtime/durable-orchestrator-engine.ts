@@ -385,16 +385,19 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
     }
     const projectedMessages: ExecutionConversationMessage[] = [];
     let admittedBinding: Record<string, unknown> | undefined;
+    let priorAwaitingQuestion = "";
     let eventSequenceCursor = input.run.eventCursor;
     try {
       const priorEvents = await this.options.runtime.listEvents(principal, input.run.id, 0);
       admittedBinding = priorEvents.find((event) => event.type === "run.contract_bound")?.payload.admitted as Record<string, unknown> | undefined;
+      priorAwaitingQuestion = String(asRecord([...priorEvents].reverse().find((event) => event.type === "run.awaiting_user_input")?.payload).message || "");
       eventSequenceCursor = Math.max(eventSequenceCursor, ...priorEvents.map((item) => item.sequence), 0);
     } catch (error) {
       console.warn("[durable-engine] prior event read failed during recovery; continuing from the run cursor", error);
     }
     let pendingRecoverableFailure = "";
-    let lastUserInputQuestion = "";
+    let lastUserInputQuestion = priorAwaitingQuestion;
+    let awaitingUserInputRecorded = Boolean(priorAwaitingQuestion);
     const activeToolCalls = new Map<string, { name: string; argsHash: string }>();
     let terminalToolFailure: StoredToolFailure | undefined;
     let waitingUserRequested = false;
@@ -1019,6 +1022,18 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
           lastUserInputQuestion = String(event.error);
           waitingUserRequested = true;
           if (!waitingUserToolName) waitingUserToolName = String(event.name || "");
+          // 续跑段会重新进入 execute()；把确认问题写进 Run 事件，后续段即使模型
+          // 返回空内容，也能把同一句确认问题交付给用户，而不是退化成通用失败话术。
+          if (!awaitingUserInputRecorded) {
+            awaitingUserInputRecorded = true;
+            await this.options.runtime.recordEvent({
+              runId: input.run.id,
+              workerId: input.run.ownerId!,
+              fencingToken: input.run.fencingToken,
+              type: "run.awaiting_user_input",
+              payload: { message: lastUserInputQuestion, toolName: String(event.name || "") },
+            });
+          }
         }
         if (event.type === "tool_error" && event.recoverable === false
           && !(waitingUserRequested && event.category === "need_user_input" && event.name === "apply_resume_edit_proposal")) {

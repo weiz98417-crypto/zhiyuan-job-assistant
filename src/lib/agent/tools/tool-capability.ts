@@ -61,6 +61,7 @@ const SERVER_EXECUTION_TOOLS = new Set([
   "track_application",
   "update_application_status",
   "save_application_interview",
+  "merge_applications",
   "manage_application_reminder",
   // Spec 29: 拒信解析以候选态写记忆（用户确认后才激活），服务端执行。
   "log_rejection_notice",

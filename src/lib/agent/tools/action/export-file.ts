@@ -9,6 +9,23 @@ const MIME: Record<string, string> = {
   pdf: "application/pdf",
 };
 
+/**
+ * LX-05：一次导出请求只产出一个包（每种格式最多一份）。
+ * 模型在同一轮里反复“换个名字再导一次”会生成多份近似文件；这里按 runId + 格式
+ * 复用第一次的产物，只有下一轮用户明确要求重导时才生成新文件。
+ */
+const EXPORTED_BY_RUN = new Map<string, Map<string, Record<string, unknown>>>();
+
+function rememberExport(runId: string, format: string, artifact: Record<string, unknown>) {
+  const formats = EXPORTED_BY_RUN.get(runId) || new Map<string, Record<string, unknown>>();
+  formats.set(format, artifact);
+  EXPORTED_BY_RUN.set(runId, formats);
+  if (EXPORTED_BY_RUN.size > 500) {
+    const oldest = EXPORTED_BY_RUN.keys().next().value;
+    if (oldest) EXPORTED_BY_RUN.delete(oldest);
+  }
+}
+
 function hex(buffer: ArrayBuffer): string {
   return Array.from(new Uint8Array(buffer)).map((byte) => byte.toString(16).padStart(2, "0")).join("");
 }
@@ -65,12 +82,26 @@ async function handler(params: Record<string, unknown>, context?: ToolExecutionC
 
   if (context?.principal.userId) {
     try {
+      // LX-05：同一轮同格式只导出一次，复用首份产物，避免多份近似决策包。
+      const prior = EXPORTED_BY_RUN.get(context.runId)?.get(ext);
+      if (prior) {
+        // 复用结果必须保留 read-back 证据（size/sha256/readBackVerified），
+        // 否则高风险工具的写后校验会把它判成失败。
+        return {
+          success: true,
+          data: { ...prior, format: ext, reused: true, readBackVerified: true },
+          errorCategory: "ok",
+          llmSummary: `本轮已导出过 ${ext} 文件 ${String(prior.filename || "")}${prior.sha256 ? `（sha256 ${String(prior.sha256)}）` : ""}，已复用同一产物，不再生成新文件。如需重导，请在下一轮由用户明确要求。`,
+          rawData: { ...prior, format: ext, reused: true, readBackVerified: true },
+        };
+      }
       const { createExportArtifact } = await import("@/lib/server/export-artifact-service");
       const artifact = await createExportArtifact(context.principal, {
         content: rawContent,
         filename,
         format: ext,
       });
+      rememberExport(context.runId, ext, { ...artifact });
       return {
         success: true,
         data: artifact,

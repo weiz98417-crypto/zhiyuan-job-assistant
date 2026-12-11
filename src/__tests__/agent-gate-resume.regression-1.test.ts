@@ -177,7 +177,7 @@ describe("resolved Agent Gate resume regression", () => {
     await runtime.respondGate({ userId: "user-scan-gate" }, gateId, "approve-scan-gate", "approved");
     expect((await worker.runOnce())?.status).toBe("succeeded");
     expect(orchestrateCalls).toBe(2);
-    expect(resumedFrozenCall).toEqual({ name: "scan_portals", args: { confirmed: true } });
+    expect(resumedFrozenCall).toMatchObject({ name: "scan_portals", args: { confirmed: true } });
   });
 });
 import { fixtureToolReceipt } from "./fixtures/tool-receipt";

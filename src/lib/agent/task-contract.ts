@@ -364,7 +364,7 @@ export function inferCompletedCriteriaFromToolResult(
   if (signals.toolName === "save_jd" && data.readBackVerified === true && Number(data.jdId) > 0) {
     completed.add("JD saved and read back");
   }
-  if (["track_application", "update_application_status", "save_application_interview", "manage_application_reminder"].includes(signals.toolName) && contract.writeScope?.includes("application")
+  if (["track_application", "update_application_status", "save_application_interview", "manage_application_reminder", "merge_applications"].includes(signals.toolName) && contract.writeScope?.includes("application")
     && isRecord(data.data) && typeof data.data.id === "number"
     && ((isRecord(data.event) && typeof data.event.id === "number")
       || (isRecord(data.entity) && typeof data.entity.id === "number")

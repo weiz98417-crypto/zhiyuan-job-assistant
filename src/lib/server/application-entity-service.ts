@@ -67,6 +67,7 @@ export async function mutateApplicationEntity(userId: string, body: Record<strin
           throw new ApplicationInputError(
             `该投递已是 offer 阶段，再新增第 ${round} 轮会与已接受的 offer 冲突。请确认是否真的还要记录这一轮，确认后我再保存。`,
             409,
+            "interview_after_offer",
           );
         }
       }
@@ -86,6 +87,7 @@ export async function mutateApplicationEntity(userId: string, body: Record<strin
           throw new ApplicationInputError(
             `轮次时间与已有记录冲突：${detail}。请确认哪个时间/轮次是正确的，确认后我再按你给的信息保存。`,
             409,
+            "interview_round_conflict",
           );
         }
       }
@@ -185,6 +187,106 @@ async function mutateReminder(userId: string, id: number, body: Record<string, u
     } catch (error) {
       await client.query("ROLLBACK");
       if ((error as { code?: string }).code === "23505") throw new ApplicationInputError("请求编号已用于其他提醒", 409);
+      throw error;
+    }
+  });
+}
+
+/**
+ * F2-05：重复投递合并（一等操作）。
+ *
+ * 语义（用户确认后执行，可重复调用）：
+ * - 面试轮次：目标没有同轮 → 迁移到目标；目标已有同轮 → 把来源备注并入目标同轮备注，
+ *   删除来源重复行，避免同一轮出现两条记录；
+ * - 提醒与状态事件：全部改挂到目标（pending 提醒因此不会随重复记录作废）；
+ * - 来源记录：标记 discarded，并在备注中写明“已合并到 #目标”，保留原备注；
+ * - 目标记录：追加一条合并说明事件；重复合并同一对记录是幂等的。
+ */
+export async function mergeApplication(userId: string, sourceId: number, body: Record<string, unknown>) {
+  const targetId = applicationInteger(body.targetId ?? body.into, "目标申请编号");
+  if (sourceId === targetId) throw new ApplicationInputError("不能把投递合并到自己");
+  return withPostgresClient(async (client) => {
+    await client.query("BEGIN");
+    try {
+      const source = await lockApplication(client, userId, sourceId);
+      const target = await lockApplication(client, userId, targetId);
+      if (target.status === "discarded") throw new ApplicationInputError("目标投递已废弃，请选择仍有效的记录作为合并目标");
+      const marker = `已合并到 #${targetId}`;
+      if (source.status === "discarded" && String(source.notes || "").includes(marker)) {
+        const sourceAfter = await readApplication(client, userId, source);
+        const targetAfter = await readApplication(client, userId, target);
+        await client.query("COMMIT");
+        return { success: true, merged: false, alreadyMerged: true, source: sourceAfter, target: targetAfter };
+      }
+
+      const sourceInterviews = (await client.query(
+        "SELECT * FROM application_interviews WHERE user_id=$1 AND application_id=$2 ORDER BY round,id",
+        [userId, sourceId],
+      )).rows;
+      const targetInterviews = (await client.query(
+        "SELECT * FROM application_interviews WHERE user_id=$1 AND application_id=$2 ORDER BY round,id",
+        [userId, targetId],
+      )).rows;
+      let interviewsMoved = 0, roundsMerged = 0;
+      for (const row of sourceInterviews) {
+        const sameRound = targetInterviews.find((candidate) => Number(candidate.round) === Number(row.round));
+        if (sameRound) {
+          const incoming = String(row.notes || "").trim();
+          const existingNotes = String(sameRound.notes || "").trim();
+          if (incoming && !existingNotes.includes(incoming)) {
+            await client.query(
+              "UPDATE application_interviews SET notes=$1, updated_at=now() WHERE id=$2",
+              [`${existingNotes}${existingNotes ? "\n\n" : ""}${incoming}`, sameRound.id],
+            );
+            sameRound.notes = incoming;
+          }
+          await client.query("DELETE FROM application_interviews WHERE id=$1", [row.id]);
+          roundsMerged += 1;
+        } else {
+          await client.query("UPDATE application_interviews SET application_id=$1, updated_at=now() WHERE id=$2", [targetId, row.id]);
+          interviewsMoved += 1;
+        }
+      }
+      const reminders = await client.query(
+        "UPDATE application_reminders SET application_id=$1 WHERE user_id=$2 AND application_id=$3",
+        [targetId, userId, sourceId],
+      );
+      const events = await client.query(
+        "UPDATE application_events SET application_id=$1 WHERE user_id=$2 AND application_id=$3",
+        [targetId, userId, sourceId],
+      );
+      const mergedNote = `${String(source.notes || "").trim()}${source.notes ? "\n" : ""}${marker}（${new Date().toISOString().slice(0, 10)}）`;
+      await client.query(
+        "UPDATE applications SET status='discarded', notes=$1, updated_at=now() WHERE user_id=$2 AND id=$3",
+        [mergedNote, userId, sourceId],
+      );
+      await client.query(
+        `INSERT INTO application_events (user_id,application_id,event_type,note,source)
+         VALUES ($1,$2,'merge',$3,'agent')`,
+        [userId, sourceId, `合并到 #${targetId}：迁移面试 ${interviewsMoved} 条、合并同轮 ${roundsMerged} 条、提醒 ${reminders.rowCount || 0} 条、事件 ${events.rowCount || 0} 条`],
+      );
+      await client.query(
+        `INSERT INTO application_events (user_id,application_id,event_type,note,source)
+         VALUES ($1,$2,'merge',$3,'agent')`,
+        [userId, targetId, `已接收重复投递 #${sourceId} 的面试、提醒与事件`],
+      );
+      const sourceAfter = await readApplication(client, userId, source);
+      const targetAfter = await readApplication(client, userId, target);
+      await client.query("COMMIT");
+      return {
+        success: true,
+        merged: true,
+        source: sourceAfter,
+        target: targetAfter,
+        migrated: {
+          interviewsMoved,
+          roundsMerged,
+          reminders: reminders.rowCount || 0,
+          events: events.rowCount || 0,
+        },
+      };
+    } catch (error) {
+      await client.query("ROLLBACK").catch(() => undefined);
       throw error;
     }
   });

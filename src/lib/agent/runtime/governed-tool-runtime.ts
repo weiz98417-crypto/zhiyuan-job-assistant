@@ -49,6 +49,7 @@ export interface GovernedRuntimeToolInput {
   signal?: AbortSignal;
   taskContract?: Partial<AgentTaskContract>;
   contextReadScope?: ContextReadScope;
+  latestUserInput?: string;
 }
 
 export async function executeGovernedRuntimeTool(input: GovernedRuntimeToolInput): Promise<GovernedToolAttemptOutcome> {
@@ -130,6 +131,7 @@ export async function executeGovernedRuntimeTool(input: GovernedRuntimeToolInput
     signal: input.signal,
     taskContract: input.taskContract,
     contextReadScope: input.contextReadScope,
+    latestUserInput: input.latestUserInput,
   });
 }
 

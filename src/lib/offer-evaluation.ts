@@ -415,6 +415,79 @@ export function formatOfferComparison(
   return `${left.company} − ${right.company}：确定年现金差额 ${annualDifference} 元；月到手估算差额 ${netDifference}`;
 }
 
+export interface OfferPolarityDimension {
+  dimension: "guaranteed_cash" | "monthly_net" | "work_schedule" | "overall_score";
+  label: string;
+  left: string;
+  right: string;
+  better: "left" | "right" | "equal" | "unknown";
+  higherIsBetter: boolean;
+}
+
+/**
+ * H-01：比较方向必须由工具给出结构化极性，而不是让模型自由写“加分/减分”。
+ * 维度：确定年现金、月到手估算、工作制（越低越好）、综合评分。
+ */
+export function compareOfferPolarity(input: {
+  left: Offer | OfferSnapshot;
+  right: Offer | OfferSnapshot;
+  leftEstimate?: OfferEvaluationReport["takeHomeEstimate"];
+  rightEstimate?: OfferEvaluationReport["takeHomeEstimate"];
+  leftScore?: number;
+  rightScore?: number;
+}): OfferPolarityDimension[] {
+  const { left, right, leftEstimate, rightEstimate, leftScore, rightScore } = input;
+  const cashLeft = calculateOfferCash(left).guaranteedAnnualK;
+  const cashRight = calculateOfferCash(right).guaranteedAnnualK;
+  const cashDiff = Math.round((cashLeft - cashRight) * 100) / 100;
+  const netLeft = leftEstimate ? (leftEstimate.monthlyNetMin + leftEstimate.monthlyNetMax) / 2 : undefined;
+  const netRight = rightEstimate ? (rightEstimate.monthlyNetMin + rightEstimate.monthlyNetMax) / 2 : undefined;
+  const overtimeRank: Record<string, number | undefined> = {
+    none: 0, occasional: 1, common: 2, intense: 3, unknown: undefined,
+  };
+  const overtimeLeft = overtimeRank[String(left.overtimePolicy || "unknown")];
+  const overtimeRight = overtimeRank[String(right.overtimePolicy || "unknown")];
+  const direction = (a: number | undefined, b: number | undefined, higherIsBetter = true): OfferPolarityDimension["better"] => {
+    if (a === undefined || b === undefined) return "unknown";
+    if (a === b) return "equal";
+    return (a > b) === higherIsBetter ? "left" : "right";
+  };
+  return [
+    {
+      dimension: "guaranteed_cash",
+      label: "确定年现金",
+      left: `${cashLeft}K`,
+      right: `${cashRight}K`,
+      better: direction(cashLeft, cashRight),
+      higherIsBetter: true,
+    },
+    {
+      dimension: "monthly_net",
+      label: "月到手估算",
+      left: netLeft === undefined ? "资料不足" : `${Math.round(netLeft * 1000)} 元`,
+      right: netRight === undefined ? "资料不足" : `${Math.round(netRight * 1000)} 元`,
+      better: direction(netLeft, netRight),
+      higherIsBetter: true,
+    },
+    {
+      dimension: "work_schedule",
+      label: "工作制",
+      left: String(left.overtimePolicy || "unknown"),
+      right: String(right.overtimePolicy || "unknown"),
+      better: direction(overtimeLeft, overtimeRight, false),
+      higherIsBetter: false,
+    },
+    {
+      dimension: "overall_score",
+      label: "综合评分",
+      left: leftScore === undefined ? "未知" : `${leftScore}/5`,
+      right: rightScore === undefined ? "未知" : `${rightScore}/5`,
+      better: direction(leftScore, rightScore),
+      higherIsBetter: true,
+    },
+  ];
+}
+
 export function renderOfferReportMarkdown(report: OfferEvaluationReport): string {
   return [
     `# ${report.company} Offer 评估报告`, "",

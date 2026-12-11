@@ -53,6 +53,12 @@ const PLACEHOLDER_PATTERNS: Array<{ pattern: RegExp; code: string; message: stri
     message: "Content ends with a replacement instruction instead of real body text.",
   },
   {
+    // 英文占位指令与中文同义：模型有时写 “**Projects** -> replace with:”。
+    pattern: /(?:->\s*)?(?:replace\s+with|fill\s+in|insert\s+here|keep\s+(?:the\s+)?original)\s*[：:]?\s*$/i,
+    code: "placeholder.trailing_instruction_en",
+    message: "Content ends with an English replacement instruction instead of real body text.",
+  },
+  {
     pattern: /(?:保持原有|保持不变|不动).{0,60}(?:替换为|修改为|改为)/i,
     code: "placeholder.keep_original_instruction",
     message: "Content is an edit instruction, not durable document content.",

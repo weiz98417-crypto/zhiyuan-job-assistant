@@ -340,4 +340,79 @@ describe("FIX-19 application entities", () => {
     expect(context.data.report.report_num).toBe(42);
     expect((await call("GET", undefined, `?id=${first.data.id}`)).data).toHaveLength(1);
   });
+
+  it("F2-05 merges a duplicate application and migrates interviews, reminders and events", async () => {
+    const target = await call("POST", { company: "Merge Target", role: "PM", status: "interview" });
+    const source = await call("POST", { company: "Merge Source", role: "PM", status: "interview" });
+    const targetId = Number(target.data.id), sourceId = Number(source.data.id);
+    await call("PATCH", { action: "save_interview", id: targetId, round: 1, scheduledAt: "2030-01-01T10:00:00+08:00", notes: "target round1" });
+    await call("PATCH", { action: "save_interview", id: sourceId, round: 1, scheduledAt: "2030-01-02T10:00:00+08:00", notes: "source round1" });
+    await call("PATCH", { action: "save_interview", id: sourceId, round: 2, scheduledAt: "2030-01-03T10:00:00+08:00", notes: "source round2" });
+    const reminderReq = "merge-reminder-" + randomUUID();
+    await call("PATCH", { action: "create_reminder", id: sourceId, dueAt: "2030-01-02T09:00:00+08:00", title: "source reminder", requestId: reminderReq });
+
+    const merged = await call("PATCH", { action: "merge_application", id: sourceId, targetId });
+    expect(merged.success).toBe(true);
+    expect(merged.merged).toBe(true);
+    expect(merged.migrated).toMatchObject({ interviewsMoved: 1, roundsMerged: 1, reminders: 1 });
+    expect(merged.target.status).toBe("interview");
+
+    const targetInterviews = (await fixture.database.query(
+      "SELECT round, notes FROM application_interviews WHERE user_id=$1 AND application_id=$2 ORDER BY round", [owner, targetId],
+    )).rows;
+    expect(targetInterviews.map((row) => Number(row.round))).toEqual([1, 2]);
+    expect(targetInterviews[0].notes).toContain("target round1");
+    expect(targetInterviews[0].notes).toContain("source round1");
+    expect(targetInterviews[1].notes).toContain("source round2");
+    expect((await fixture.database.query(
+      "SELECT application_id, status FROM application_reminders WHERE user_id=$1 AND request_id=$2", [owner, reminderReq],
+    )).rows[0]).toMatchObject({ application_id: targetId, status: "pending" });
+    const sourceRow = (await fixture.database.query("SELECT status, notes FROM applications WHERE user_id=$1 AND id=$2", [owner, sourceId])).rows[0];
+    expect(sourceRow.status).toBe("discarded");
+    expect(sourceRow.notes).toContain(`已合并到 #${targetId}`);
+    expect((await fixture.database.query(
+      "SELECT count(*)::int AS n FROM application_interviews WHERE user_id=$1 AND application_id=$2", [owner, sourceId],
+    )).rows[0].n).toBe(0);
+
+    const replay = await call("PATCH", { action: "merge_application", id: sourceId, targetId });
+    expect(replay.merged).toBe(false);
+    expect(replay.alreadyMerged).toBe(true);
+  });
+
+  it("F2-08 confirmations are turn-bound and require an explicit user affirmation", async () => {
+    const { issueWriteConfirmation, redeemWriteConfirmation, isInvalidRedeem } = await import("@/lib/server/write-confirmation-service");
+    const principal = { userId: owner };
+    const payload = { applicationId: 18, round: 2, scheduledAt: "2030-02-01T10:00:00+08:00" };
+    const first = await issueWriteConfirmation({ principal, conversationId: 999, runId: "run-a", requestId: "req-a", toolName: "save_application_interview", kind: "interview_round_conflict", payload });
+    const notConfirmed = await redeemWriteConfirmation({ principal, conversationId: 999, requestId: "req-b", latestUserInput: "先不保存，我再看看", token: first.token, toolName: "save_application_interview" });
+    expect(isInvalidRedeem(notConfirmed)).toBe(true);
+    const otherConversation = await redeemWriteConfirmation({ principal, conversationId: 1000, requestId: "req-b", latestUserInput: "确认，按这个保存", token: first.token, toolName: "save_application_interview" });
+    expect(isInvalidRedeem(otherConversation)).toBe(true);
+    const redeemed = await redeemWriteConfirmation({ principal, conversationId: 999, requestId: "req-b", latestUserInput: "确认，按这个时间保存", token: first.token, toolName: "save_application_interview" });
+    expect(isInvalidRedeem(redeemed)).toBe(false);
+    if (!isInvalidRedeem(redeemed)) {
+      expect(redeemed.kind).toBe("interview_round_conflict");
+      expect(redeemed.payload).toMatchObject(payload);
+    }
+    const replay = await redeemWriteConfirmation({ principal, conversationId: 999, requestId: "req-c", latestUserInput: "确认", token: first.token, toolName: "save_application_interview" });
+    expect(isInvalidRedeem(replay)).toBe(true);
+  });
+
+  it("F2-08 latest pending confirmation is redeemed by a later affirmative turn without a token", async () => {
+    const { issueWriteConfirmation, redeemLatestWriteConfirmation, isInvalidRedeem } = await import("@/lib/server/write-confirmation-service");
+    const principal = { userId: owner };
+    const issued = await issueWriteConfirmation({
+      principal, conversationId: 1201, runId: "run-latest", requestId: "req-1",
+      toolName: "save_application_interview", kind: "interview_after_offer",
+      payload: { applicationId: 18, round: 3, scheduledAt: "2030-03-01T10:00:00+08:00" },
+    });
+    const refusal = await redeemLatestWriteConfirmation({ principal, conversationId: 1201, requestId: "req-2", latestUserInput: "先不写", toolName: "save_application_interview" });
+    expect(isInvalidRedeem(refusal)).toBe(true);
+    const confirmed = await redeemLatestWriteConfirmation({ principal, conversationId: 1201, requestId: "req-3", latestUserInput: "确认，记上", toolName: "save_application_interview" });
+    expect(isInvalidRedeem(confirmed)).toBe(false);
+    if (!isInvalidRedeem(confirmed)) expect(confirmed.payload).toMatchObject({ applicationId: 18, round: 3 });
+    const exhausted = await redeemLatestWriteConfirmation({ principal, conversationId: 1201, requestId: "req-4", latestUserInput: "确认", toolName: "save_application_interview" });
+    expect(isInvalidRedeem(exhausted)).toBe(true);
+    expect(issued.kind).toBe("interview_after_offer");
+  });
 });

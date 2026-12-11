@@ -260,6 +260,13 @@ export const ACTION_TOOL_RISK_AUDIT: ActionToolRiskRecord[] = [
     requiresVerifiedWrite: true,
   },
   {
+    toolName: "merge_applications",
+    risk: "high-risk-write",
+    targets: ["application"],
+    summary: "Merges a duplicate application into the canonical one and migrates interviews, reminders and events.",
+    requiresVerifiedWrite: true,
+  },
+  {
     toolName: "save_reference_resume",
     risk: "high-risk-write",
     targets: ["cv", "memory"],

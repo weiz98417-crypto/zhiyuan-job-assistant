@@ -1717,3 +1717,24 @@ CREATE TABLE IF NOT EXISTS offer_comparison_members (
 ALTER TABLE offer_comparison_members ALTER COLUMN application_id DROP NOT NULL;
 CREATE UNIQUE INDEX IF NOT EXISTS idx_offer_comparison_members_offer
   ON offer_comparison_members(user_id, offer_id) WHERE offer_id IS NOT NULL;
+
+-- F2-08: server-issued write confirmations. A guarded write (interview round
+-- time conflict / adding a round after an accepted offer) issues a token bound to
+-- the requesting turn; only a later turn whose user message is an explicit
+-- confirmation may redeem it, so the model cannot authorise itself.
+CREATE TABLE IF NOT EXISTS agent_write_confirmations (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  conversation_id BIGINT,
+  run_id TEXT,
+  request_id TEXT,
+  tool_name TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  payload_json JSONB NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','consumed','cancelled','expired')),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  consumed_at TIMESTAMPTZ,
+  expires_at TIMESTAMPTZ NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_agent_write_confirmations_pending
+  ON agent_write_confirmations(user_id, conversation_id, status, created_at);

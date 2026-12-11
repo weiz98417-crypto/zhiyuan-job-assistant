@@ -355,14 +355,16 @@ describe("agent task routing", () => {
     expect(decision.contractPolicy).toBe("read_only");
   });
 
-  it("routes self-positioning to guidance contract with guide/read tools only", () => {
+  it("routes self-positioning to a verified-write contract that can confirm and save the profile", () => {
     const decision = routeAgentTask({
       agentId: "profile",
       content: "帮我做自我定位",
     });
 
     expect(decision.taskType).toBe("career_positioning_guidance");
-    expect(decision.contractPolicy).toBe("guidance");
+    // 6a04531 起定位引导允许同一 Run 内 preview → 用户确认 → save_profile；
+    // “guidance”策略只允许 read/guide，会把确认保存挡掉（PRD 的 guidance 描述已过时）。
+    expect(decision.contractPolicy).toBe("verified_write");
     expect(decision.memoryTask).toBe("profile_growth");
     expect(decision.allowedTools).toContain("self_positioning");
     expect(decision.allowedTools).toContain("get_profile");

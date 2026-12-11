@@ -1,5 +1,11 @@
 import { resolveCanonicalApplication } from "@/lib/application-workflow";
 import { mutateApplicationEntity } from "@/lib/server/application-entity-service";
+import {
+  isInvalidRedeem,
+  issueWriteConfirmation,
+  redeemLatestWriteConfirmation,
+  redeemWriteConfirmation,
+} from "@/lib/server/write-confirmation-service";
 import type { ToolDefinition, ToolExecutionContext, ToolResult } from "../types";
 
 async function resolveApplicationId(
@@ -36,8 +42,10 @@ async function handler(params: Record<string, unknown>, context?: ToolExecutionC
   if (!context?.principal?.userId) {
     return { success: false, data: null, error: "仅支持服务端登录态保存面试安排", errorCategory: "permanent" };
   }
+  let resolved: Awaited<ReturnType<typeof resolveApplicationId>> = {};
+  let effective: Record<string, unknown> = {};
   try {
-    const resolved = await resolveApplicationId(params, context.principal.userId);
+    resolved = await resolveApplicationId(params, context.principal.userId);
     if (!resolved.id) {
       return {
         success: false,
@@ -54,10 +62,7 @@ async function handler(params: Record<string, unknown>, context?: ToolExecutionC
     const contact = typeof params.contact === "string" ? params.contact.trim() : "";
     const location = typeof params.location === "string" ? params.location.trim() : "";
     const notes = typeof params.notes === "string" ? params.notes.trim() : "";
-
-    const result = await mutateApplicationEntity(context.principal.userId, {
-      id: resolved.id,
-      action: "save_interview",
+    effective = {
       round,
       ...(totalRounds !== undefined ? { totalRounds } : {}),
       scheduledAt,
@@ -65,8 +70,60 @@ async function handler(params: Record<string, unknown>, context?: ToolExecutionC
       location,
       notes,
       ...(params.interviewId !== undefined ? { interviewId: Number(params.interviewId) } : {}),
-      ...(params.allowOutOfOrder === true ? { allowOutOfOrder: true } : {}),
-      ...(params.allowAfterOffer === true ? { allowAfterOffer: true } : {}),
+    };
+
+    // F2-08：写前确认只能用服务端签发的凭据，并且本轮用户原话必须是明确确认。
+    // 模型可以不携带 token：用户确认轮次由服务端取“本会话最新待确认”，避免
+    // 依赖模型记忆（模型通常会在下一轮重新调用工具而忘记 token）。
+    const confirmationToken = typeof params.confirmationToken === "string" ? params.confirmationToken.trim() : "";
+    const redeemInput = {
+      principal: context.principal,
+      conversationId: context.conversationId,
+      requestId: context.requestId,
+      latestUserInput: context.latestUserInput,
+      toolName: "save_application_interview",
+    };
+    let redeemed: Awaited<ReturnType<typeof redeemLatestWriteConfirmation>> | undefined = confirmationToken
+      ? await redeemWriteConfirmation({ ...redeemInput, token: confirmationToken })
+      : context.conversationId == null ? undefined : await redeemLatestWriteConfirmation(redeemInput);
+    // 待确认写的是别的投递/轮次时不要误用，按新请求走守卫。
+    if (redeemed && !isInvalidRedeem(redeemed)) {
+      const frozen = redeemed.payload;
+      if ((frozen.applicationId !== undefined && Number(frozen.applicationId) !== Number(resolved.id))
+        || (frozen.round !== undefined && Number(frozen.round) !== Number(round))) {
+        // 不是这次要写的对象：忽略旧待确认，按新请求走（守卫会按需重新签发）。
+        redeemed = undefined;
+      }
+    }
+    if (redeemed && isInvalidRedeem(redeemed) && redeemed.invalidReason !== "没有待确认的写入") {
+      return {
+        success: false,
+        data: null,
+        error: "还没有收到你的明确确认，所以这轮先不保存。确认后我就按这个时间写入。",
+        errorCategory: "need_user_input",
+        llmSummary: `写前确认未通过：${redeemed.invalidReason}。请向用户复述要写入的轮次与时间，等用户明确确认后重试；不要重复调用。`,
+      };
+    }
+    if (redeemed && !isInvalidRedeem(redeemed)) {
+      // 用签发时冻结的参数覆盖模型本轮参数，避免借确认之机改内容。
+      const frozen = redeemed.payload;
+      effective = {
+        round: Number(frozen.round),
+        ...(frozen.totalRounds !== undefined ? { totalRounds: Number(frozen.totalRounds) } : {}),
+        scheduledAt: String(frozen.scheduledAt || ""),
+        contact: String(frozen.contact || ""),
+        location: String(frozen.location || ""),
+        notes: String(frozen.notes || ""),
+        ...(frozen.interviewId !== undefined ? { interviewId: Number(frozen.interviewId) } : {}),
+      };
+      if (frozen.applicationId !== undefined) resolved.id = Number(frozen.applicationId);
+      effective = { ...effective, allowOutOfOrder: true, allowAfterOffer: true };
+    }
+
+    const result = await mutateApplicationEntity(context.principal.userId, {
+      id: resolved.id,
+      action: "save_interview",
+      ...effective,
     });
 
     const app = result.data as Record<string, unknown>;
@@ -79,13 +136,13 @@ async function handler(params: Record<string, unknown>, context?: ToolExecutionC
       .join("；");
 
     // N-14：回执要明确备注是否真的写入，否则模型会凭猜测说“notes 没写进去”。
-    const noteHint = notes ? `，本轮备注已写入（${notes.length} 字）` : "";
+    const noteHint = effective.notes ? `，本轮备注已写入（${String(effective.notes).length} 字）` : "";
     return {
       success: true,
       data: result,
       rawData: result,
       errorCategory: "ok",
-      llmSummary: `已真实保存并回读投递 #${resolved.id}（${String(app.company || "")} - ${String(app.role || "")}）的第 ${round} 轮面试安排（面试记录 ID ${result.entity.id}，时间 ${scheduledAt}${noteHint}，当前状态 ${String(app.status || "")}）。当前全部已保存轮次（共 ${interviews.length} 轮）：${roundSummary}。本轮写入已完成并读回校验，不要重复保存同一轮次。`,
+      llmSummary: `已真实保存并回读投递 #${resolved.id}（${String(app.company || "")} - ${String(app.role || "")}）的第 ${effective.round} 轮面试安排（面试记录 ID ${result.entity.id}，时间 ${String(effective.scheduledAt || "")}${noteHint}，当前状态 ${String(app.status || "")}）。当前全部已保存轮次（共 ${interviews.length} 轮）：${roundSummary}。本轮写入已完成并读回校验，不要重复保存同一轮次。`,
       uiPayload: {
         type: "application_status_updated",
         readBackVerified: true,
@@ -96,6 +153,29 @@ async function handler(params: Record<string, unknown>, context?: ToolExecutionC
   } catch (err) {
     const message = err instanceof Error ? err.message : "保存面试安排失败";
     const status = (err as { status?: number })?.status;
+    const code = (err as { code?: string })?.code;
+    if (status === 409 && (code === "interview_round_conflict" || code === "interview_after_offer") && resolved.id) {
+      const issued = await issueWriteConfirmation({
+        principal: context.principal,
+        conversationId: context.conversationId,
+        runId: context.runId,
+        requestId: context.requestId,
+        toolName: "save_application_interview",
+        kind: code,
+        payload: { applicationId: resolved.id, ...effective },
+      });
+      return {
+        success: false,
+        data: {
+          confirmationToken: issued.token,
+          confirmationKind: issued.kind,
+          expiresAt: issued.expiresAt,
+        },
+        error: message,
+        errorCategory: "need_user_input",
+        llmSummary: `${message} 已签发服务端确认凭据（kind=${issued.kind}）。请把要写入的轮次与时间原样复述给用户并等待明确确认；用户确认后带 data.confirmationToken 重试，不要在同一轮自行重试。`,
+      };
+    }
     return {
       success: false,
       data: null,
@@ -127,8 +207,7 @@ export const saveApplicationInterviewTool: ToolDefinition = {
     location: { type: "string", required: false, description: "面试地点或线上会议方式（如 腾讯会议线上）" },
     notes: { type: "string", required: false, description: "面试备注、原始反馈或准备重点" },
     interviewId: { type: "number", required: false, description: "编辑已有某轮面试记录时的面试记录 ID" },
-    allowOutOfOrder: { type: "boolean", required: false, description: "用户已确认轮次时间与已有记录不一致时传 true；否则服务端会先返回 need_user_input 要求确认。" },
-    allowAfterOffer: { type: "boolean", required: false, description: "投递已是 offer 阶段、用户确认仍要新增面试轮次时传 true；否则服务端会先返回 need_user_input。" },
+    confirmationToken: { type: "string", required: false, description: "仅当上一轮工具返回 need_user_input 且用户已明确确认时，原样带回该凭据重试；不得自行编造或跳过确认。" },
   },
   category: "action",
   handler,

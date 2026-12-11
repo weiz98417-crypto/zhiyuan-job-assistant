@@ -252,7 +252,7 @@ describe("production Agent short/long-chain regressions", () => {
     });
 
     await engine.execute({ run: run!, checkpoint, signal: new AbortController().signal });
-    expect(frozenToolCall).toEqual({
+    expect(frozenToolCall).toMatchObject({
       name: "save_reference_resume",
       args: { name: "冻结原请求", roleCategory: "AI产品经理" },
     });

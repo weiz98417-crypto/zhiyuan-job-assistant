@@ -234,3 +234,27 @@ describe("Deal-breakers are hard constraints (F-19)", () => {
     expect(city.missingInfo).not.toContain("城市/办公地点与生活成本评估");
   });
 });
+
+describe("H-01 structured comparison polarity", () => {
+  it("states which side wins each dimension instead of leaving direction to the model", async () => {
+    const { compareOfferPolarity } = await import("@/lib/offer-evaluation");
+    const star = normalizeOfferSnapshot({ ...completeOffer, company: "星澜", monthlySalary: 19, monthsPerYear: 13, overtimePolicy: "none" });
+    const wheat = normalizeOfferSnapshot({ ...completeOffer, company: "麦禾", monthlySalary: 16, monthsPerYear: 13, overtimePolicy: "common" });
+    const rows = compareOfferPolarity({ left: star, right: wheat, leftScore: 3.9, rightScore: 3.4 });
+    const byDimension = Object.fromEntries(rows.map((row) => [row.dimension, row]));
+    expect(byDimension.guaranteed_cash.better).toBe("left");
+    expect(byDimension.work_schedule.better).toBe("left");
+    expect(byDimension.work_schedule.higherIsBetter).toBe(false);
+    expect(byDimension.overall_score.better).toBe("left");
+    expect(byDimension.monthly_net.better).toBe("unknown");
+  });
+
+  it("never claims the worse work schedule is better just because the number is higher", async () => {
+    const { compareOfferPolarity } = await import("@/lib/offer-evaluation");
+    const easy = normalizeOfferSnapshot({ ...completeOffer, company: "Easy", overtimePolicy: "none" });
+    const hard = normalizeOfferSnapshot({ ...completeOffer, company: "Hard", overtimePolicy: "intense" });
+    const rows = compareOfferPolarity({ left: hard, right: easy, leftScore: 4, rightScore: 4 });
+    const work = rows.find((row) => row.dimension === "work_schedule");
+    expect(work?.better).toBe("right");
+  });
+});

@@ -5,7 +5,7 @@ import { getApplicationContext, trackApplication, updateApplicationStatus } from
 import { applicationInteger, ApplicationInputError } from "@/lib/application-validation";
 import { recognizedApplicationStatus } from "@/lib/application-status";
 import { isAuthenticationError } from "@/lib/security/auth-guards";
-import { listApplicationComparison, mutateApplicationEntity, withApplicationEntities } from "@/lib/server/application-entity-service";
+import { listApplicationComparison, mergeApplication, mutateApplicationEntity, withApplicationEntities } from "@/lib/server/application-entity-service";
 
 function integerParam(value: string | null, name: string, max = Number.MAX_SAFE_INTEGER): number | undefined {
   if (value === null) return undefined;
@@ -58,6 +58,9 @@ export async function PATCH(request: Request) {
   try {
     const user = await getCurrentUser();
     const body = await readBody(request);
+    if (body.action === "merge_application") {
+      return NextResponse.json(await mergeApplication(user.userId, applicationInteger(body.id, "申请编号"), body));
+    }
     if (body.action !== undefined) return NextResponse.json(await mutateApplicationEntity(user.userId, body));
     const result = await updateApplicationStatus({ ...body, reportNum: body.reportNum ?? body.report_num, jdId: body.jdId ?? body.jd_id, status: body.status, note: body.note ?? body.notes }, user.userId);
     if (result.data) result.data = (await withApplicationEntities([result.data], user.userId))[0];

@@ -920,3 +920,44 @@ F2/G2 的核心能力（轮次事件、提醒、进展查询、HR 草稿、状�
 - **H-01** 比较方向措辞仍依赖模型文本（本轮“大小周排除”表述正确，但未结构化）。
 - **LX-05 重复导出**：同一请求生成了 3 组命名不同的包，建议成功后终止或复用同 artifact。
 - 6 个既有红测（见 17.3）。
+
+## 26. 遗留项收口（2026-12-11）
+
+### 26.1 既有红测根因与修复
+
+| 文件 | 根因 | 修复 |
+|---|---|---|
+| `agent-quality-runtime-foundation` | `mine_profile` 仍在审计表/治理表/提示词里，但注册表漏注册；审计与注册表不一致 | 在 `tools/index.ts` 注册 `mine_profile`（旧名薄适配，保留给历史 Run/外部调用） |
+| `agent-task-routing` | 定位任务策略在 6a04531 从 `guidance` 改为 `verified_write`（同一 Run 内 preview→确认→save_profile），测试仍按旧 PRD 断言 | 更新断言并注明策略变更原因 |
+| `agent-runtime-regressions` | 英文占位指令（`**Projects** -> replace with:`）未命中占位检测，半成品内容能通过写入校验 | 在 `PLACEHOLDER_PATTERNS` 增加 `replace with/fill in/insert here/keep original` 尾部指令 |
+| `agent-gate-resume` / `agent-production-chain-regressions` | 审批续跑会带 `approvalId/approvalScopeHash`（fix11 的绑定信息），测试用严格 `toEqual` | 改为 `toMatchObject`，断言冻结参数本身 |
+| `agent-waiting-user-input` | 源码文本断言未跟上 `blocked` 状态的加入 | 断言改为 `waiting_user || blocked` 的实际不变量 |
+
+### 26.2 F2-05：重复投递合并成为一等操作
+
+- **根因**：把重复记录标 discarded 没有迁移子实体，pending 提醒、面试轮次和状态事件留在废弃记录上。
+- **语义**：`merge_application(id → targetId)` 在同一事务内——同轮面试把来源备注并入目标同轮并删除重复行，其余轮次改挂目标；提醒与事件全部改挂目标；来源标记 discarded 并在备注写明“已合并到 #目标”（保留原备注）；目标追加合并事件；重复合并幂等。目标已废弃时拒绝。
+- **接入**：`merge_applications` 工具（需用户本轮明确“合并到”意图）、`PATCH action=merge_application`、写命令识别（冻结来源/目标 ID）、Run Gate 审批。
+- **回归**：`fix19-application-entities` 新增合并用例（轮次迁移/同轮备注合并/提醒迁移/幂等/目标状态保留）；`f-group` 新增命令与契约用例。
+- **浏览器**：`#28 → #18` 迁移 1 轮（备注并入）、1 条提醒、5 条事件；`#22 → #18` 迁移 2 条事件；两次都返回回执并读回。
+
+### 26.3 F2-08：确认凭据由服务端签发
+
+- **根因**：`allowOutOfOrder/allowAfterOffer` 是模型可写布尔值，模型可自证。
+- **实现**：守卫触发时写 `agent_write_confirmations`（token、会话、工具、冻结参数、过期时间），并取消同会话旧的待确认；兑换要求 ① 存在待确认且未过期/未使用；② 会话一致；③ 不是签发轮次；④ **本轮用户原话是明确确认**（拒绝词优先）。用户确认轮次可由服务端直接兑换“本会话最新待确认”，不依赖模型记住 token；写入使用签发时冻结的参数。工具参数改为 `confirmationToken`。
+- **回归**：`write-confirmation`（肯定/拒绝话术）、`fix19`（token 轮次绑定、跨会话、重放、最新待确认兑换）。
+- **浏览器**：冲突→确认问题；拒绝轮不写入且待确认保留；下一轮“确认”写入 2026-12-14 并标记 consumed。
+
+### 26.4 H-01：比较方向结构化
+
+- **根因**：工具只给数值差，方向由模型自由文本写；且摘要用“首选”而非公司名，模型无法确定方向。
+- **实现**：`compareOfferPolarity` 输出四维（确定年现金/月到手/工作制/综合评分）的 `better`（left/right/equal/unknown）与 `higherIsBetter`；`llmSummary` 明确“优势方=公司名（数值对比）”，并声明禁止反向表述。
+- **回归**：polarity 单测（工作制越低越好、缺数据 unknown）、工具摘要命名优势方。
+- **浏览器**：对比回复中星澜 247K > 麦禾 188.5K，方向与工具一致。
+
+### 26.5 LX-05：一次请求只产出一个包
+
+- **根因**：模型在同一轮反复“换名字再导一次”，每次内容/文件名不同都会生成新 artifact。
+- **实现**：`export_file` 按 `runId + 格式` 复用首份产物；复用结果保留 size/sha256/readBackVerified（否则高风险写校验会判失败）；下一轮可重新导出。
+- **回归**：`export-file-run-dedupe` 3 例。
+- **浏览器**：同一请求 3 次 `export_file` → 仅 1 个 md artifact（后两次 `reused:true`），sha256 与文件一致。

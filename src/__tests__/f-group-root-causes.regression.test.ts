@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { detectExplicitWriteCommand } from "@/lib/agent/write-command";
 import { admitAgentRun } from "@/lib/agent/run-admission";
 import { TOOL_GOVERNANCE_REGISTRY, evaluateToolGovernance } from "@/lib/agent/tool-governance";
-import { createAgentTaskContract } from "@/lib/agent/task-contract";
+import { createAgentTaskContract, inferCompletedCriteriaFromToolResult } from "@/lib/agent/task-contract";
 import { projectToolResultForUser } from "@/lib/agent/surface-projection";
 
 describe("F-group root cause regressions (LF-44 to LF-51)", () => {
@@ -103,5 +103,32 @@ describe("F-group root cause regressions (LF-44 to LF-51)", () => {
       role: "电商业务分析师",
       status: "applied",
     });
+  });
+
+  it("F2-05 merge command grants application writeScope with frozen source and target ids", () => {
+    const command = detectExplicitWriteCommand("把 #22 合并到 #18，重复投递以 #18 为准");
+    expect(command).toMatchObject({
+      kind: "manage_application_lifecycle",
+      toolName: "merge_applications",
+      writeScope: ["application"],
+      args: { id: 22, targetId: 18 },
+    });
+    expect(detectExplicitWriteCommand("不要合并 #22 到 #18，先保留")).toBeNull();
+  });
+
+  it("F2-05 merge receipt satisfies the application write contract", () => {
+    const contract = createAgentTaskContract({
+      taskType: "general_chat",
+      target: "把 #28 合并到 #18",
+      operationPlan: { operation: "execute", phase: "execute", writeScope: ["application"] },
+    });
+    const criteria = inferCompletedCriteriaFromToolResult(contract, {
+      toolName: "merge_applications",
+      toolSuccess: true,
+      data: { data: { id: 18 }, entity: { id: 18 }, readBackVerified: true },
+      readBackVerified: true,
+      uiPayload: { readBackVerified: true },
+    });
+    expect(criteria).toContain("application write read-back verification passes");
   });
 });
