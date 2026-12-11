@@ -158,6 +158,8 @@ import { useAgentConversationUiState } from "./use-agent-conversation-ui-state";
 
 /** 用户点 X 关闭撤销横幅后，记住是哪一条提案，避免刷新/切会话又弹回来。 */
 const ROLLBACK_DISMISS_STORAGE_KEY = "zhiyuan:rollback-banner-dismissed:v1";
+/** 撤销横幅只在改完后的短时间内出现，避免历史提案每次打开都挂在页面上。 */
+const ROLLBACK_BANNER_TTL_MS = 2 * 60 * 60 * 1000;
 
 function dismissedRollbackProposalId(): string {
   try {
@@ -968,8 +970,11 @@ export function useAgentConversation() {
       const json = await res.json().catch(() => ({}));
       const data = Array.isArray(json.data) ? json.data as ResumeEditProposalDTO[] : [];
       const latest = res.ok && json.success ? data[0] || null : null;
+      // 撤销横幅是“刚刚改完”的即时入口：只保留最近 2 小时内的修改，历史提案不再全局悬挂。
+      const appliedAt = latest?.updatedAt ? Date.parse(latest.updatedAt) : Number.NaN;
+      const recent = Number.isFinite(appliedAt) && Date.now() - appliedAt < ROLLBACK_BANNER_TTL_MS;
       // 用户点过 X 关闭的提案不再自动弹回；出现新的提案 id 时重新提示。
-      setLatestRollbackProposal(latest && String(latest.id) !== dismissedRollbackProposalId() ? latest : null);
+      setLatestRollbackProposal(recent && latest && String(latest.id) !== dismissedRollbackProposalId() ? latest : null);
     } catch {
       setLatestRollbackProposal(null);
     }
@@ -989,6 +994,13 @@ export function useAgentConversation() {
     if (!mounted || !currentSessionId) return;
     refreshLatestRollbackProposal().catch(() => {});
   }, [mounted, currentSessionId, refreshLatestRollbackProposal]);
+
+  // 修改刚应用时也会刷新一次，让“可撤销”入口即时出现（仍受 2 小时窗口限制）。
+  const messagesLength = messages.length;
+  useEffect(() => {
+    if (!mounted || !currentSessionId || messagesLength === 0) return;
+    refreshLatestRollbackProposal().catch(() => {});
+  }, [mounted, currentSessionId, messagesLength, refreshLatestRollbackProposal]);
 
   const clearConsumedHandoffParams = useCallback(() => {
     if (!conversationInstanceActiveRef.current) return;
