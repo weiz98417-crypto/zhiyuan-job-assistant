@@ -1076,3 +1076,11 @@ BOSS/猎聘等 App 分享链接在服务端无法稳定取得正文（需要登�
 
 - 会话 386：同样文本 → “这份 JD 截图不完整（缺少：职位要求的后续内容。），先补全再评估更准确。请补发剩余截图或把缺的部分粘贴过来；如果你现在就要按现有内容评估，回我“按现有内容评估”。”；回复“按现有内容评估”后正常评估（1.9/5）。
 - 回归：`jd-image-completeness` 9 例、图片/路由相关 81 例通过。
+
+## 30. 撤销横幅增加关闭按钮（2026-12-11）
+
+- 现象：`最近简历修改可撤销` 横幅只有“撤销”，没有关闭入口，会一直占在对话上方。
+- 实现：`RollbackProposalBanner` 增加可选 `onDismiss`，渲染 X 按钮（aria-label「关闭撤销提示」）；`useAgentConversation.dismissRollbackProposal` 把提案 id 写入
+  `localStorage: zhiyuan:rollback-banner-dismissed:v1` 并清空当前横幅；刷新/切会话时若最新提案仍是同一条则不再弹回，出现新提案会重新提示。
+- 浏览器验证（会话 388）：横幅出现、X 按钮存在 → 点击后消失 → 刷新后仍不出现，localStorage 记录 `rep_8e8bacb9…`。
+- 回归：`agent-dual-canvas-ui` 13 例通过（新增 X 关闭用例）。

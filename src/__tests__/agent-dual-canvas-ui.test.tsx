@@ -166,6 +166,16 @@ describe("AgentRunToolbar 状态语义", () => {
     const button = screen.getByRole("button", { name: /撤销中/ }) as HTMLButtonElement;
     expect(button.disabled).toBe(true);
   });
+
+  it("撤销横幅:有 X 关闭按钮且不影响撤销入口", () => {
+    const onDismiss = vi.fn();
+    render(createElement(RollbackProposalBanner, {
+      sectionId: "experience", rollingBack: false, disabled: false, onRollback: noop, onDismiss,
+    }));
+    expect(screen.getByTitle("撤销最近一次已应用的简历修改")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /关闭撤销提示/ }));
+    expect(onDismiss).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe("LandingCelebration 上岸时刻(任务 5.1)", () => {

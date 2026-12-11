@@ -156,6 +156,17 @@ import { useAgentConversationUiState } from "./use-agent-conversation-ui-state";
 
 /* ── Inner page ── */
 
+/** 用户点 X 关闭撤销横幅后，记住是哪一条提案，避免刷新/切会话又弹回来。 */
+const ROLLBACK_DISMISS_STORAGE_KEY = "zhiyuan:rollback-banner-dismissed:v1";
+
+function dismissedRollbackProposalId(): string {
+  try {
+    return window.localStorage.getItem(ROLLBACK_DISMISS_STORAGE_KEY) || "";
+  } catch {
+    return "";
+  }
+}
+
 
 /**
  * Agent Conversation 编排 module(0.12.0 e-workbench-shell 任务 2.1,ADR-0038)。
@@ -956,11 +967,23 @@ export function useAgentConversation() {
       const res = await fetch("/api/cv/edit-proposals?status=applied&limit=1", { cache: "no-store" });
       const json = await res.json().catch(() => ({}));
       const data = Array.isArray(json.data) ? json.data as ResumeEditProposalDTO[] : [];
-      setLatestRollbackProposal(res.ok && json.success ? data[0] || null : null);
+      const latest = res.ok && json.success ? data[0] || null : null;
+      // 用户点过 X 关闭的提案不再自动弹回；出现新的提案 id 时重新提示。
+      setLatestRollbackProposal(latest && String(latest.id) !== dismissedRollbackProposalId() ? latest : null);
     } catch {
       setLatestRollbackProposal(null);
     }
   }, []);
+
+  const dismissRollbackProposal = useCallback(() => {
+    const proposalId = latestRollbackProposal?.id;
+    if (proposalId !== undefined && proposalId !== null) {
+      try {
+        window.localStorage.setItem(ROLLBACK_DISMISS_STORAGE_KEY, String(proposalId));
+      } catch { /* 隐私模式等场景忽略 */ }
+    }
+    setLatestRollbackProposal(null);
+  }, [latestRollbackProposal]);
 
   useEffect(() => {
     if (!mounted || !currentSessionId) return;
@@ -2270,6 +2293,7 @@ export function useAgentConversation() {
     handleResumeActiveRun,
     handlePauseActiveRun,
     handleRollbackLatestProposal,
+    dismissRollbackProposal,
     handleCancelActiveRun,
     handleRecoveryActiveRun,
     handleExitGuidedTask,

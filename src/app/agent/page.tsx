@@ -107,6 +107,7 @@ function AgentPageInner() {
     handleResumeActiveRun,
     handlePauseActiveRun,
     handleRollbackLatestProposal,
+    dismissRollbackProposal,
     handleCancelActiveRun,
     handleRecoveryActiveRun,
     handleExitGuidedTask,
@@ -265,6 +266,7 @@ function AgentPageInner() {
             rollingBack={rollbackAction === "rollback"}
             disabled={streaming || rollbackAction !== null}
             onRollback={handleRollbackLatestProposal}
+            onDismiss={dismissRollbackProposal}
           />
         )}
 

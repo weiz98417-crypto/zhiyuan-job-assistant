@@ -7,7 +7,7 @@
  * (resume/pause/cancel/rollback 是 durable Run 语义,不下沉)。
  */
 
-import { Play, Pause, RotateCcw, XCircle } from "lucide-react";
+import { Play, Pause, RotateCcw, X, XCircle } from "lucide-react";
 import type { AgentArtifactRef } from "@/lib/agent/task-journey";
 import type { AgentRunRecoveryAction } from "@/lib/agent/runtime/durable-agent-run";
 
@@ -188,9 +188,11 @@ export interface RollbackProposalBannerProps {
   rollingBack: boolean;
   disabled: boolean;
   onRollback: () => void;
+  /** 关闭这条撤销提示（本次修改仍可撤销，只是不再占用界面）。 */
+  onDismiss?: () => void;
 }
 
-export function RollbackProposalBanner({ sectionId, rollingBack, disabled, onRollback }: RollbackProposalBannerProps) {
+export function RollbackProposalBanner({ sectionId, rollingBack, disabled, onRollback, onDismiss }: RollbackProposalBannerProps) {
   return (
     <div className="mt-2 flex flex-shrink-0 flex-wrap items-center gap-2 rounded-[var(--radius-sm)] border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/30 dark:text-amber-200">
       <div className="min-w-0 flex-1">
@@ -207,6 +209,17 @@ export function RollbackProposalBanner({ sectionId, rollingBack, disabled, onRol
         <RotateCcw size={13} />
         {rollingBack ? "撤销中" : "撤销"}
       </button>
+      {onDismiss && (
+        <button
+          type="button"
+          onClick={onDismiss}
+          aria-label="关闭撤销提示"
+          title="关闭这条提示（不影响撤销）"
+          className="inline-flex h-7 w-7 items-center justify-center rounded-[var(--radius-sm)] text-amber-800 transition-colors hover:bg-amber-100 disabled:cursor-not-allowed disabled:opacity-50 dark:text-amber-200 dark:hover:bg-amber-900/40"
+        >
+          <X size={14} />
+        </button>
+      )}
     </div>
   );
 }
