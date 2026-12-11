@@ -383,11 +383,12 @@ export class GovernedToolAttemptExecutor {
         if (priorScope.allowedSources.includes(source)) assertAgentSourceRead(source, "governed-tool:" + input.toolName, input.principal.userId, true);
       }
       const replayResult = await bindToolResult(begun.attempt.result || invalidToolReceipt(), begun.attempt, input.requestedArgsHash);
+      const replayNeedsUserInput = !replayResult.success && replayResult.errorCategory === "need_user_input";
       const replayAttempt = { ...begun.attempt, result: replayResult,
         status: begun.attempt.status === "succeeded" && !replayResult.success ? "failed" as const : begun.attempt.status };
       return {
         attempt: replayAttempt,
-        runDirective: begun.attempt.status === "succeeded" && !replayResult.success ? "recover" : begun.attempt.status === "waiting_user"
+        runDirective: replayNeedsUserInput ? "continue" : begun.attempt.status === "succeeded" && !replayResult.success ? "recover" : begun.attempt.status === "waiting_user"
           ? "wait_user"
           : begun.attempt.status === "failed"
             ? "recover"
@@ -543,6 +544,10 @@ export class GovernedToolAttemptExecutor {
     }
     const awaitsGoalAdmission = input.toolName === "transfer_to_agent"
       && result.errorCategory === "need_user_input" && result.uiPayload?.admissionRequired === true;
+    // F2-06：need_user_input（例如写前需用户确认轮次/时间）不是可恢复故障。
+    // 标成 recover 会让模型重试同一调用，最终退化成“工具连续失败”的通用失败答复；
+    // 交给 loop 的 degradeToUser 分支把确认问题原样抛给用户。
+    const needsUserInput = !result.success && result.errorCategory === "need_user_input";
     const status: ToolAttemptStatus = awaitsGoalAdmission ? "waiting_user" : result.success ? "succeeded" : "failed";
     if (result.success) this.noteWriteEffect(input.runId, tool?.capability);
     const attempt = await this.store.finishAttempt(begun.attempt.id, {
@@ -557,7 +562,7 @@ export class GovernedToolAttemptExecutor {
     });
     return {
       attempt,
-      runDirective: awaitsGoalAdmission ? "wait_user" : result.success ? "continue" : "recover",
+      runDirective: awaitsGoalAdmission ? "wait_user" : needsUserInput ? "continue" : result.success ? "continue" : "recover",
       observation: null,
     };
   }

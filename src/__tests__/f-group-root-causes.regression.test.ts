@@ -54,6 +54,17 @@ describe("F-group root cause regressions (LF-44 to LF-51)", () => {
     }
   });
 
+  it("F2-07: adding or re-dating an interview round grants application writeScope", () => {
+    for (const prompt of [
+      "#18 再加一轮终面，第 3 轮，2026-12-13 上午 10 点，视频面试，联系人还是 HR 陈女士。",
+      "把 #18 第 3 轮终面的时间改一下：我记错了，其实是 2026-12-11T10:00:00+08:00。",
+    ]) {
+      const command = detectExplicitWriteCommand(prompt);
+      expect(command?.kind, prompt).toBe("manage_application_lifecycle");
+      expect(command?.writeScope, prompt).toEqual(["application"]);
+    }
+  });
+
   it("LF-47 & LF-49: save_application_interview and manage_application_reminder are governed under application writeDomain", () => {
     expect(TOOL_GOVERNANCE_REGISTRY.save_application_interview).toBeDefined();
     expect(TOOL_GOVERNANCE_REGISTRY.manage_application_reminder).toBeDefined();

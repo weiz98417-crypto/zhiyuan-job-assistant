@@ -88,6 +88,89 @@ describe("Governed Tool Attempt", () => {
     expect(await store.listRunAttempts("run-1")).toHaveLength(1);
   });
 
+  it("F2-06 asks the user instead of retrying when a write needs confirmation", async () => {
+    const registry = new ToolRegistry();
+    registry.register({
+      name: "save_application_interview",
+      description: "Save an interview round",
+      category: "action",
+      parameters: {},
+      capability: {
+        risk: "high",
+        deadlineClass: "verified_write",
+        deadlineMs: 60_000,
+        cancellation: "after_dispatch_reconcile",
+        idempotency: "request_key",
+        reconciliation: "read_back",
+        verification: "verified_action",
+        backgroundCapable: false,
+        workerExecution: "server",
+      },
+      handler: async () => ({
+        success: false,
+        data: null,
+        error: "轮次时间与已有记录冲突：第1轮 2026-12-15。确认无误后带 allowOutOfOrder=true 重试。",
+        errorCategory: "need_user_input" as const,
+      }),
+      formatResult: (result) => String(result.error || ""),
+    });
+    registry.seal();
+    const executor = new GovernedToolAttemptExecutor(registry, new InMemoryToolAttemptStore());
+
+    const outcome = await executor.execute({
+      principal: { userId: "user-1" },
+      runId: "run-need-input",
+      workerId: "worker-1",
+      fencingToken: 1,
+      toolName: "save_application_interview",
+      args: { round: 2 },
+      allowlist: ["save_application_interview"],
+      idempotencyKey: "run-need-input:save:1",
+    });
+
+    expect(outcome.runDirective).toBe("continue");
+    expect(outcome.attempt.status).toBe("failed");
+    expect(outcome.attempt.result).toMatchObject({ success: false, errorCategory: "need_user_input" });
+  });
+
+  it("still routes an unrecoverable write failure to recovery", async () => {
+    const registry = new ToolRegistry();
+    registry.register({
+      name: "save_application_interview",
+      description: "Save an interview round",
+      category: "action",
+      parameters: {},
+      capability: {
+        risk: "high",
+        deadlineClass: "verified_write",
+        deadlineMs: 60_000,
+        cancellation: "after_dispatch_reconcile",
+        idempotency: "request_key",
+        reconciliation: "read_back",
+        verification: "verified_action",
+        backgroundCapable: false,
+        workerExecution: "server",
+      },
+      handler: async () => ({ success: false, data: null, error: "数据库不可用", errorCategory: "permanent" as const }),
+      formatResult: (result) => String(result.error || ""),
+    });
+    registry.seal();
+    const executor = new GovernedToolAttemptExecutor(registry, new InMemoryToolAttemptStore());
+
+    const outcome = await executor.execute({
+      principal: { userId: "user-1" },
+      runId: "run-permanent",
+      workerId: "worker-1",
+      fencingToken: 1,
+      toolName: "save_application_interview",
+      args: { round: 2 },
+      allowlist: ["save_application_interview"],
+      idempotencyKey: "run-permanent:save:1",
+    });
+
+    expect(outcome.runDirective).toBe("recover");
+  });
+
   it("keeps a policy denial inside the model loop so the Agent can choose a safe path", async () => {
     const registry = new ToolRegistry();
     registry.register({

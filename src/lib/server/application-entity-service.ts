@@ -65,7 +65,7 @@ export async function mutateApplicationEntity(userId: string, body: Record<strin
         )).rows[0]?.max_round || 0);
         if (round > maxRound) {
           throw new ApplicationInputError(
-            "该投递已是 offer 阶段，再新增面试轮次会与已接受 offer 冲突。请确认是否重走流程；确认后带 allowAfterOffer=true 重试。",
+            `该投递已是 offer 阶段，再新增第 ${round} 轮会与已接受的 offer 冲突。请确认是否真的还要记录这一轮，确认后我再保存。`,
             409,
           );
         }
@@ -84,7 +84,7 @@ export async function mutateApplicationEntity(userId: string, body: Record<strin
         if (conflicts.length > 0) {
           const detail = conflicts.map((row) => `第${row.round}轮 ${new Date(row.scheduled_at).toISOString()}`).join("；");
           throw new ApplicationInputError(
-            `轮次时间与已有记录冲突：${detail}。请确认时间或轮次；确认无误后带 allowOutOfOrder=true 重试。`,
+            `轮次时间与已有记录冲突：${detail}。请确认哪个时间/轮次是正确的，确认后我再按你给的信息保存。`,
             409,
           );
         }

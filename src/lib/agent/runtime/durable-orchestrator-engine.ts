@@ -394,6 +394,7 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
       console.warn("[durable-engine] prior event read failed during recovery; continuing from the run cursor", error);
     }
     let pendingRecoverableFailure = "";
+    let lastUserInputQuestion = "";
     const activeToolCalls = new Map<string, { name: string; argsHash: string }>();
     let terminalToolFailure: StoredToolFailure | undefined;
     let waitingUserRequested = false;
@@ -1006,8 +1007,18 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
           event.type === "tool_error"
           && event.recoverable !== false
           && event.category !== "policy_denied"
+          // F2-06：need_user_input 是“需要用户确认/补充信息”，交给 loop 的
+          // degradeToUser 让模型把确认问题问出来，而不是中断整轮去重试。
+          && event.category !== "need_user_input"
         ) {
           pendingRecoverableFailure = String(event.error || "Tool execution failed");
+        }
+        // F2-06：如果模型没有把确认问题说出来（本轮常见于只读/工具重试后的空回复），
+        // 直接把工具返回的确认问题作为答复，避免退化成“处理还没有完成”的通用话术。
+        if (event.type === "tool_error" && event.category === "need_user_input" && event.error) {
+          lastUserInputQuestion = String(event.error);
+          waitingUserRequested = true;
+          if (!waitingUserToolName) waitingUserToolName = String(event.name || "");
         }
         if (event.type === "tool_error" && event.recoverable === false
           && !(waitingUserRequested && event.category === "need_user_input" && event.name === "apply_resume_edit_proposal")) {
@@ -1115,6 +1126,7 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
       });
       throw new Error(pendingRecoverableFailure);
     }
+    if (!assistantText.trim() && lastUserInputQuestion) assistantText = lastUserInputQuestion;
     const assistantProjection = projectAssistantText(assistantText);
     assistantText = assistantProjection.blockedSensitiveValue ? "" : assistantProjection.text;
     if (assistantText.trim()) {
@@ -1146,6 +1158,9 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
       contractOutcome?.safeMessage
       && !terminalToolFailure
       && !interviewTurnDelivered
+      // F2-06：工具已经给出面向用户的确认问题（need_user_input）时，不能用通用
+      // safeMessage 覆盖它，否则用户只看到“这次处理还没有完成”。
+      && !lastUserInputQuestion
       && (
         (contractOutcome.status === "waiting_user" && contractOutcome.replaceAssistantMessage)
         || (contractOutcome.status === "failed" && contractRecoveryExhausted)

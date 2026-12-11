@@ -52,9 +52,9 @@ export function detectExplicitWriteCommand(text: string): ExplicitWriteCommand |
   // 备注命令先于“接受/放弃 + 备注”的决定识别：两者都只授权 application 写入，
   // 但备注句不应被误标成状态迁移。
   const applicationNote = /(?:给|为|把|在)?\s*#?\d{1,6}\s*(?:这条|这个)?(?:投递|申请)?[^。；;\n]{0,10}(?:加|写|更新|记录|补充)[^。；;\n]{0,6}(?:备注|note)/i.test(source)
-    || /(?:记到|记在|写到|写进|放进|记录到|补充到|加到|更新到|保存到).{0,20}(?:投递|申请|application)?\s*#?\d{1,6}[^。；;\n]{0,8}(?:备注|note)/i.test(source)
-    || (/(?:加|建|创建|设|记)[^。；;\n]{0,6}(?:提醒|reminder)/i.test(source)
-      && /(?:投递|面试|跟进|application|#\d+)/i.test(source));
+    || /(?:记到|记在|写到|写进|放进|记录到|补充到|加到|更新到|保存到).{0,20}(?:投递|申请|application)?\s*#?\d{1,6}[^。；;\n]{0,8}(?:备注|note)/i.test(source);
+  // F2-07：提醒属于独立的生命周期命令（只授权 application 写入），不再并进备注分支，
+  // 否则“设个提醒”会被标成 application_note，与既有生命周期断言不一致。
   if (applicationNote) {
     // N-40：最终决定 + 明确备注编号时，服务端直接冻结“只追加备注”的写命令。
     // 决定句里的 #7/#8 可能指报告/Offer，模型在重复记录里反复核对也无法确定
@@ -235,7 +235,9 @@ function isApplicationQueryOnly(source: string): boolean {
 
 function isApplicationInterviewOrReminderCommand(source: string): boolean {
   if (isApplicationQueryOnly(source)) return false;
-  const interviewWrite = /(?:登记|记录|保存|安排|更新|录入|推进).{0,16}(?:面试|一面|二面|三面|终面|首轮|复试|反馈|轮次)|(?:一面|二面|三面|终面).{0,12}(?:时间定了|安排在|反馈|结果)/i.test(source);
+  // F2-07：补上“加/新增/补录/改/调整”等动词，以及“第 3 轮终面的时间改一下”这类
+  // 名词在前的说法，否则明确的轮次写入会被落到只读 general_chat，模型只能草稿。
+  const interviewWrite = /(?:登记|记录|保存|安排|更新|录入|推进|新增|添加|再加|补录|补上|修改|调整|改成|改到|改为|改一下).{0,16}(?:面试|一面|二面|三面|终面|首轮|复试|反馈|轮次|第\s*\d+\s*轮)|(?:一面|二面|三面|终面|面试|第\s*\d+\s*轮)[^。；\n]{0,16}?(?:时间|日期)?[^。；\n]{0,6}(?:改成|改到|改为|改一下|调整|更新|修改)|(?:一面|二面|三面|终面).{0,12}(?:时间定了|安排在|反馈|结果)/i.test(source);
   const reminderWrite = /(?:设置|创建|新建|添加|建一个|加一个|加个|设个|取消).{0,40}(?:提醒|跟进提醒|面试前.{0,6}提醒)|(?:给|为).{0,40}(?:面试|投递|申请).{0,40}(?:加|设|创建|添加).{0,10}提醒|(?:提醒我|加个提醒|设个提醒)/i.test(source);
   return interviewWrite || reminderWrite;
 }

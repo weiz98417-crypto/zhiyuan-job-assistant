@@ -1165,6 +1165,16 @@ export async function* agentLoopServer(opts: {
         state.contextSize = estimateTokens(ctx);
         state.consecutiveFailures++;
         intermediateSteps.push({ tool: tc.name, params: paramsKey, category, summary: (toolResult.error || "操作失败").slice(0, 100) });
+        // F2-06：need_user_input 的错误本身就是给用户的确认问题。直接交付这条消息
+        // 并结束本轮，避免模型在“写得成功”的契约压力下重复调用同一工具，
+        // 最后退化成“工具连续失败/处理未完成”这类通用失败答复。
+        if (category === "need_user_input" && toolResult.error) {
+          state.phase = "responding";
+          yield { type: "phase", phase: "responding" };
+          yield { type: "text", content: toolResult.error };
+          yield { type: "done" };
+          return;
+        }
         continue; // DO NOT cache degraded results
       }
 
