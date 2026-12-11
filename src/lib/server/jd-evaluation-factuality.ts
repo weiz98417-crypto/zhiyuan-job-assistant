@@ -137,7 +137,7 @@ export function findJDEvaluationContradictions(report: EvidenceCheckedReport, cv
     if (/协助|配合|参与/.test(source) && !/主导|独立负责/.test(assertedLeadership)
       && !deniesLeadership(clause)
       && !/不要|不得|不应|不能|不等于|不代表|不足|未确认|待核对|未提供|未记载|不确定/.test(clause)) {
-      errors.add("贡献：协助或团队成果不能改写为本人主导、独立负责。 ");
+      errors.add(`贡献：协助或团队成果不能改写为本人主导、独立负责（报告原文：“${clause.slice(0, 80)}”）。`);
     }
   }
   return [...errors];
