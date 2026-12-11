@@ -836,3 +836,38 @@ F2/G2 的核心能力（轮次事件、提醒、进展查询、HR 草稿、状�
 - **H-01 比较方向措辞**：比较数值由工具给出，但“加分/减分”由模型自由文本写；需要一个结构化 polarity 或生成后方向校验。
 - **F2 写回重复工具调用**：模型在同一轮两次调用 `save_application_interview`，最终答复退化为工具次数汇总；数据正确，但需要单次写入/成功回执终止策略。
 - 5 个既有红测（见 17.3）仍未处理。
+
+## 24. 完整 G 复跑（2026-12-11，会话 361）
+
+### 24.1 新发现 G-07：首题与 durable 状态不一致
+
+| 项 | 内容 |
+|---|---|
+| 现象 | 会话 360 开场后，UI 题目卡显示“行为面试 / 双 11 复盘”，但 `sessions.interview_state_json` 的 `currentQuestion` 是自我介绍兜底题。若用户回答卡片上的题，评分会落到另一道题上。 |
+| 证据 | 会话 360 run 事件：`start_interview_session`（seq 31）之后同一轮又调用 `generate_interview_questions`（seq 37）；后者独立生成了一道新题并成为 UI 卡片，durable 状态未被更新。`driver state` 与 DB 状态不一致。 |
+| 根因 | 教练 overlay 仍指示 `generate_interview_questions`，而 lifecycle 流程用 `start_interview_session`；模型同时调用两个工具，出题工具没有检查 durable 会话，形成两套题目源。前几次会话（357/358/359）模型只调了 `start_interview_session`，所以未暴露。 |
+| 修复 | `generate_interview_questions` 在 `executionContext.conversationId` 存在进行中的 durable 面试时，不再生成新题，直接返回该会话当前题（含待回答追问），并在 `llmSummary` 中要求模型只展示这一题、不要再启动会话。新增 `projectDurableInterviewQuestion` / `readDurableInterviewQuestionForAgent`。 |
+| 回归 | `interview-durable-question-source` 5/5（durable 命中不生成、无会话走生成、追问优先、completed/abandoned/待复核不投影）；`tsc --noEmit`、`npm run build:production` 通过（`build-g07.log`）。 |
+
+### 24.2 完整 G 组结果（10 主问题，真实浏览器）
+
+- 首题是自我介绍，且与 durable `currentQuestion` 一致；开场不再出现平行题目。
+- 10 道主问题主题：自我介绍、指标口径、SQL 复购、大促复盘、日报异常、催急排期、IT 协同、业务方不一致、主动推动、反问；按 `question-theme` 分类每类 ≤1（另有 4 题落 `general`），无同主题连问。
+- 追问归属主问题：`answers[].followups` 数量依次为 2/1/0/2/0/2/1/0/0/0，追问答案累积在对应主问题下，未另起主问题。
+- 终场复盘：`共记录 10 道回答；可评分 10 道，平均 3.1/4`，四象限、维度均分（结构 3.2、具体性 3.2、亮点 3.3、时间控制 3.0）、主要缺口、练习计划齐全；无评分时另有诚实兜底。
+- G-06：每轮“反馈 + 下一题”实时出现；刷新后线程完整、无重复气泡；终场复盘只出现一次。
+- 分支面：G-04 两种反馈格式均出现（review 文本；以及 `本题评分：结构 4/4…` + 关键证据的确定性反馈），无“回答已记录，请继续保持结构化表达”空话术。
+
+### 24.3 本轮新观察（未修）
+
+| 编号 | 现象 | 判断 |
+|---|---|---|
+| G-08 | 主题分类器召回偏低：`双 11`（带空格）、`别的团队配合`、`不认可`（单独出现）等表述落到 `general`，配额约束对这类题不生效 | 正则过窄，属 P2；可补充模式或改语义分类 |
+| G-09 | 面试完成后刷新，页面会短暂只显示欢迎语，随后恢复完整线程 | 投影加载时序，数据未丢、无重复；P2 |
+
+### 24.4 仍未修
+
+- F2-05 合并迁移提醒（merge 语义未定）。
+- H-01 比较方向措辞（需要结构化 polarity 或生成后方向校验）。
+- F2 写回重复工具调用（单次写入/成功回执终止策略）。
+- 6 个既有红测（见 17.3）。

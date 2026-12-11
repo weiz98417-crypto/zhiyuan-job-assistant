@@ -5,8 +5,15 @@ import { COACH_MODES } from "@/types";
 import { fetchAgentMemoryContext } from "./memory-helpers";
 import {
   generateInterviewQuestionsForAgent,
+  readDurableInterviewQuestionForAgent,
   scoreInterviewAnswerForAgent,
 } from "@/lib/server/interview-analysis-service";
+
+function categoryForDurablePhase(phase: string): InterviewQuestion["category"] {
+  if (phase === "intro" || phase === "behavioral" || phase === "reverse") return "behavioral";
+  if (phase === "tech") return "technical";
+  return "case-study";
+}
 
 async function generateHandler(
   params: Record<string, unknown>,
@@ -21,6 +28,37 @@ async function generateHandler(
   const count = Math.max(1, Math.min(requestedCount, 1));
 
   if (executionContext) {
+    // G-07：已有进行中的 durable 面试时只返回该会话的当前题，避免出现两套题目源。
+    const durable = executionContext.conversationId == null
+      ? undefined
+      : await readDurableInterviewQuestionForAgent(executionContext.principal, executionContext.conversationId)
+        .catch(() => undefined);
+    if (durable) {
+      const resolvedCompany = company || durable.company;
+      const resolvedRole = role || durable.role;
+      const question: InterviewQuestion = {
+        category: categoryForDurablePhase(durable.phase),
+        question: durable.question,
+        context: "本场模拟面试已开始，这是当前唯一的待回答题目。",
+        storyHint: "按 STAR 结构直接回答本题；答完后系统会给出四维度反馈并推进到下一题。",
+        source: "general",
+      };
+      return {
+        success: true,
+        data: {
+          questions: [question],
+          company: resolvedCompany,
+          role: resolvedRole,
+          mode,
+          count: 1,
+          durable: true,
+          sessionId: durable.sessionId,
+        },
+        llmSummary: `本会话已有进行中的模拟面试（会话 ${durable.sessionId}），当前题已由面试会话确定：「${durable.question}」。直接展示这一题并等待用户回答，不要重新出题，也不要再调用 start_interview_session。`,
+        uiPayload: { type: "interview_questions", questions: [question], company: resolvedCompany, role: resolvedRole },
+        rawData: { questions: [question], durable: true, sessionId: durable.sessionId },
+      };
+    }
     try {
       const result = await generateInterviewQuestionsForAgent(executionContext.principal, {
         jdText,

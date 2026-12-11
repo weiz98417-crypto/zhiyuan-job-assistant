@@ -980,6 +980,50 @@ export async function startInterviewSessionForAgent(
   return { sessionId: result.sessionId, phase: result.phase || "intro", question: result.question || "", readBackVerified: true };
 }
 
+export interface DurableInterviewQuestionSnapshot {
+  sessionId: string;
+  phase: InterviewPhase;
+  question: string;
+  questionIndex: number;
+  company: string;
+  role: string;
+}
+
+/**
+ * G-07：本会话已有进行中的 durable 面试时，返回“唯一的当前题”。
+ * 出题工具必须复用这道题，不能再生成一道平行题目，否则 UI 展示的题与
+ * `interview_state_json.currentQuestion` 不一致，回答会被评到另一道题上。
+ */
+export function projectDurableInterviewQuestion(
+  conversationId: number,
+  interviewState: unknown,
+): DurableInterviewQuestionSnapshot | undefined {
+  const session = parseInterviewSession(interviewState);
+  if (!session) return undefined;
+  if (session.status !== "active" && session.status !== "paused") return undefined;
+  if (session.phase === "done" || session.phase === "summary") return undefined;
+  if (session.legacyRecovery?.requiresReview || session.pendingMaterialChange?.requiresReview) return undefined;
+  const question = session.currentFollowups.at(-1) || session.currentQuestion?.text;
+  if (!question) return undefined;
+  return {
+    sessionId: String(conversationId),
+    phase: session.phase,
+    question,
+    questionIndex: session.questionIndex,
+    company: session.company,
+    role: session.role,
+  };
+}
+
+export async function readDurableInterviewQuestionForAgent(
+  principal: ExecutionPrincipal,
+  conversationId: number,
+): Promise<DurableInterviewQuestionSnapshot | undefined> {
+  const row = await getDataRepositories().sessions.get(conversationId, principal.userId);
+  if (!row) return undefined;
+  return projectDurableInterviewQuestion(conversationId, row.interview_state_json);
+}
+
 export async function continueDurableInterviewForAgent(
   principal: ExecutionPrincipal,
   input: { conversationId: number; content: string; requestKey: string; materialAction?: InterviewRebindAction; materialResolution?: InterviewRebindResolution },
