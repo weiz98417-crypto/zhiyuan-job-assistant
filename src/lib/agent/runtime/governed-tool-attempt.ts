@@ -668,6 +668,7 @@ export class GovernedToolAttemptExecutor {
         captureRequestId: input.captureRequestId,
         contextReadScope: input.contextReadScope,
         requestedArgsHash: input.requestedArgsHash,
+        latestUserInput: input.latestUserInput,
         writeAuthorization,
       },
     });

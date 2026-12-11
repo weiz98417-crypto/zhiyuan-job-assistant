@@ -42,6 +42,8 @@ export function createBackgroundToolHandlers(registry: ToolRegistry, runtime: Du
             workerId: run.ownerId || undefined,
             fencingToken: run.fencingToken,
             taskContract: run.contract as ToolExecutionContext["taskContract"],
+            // 后台工具（如 evaluate_jd_full）也要拿到本轮用户原话，用于“按现有内容评估”等确定性判定。
+            latestUserInput: typeof job.handle.latestUserInput === "string" ? job.handle.latestUserInput : undefined,
             writeAuthorization: job.handle.writeAuthorization as ToolExecutionContext["writeAuthorization"],
           });
           return { toolResult: { ...toolResult, contextReadScope: scope,
