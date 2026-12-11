@@ -11,6 +11,12 @@ const TRUNCATION_MARKER_RE = /(?:查看更多|展开全部|展开更多|查看�
 const REQUIREMENT_HEADING_RE = /(?:任职要求|职位要求|岗位要求|任职资格|任职条件)/;
 const DUTY_HEADING_RE = /(?:岗位职责|工作职责|职位描述|工作内容)/;
 const TRAILING_ELLIPSIS_RE = /(?:…|\.{3,})\s*$/;
+// 截图里的按钮/浮层文字会被 OCR 带进来；要求标题后面只剩这些字，等于没有要求正文。
+const UI_NOISE_RE = /(?:立即沟通|继续沟通|查看全部|查看更多|展开更多|展开全部|收藏|分享|举报|投递简历|我要投递|立即投递|查看更多职位)/g;
+
+function substantiveTail(text: string): string {
+  return text.replace(UI_NOISE_RE, "").replace(/[\s\-—|·、,，;；:：]+/g, "").trim();
+}
 const INSIST_RE = /(?:按现有|按现在|就按|不补了|不用补|无需补全|先按|直接按|先评估|直接评估|就这样评估|信息不全也|不完整也|截断也)/;
 
 export interface JdTruncationResult {
@@ -37,7 +43,8 @@ export function detectJdTruncation(text: string): JdTruncationResult {
     const markerAfterHeading = Boolean(marker && marker.index !== undefined && marker.index >= (last.index || 0));
     // 要求标题后没有正文，或结尾停在省略号/未完成的列表符号，视为该部分不完整；
     // 正常以“。”结尾的短要求不算截断。
-    if (!tail || markerAfterHeading || TRAILING_ELLIPSIS_RE.test(tail) || /[，、：:,]$/.test(tail)) {
+    const substantive = substantiveTail(tail);
+    if (!substantive || substantive.length < 10 || markerAfterHeading || TRAILING_ELLIPSIS_RE.test(tail) || /[，、：:,]$/.test(tail)) {
       missingSections.push(`${last[0]}的后续内容`);
       reasons.push(`${last[0]}部分正文为空或结尾被截断`);
     }

@@ -722,7 +722,8 @@ export class GovernedToolAttemptExecutor {
     if (result.success) this.noteWriteEffect(input.runId, attempt.capability);
     return {
       attempt: finished,
-      runDirective: result.success ? "continue" : "recover",
+      // need_user_input（如 JD 截断需补全）不是可恢复故障：交给 loop 把问题交给用户。
+      runDirective: result.success || result.errorCategory === "need_user_input" ? "continue" : "recover",
       observation,
     };
   }
@@ -734,15 +735,24 @@ export class GovernedToolAttemptExecutor {
   ): Promise<GovernedToolAttemptOutcome> {
     const message = String(job.error.message || `后台作业 ${job.status}`);
     const observation = backgroundObservation(input.toolName, attempt.id, message);
+    // 后台作业自己的结果可能带 need_user_input（例如 JD 截断需补全）；不能改写成 transient。
+    const jobResult = toolResultFromJob(job);
+    const result: ToolResult = jobResult?.success === false && jobResult.error
+      ? jobResult
+      : { success: false, data: null, error: message, errorCategory: "transient", recoverable: true };
     const failed = await this.store.finishAttempt(attempt.id, {
       workerId: input.workerId,
       fencingToken: input.fencingToken,
       status: job.status === "cancelled" ? "cancelled" : "failed",
       effectState: "not_executed",
-      result: { success: false, data: null, error: message, errorCategory: "transient", recoverable: true },
+      result,
       observation,
     });
-    return { attempt: failed, runDirective: "recover", observation };
+    return {
+      attempt: failed,
+      runDirective: result.errorCategory === "need_user_input" ? "continue" : "recover",
+      observation,
+    };
   }
 }
 

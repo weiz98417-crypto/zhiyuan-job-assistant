@@ -106,4 +106,22 @@ describe("truncated JD screenshot completeness", () => {
     ]);
     expect(grouping.sameJd).toBe(true);
   });
+
+  it("detects a requirement section that only contains App UI buttons", () => {
+    const text = [
+      "AI产品经理-豆包 20-40K·15薪",
+      "职位详情",
+      "岗位职责：",
+      "1、梳理AI产品需求，参与用户调研、竞品分析，输出需求文档（PRD）与产品原型；",
+      "2、负责AI产品的体验设计，包括用户流程规划、交互逻辑打磨；",
+      "3、开展AI策略相关的评测工作，设计评测方案、搭建评估指标。",
+      "职位要求：",
+      "",
+      "立即沟通",
+    ].join("\n");
+    expect(detectJdTruncation(text).truncated).toBe(true);
+    const decision = routeImageIntake("帮我评估一个JD：", jdIntake({ extractedText: text }));
+    expect(decision.route).toBe("clarify_intent");
+    expect(decision.clarificationQuestion).toContain("按现有内容评估");
+  });
 });
