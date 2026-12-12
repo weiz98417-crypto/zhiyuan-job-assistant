@@ -564,6 +564,7 @@ if (!fact) throw new ProfileFactError(`定位引用的来源不存在：${ref.ke
 - 端口 `3411` 在本机 `EACCES`，本轮改用 `39001`；`APP_ORIGIN` 必须与端口一致，否则登录会 `ORIGIN_FORBIDDEN`。
 - Worker 启动时 `baidu-map`、`serpapi` MCP 连接失败，属可选依赖缺失，不影响本轮核心链路。
 - `next start` 为生产模式；`.next`/`build/agent-worker.mjs` 时间戳 2026-12-11 22:33，包含本轮所测代码。
+- Chromium 测试 profile 曾放在 `.private/...`，运行中的浏览器会锁住 `LevelDB/LOCK`，Turbopack 在应用 `outputFileTracingExcludes` 之前就会读这些文件，导致 `next build` 报 os error 32/33。现由 `npm run build` 的 `prebuild` 自动执行 `scripts/ensure-browser-profile-junctions.mjs`：把 `.private` 下的测试 profile 移到 `~/.zhiyuan/browser-profiles`，再用目录 junction 链回原路径。launcher/脚本仍用旧路径，但字节不再位于仓库的 trace root；不再需要先停浏览器。手动执行：`npm run prepare:profiles`。
 
 ---
 
@@ -607,10 +608,10 @@ P0 + P1 已落地，定向回归 `195/195`、`tsc --noEmit`、生产构建 + wor
 |---|---|---|
 | F-01 | 已修 | 去引号后再判禁令/授权；`profileWriteReauthorized` 显式撤销位；字段级 `只本次会话/不写入`；`current_salary` 不再连带泛化 `salary` |
 | F-02 | 已修 | `resolveRefs` 支持 key-only、双向规范化 quote、收集未命中；工具始终返回 `availableRefs` + 下一步 |
-| F-03 | 已修（代码） | `isPureResumeDraftSubmitIntent` 阻止同轮“补四项”被先冻结；commit 加 terminal；补事实先改草稿 |
+| F-03 | 已修（浏览器复验通过） | `isPureResumeDraftSubmitIntent` 阻止同轮“补四项”被先冻结；commit 加 terminal；补事实先改草稿 |
 | F-04 | 已修 | 评估持久化 `RETURNING id` 后回填 `jd_id`；`trackApplication` 增加 `reportNum → jds.id` 回退 |
 | F-05 | 已修 | 状态迁移默认追加备注；`replaceNote` 显式覆盖；事件写 `previousNotes/noteMode`；元指令不再进入 notes |
-| F-06 | 已修（代码） | 导出 Run 用 `completedToolFacts` 恢复已完成标准；已有验证产物时 export 失败不再触发 recovery |
+| F-06 | 已修（浏览器复验通过） | 导出 Run 用 `completedToolFacts` 恢复已完成标准；已有验证产物时 export/read_file 失败不再触发 recovery |
 | F-07 | 已修 | 新增 `isOfferReceiptIntent`；admission/envelope 不再把 Offer 收据强制成 interview；命令优先级与 task journey 加边 |
 | F-09 | 已修 | 单边薪资不再 max=min；已持久化 dealBreakers 读路径只 trim/dedupe；CV 读取 `d.data.data` |
 | F-10 | 已修 | 内部 rubric 枚举映射为中文；`none` 不再外露 |
@@ -618,6 +619,5 @@ P0 + P1 已落地，定向回归 `195/195`、`tsc --noEmit`、生产构建 + wor
 | F-12 | 部分 | 重评复用 `latest_report_id` 的路径保留；补关联不再应触发新评估；#21 历史数据未清理 |
 | F-13–F-17 | 未修（P2） | 导出快照刷新、写循环、异地偏好门、OCR 清洗、start_date |
 
-浏览器复验：同一 conversation 内“只分析不保存 → 确认保存”已真实写入；`/profile` 6 项 dealBreakers + 14K 以上；`/cv` 已识别画像。  
-仍未做浏览器复跑：导出 Run 终态、简历“补四项+提交”单 Gate。这两项有代码 + 定向测试，但不写成端到端通过。
+浏览器复验：同一 conversation 内“只分析不保存 → 确认保存”已真实写入；`/profile` 6 项 dealBreakers + 14K 以上；`/cv` 已识别画像。F-03「补四项+提交」已复验为单 Gate 且无 `waiting_user`；F-06 已复验为 `export_file` 成功、后续 `read_file` 失败但 Run succeeded，回复为正向确认。
 

@@ -240,7 +240,19 @@
 
 仍未在本轮复验/修复：
 
-- 导出 Run 的端到端浏览器复跑（代码已改为按已验证 artifact 记账，定向测试通过）。
-- 简历提交「补四项 + 提交」的浏览器单 Gate 复跑（代码已加 pure-submit 判定与 terminal）。
 - P2：扫描进度/发现页一致、导出内容刷新、写成功终止循环、异地偏好事实门、OCR 清洗、`start_date` 抽取。
+
+### 2026-12-12 F-06 / F-03 浏览器复验（补）
+
+在 `fix/lifecycle-blocked-recovery` 上完成真因修复后，用真实浏览器补跑：
+
+- **F-03（单 Gate）**：新会话 438，先生成基础简历草稿，再发「补四项：手机 13900001111，邮箱 lin.zhiyao@example.com，现公司 杭州云帆电子商务有限公司，本科 浙江工商大学，实习公司 杭州初橙数据服务有限公司。内容确认，提交保存为正式简历。」
+  - 只出现 **1 个** `commit_resume_draft` Gate；批准后 Run `f475cffb` succeeded。
+  - `agent_tool_attempts`：`create_resume_draft` succeeded → `commit_resume_draft` succeeded，**无 `waiting_user` 残留**。
+  - 正式简历 v5 回读包含手机 `13900001111`、邮箱 `lin.zhiyao@example.com`。
+- **F-06（导出终态）**：同一会话发「导出 md，导出后请用 `read_file` 读取 output/ 下的文件确认内容。」
+  - Run `8ca1444d` **succeeded**；`export_file` succeeded/verified，随后 `read_file` failed（`output/` 路径不存在）。
+  - 最终回复为「导出已完成：文件已生成并通过读回校验，请使用上方文件卡片下载。」，不再出现「本次任务未成功完成」。
+
+结论：F-03、F-06 的浏览器端到端收口通过。F-06 的真实触发路径是 `read_file`（不是 `export_file`）；交接文档中「3 次 export_file 失败」的描述已在本轮修正。
 

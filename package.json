@@ -6,6 +6,8 @@
   "scripts": {
     "dev": "next dev",
     "prestart": "node scripts/check-postgres-cutover.mjs --strict",
+    "prebuild": "node scripts/ensure-browser-profile-junctions.mjs",
+    "prepare:profiles": "node scripts/ensure-browser-profile-junctions.mjs",
     "build": "next build",
     "build:worker": "node scripts/build-agent-worker.mjs",
     "build:production": "npm run build && npm run build:worker && npm run check:document-extraction",
