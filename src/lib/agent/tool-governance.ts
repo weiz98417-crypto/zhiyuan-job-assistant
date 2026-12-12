@@ -724,7 +724,9 @@ export const TOOL_GOVERNANCE_REGISTRY: Record<string, ToolGovernance> = {
   get_export_snapshot: meta({
     name: "get_export_snapshot",
     effect: "read",
-    allowedTaskTypes: READ_CONTEXT_TASKS,
+    // 只服务 file_export，不进入 resume_edit/general_chat 的读写工具集，
+    // 避免把只读上下文工具挤进其他任务的 allowlist。
+    allowedTaskTypes: ["file_export"],
     agentAllowlist: ALL_AGENTS,
     documentTypes: ["jd", "offer", "report", "session"],
     requiresUserConfirmation: false,

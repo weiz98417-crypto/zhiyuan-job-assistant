@@ -296,3 +296,8 @@
 **回归**：核心 10 文件 **127/127**；生命周期/治理 13 文件 **174/174**；`tsc --noEmit`、`npm run build`、`npm run build:worker` 通过。
 
 > F-16 口径修正：JD #33 的 `body` 当前是干净的（494 字，无「立即沟通/更多相似职位」）；本轮实证的 UI 噪声在 Offer #12 / Report #21 的 `otherBenefits`。已修的是 `otherBenefits` 回退与跨 Offer 文本覆盖；若未来 OCR 又把 UI 噪声写进 JD body，仍需在 JD 落库前单独清洗。
+
+**补强（2026-12-12 晚）**：
+- F-15 增加 `resume-location-gate.postgres.test.ts`：直接调 `create_resume_draft`，验证未确认的「本人确认可接受上海杨浦办公」被拒且不落草稿；本轮显式确认后可写。
+- 新增 `scripts/repair-offer-report-invalidation.mjs`：可重复执行的报告作废/现行报告回指修复，支持 `--dry-run`；本机已幂等复跑。
+- 全量 `vitest run`：440 文件、3221 测试，17 文件/33 测试失败；抽样对比 baseline `4c9fa5c`，`durable-collaboration-runtime`、`e-group-root-causes`、`server-agent-query-tools`、`application-pipeline-workflow` 在 baseline 同样失败，属既有问题；其余失败集中在模拟面试/岗位发现/JD 评估，未在本次改动范围内，需单独排期。

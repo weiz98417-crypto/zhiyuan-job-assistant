@@ -304,7 +304,7 @@ export function shouldBlockResumeCommitForSupplement(text: string, hasDraftCreat
   return needsSupplementDraftBeforeCommit(text) && !hasDraftCreation;
 }
 
-const LOCATION_ACCEPT_CLAIM_RE = /(?:本人)?(?:已)?确认(?:可)?接受\s*([^，。；\n]{2,16}?)(?:办公|工作|机会|入职)?|(?:可|能)接受\s*([^，。；\n]{2,16}?)(?:办公|工作)|接受异地(?:办公|工作)?/;
+const LOCATION_ACCEPT_CLAIM_RE = /(?:本人)?(?:已)?确认(?:可)?接受\s*([^，。；\n]{2,16})(?:办公|工作|机会|入职)?|(?:可|能)接受\s*([^，。；\n]{2,16})(?:办公|工作)|接受异地(?:办公|工作)?/;
 const CITY_TOKEN_RE = /(北京|上海|广州|深圳|杭州|南京|苏州|成都|武汉|西安|重庆|天津|青岛|宁波|无锡|合肥|长沙|郑州|济南|厦门|福州|大连|沈阳|东莞|佛山|珠海|海南|香港|新加坡)/;
 
 /**

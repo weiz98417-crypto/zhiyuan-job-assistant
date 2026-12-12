@@ -620,7 +620,7 @@ P0 + P1 已落地，定向回归 `195/195`、`tsc --noEmit`、生产构建 + wor
 | F-08 | 已修（P2 本轮） | 进度卡 27/27 后显示「收尾中」并缩短轮询；`/discover` 读 `?scanId=`、回填条件、按本次 scan 过滤；0 结果卡等条件加载后再渲染 |
 | F-14 | 已修（P2 本轮） | `save_application_interview` 按 run+application+round 记账，重复调用返回 `reused` 并结束本轮，不再重复写同一轮 |
 | F-13 | 已修（浏览器复验通过） | 新增 `get_export_snapshot` 并在 `file_export` 开头强制读取；导出使用 #20/308K、比较成员 #38/#11 与 #39/#12 |
-| F-15 | 已修（代码+单测） | `create_resume_draft` 前读 `goals.city`；未经本轮显式确认的「本人确认可接受<异地>办公」直接拒绝 |
+| F-15 | 已修（PostgreSQL 集成测试） | `create_resume_draft` 前读 `goals.city`；未经本轮显式确认的「本人确认可接受<异地>办公」直接拒绝 |
 | F-16 | 已修（代码+单测） | `otherBenefits` 不再回退整段文本；JD 正文/UI 噪声丢弃；不属于本 Offer 的 `offerText` 不覆盖快照 |
 | F-17 | 已修（代码+单测） | 从「日期 + 入职/到岗/报到」显式句式抽取 `start_date`；Offer #11/#12 历史值已回填 |
 

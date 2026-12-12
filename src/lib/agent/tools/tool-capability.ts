@@ -16,6 +16,7 @@ const SERVER_EXECUTION_TOOLS = new Set([
   "get_recent_jd_context",
   "get_reference_detail",
   "get_application_context",
+  "get_export_snapshot",
   "check_pipeline_health",
   "detect_skill_gaps",
   "get_profile_insights",
