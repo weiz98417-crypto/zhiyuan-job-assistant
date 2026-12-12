@@ -87,11 +87,12 @@ async function handler(params: Record<string, unknown>, context?: ToolExecutionC
       if (prior) {
         // 复用结果必须保留 read-back 证据（size/sha256/readBackVerified），
         // 否则高风险工具的写后校验会把它判成失败。
+        const priorUrl = String(prior.downloadUrl || "");
         return {
           success: true,
           data: { ...prior, format: ext, reused: true, readBackVerified: true },
           errorCategory: "ok",
-          llmSummary: `本轮已导出过 ${ext} 文件 ${String(prior.filename || "")}${prior.sha256 ? `（sha256 ${String(prior.sha256)}）` : ""}，已复用同一产物，不再生成新文件。如需重导，请在下一轮由用户明确要求。`,
+          llmSummary: `本轮已导出过 ${ext} 文件 ${String(prior.filename || "")}${prior.sha256 ? `（sha256 ${String(prior.sha256)}）` : ""}，已复用同一产物，不再生成新文件。${priorUrl ? `下载链接: ${priorUrl}。` : ""}产物在服务端 artifact 库，不在文件系统 output/ 路径；不要用 read_file 校验。如需重导，请在下一轮由用户明确要求。`,
           rawData: { ...prior, format: ext, reused: true, readBackVerified: true },
         };
       }
@@ -106,7 +107,7 @@ async function handler(params: Record<string, unknown>, context?: ToolExecutionC
         success: true,
         data: artifact,
         errorCategory: "ok",
-        llmSummary: `文件 ${artifact.filename} 已生成并完成读回校验。`,
+        llmSummary: `文件 ${artifact.filename} 已生成并完成读回校验（${artifact.size} B，sha256 ${artifact.sha256}）。产物保存在服务端 artifact 库，不在文件系统 output/ 路径；不要调用 read_file 再次校验。下载链接: ${artifact.downloadUrl}`,
         uiPayload: { type: "export_artifact", ...artifact },
         rawData: artifact,
       };
@@ -210,7 +211,6 @@ export const exportFile: ToolDefinition = {
     content: { type: "string", required: true, description: "文件内容（Markdown 或 HTML）" },
     filename: { type: "string", required: true, description: "文件名（不含扩展名）" },
     format: { type: "string", required: false, description: "md / html / txt / pdf，默认 md" },
-    directory: { type: "string", required: false, description: "保存子目录: output/reports/downloads，默认 output" },
   },
   category: "action",
   toolCtxCap: 2000,

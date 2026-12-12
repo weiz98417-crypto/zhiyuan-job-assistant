@@ -1117,6 +1117,66 @@ describe("Durable Orchestrator execution engine", () => {
     expect(orchestrateCalls).toBe(2);
   });
 
+  it("F-06 keeps a verified file_export run succeeded when a stray read_file fails afterwards", async () => {
+    const runtime = new DurableAgentRunService(new InMemoryAgentRunStore());
+    const userId = "f06-export-owner";
+    const contract = createAgentTaskContract({ taskType: "file_export", target: "导出最终决策包 md 和 pdf" });
+    await runtime.createRun(
+      { userId },
+      {
+        requestId: "f06-export",
+        conversationId: 61,
+        taskType: "file_export",
+        agentId: "general",
+        input: { content: "导出最终决策包 md 和 pdf" },
+        contract,
+      },
+    );
+    const run = (await runtime.claimNextRun({ workerId: "f06-export-worker" }))!;
+    const saved: unknown[] = [];
+    const engine = new DurableOrchestratorExecutionEngine({
+      runtime,
+      loadConversation: async () => [],
+      saveConversation: async (_principal, _session, messages) => { saved.push(messages); },
+      orchestrate: async function* (input) {
+        yield* toolReceipt(input, {
+          type: "tool_result",
+          name: "export_file",
+          success: true,
+          result: "已导出",
+          data: {
+            filename: "最终决策包.md",
+            size: 6078,
+            sha256: "a5047c83",
+            readBackVerified: true,
+            downloadUrl: "/api/agent/artifacts/6d053e03",
+          },
+        });
+        // 2026-12-11 的真实失败：导出已 verified，模型又去读不存在的 output/ 路径。
+        yield { type: "tool_result", name: "read_file", success: false, result: "读取失败" };
+        yield {
+          type: "tool_error",
+          name: "read_file",
+          error: "读取请求失败: 文件不存在: output/最终决策包.md",
+          recoverable: true,
+          category: "permanent",
+        };
+        yield { type: "text", content: "工具连续失败 4 次，请检查配置或稍后重试。" };
+      },
+    });
+
+    const result = await engine.execute({
+      run: run!,
+      checkpoint: null,
+      signal: new AbortController().signal,
+    });
+
+    expect(result.outcome).toBe("succeeded");
+    const serialized = JSON.stringify(saved);
+    expect(serialized).toContain("导出已完成");
+    expect(serialized).not.toContain("工具连续失败 4 次");
+  });
+
   it("preserves a non-recoverable tool failure instead of replanning the contract", async () => {
     const runtime = new DurableAgentRunService(new InMemoryAgentRunStore());
     const contract = createAgentTaskContract({ taskType: "resume_edit", target: "优化简历" });

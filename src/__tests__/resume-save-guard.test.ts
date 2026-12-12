@@ -1,8 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   buildResumeEditProposalActionPlan,
+  hasResumeDraftSupplement,
   isResumeDraftSubmitIntent,
   isPureResumeDraftSubmitIntent,
+  needsSupplementDraftBeforeCommit,
+  shouldBlockResumeCommitForSupplement,
   buildResumeSavePlan,
   claimsResumeSaved,
   sanitizeUnsupportedResumeSaveClaim,
@@ -28,6 +31,26 @@ describe("resume save guard", () => {
     expect(isResumeDraftSubmitIntent("先不要保存为正式简历")).toBe(false);
     expect(isPureResumeDraftSubmitIntent("提交保存为正式简历")).toBe(true);
     expect(isPureResumeDraftSubmitIntent("补四项：手机 13800001234，现公司云帆，然后提交保存为正式简历")).toBe(false);
+  });
+
+  it("detects supplement facts without treating bare field names or negations as supplements", () => {
+    expect(hasResumeDraftSupplement("补四项：手机 13800001234，邮箱 linzhiyao@example.com，现公司 杭州云帆电子商务有限公司，本科 浙江工商大学，实习公司 杭州初橙数据服务有限公司。内容确认，提交保存为正式简历。")).toBe(true);
+    expect(hasResumeDraftSupplement("补齐手机、邮箱、公司、学校这四项后提交保存为正式简历")).toBe(true);
+    expect(hasResumeDraftSupplement("把邮箱改成 lin@example.com 后提交保存为正式简历")).toBe(true);
+    expect(hasResumeDraftSupplement("手机号是 13800001234，直接提交保存为正式简历")).toBe(true);
+    expect(hasResumeDraftSupplement("学校改成浙江大学，然后提交保存为正式简历")).toBe(true);
+
+    expect(hasResumeDraftSupplement("不用补充了，直接提交保存为正式简历")).toBe(false);
+    expect(hasResumeDraftSupplement("不需要补充手机号，直接提交保存为正式简历")).toBe(false);
+    expect(hasResumeDraftSupplement("公司信息都在简历里，提交保存为正式简历")).toBe(false);
+    expect(hasResumeDraftSupplement("学校信息已更新，提交保存为正式简历")).toBe(false);
+    expect(isPureResumeDraftSubmitIntent("不用补充了，直接提交保存为正式简历")).toBe(true);
+    expect(needsSupplementDraftBeforeCommit("补四项：手机 13800001234，然后提交保存为正式简历")).toBe(true);
+    expect(needsSupplementDraftBeforeCommit("不用补充了，直接提交保存为正式简历")).toBe(false);
+    expect(needsSupplementDraftBeforeCommit("补四项：手机 13800001234")).toBe(false);
+    expect(shouldBlockResumeCommitForSupplement("补四项：手机 13800001234，然后提交保存为正式简历", false)).toBe(true);
+    expect(shouldBlockResumeCommitForSupplement("补四项：手机 13800001234，然后提交保存为正式简历", true)).toBe(false);
+    expect(shouldBlockResumeCommitForSupplement("提交保存为正式简历", false)).toBe(false);
   });
 
   it("builds a real save plan from a pasted revised skills list", () => {

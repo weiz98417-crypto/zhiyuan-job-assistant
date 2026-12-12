@@ -1026,9 +1026,12 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
           // F2-06：need_user_input 是“需要用户确认/补充信息”，交给 loop 的
           // degradeToUser 让模型把确认问题问出来，而不是中断整轮去重试。
           && event.category !== "need_user_input"
-          // 已有已验证导出产物时，后续 export_file 的失败（重复导出/校验失败）
-          // 不应触发 recovery，否则会把已成功的 Run 拖成 failed。
-          && !(event.name === "export_file" && contract?.taskType === "file_export" && completedCriteria.has("export generated"))
+          // 已有已验证导出产物时，后续 export_file/read_file 的失败（重复导出、
+          // 模型自行拼 output/ 路径读回）不应触发 recovery，否则会把已成功的
+          // Run 拖成 failed。真实历史失败是 read_file 而不是 export_file。
+          && !(["export_file", "read_file"].includes(String(event.name || ""))
+            && contract?.taskType === "file_export"
+            && completedCriteria.has("export generated"))
         ) {
           pendingRecoverableFailure = String(event.error || "Tool execution failed");
         }
@@ -1130,6 +1133,12 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
       terminalToolFailure = undefined;
     }
     if (terminalToolFailure) pendingRecoverableFailure = "";
+    // F-06：file_export 的合同已由已验证产物满足时，后续 stray 工具失败
+    // （历史上是 read_file 去读不存在的 output/ 路径）不能把 Run 判失败。
+    if (pendingRecoverableFailure && contract?.taskType === "file_export"
+      && evaluateTaskContractCompletion(contract, Array.from(completedCriteria)).canClaimSuccess) {
+      pendingRecoverableFailure = "";
+    }
     if (pendingRecoverableFailure) {
       const interruptedCheckpoint = await this.saveInterruptedOutput({
         input,
@@ -1177,6 +1186,12 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
     // later stray tool failure (e.g. the model calling create_resume_edit_proposal
     // after commit_resume_draft already succeeded) must not flip the turn to failed.
     const contractSatisfied = Boolean(contractOutcome?.gate.canClaimSuccess);
+    // F-06：导出合同已满足时，模型可能仍被后续 read_file 失败带偏，输出
+    // “工具连续失败/未成功完成”。终态以合同为准，这里把错误话术改成正向确认。
+    if (contractSatisfied && contract?.taskType === "file_export"
+      && /(?:工具连续失败|未成功完成|执行遇到问题|无法完成|导出失败)/.test(assistantText)) {
+      assistantText = "导出已完成：文件已生成并通过读回校验，请使用上方文件卡片下载。";
+    }
     if (terminalToolFailure && !contractSatisfied && !assistantText.trim()) {
       assistantText = `操作未能完成：${terminalToolFailure.message}`;
     }

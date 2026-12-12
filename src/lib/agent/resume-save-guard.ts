@@ -269,13 +269,39 @@ export function isResumeDraftSubmitIntent(text: string): boolean {
   return /(?:提交|保存|写入|采用).{0,8}(?:为|成|到)?(?:正式简历|正式版本)|提交(?:这版|这个)?草稿|保存(?:这版|这个)?草稿/.test(normalized);
 }
 
-/** 同一轮还带了补充事实/字段时，不能先冻结 commit，必须先修订草稿。 */
+/**
+ * 同一轮还带了补充事实/字段时，不能先冻结 commit，必须先修订草稿。
+ *
+ * 只认“字段 + 值”或“补齐某几个字段”的结构，不认裸名词：
+ * “公司信息都在简历里，提交为正式简历”不应被当成补充，“不用补充了”也不应。
+ */
 export function hasResumeDraftSupplement(text: string): boolean {
-  return /(?:补|补充|加上|添加|改为|更新为|手机|电话|邮箱|现公司|公司名|学校|本科|实习公司|待补)/.test(text);
+  const normalized = text.replace(/\r/g, "");
+  // 否定优先：不用/不需要/无需/别再 补充或添加。
+  if (/(?:不用|不需要|无需|不必|别|不要|先不)(?:再)?(?:补充|补|添加|加上|改)/.test(normalized)) return false;
+  if (/(?:补充|补|添加|加上).{0,4}(?:不用|不需要|无需|不必)/.test(normalized)) return false;
+
+  const phone = /(?:手机(?:号|号码)?|电话|联系方式)[^。；\n]{0,8}?1[3-9]\d{9}/;
+  const email = /(?:邮箱|电子邮箱|e-?mail)[^。；\n]{0,8}?[\w.+-]+@[\w-]+(?:\.[\w-]+)+/i;
+  // 公司/学校类字段必须带出值，且排除“公司信息/学校信息”这类泛称。
+  const orgOrSchool = /(?:现公司|公司名|公司名称|任职公司|实习公司|本科|学校|毕业院校|院校)(?!信息|名称|地址|电话|邮箱|情况|背景|经历|专业)[^。；\n]{0,8}?[^\s，。；、]{2,}/;
+  // “补齐手机、邮箱、公司、学校这四项”没有逐个给值时，也属于补充。
+  const fieldList = /(?:补齐|补充|补上|补一下|加上|添加|增补)[^。；\n]{0,16}?(?:手机|电话|联系方式|邮箱|现公司|实习公司|公司名|本科|学校|毕业院校|院校)/;
+  return phone.test(normalized) || email.test(normalized) || orgOrSchool.test(normalized) || fieldList.test(normalized);
 }
 
 export function isPureResumeDraftSubmitIntent(text: string): boolean {
   return isResumeDraftSubmitIntent(text) && !hasResumeDraftSupplement(text);
+}
+
+/** “补充事实 + 提交”同轮出现时，提交前必须先有本轮的草稿修订。 */
+export function needsSupplementDraftBeforeCommit(text: string): boolean {
+  return isResumeDraftSubmitIntent(text) && hasResumeDraftSupplement(text);
+}
+
+/** F-03：本轮有补充但还没有 create_resume_draft 成功时，拒绝提交旧草稿。 */
+export function shouldBlockResumeCommitForSupplement(text: string, hasDraftCreation: boolean): boolean {
+  return needsSupplementDraftBeforeCommit(text) && !hasDraftCreation;
 }
 
 export function claimsResumeSaved(text: string): boolean {

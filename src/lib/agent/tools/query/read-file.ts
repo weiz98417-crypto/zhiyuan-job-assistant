@@ -321,6 +321,9 @@ async function handler(
     }
     // Build helpful error with available resources
     let errMsg = json.error || "读取失败";
+    if (/^output[\\/]/i.test(p)) {
+      errMsg += "。导出产物保存在服务端 artifact 库，不在 output/ 文件系统路径；请使用 export_file 回执中的 downloadUrl，不要用 read_file 校验已导出的文件";
+    }
     try {
       const refs = context
         ? await getAgentReadService().listReferenceResumes(context.principal)
@@ -340,9 +343,12 @@ async function handler(
   } catch (err) {
     const message = err instanceof Error ? err.message : "未知错误";
     const permanent = /不支持|不存在|编码异常/.test(message);
+    const exportPathHint = /^output[\\/]/i.test(p)
+      ? "。导出产物保存在服务端 artifact 库，不在 output/ 文件系统路径；请使用 export_file 回执中的 downloadUrl，不要用 read_file 校验已导出的文件"
+      : "";
     return {
       success: false, data: null,
-      error: `读取请求失败: ${message}`,
+      error: `读取请求失败: ${message}${exportPathHint}`,
       errorCategory: permanent ? "permanent" : "transient",
     };
   }

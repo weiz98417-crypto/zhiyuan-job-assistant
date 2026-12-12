@@ -14,7 +14,8 @@ import { PostgresAgentBackgroundJobStore } from "@/lib/agent/runtime/postgres-ba
 import { getDurableAgentRuntime } from "@/lib/agent/runtime/runtime-factory";
 import { hashToolInput } from "@/lib/agent/runtime/tool-attempt-identity";
 import { freezeResumeEditProposalForUser } from "@/lib/server/resume-edit-proposal-service";
-import { freezeResumeDraftCommitForUser } from "@/lib/server/resume-draft-service";
+import { freezeResumeDraftCommitForUser, hasResumeDraftCreationInRun } from "@/lib/server/resume-draft-service";
+import { needsSupplementDraftBeforeCommit, shouldBlockResumeCommitForSupplement } from "@/lib/agent/resume-save-guard";
 import type { AgentTaskContract } from "@/lib/agent/task-contract";
 import { requiresUserWriteApproval } from "@/lib/agent/tool-governance";
 import { JobDiscoveryPolicyError, resolveJobDiscoveryToolInput } from "@/lib/server/job-discovery-confirmation";
@@ -95,12 +96,31 @@ export async function executeGovernedRuntimeTool(input: GovernedRuntimeToolInput
   }
   if (!input.policyDenial && input.allowlist.includes(input.toolName) && input.toolName === "commit_resume_draft"
     && contextToolAllowed(intersectContextReadScopes(currentAgentReadScope(), input.contextReadScope || unrestrictedContextReadScope()), input.toolName, input.args)) {
-    try {
-      const frozen = await freezeResumeDraftCommitForUser(input.principal, input.args);
-      input = { ...input, args: { ...frozen } };
-    } catch (error) {
-      input = { ...input, policyDenial: { success: false, data: null, error: error instanceof Error ? error.message : "基础简历草稿核对失败",
-        errorCategory: "need_user_input", recoverable: false } };
+    const latestUserInput = String(input.latestUserInput || "");
+    const blockedBySupplement = needsSupplementDraftBeforeCommit(latestUserInput)
+      && shouldBlockResumeCommitForSupplement(
+        latestUserInput,
+        await hasResumeDraftCreationInRun(input.principal, input.runId),
+      );
+    if (blockedBySupplement) {
+      // F-03：同一轮“补充手机/邮箱/公司/学校 + 提交”时，提交前必须先有本轮的
+      // create_resume_draft。否则会把补充前的旧草稿冻结成第一个 Gate，用户批准
+      // 后才补出第二版，出现两个 Gate。
+      input = { ...input, policyDenial: {
+        success: false,
+        data: null,
+        error: "本轮还包含要写入简历草稿的补充字段。请先调用 create_resume_draft 把补充内容更新到草稿，再提交；不要直接提交补充前的旧草稿。",
+        errorCategory: "need_user_input",
+        recoverable: false,
+      } };
+    } else {
+      try {
+        const frozen = await freezeResumeDraftCommitForUser(input.principal, input.args);
+        input = { ...input, args: { ...frozen } };
+      } catch (error) {
+        input = { ...input, policyDenial: { success: false, data: null, error: error instanceof Error ? error.message : "基础简历草稿核对失败",
+          errorCategory: "need_user_input", recoverable: false } };
+      }
     }
   }
   if (!input.policyDenial && (input.toolName === "import_resume" || input.toolName === "save_reference_resume")) {

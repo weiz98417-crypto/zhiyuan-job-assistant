@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import type { CVData, CVSection } from "@/types";
 import type { ExecutionPrincipal } from "@/lib/agent/runtime/durable-agent-run";
 import { getDataRepositories } from "@/lib/data-repositories";
+import { withPostgresClient } from "@/lib/postgres";
 import { createDefaultCVData } from "@/lib/cv-storage";
 import { validateResumeSectionContent, type ResumeSectionId } from "@/lib/agent/resume-save-guard";
 import { stableContentHash } from "@/lib/agent/verified-action";
@@ -28,6 +29,26 @@ export async function findPendingResumeDraft(
   const latest = rows[0];
   if (!latest?.artifact_id) return null;
   return { artifactId: latest.artifact_id, title: latest.title || "基础简历" };
+}
+
+/**
+ * F-03：同一轮“补充事实 + 提交”时，必须先在本次 Run 里创建修订草稿，
+ * 否则会把补充前的旧草稿冻结成第一个审批 Gate。
+ */
+export async function hasResumeDraftCreationInRun(
+  principal: ExecutionPrincipal,
+  runId: string | undefined,
+): Promise<boolean> {
+  if (!runId) return false;
+  return withPostgresClient(async (client) => {
+    const result = await client.query(
+      `SELECT 1 FROM agent_tool_attempts
+        WHERE run_id = $1 AND user_id = $2 AND tool_name = 'create_resume_draft' AND status = 'succeeded'
+        LIMIT 1`,
+      [runId, principal.userId],
+    );
+    return (result.rowCount ?? 0) > 0;
+  });
 }
 
 const SECTION_TITLES: Record<ResumeSectionId, string> = {
