@@ -1115,7 +1115,7 @@ export async function* agentLoopServer(opts: {
       // response instead of looping back through the model.
       // Exception: save_jd inside a jd_evaluation run is step 1 of save-then-evaluate,
       // so do not short-circuit before evaluate_jd_full runs.
-      const allowTerminalExit = Boolean(outcomeMeta?.terminal)
+      const allowTerminalExit = (Boolean(outcomeMeta?.terminal) || outcomeMeta?.endRunWhen?.(toolResult) === true)
         && !(tc.name === "save_jd" && taskContract?.taskType === "jd_evaluation");
       if (toolResult.success && allowTerminalExit) {
         state.phase = "responding";

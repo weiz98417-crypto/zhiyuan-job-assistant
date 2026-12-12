@@ -161,6 +161,8 @@ export interface ToolDefinition<TParams = Record<string, unknown>> {
 export interface ToolOutcome {
   /** A successful call ends the run: the loop responds with llmSummary and stops. */
   terminal?: boolean;
+  /** A successful call ends the run only when this predicate says the work is already done. */
+  endRunWhen?: (result: ToolResult) => boolean;
   /** Text the loop replies with on terminal success (defaults to llmSummary/formatted). */
   terminalResponse?: (result: ToolResult) => string | undefined;
   /** A successful call pauses the run waiting for the next user turn. */

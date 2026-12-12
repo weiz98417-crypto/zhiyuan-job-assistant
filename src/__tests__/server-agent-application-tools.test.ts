@@ -171,6 +171,40 @@ describe("server Agent application tools", () => {
     expect(result.llmSummary).toContain("面试记录 ID 6");
   });
 
+  it("does not write the same round twice in one run (F-14)", async () => {
+    mutateApplicationEntity.mockResolvedValue({
+      data: { company: "星澜科技", role: "AI 产品经理", status: "interview", interviews: [{ round: 2, date: "2026-12-23 15:00" }] },
+      entity: { id: 11 },
+    });
+    const context = { principal: { userId: "user-1" }, runId: "run-f14-dedupe", allowlist: ["save_application_interview"] };
+
+    const first = await saveApplicationInterviewTool.handler(
+      { id: 18, round: 2, scheduledAt: "2026-12-23T15:00:00+08:00", notes: "第一次反馈" },
+      context,
+    );
+    const second = await saveApplicationInterviewTool.handler(
+      { id: 18, round: 2, scheduledAt: "2026-12-23T15:00:00+08:00", notes: "第二次反馈" },
+      context,
+    );
+
+    expect(first.success).toBe(true);
+    expect(first.data).toMatchObject({ entity: { id: 11 } });
+    expect(second).toMatchObject({ success: true, data: { reused: true, applicationId: 18, round: 2, interviewId: 11 } });
+    expect(second.llmSummary).toContain("未再写入");
+    expect(mutateApplicationEntity).toHaveBeenCalledTimes(1);
+  });
+
+  it("the reused receipt ends the run through endRunWhen (F-14)", () => {
+    expect(saveApplicationInterviewTool.outcome?.endRunWhen?.({
+      success: true,
+      data: { reused: true },
+    })).toBe(true);
+    expect(saveApplicationInterviewTool.outcome?.endRunWhen?.({
+      success: true,
+      data: { entity: { id: 11 } },
+    })).toBe(false);
+  });
+
   it("resolves an interview write to the canonical application instead of an exact-string duplicate (F2-01)", async () => {
     resolveCanonicalApplication.mockResolvedValue({
       application: { id: 18, company: "星澜网络科技有限公司", role: "电商数据分析师", status: "offer" },
@@ -184,7 +218,7 @@ describe("server Agent application tools", () => {
 
     const result = await saveApplicationInterviewTool.handler(
       { company: "星澜网络科技", role: "电商数据分析师", round: 2, scheduledAt: "2026-12-12T15:00:00+08:00" },
-      { principal: { userId: "user-1" }, runId: "run-1", allowlist: ["save_application_interview"] },
+      { principal: { userId: "user-1" }, runId: "run-f2-01", allowlist: ["save_application_interview"] },
     );
 
     expect(resolveCanonicalApplication).toHaveBeenCalledWith(

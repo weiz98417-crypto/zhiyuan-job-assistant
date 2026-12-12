@@ -132,12 +132,13 @@ export default function DiscoverPage() {
 
   // ── Data fetching ────────────────────────────────────────────
 
-  const fetchJobs = useCallback(async () => {
+  const fetchJobs = useCallback(async (scanId?: string) => {
     try {
       const statuses = showDismissed ? ["dismissed"] : DISCOVERY_VISIBLE_STATUSES;
+      const scanFilter = scanId ? `&scanId=${encodeURIComponent(scanId)}` : "";
       const batches = await Promise.all(
         statuses.map(async (status) => {
-          const res = await fetch(`/api/scan/jobs?status=${status}&limit=50`);
+          const res = await fetch(`/api/scan/jobs?status=${status}&limit=50${scanFilter}`);
           if (!res.ok) return [] as JobItem[];
           const data = await res.json();
           return (data?.data?.jobs || []) as JobItem[];
@@ -187,7 +188,7 @@ export default function DiscoverPage() {
       if (st.status === "done" || st.status === "failed" || st.status === "canceled") {
         setScanning(false);
         if (pollRef.current) { clearInterval(pollRef.current); pollRef.current = null; }
-        await fetchJobs();
+        await fetchJobs(scanId);
         await fetchHistory();
         if (st.status === "done" && st.jobsNew > 0) {
           showToast(`岗位发现完成 — 发现 ${st.jobsFound} 个机会，${st.jobsNew} 个为新`);
@@ -204,19 +205,58 @@ export default function DiscoverPage() {
     } catch { /* ignore */ }
   }, [fetchJobs, fetchHistory, showToast]);
 
+  /** F-08：卡片链接会带 ?scanId=…；按本次 scan 读状态并把条件回填到表单。 */
+  const loadScan = useCallback(async (scanId: string): Promise<ScanStatus | null> => {
+    try {
+      const res = await fetch(`/api/scan/status?scanId=${encodeURIComponent(scanId)}`);
+      if (!res.ok) return null;
+      const data = await res.json();
+      const st = data?.data as ScanStatus | null;
+      if (!st) return null;
+      setScanStatus(st);
+      const positive = st.titleFilter?.positive || [];
+      const negative = st.titleFilter?.negative || [];
+      if (positive.length) setTitleKeyword(positive.join(","));
+      if (negative.length) setExcludeKeyword(negative.join(","));
+      if (typeof st.locationFilter === "string") setLocationFilter(st.locationFilter);
+      if (typeof st.maxResults === "number") setMaxResults(st.maxResults);
+      return st;
+    } catch {
+      return null;
+    }
+  }, []);
+
   // ── Init ─────────────────────────────────────────────────────
 
   useEffect(() => {
     if (!mounted) return;
     (async () => {
       setLoading(true);
+      const requestedScanId = new URLSearchParams(window.location.search).get("scanId");
+      if (requestedScanId) {
+        const requested = await loadScan(requestedScanId);
+        if (requested) {
+          const active = requested.status === "running" || requested.status === "pending";
+          setScanning(active);
+          await fetchJobs(requestedScanId);
+          if (active) {
+            if (pollRef.current) clearInterval(pollRef.current);
+            pollRef.current = setInterval(() => pollStatus(requestedScanId), 3000);
+            await pollStatus(requestedScanId);
+          } else {
+            await fetchHistory();
+          }
+          setLoading(false);
+          return;
+        }
+      }
       await fetchJobs();
       const active = await checkActiveScan();
       if (!active) await fetchHistory();
       setLoading(false);
     })();
     return () => { if (pollRef.current) clearInterval(pollRef.current); };
-  }, [mounted, fetchJobs, checkActiveScan, fetchHistory]);
+  }, [mounted, fetchJobs, checkActiveScan, fetchHistory, loadScan, pollStatus]);
 
   // ── Scan trigger ─────────────────────────────────────────────
 
@@ -262,9 +302,15 @@ export default function DiscoverPage() {
         showToast("扫描已在运行中");
         setScanning(true);
         const existingScanId = data.existingScanId;
-        setScanStatus(prev => prev || { scanId: existingScanId, status: "running", companiesDone: 0, companiesTotal: 0, jobsFound: 0, jobsNew: 0, companies: [], locationFilter, maxResults });
-        if (pollRef.current) clearInterval(pollRef.current);
-        pollRef.current = setInterval(() => pollStatus(existingScanId), 3000);
+        if (existingScanId) {
+          window.history.replaceState(null, "", `/discover?scanId=${encodeURIComponent(existingScanId)}`);
+          const existing = await loadScan(existingScanId);
+          if (!existing) {
+            setScanStatus({ scanId: existingScanId, status: "running", companiesDone: 0, companiesTotal: 0, jobsFound: 0, jobsNew: 0, companies: [], locationFilter, maxResults });
+          }
+          if (pollRef.current) clearInterval(pollRef.current);
+          pollRef.current = setInterval(() => pollStatus(existingScanId), 3000);
+        }
         return;
       }
       if (!res.ok) {
@@ -276,6 +322,7 @@ export default function DiscoverPage() {
       setScanning(true);
       if (pollRef.current) clearInterval(pollRef.current);
       setScanStatus({ scanId: data.scanId, status: "pending", companiesDone: 0, companiesTotal: data.companiesTotal || 0, jobsFound: 0, jobsNew: 0, companies: [], titleFilter: { positive: [trimmedKeyword], negative: excludeKeyword.split(/[,，\s]+/).filter(Boolean) }, locationFilter: locationFilter.trim(), maxResults });
+      window.history.replaceState(null, "", `/discover?scanId=${encodeURIComponent(data.scanId)}`);
       pollRef.current = setInterval(() => pollStatus(data.scanId), 3000);
       setShowScanIntro(false);
     } catch {
@@ -488,6 +535,7 @@ export default function DiscoverPage() {
               disabled={scanning}
               className="w-full rounded-[var(--radius-sm)] border border-[var(--color-border)] bg-[var(--color-bg)] px-3 py-2 text-sm text-[var(--color-text)] focus:outline-none focus:border-[var(--color-primary)]"
             >
+              {![100, 50, 20].includes(maxResults) && <option value={maxResults}>{maxResults}</option>}
               <option value={100}>100</option>
               <option value={50}>50</option>
               <option value={20}>20</option>

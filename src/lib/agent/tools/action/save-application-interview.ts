@@ -8,6 +8,29 @@ import {
 } from "@/lib/server/write-confirmation-service";
 import type { ToolDefinition, ToolExecutionContext, ToolResult } from "../types";
 
+/**
+ * F-14：同一 Run 内模型可能在成功回执后继续重复保存同一轮面试。
+ * 用 run + application + round 记账，重复调用直接返回 reused，不再落库；
+ * 配合 endRunWhen 结束本轮，避免 135/191/68/90 字四次写入互相覆盖。
+ */
+const WRITES_BY_RUN = new Map<string, Map<string, { interviewId?: number; scheduledAt: string }>>();
+
+function rememberWrite(runId: string, applicationId: number, round: number, value: { interviewId?: number; scheduledAt: string }) {
+  const key = `${applicationId}:${round}`;
+  const writes = WRITES_BY_RUN.get(runId) || new Map();
+  writes.set(key, value);
+  WRITES_BY_RUN.set(runId, writes);
+  if (WRITES_BY_RUN.size > 500) {
+    const oldest = WRITES_BY_RUN.keys().next().value;
+    if (oldest) WRITES_BY_RUN.delete(oldest);
+  }
+}
+
+function priorWrite(runId: string | undefined, applicationId: number, round: number) {
+  if (!runId) return undefined;
+  return WRITES_BY_RUN.get(runId)?.get(`${applicationId}:${round}`);
+}
+
 async function resolveApplicationId(
   params: Record<string, unknown>,
   userId: string,
@@ -71,6 +94,24 @@ async function handler(params: Record<string, unknown>, context?: ToolExecutionC
       notes,
       ...(params.interviewId !== undefined ? { interviewId: Number(params.interviewId) } : {}),
     };
+
+    // 本轮已经成功保存过同一投递的同一轮次：不再落库，也不再让模型继续重试。
+    // 显式传 interviewId 的编辑动作不走这条（那是用户要求改已有记录）。
+    const prior = params.interviewId === undefined ? priorWrite(context.runId, resolved.id, round) : undefined;
+    if (prior) {
+      return {
+        success: true,
+        data: {
+          reused: true,
+          applicationId: resolved.id,
+          round,
+          ...(prior.interviewId ? { interviewId: prior.interviewId } : {}),
+          scheduledAt: prior.scheduledAt,
+        },
+        errorCategory: "ok",
+        llmSummary: `本轮已经保存过投递 #${resolved.id} 的第 ${round} 轮面试，本次重复调用未再写入；之前保存的结果仍然有效，不需要再次调用本工具。`,
+      };
+    }
 
     // F2-08：写前确认只能用服务端签发的凭据，并且本轮用户原话必须是明确确认。
     // 模型可以不携带 token：用户确认轮次由服务端取“本会话最新待确认”，避免
@@ -137,7 +178,7 @@ async function handler(params: Record<string, unknown>, context?: ToolExecutionC
 
     // N-14：回执要明确备注是否真的写入，否则模型会凭猜测说“notes 没写进去”。
     const noteHint = effective.notes ? `，本轮备注已写入（${String(effective.notes).length} 字）` : "";
-    return {
+    const saved: ToolResult = {
       success: true,
       data: result,
       rawData: result,
@@ -150,6 +191,11 @@ async function handler(params: Record<string, unknown>, context?: ToolExecutionC
         entity: result.entity,
       },
     };
+    rememberWrite(context.runId, resolved.id, Number(effective.round), {
+      interviewId: Number(result.entity.id) || undefined,
+      scheduledAt: String(effective.scheduledAt || ""),
+    });
+    return saved;
   } catch (err) {
     const message = err instanceof Error ? err.message : "保存面试安排失败";
     const status = (err as { status?: number })?.status;
@@ -210,6 +256,11 @@ export const saveApplicationInterviewTool: ToolDefinition = {
     confirmationToken: { type: "string", required: false, description: "仅当上一轮工具返回 need_user_input 且用户已明确确认时，原样带回该凭据重试；不得自行编造或跳过确认。" },
   },
   category: "action",
+  outcome: {
+    // F-14：同一轮次已经成功保存过时，重复调用的 reused 回执直接结束本轮，
+    // 不再把 4 次“补反馈”写成一串覆盖。
+    endRunWhen: (result) => Boolean((result.data as { reused?: boolean } | null)?.reused),
+  },
   handler,
   formatResult,
 };

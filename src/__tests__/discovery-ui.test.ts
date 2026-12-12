@@ -67,6 +67,15 @@ describe("Discovery UI", () => {
     expect(portals).not.toContain("Anthropic");
   });
 
+  it("loads the scan referenced by ?scanId and filters jobs to that scan (F-08)", () => {
+    const page = source("src/app/discover/page.tsx");
+
+    expect(page).toContain('new URLSearchParams(window.location.search).get("scanId")');
+    expect(page).toContain("/api/scan/status?scanId=");
+    expect(page).toContain("&scanId=${encodeURIComponent(scanId)}");
+    expect(page).toContain('window.history.replaceState(null, "", `/discover?scanId=');
+  });
+
   it("only shows JD management affordance after a discovery job is saved", () => {
     const page = source("src/app/discover/page.tsx");
 

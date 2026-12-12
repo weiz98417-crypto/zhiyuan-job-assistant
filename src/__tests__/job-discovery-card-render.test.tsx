@@ -77,4 +77,43 @@ describe("Spec 20: JobDiscoveryRunCard render fallbacks", () => {
     render(<JobDiscoveryRunCard payload={{ type: "job_discovery_run", scanId: "s-live", status: "running" }} onSend={onSend} />);
     expect(screen.getByText("岗位发现运行中")).toBeTruthy();
   });
+
+  it("labels 27/27 while the worker is still finishing as a finishing state", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({
+      success: true,
+      data: { status: "running", companiesDone: 27, companiesTotal: 27, jobsFound: 0, jobsNew: 0, companies: [] },
+    }), { status: 200 })));
+
+    render(<JobDiscoveryRunCard payload={{ type: "job_discovery_run", scanId: "s-finishing", status: "running" }} onSend={onSend} />);
+    await waitFor(() => expect(screen.getByText("岗位发现收尾中")).toBeTruthy());
+    expect(screen.getByText("正在补充招聘平台线索")).toBeTruthy();
+    expect(screen.queryByText("岗位发现运行中")).toBeNull();
+  });
+
+  it("waits for criteria before rendering the zero-result strategy card", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({
+      success: true,
+      data: { status: "done", companiesDone: 27, companiesTotal: 27, jobsFound: 0, jobsNew: 0, companies: [] },
+    }), { status: 200 })));
+
+    render(<JobDiscoveryRunCard payload={{ type: "job_discovery_run", scanId: "s-zero-loading", status: "done", jobsFound: 0 }} onSend={onSend} />);
+    expect(screen.getByText("正在加载本次扫描条件…")).toBeTruthy();
+    expect(screen.queryByText("0 结果策略卡")).toBeNull();
+  });
+
+  it("renders the zero-result strategy card once criteria arrive", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({
+      success: true,
+      data: {
+        status: "done", companiesDone: 27, companiesTotal: 27, jobsFound: 0, jobsNew: 0,
+        companies: [{ name: "授权公司", status: "empty", attempted: 1 }],
+        titleFilter: { positive: ["业务数据分析师"], negative: [] },
+        locationFilter: "杭州",
+      },
+    }), { status: 200 })));
+
+    render(<JobDiscoveryRunCard payload={{ type: "job_discovery_run", scanId: "s-zero", status: "done", jobsFound: 0 }} onSend={onSend} />);
+    await waitFor(() => expect(screen.getByText("0 结果策略卡")).toBeTruthy());
+    expect(screen.getByText("关键词：业务数据分析师")).toBeTruthy();
+  });
 });

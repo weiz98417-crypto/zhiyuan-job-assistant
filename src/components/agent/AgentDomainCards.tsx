@@ -1399,9 +1399,14 @@ export function JobDiscoveryRunCard({
   const progress = companiesTotal > 0 ? Math.min(100, Math.round((companiesDone / companiesTotal) * 100)) : 0;
   const recovered = snapshot.recoveredExistingScan === true;
   const active = (status === "pending" || status === "running") && Boolean(scanId);
+  // 27/27 后 Worker 还要补一轮招聘平台线索；这不是卡死，但也不该继续显示
+  // “运行中”让用户以为主体扫描没结束。
+  const finishing = status === "running" && companiesTotal > 0 && companiesDone >= companiesTotal;
   const finished = status === "done";
   const unknownState = status === JOB_DISCOVERY_UNKNOWN_STATUS;
   const requiresReconfirmation = snapshot.requiresReconfirmation === true;
+  const criteriaReady = Boolean(snapshot.titleFilter && typeof snapshot.titleFilter === "object")
+    || Boolean(snapshot.criteria && typeof snapshot.criteria === "object");
 
   useEffect(() => {
     setSnapshot(payload);
@@ -1449,13 +1454,13 @@ export function JobDiscoveryRunCard({
       }
     };
 
-    const interval = setInterval(refresh, 3000);
+    const interval = setInterval(refresh, finishing ? 1500 : 3000);
     refresh();
     return () => {
       canceled = true;
       if (interval) clearInterval(interval);
     };
-  }, [scanId]);
+  }, [scanId, finishing]);
 
   return (
     <div className="space-y-2">
@@ -1464,8 +1469,8 @@ export function JobDiscoveryRunCard({
           className="overflow-hidden rounded-[var(--radius-md)] border border-[var(--color-divider)] bg-[var(--color-surface)]">
           <div className="flex items-center gap-2 border-b border-[var(--color-divider)] bg-[var(--color-bg)] px-3 py-2">
             <RefreshCw size={14} className={active ? "animate-spin text-[var(--color-primary)]" : finished ? "text-emerald-500" : "text-amber-500"} />
-            <span className="text-xs font-medium text-[var(--color-text)]">{finished ? "岗位发现已完成" : active ? "岗位发现运行中" : unknownState ? "岗位发现状态未知" : "岗位发现已停止"}</span>
-            <span className="ml-auto text-xs text-[var(--color-muted)]">{unknownState ? "未知" : status}</span>
+            <span className="text-xs font-medium text-[var(--color-text)]">{finished ? "岗位发现已完成" : finishing ? "岗位发现收尾中" : active ? "岗位发现运行中" : unknownState ? "岗位发现状态未知" : "岗位发现已停止"}</span>
+            <span className="ml-auto text-xs text-[var(--color-muted)]">{unknownState ? "未知" : finishing ? "正在补充招聘平台线索" : status}</span>
           </div>
           <div className="space-y-3 px-3 py-3 text-sm">
             <div className="flex flex-wrap gap-3 text-xs text-[var(--color-muted)]">
@@ -1493,9 +1498,9 @@ export function JobDiscoveryRunCard({
       {jobs.length > 0 && (
         <JobDiscoveryBatchCard payload={{ type: "job_discovery_batch", jobs, scanId, source: "scan_result_poll" }} onSend={onSend} />
       )}
-      {finished && jobsFound === 0 && (
-        <JobDiscoveryZeroResultStrategyCard snapshot={snapshot} onSend={onSend} />
-      )}
+      {finished && jobsFound === 0 && (criteriaReady
+        ? <JobDiscoveryZeroResultStrategyCard snapshot={snapshot} onSend={onSend} />
+        : <div className="rounded-[var(--radius-sm)] border border-[var(--color-divider)] bg-[var(--color-bg)] px-3 py-2 text-xs text-[var(--color-muted)]">正在加载本次扫描条件…</div>)}
     </div>
   );
 }

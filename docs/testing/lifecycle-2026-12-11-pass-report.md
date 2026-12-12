@@ -240,7 +240,7 @@
 
 仍未在本轮复验/修复：
 
-- P2：扫描进度/发现页一致、导出内容刷新、写成功终止循环、异地偏好事实门、OCR 清洗、`start_date` 抽取。
+- P2：F-13 导出内容刷新、F-15 异地偏好事实门、F-16 OCR 清洗、F-17 `start_date` 抽取；F-08/F-14 已在 2026-12-12 续修（见下）。
 
 ### 2026-12-12 F-06 / F-03 浏览器复验（补）
 
@@ -256,3 +256,15 @@
 
 结论：F-03、F-06 的浏览器端到端收口通过。F-06 的真实触发路径是 `read_file`（不是 `export_file`）；交接文档中「3 次 export_file 失败」的描述已在本轮修正。
 
+
+### 2026-12-12 P2 续修：F-08 / F-14
+
+- **F-08（发现页一致）**：
+  - `JobDiscoveryRunCard` 在 `companiesDone >= companiesTotal` 但仍 `running` 时显示「岗位发现收尾中 / 正在补充招聘平台线索」，轮询缩短到 1.5s；0 结果策略卡等 `titleFilter/criteria` 到达后再渲染，不再先闪「关键词未指定」。
+  - `/discover` 读取 `?scanId=`，按本次 scan 读状态、回填关键词/排除/城市/上限，并按 scanId 过滤岗位；`最多结果` 下拉会把非 100/50/20 的本次上限（如 5）作为选项显示。
+  - 浏览器复验：打开 `/discover?scanId=4d55d580…`，表单为「业务数据分析师 / 杭州 / 上限 5」，页面显示「27 家为空」，扫描源列表 27 家 + 招聘平台 timeout，不再是「1 家为空」。
+- **F-14（写成功收敛）**：
+  - `save_application_interview` 以 `runId + applicationId + round` 记账；同一 Run 内重复保存同一轮返回 `reused`，不落库，并通过 `endRunWhen` 结束本轮。
+  - 浏览器复验：投递 #38 第 3 轮保存一次后，模型在成功回执后拒绝再次写入；DB 仍只有 1 条第 3 轮记录。重复调用守卫由 `server-agent-application-tools` 单测覆盖。
+
+回归：15 文件 **242/242** 通过；`tsc --noEmit`、`npm run build`、`npm run build:worker` 通过。
