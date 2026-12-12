@@ -10,6 +10,8 @@ function harness() {
     offers: {
       async upsert(input: Record<string, unknown>) { offer = { ...input, id: 1 }; return { id: 1, created: true }; },
       async get() { return offer; },
+      async list() { return offer ? [offer] : []; },
+      async update(_id: number, input: Record<string, unknown>) { offer = { ...(offer || {}), ...input, id: 1 }; return offer; },
     },
     offerReports: {
       async insert(input: Record<string, unknown>) { report = { ...input, id: 2 }; offer!.latest_report_id = 2; return 2; },

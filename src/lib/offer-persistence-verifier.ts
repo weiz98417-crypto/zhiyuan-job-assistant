@@ -107,7 +107,7 @@ export function offerReadBackMatches(row: AnyRow | undefined, input: AnyRow, exp
     nullableNumberMatches(row.contract_months, expected.contract_months) &&
     textValue(row.overtime_policy) === textValue(expected.overtime_policy) &&
     textValue(row.bonus_guarantee) === textValue(expected.bonus_guarantee) &&
-    textValue(row.equity_type) === textValue(expected.equity_type) &&
+    (textValue(row.equity_type) || "unknown") === (textValue(expected.equity_type) || "unknown") &&
     textValue(row.equity_vesting) === textValue(expected.equity_vesting) &&
     nullableNumberMatches(row.commute_minutes, expected.commute_minutes) &&
     textValue(row.city_cost_level) === textValue(expected.city_cost_level) &&

@@ -425,6 +425,7 @@ export interface DataRepositories {
     get(id: number, userId: string): Promise<AnyRow | undefined>;
     insert(input: AnyRow, userId: string): Promise<number>;
     delete(id: number, userId: string): Promise<{ reportId: number; offerId: number | null } | null>;
+    invalidate(id: number, userId: string, input: { reason: string; supersededBy?: number }): Promise<boolean>;
   };
   news: {
     cache(news: Omit<NewsCacheRow, "id" | "cached_at">[]): Promise<void>;
@@ -2178,10 +2179,20 @@ function createPostgresOfferRepository(): DataRepositories["offers"] {
 function createPostgresOfferReportRepository(): DataRepositories["offerReports"] {
   return {
     async list(userId) {
-      return withPostgresClient(async (client) => rows<AnyRow>((await client.query("SELECT * FROM offer_reports WHERE user_id=$1 ORDER BY created_at DESC LIMIT 20", [userId])).rows));
+      return withPostgresClient(async (client) => rows<AnyRow>((await client.query("SELECT * FROM offer_reports WHERE user_id=$1 AND invalidated_at IS NULL ORDER BY created_at DESC LIMIT 20", [userId])).rows));
     },
     async get(id, userId) {
       return withPostgresClient(async (client) => one<AnyRow>(await client.query("SELECT * FROM offer_reports WHERE id=$1 AND user_id=$2", [id, userId])));
+    },
+    async invalidate(id, userId, input) {
+      return withPostgresClient(async (client) => {
+        const result = await client.query(
+          `UPDATE offer_reports SET invalidated_at=now(), invalid_reason=$1, superseded_by=$2
+           WHERE id=$3 AND user_id=$4 AND invalidated_at IS NULL`,
+          [input.reason, input.supersededBy ?? null, id, userId],
+        );
+        return (result.rowCount ?? 0) > 0;
+      });
     },
     async insert(input, userId) {
       return withPostgresClient(async (client) => {

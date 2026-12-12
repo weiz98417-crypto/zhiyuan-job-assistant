@@ -85,6 +85,9 @@ function createInMemoryOfferAdapters() {
       async delete() {
         return null;
       },
+      async invalidate() {
+        return false;
+      },
     },
   };
 

@@ -806,6 +806,9 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
     const resumeSupplementDirective = resumeDraftSupplement
       ? `\n\n## 简历提交前的补充事实\n本轮同时提供了补充字段。必须先调用 create_resume_draft(baseArtifactId="${resumeDraftSupplement.artifactId}") 把补充内容写入草稿，再调用 commit_resume_draft 提交；不得跳过补充直接提交旧草稿。\n`
       : "";
+    const exportSnapshotDirective = contract?.taskType === "file_export"
+      ? "\n\n## 导出前快照\n本轮会先调用 get_export_snapshot 读取最新事实。导出正文中的报告号、金额、投递状态、比较成员必须来自该回执；不得复用对话中较早的数字或报告号。\n"
+      : "";
     const stream = this.orchestrate({
       content: modelLatestInput,
       messages: executionContext.messages,
@@ -825,7 +828,7 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
       attachmentMaterial: attachment.envelope?.kind === "resolved" ? attachment.material : undefined,
       interviewState: directives?.interviewState,
       interviewRebindAction: directives?.interviewRebindAction || undefined,
-      promptContextInjection: `${directives ? `${directives.interviewContext}${directives.rebindContext}${directives.guidedDirective}` : ""}${profileFactDirective}${positioningConvergeDirective}${resumeSupplementDirective}` || undefined,
+      promptContextInjection: `${directives ? `${directives.interviewContext}${directives.rebindContext}${directives.guidedDirective}` : ""}${profileFactDirective}${positioningConvergeDirective}${resumeSupplementDirective}${exportSnapshotDirective}` || undefined,
       frozenToolCall: applicationFollowup
         ? { name: "get_application_context", args: { id: applicationFollowup.applicationId, offerIntent: applicationFollowup.intent } }
         : resumeDraftCommit
@@ -837,7 +840,8 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
             approvalId: latestApprovedGate.gateId || latestApprovedGate.scopeHash,
             approvalScopeHash: latestApprovedGate.scopeHash,
           }
-        : resumeProposalAction ? { name: `${resumeProposalAction.action}_resume_edit_proposal`, args: { proposalId: resumeProposalAction.proposalId } } : undefined,
+        : resumeProposalAction ? { name: `${resumeProposalAction.action}_resume_edit_proposal`, args: { proposalId: resumeProposalAction.proposalId } }
+        : contract?.taskType === "file_export" ? { name: "get_export_snapshot", args: {} } : undefined,
       signal: input.signal,
     })[Symbol.asyncIterator]();
     try {

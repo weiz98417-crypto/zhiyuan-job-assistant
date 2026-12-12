@@ -1,6 +1,7 @@
 import type { OfferEvaluationReport, OfferSnapshot } from "@/types";
 import { evaluateOfferSnapshot, formatOfferCashSummary, normalizeOfferSnapshot, renderOfferReportMarkdown as reportToMarkdown } from "@/lib/offer-evaluation";
 import { normalizeOfferBonusUnit, nullableOfferBoolean, nullableOfferNumber, parseOfferBonus, offerEmploymentFromText, offerEquityType, offerSocialInsuranceFromText } from "@/lib/offer-conditions";
+import { extractStartDateFromOfferText, sanitizeOfferBenefits } from "@/lib/offer-benefits";
 import {
   evaluateOfferForAgent,
   reconcileOfferEvaluationForAgent,
@@ -71,7 +72,8 @@ function parseOfferText(text: string, params: Record<string, unknown>): OfferSna
     socialInsuranceBaseK: numberParam(params.socialInsuranceBaseK, 0) || undefined,
     housingFundRate: nullableOfferNumber(params.housingFundRate ?? fundMatch?.[1]),
     probationMonths: nullableOfferNumber(params.probationMonths ?? probationMatch?.[1]),
-    otherBenefits: String(params.otherBenefits || text).slice(0, 1000),
+    startDate: String(params.startDate || "").trim() || extractStartDateFromOfferText(text),
+    otherBenefits: sanitizeOfferBenefits(params.otherBenefits),
     options: String(params.options || text.match(/(?:期权|RSU|股票)[:：]?\s*([^\n]+)/i)?.[1] || "").trim(),
     employmentForm: offerEmploymentFromText(text),
     equityType: offerEquityType(text, params.equityType),

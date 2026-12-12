@@ -24,12 +24,12 @@
 | F-09 | 画像页/CV 页不识别已保存画像与完整底线 | P1/P2 | 目标方向缺失、6 项排除只显示 3 项、薪资 14–14 | 未修 |
 | F-10 | 面试评分失败仍继续；内部标签外露 | P1 | 1 题未评分；反馈出现 `none/did_not_articulate` | 未修 |
 | F-11 | 星澜 Offer 创建时未关联投递，比较成员漏加 | P1 | 比较只有字节；需用户指出后补 | 测试中已修正 |
-| F-12 | 谈薪后重评产生重复 Offer 报告 #21 | P2 | 报告 #20/#21 同分并存 | 未修 |
-| F-13 | 最终包内容滞后（#20 vs #21、月到手旧值） | P2 | 导出与最新数据不一致 | 未修 |
+| F-12 | 谈薪后重评产生重复 Offer 报告 #21 | P2 | 报告 #20/#21 同分并存 | 已修（#21 作废、latest→#20） |
+| F-13 | 最终包内容滞后（#20 vs #21、月到手旧值） | P2 | 导出与最新数据不一致 | 已修（浏览器复验通过） |
 | F-14 | 写操作重复调用 + 工具计数汇总 | P2 | 面试反馈轮 4 次写、最终答复退化 | 已修（P2 本轮） |
-| F-15 | 定向简历 v3 自行写「本人确认可接受上海杨浦办公」 | P1 | 系统替用户确认异地 | 已纠正为 v4 |
-| F-16 | JD 正文混入截图 UI 噪声 | P2 | `立即沟通` 等进入 JD body | 未修 |
-| F-17 | Offer 入职日期未结构化 | P2 | `start_date` 为空，只在 `other_benefits` 文本 | 未修 |
+| F-15 | 定向简历 v3 自行写「本人确认可接受上海杨浦办公」 | P1 | 系统替用户确认异地 | 已修（事实门） |
+| F-16 | JD 正文混入截图 UI 噪声 | P2 | `立即沟通` 等进入 JD body | 已修（快照清洗） |
+| F-17 | Offer 入职日期未结构化 | P2 | `start_date` 为空，只在 `other_benefits` 文本 | 已修（抽取+历史回填） |
 
 ---
 
@@ -616,10 +616,13 @@ P0 + P1 已落地，定向回归 `195/195`、`tsc --noEmit`、生产构建 + wor
 | F-09 | 已修 | 单边薪资不再 max=min；已持久化 dealBreakers 读路径只 trim/dedupe；CV 读取 `d.data.data` |
 | F-10 | 已修 | 内部 rubric 枚举映射为中文；`none` 不再外露 |
 | F-11 | 已修 | Offer 无 application 时 canonical 解析；比较逐 Offer 计算并返回 `comparisonSkippedOffers`；addComparison 支持 offerId/canonical 匹配 |
-| F-12 | 部分 | 重评复用 `latest_report_id` 的路径保留；补关联不再应触发新评估；#21 历史数据未清理 |
+| F-12 | 已修（历史数据方案 B） | 只补 applicationId/比较成员不再新建报告；#21 标记 invalidated、superseded_by=20；Offer #12 latest 指回 #20 |
 | F-08 | 已修（P2 本轮） | 进度卡 27/27 后显示「收尾中」并缩短轮询；`/discover` 读 `?scanId=`、回填条件、按本次 scan 过滤；0 结果卡等条件加载后再渲染 |
 | F-14 | 已修（P2 本轮） | `save_application_interview` 按 run+application+round 记账，重复调用返回 `reused` 并结束本轮，不再重复写同一轮 |
-| F-13 / F-15–F-17 | 未修（P2） | 导出快照刷新、异地偏好门、OCR 清洗、start_date |
+| F-13 | 已修（浏览器复验通过） | 新增 `get_export_snapshot` 并在 `file_export` 开头强制读取；导出使用 #20/308K、比较成员 #38/#11 与 #39/#12 |
+| F-15 | 已修（代码+单测） | `create_resume_draft` 前读 `goals.city`；未经本轮显式确认的「本人确认可接受<异地>办公」直接拒绝 |
+| F-16 | 已修（代码+单测） | `otherBenefits` 不再回退整段文本；JD 正文/UI 噪声丢弃；不属于本 Offer 的 `offerText` 不覆盖快照 |
+| F-17 | 已修（代码+单测） | 从「日期 + 入职/到岗/报到」显式句式抽取 `start_date`；Offer #11/#12 历史值已回填 |
 
-浏览器复验：同一 conversation 内“只分析不保存 → 确认保存”已真实写入；`/profile` 6 项 dealBreakers + 14K 以上；`/cv` 已识别画像。F-03「补四项+提交」已复验为单 Gate 且无 `waiting_user`；F-06 已复验为 `export_file` 成功、后续 `read_file` 失败但 Run succeeded，回复为正向确认。F-08 已复验 `/discover?scanId=…` 回填「业务数据分析师/杭州/5」并显示 27 家为空；F-14 已复验同一轮只写 1 条（模型在成功回执后停止重复保存），重复调用守卫由单测覆盖。
+浏览器复验：同一 conversation 内“只分析不保存 → 确认保存”已真实写入；`/profile` 6 项 dealBreakers + 14K 以上；`/cv` 已识别画像。F-03「补四项+提交」已复验为单 Gate 且无 `waiting_user`；F-06 已复验为 `export_file` 成功、后续 `read_file` 失败但 Run succeeded，回复为正向确认。F-08 已复验 `/discover?scanId=…` 回填「业务数据分析师/杭州/5」并显示 27 家为空；F-14 已复验同一轮只写 1 条（模型在成功回执后停止重复保存），重复调用守卫由单测覆盖。F-13 已复验 Run `4daac517`：`get_export_snapshot` → `export_file` → stray `read_file` 失败，Run succeeded；新决策包使用报告 #20/308K、比较成员 #38/#11 与 #39/#12，不再引用 #21。
 

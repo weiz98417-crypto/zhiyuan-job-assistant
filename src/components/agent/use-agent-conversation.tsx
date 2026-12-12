@@ -1108,7 +1108,8 @@ export function useAgentConversation() {
       if (!isCurrentAction()) return;
       if (run) {
         setActiveRunNotice(activeNoticeFromRun(run));
-        await appendAssistantStatusMessage("已请求停止当前任务，会在安全位置停下。");
+        // 取消是用户刚点的动作，工具栏已经显示“取消中”；不再往对话里写
+        // “会在安全位置停下”这类控制面话术，最终由“已停止生成。”收口。
       } else {
         await appendAssistantStatusMessage("停止请求没有完成，任务可能已经结束。");
       }

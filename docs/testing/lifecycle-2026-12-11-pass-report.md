@@ -268,3 +268,31 @@
   - 浏览器复验：投递 #38 第 3 轮保存一次后，模型在成功回执后拒绝再次写入；DB 仍只有 1 条第 3 轮记录。重复调用守卫由 `server-agent-application-tools` 单测覆盖。
 
 回归：15 文件 **242/242** 通过；`tsc --noEmit`、`npm run build`、`npm run build:worker` 通过。
+
+### 2026-12-12 P2 根因修复：F-12 / F-13 / F-15 / F-16 / F-17
+
+**根因（同一条链）**：`evaluate-offer.ts` 与 `offer-agent-service.ts` 都用了
+`otherBenefits = params.otherBenefits || 整段 offerText`；重新评估时模型又把字节 JD 当成星澜 Offer 的 `offerText`，`mergeOfferSnapshots` 直接覆盖，生成 Report #21：`otherBenefits` 787 字全是字节 JD + UI 噪声，星澜的 2027-01-10 入职信息丢失。
+
+**代码修复**：
+- `otherBenefits` 不再回退到整段文本；JD 正文/UI 噪声（岗位职责、立即沟通、更多相似职位等）直接丢弃。
+- 已有 Offer 收到不包含本公司/岗位的 `offerText` 时忽略文本，不覆盖快照。
+- 只补 `applicationId`/比较成员时不再新建报告。
+- `start_date` 从「日期 + 入职/到岗/报到」显式句式抽取；`2027-01-05 入职`、`2027年1月10日入职` 等可落库。
+- 重评保留已落库的 `benefits_json`，不再清空页签福利。
+- `employmentForm` 只采用文本支持的值，显式参数不再无条件覆盖文本。
+- 新增 `get_export_snapshot` 并在 `file_export` 开头强制读取；导出正文的报告号、金额、状态、比较成员以回执为准。
+- 简历草稿新增异地偏好事实门：未经用户本轮显式确认，不得写「本人确认可接受<异地>办公」。
+
+**数据修复（方案 B）**：
+- Report #21 标记 `invalidated_at`，`invalid_reason` 记录污染原因，`superseded_by=20`。
+- Offer #12 `latest_report_id` 指回 #20；`other_benefits` 从 #20 快照恢复为 55 字，`start_date=2027-01-10`。
+- Offer #11 `start_date=2027-01-05`。
+
+**浏览器复验**：Run `4daac517`（file_export）succeeded；attempts 为
+`get_export_snapshot` succeeded → `export_file` succeeded/verified → `read_file` failed（stray），Run 仍 succeeded。
+新决策包使用 **报告 #20 / 308K**、比较成员 #38/#11 与 #39/#12，不再出现 #21，也不再复用旧金额。
+
+**回归**：核心 10 文件 **127/127**；生命周期/治理 13 文件 **174/174**；`tsc --noEmit`、`npm run build`、`npm run build:worker` 通过。
+
+> F-16 口径修正：JD #33 的 `body` 当前是干净的（494 字，无「立即沟通/更多相似职位」）；本轮实证的 UI 噪声在 Offer #12 / Report #21 的 `otherBenefits`。已修的是 `otherBenefits` 回退与跨 Offer 文本覆盖；若未来 OCR 又把 UI 噪声写进 JD body，仍需在 JD 落库前单独清洗。

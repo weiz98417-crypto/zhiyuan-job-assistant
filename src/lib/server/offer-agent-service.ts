@@ -3,6 +3,7 @@ import { assembleAgentMemoryContext } from "@/lib/agent/memory-context";
 import { getDataRepositories, type DataRepositories } from "@/lib/data-repositories";
 import { evaluateOfferSnapshot, normalizeOfferSnapshot, renderOfferReportMarkdown as reportToMarkdown } from "@/lib/offer-evaluation";
 import { normalizeOfferBonusUnit, nullableOfferBoolean, nullableOfferNumber, parseOfferBonus, offerEmploymentFromText, offerEquityType, offerSocialInsuranceFromText, OfferTermsInputError as OfferAgentInputError } from "@/lib/offer-conditions";
+import { extractStartDateFromOfferText, offerTextMatchesOffer, sanitizeOfferBenefits } from "@/lib/offer-benefits";
 import {
   offerLatestReportMatches,
   offerReadBackMatches,
@@ -143,6 +144,34 @@ export async function evaluateOfferForAgent(
   options.signal?.throwIfAborted();
   const resolved = await resolveOfferSnapshot(principal, input, adapters);
   options.signal?.throwIfAborted();
+  // F-12：只补 applicationId、或只收到一段不属于本 Offer 的文本时，不新建报告。
+  // 保留最近一份有效报告，避免“补关联”又生成一份 #21。
+  const existingOfferId = resolved.offerRow ? Number(resolved.offerRow.id) : 0;
+  if (existingOfferId > 0 && !resolved.updatedExisting && (resolved.linkApplicationId || resolved.textIgnored)) {
+    if (resolved.linkApplicationId) {
+      await adapters.repositories.offers.update(existingOfferId, { application_id: resolved.linkApplicationId }, principal.userId);
+      const linked = await adapters.repositories.offers.get(existingOfferId, principal.userId);
+      if (Number(linked?.application_id) !== resolved.linkApplicationId) {
+        throw new Error("Offer 关联投递后读回校验失败");
+      }
+    }
+    const latestId = optionalNumber((await adapters.repositories.offers.get(existingOfferId, principal.userId))?.latest_report_id);
+    const latest = latestId ? await adapters.repositories.offerReports.get(latestId, principal.userId) : undefined;
+    const storedSnapshot = parseJsonObject(latest?.offer_snapshot_json);
+    if (latest && storedSnapshot && Object.keys(storedSnapshot).length > 0) {
+      const report = evaluateOfferSnapshot(
+        normalizeOfferSnapshot({ ...(storedSnapshot as unknown as OfferSnapshot), offerId: existingOfferId }),
+        { dealBreakers: await loadDealBreakers(principal, adapters.repositories) },
+      );
+      return {
+        ...report,
+        id: Number(latestId),
+        offerId: existingOfferId,
+        readBackVerified: true,
+        offerReadBackVerified: true,
+      };
+    }
+  }
   if (!resolved.snapshot.applicationId && resolved.snapshot.company && resolved.snapshot.role) {
     const match = await resolveCanonicalApplication(
       { company: resolved.snapshot.company, role: resolved.snapshot.role },
@@ -153,6 +182,10 @@ export async function evaluateOfferForAgent(
     }
   }
   const offerInput = snapshotToRow(resolved.snapshot);
+  // 重评不能丢掉已经落库的页签/福利结构；snapshotToRow 只覆盖 Offer 字段。
+  if (resolved.offerRow?.benefits_json !== undefined) {
+    offerInput.benefits = parseJsonObject(resolved.offerRow.benefits_json);
+  }
   const saved = resolved.offerRow && resolved.updatedExisting
     ? (await adapters.repositories.offers.update(Number(resolved.offerRow.id), offerInput, principal.userId)) || { id: resolved.offerRow.id }
     : resolved.offerRow
@@ -316,7 +349,7 @@ function hasOfferUpdateFields(input: Record<string, unknown>): boolean {
     "annualBonusUnit", "annualBonusIncludedInSalary", "hasSocialInsurance", "socialInsuranceBaseType",
     "socialInsuranceBaseK", "housingFundRate", "probationMonths", "startDate", "otherBenefits",
     "options", "employmentForm", "employerName", "contractMonths", "overtimePolicy", "bonusGuarantee",
-    "equityType", "equityVesting", "commuteMinutes", "cityCostLevel", "jobNature", "applicationId",
+    "equityType", "equityVesting", "commuteMinutes", "cityCostLevel", "jobNature",
   ];
   return patchKeys.some((key) => input[key] !== undefined && input[key] !== null && input[key] !== "");
 }
@@ -356,8 +389,8 @@ function mergeOfferSnapshots(
     socialInsuranceBaseK: incoming.socialInsuranceBaseK || existing.socialInsuranceBaseK,
     housingFundRate: pickNullableNum(incoming.housingFundRate, existing.housingFundRate),
     probationMonths: pickNullableNum(incoming.probationMonths, existing.probationMonths),
-    startDate: incoming.startDate || existing.startDate,
-    otherBenefits: incoming.otherBenefits || existing.otherBenefits,
+    startDate: incoming.startDate || existing.startDate || extractStartDateFromOfferText(`${incoming.otherBenefits || ""}\n${offerText}`),
+    otherBenefits: sanitizeOfferBenefits(incoming.otherBenefits) || sanitizeOfferBenefits(existing.otherBenefits),
     options: incoming.options || existing.options,
     employmentForm: keepUnknownEnum(incoming.employmentForm, existing.employmentForm) || "unknown",
     employerName: incoming.employerName || existing.employerName,
@@ -377,7 +410,7 @@ async function resolveOfferSnapshot(
   principal: ExecutionPrincipal,
   input: OfferAgentEvaluationInput,
   adapters: OfferAgentAdapters,
-): Promise<{ snapshot: OfferSnapshot; offerText: string; offerRow?: Record<string, unknown>; updatedExisting?: boolean }> {
+): Promise<{ snapshot: OfferSnapshot; offerText: string; offerRow?: Record<string, unknown>; updatedExisting?: boolean; textIgnored?: boolean; linkApplicationId?: number }> {
   const offerId = numberValue(input.offerId);
   let offerText = stringValue(input.offerText);
   let enriched: Record<string, unknown> = { ...input };
@@ -398,9 +431,20 @@ async function resolveOfferSnapshot(
     const row = await adapters.repositories.offers.get(offerId, principal.userId);
     if (!row) throw new OfferAgentInputError(`未找到 Offer #${offerId}`);
     const existingSnapshot = rowToSnapshot(row);
+    let textIgnored = false;
+    // F-12/F-16：重新评估时模型可能把对话里另一家公司的 JD 当作 offerText。
+    // 文本既不含本 Offer 的公司也不含岗位时，不能拿它覆盖已落库的快照。
+    if (offerText.length >= 10 && !offerTextMatchesOffer(offerText, stringValue(row.company), stringValue(row.role))) {
+      offerText = "";
+      textIgnored = true;
+    }
+    const requestedApplicationId = optionalNumber(enriched.applicationId);
+    const linkApplicationId = requestedApplicationId && requestedApplicationId !== Number(row.application_id)
+      ? requestedApplicationId
+      : undefined;
     const hasPatch = offerText.length >= 10 || hasOfferUpdateFields(enriched);
     if (!hasPatch) {
-      return { snapshot: existingSnapshot, offerText: "", offerRow: row, updatedExisting: false };
+      return { snapshot: existingSnapshot, offerText: "", offerRow: row, updatedExisting: false, textIgnored, linkApplicationId };
     }
     const patchSnapshot = offerText.length >= 10
       ? parseOfferText(offerText, enriched)
@@ -410,6 +454,8 @@ async function resolveOfferSnapshot(
       offerText,
       offerRow: row,
       updatedExisting: true,
+      textIgnored,
+      linkApplicationId,
     };
   }
 
@@ -558,11 +604,10 @@ function parseOfferText(text: string, params: Record<string, unknown>): OfferSna
     housingFundRate: nullableOfferNumber(params.housingFundRate ?? fundMatch?.[1]),
     probationMonths: nullableOfferNumber(params.probationMonths ?? probationMatch?.[1]),
     contractMonths: parseContractMonths(text, params.contractMonths),
-    otherBenefits: stringValue(params.otherBenefits) || text.slice(0, 1000),
+    startDate: stringValue(params.startDate) || extractStartDateFromOfferText(text),
+    otherBenefits: sanitizeOfferBenefits(params.otherBenefits),
     options: stringValue(params.options) || text.match(/(?:期权|RSU|股票)[:：]?\s*([^\n]+)/i)?.[1]?.trim() || "",
-    employmentForm: params.employmentForm && params.employmentForm !== "unknown"
-      ? params.employmentForm as OfferSnapshot["employmentForm"]
-      : offerEmploymentFromText(text),
+    employmentForm: offerEmploymentFromText(text),
     equityType: offerEquityType(text, params.equityType),
     overtimePolicy: parseOvertimePolicy(text, params.overtimePolicy),
   });
@@ -584,7 +629,8 @@ function paramsToSnapshot(params: Record<string, unknown>): OfferSnapshot {
     socialInsuranceBaseK: optionalNumber(params.socialInsuranceBaseK),
     housingFundRate: nullableOfferNumber(params.housingFundRate),
     probationMonths: nullableOfferNumber(params.probationMonths),
-    otherBenefits: stringValue(params.otherBenefits),
+    startDate: stringValue(params.startDate),
+    otherBenefits: sanitizeOfferBenefits(params.otherBenefits),
     options: stringValue(params.options),
     employmentForm: enumValue(params.employmentForm, ["direct_hire", "dispatch", "outsourcing", "intern", "contractor", "unknown"], "unknown") as OfferSnapshot["employmentForm"],
     employerName: stringValue(params.employerName),
@@ -617,8 +663,8 @@ function rowToSnapshot(row: Record<string, unknown>): OfferSnapshot {
     hasSocialInsurance: nullableOfferBoolean(row.has_social_insurance),
     housingFundRate: nullableOfferNumber(row.housing_fund_rate),
     probationMonths: nullableOfferNumber(row.probation_months),
-    startDate: stringValue(row.start_date),
-    otherBenefits: stringValue(row.other_benefits),
+    startDate: stringValue(row.start_date) || extractStartDateFromOfferText(row.other_benefits),
+    otherBenefits: sanitizeOfferBenefits(row.other_benefits),
     options: stringValue(row.options),
     employmentForm: stringValue(row.employment_form) as OfferSnapshot["employmentForm"],
     employerName: stringValue(row.employer_name),

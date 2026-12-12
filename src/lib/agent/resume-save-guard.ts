@@ -304,6 +304,31 @@ export function shouldBlockResumeCommitForSupplement(text: string, hasDraftCreat
   return needsSupplementDraftBeforeCommit(text) && !hasDraftCreation;
 }
 
+const LOCATION_ACCEPT_CLAIM_RE = /(?:本人)?(?:已)?确认(?:可)?接受\s*([^，。；\n]{2,16}?)(?:办公|工作|机会|入职)?|(?:可|能)接受\s*([^，。；\n]{2,16}?)(?:办公|工作)|接受异地(?:办公|工作)?/;
+const CITY_TOKEN_RE = /(北京|上海|广州|深圳|杭州|南京|苏州|成都|武汉|西安|重庆|天津|青岛|宁波|无锡|合肥|长沙|郑州|济南|厦门|福州|大连|沈阳|东莞|佛山|珠海|海南|香港|新加坡)/;
+
+/**
+ * F-15：简历里出现“本人确认可接受上海杨浦办公”这类偏好声明时，必须有本轮
+ * 用户显式确认；否则模型把“仍然投”推断成“接受异地”。返回命中的原句片段。
+ */
+export function findUnsupportedLocationClaim(
+  text: string,
+  options: { city?: string; latestUserInput?: string },
+): string | null {
+  const content = String(text || "");
+  if (!content) return null;
+  const match = LOCATION_ACCEPT_CLAIM_RE.exec(content);
+  if (!match) return null;
+  const area = String(match[1] || match[2] || "").trim();
+  const claimedCity = CITY_TOKEN_RE.exec(area)?.[1] || (/异地|出差|外派/.test(area) ? "异地" : "");
+  if (!claimedCity) return null;
+  const city = String(options.city || "").trim();
+  if (city && claimedCity === city) return null;
+  const confirmText = String(options.latestUserInput || "");
+  if (confirmText && new RegExp(`(?:确认|同意|可以|接受|没问题).{0,12}(?:${claimedCity}|异地|出差|外派)`).test(confirmText)) return null;
+  return match[0].trim();
+}
+
 export function claimsResumeSaved(text: string): boolean {
   return SAVE_CLAIM_RE.test(text) || /(?:successfully|already|has been).{0,12}(?:saved|updated|written).{0,20}(?:resume|cv)/i.test(text);
 }

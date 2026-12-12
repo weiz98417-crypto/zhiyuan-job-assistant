@@ -4,7 +4,8 @@ import {
   reconcileResumeDraftCreationForUser,
   ResumeDraftServiceError,
 } from "@/lib/server/resume-draft-service";
-import type { ResumeSectionId } from "@/lib/agent/resume-save-guard";
+import { findUnsupportedLocationClaim, type ResumeSectionId } from "@/lib/agent/resume-save-guard";
+import { getDataRepositories } from "@/lib/data-repositories";
 import { RESUME_SECTION_ORDER } from "@/lib/resume/document";
 
 function extractSections(params: Record<string, unknown>): Partial<Record<ResumeSectionId, string>> {
@@ -38,6 +39,28 @@ async function handler(
   const sections = extractSections(params);
   const title = typeof params.title === "string" ? params.title.trim() : undefined;
   const baseArtifactId = typeof params.baseArtifactId === "string" ? params.baseArtifactId.trim() : undefined;
+
+  // F-15：简历不能替用户确认异地接受度。没有本轮显式确认时，拒绝写入
+  // “本人确认可接受<异地>办公”，让模型改成“待本人确认”或先问用户。
+  try {
+    const profile = await getDataRepositories().profiles.get(context.principal.userId);
+    const rawGoals = profile?.goals_json;
+    const goals = typeof rawGoals === "string" ? JSON.parse(rawGoals) as Record<string, unknown> : (rawGoals || {}) as Record<string, unknown>;
+    const city = String(goals.city || "").trim();
+    if (city) {
+      const combined = Object.values(sections).filter((value): value is string => typeof value === "string").join("\n");
+      const claim = findUnsupportedLocationClaim(combined, { city, latestUserInput: context.latestUserInput });
+      if (claim) {
+        return {
+          success: false,
+          data: null,
+          error: `简历草稿写了「${claim}」，但用户本轮没有明确确认异地。请改成“异地可行性待本人确认”，或先问用户是否接受。`,
+          errorCategory: "need_user_input",
+          llmSummary: `草稿包含未经用户确认的异地接受声明「${claim}」。不得替用户确认；请改写为“异地可行性待本人确认”后重新调用 create_resume_draft。`,
+        };
+      }
+    }
+  } catch { /* 画像读取失败不阻断草稿生成 */ }
 
   try {
     const data = await createResumeDraftForUser(context.principal, {

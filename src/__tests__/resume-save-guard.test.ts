@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   buildResumeEditProposalActionPlan,
   hasResumeDraftSupplement,
+  findUnsupportedLocationClaim,
   isResumeDraftSubmitIntent,
   isPureResumeDraftSubmitIntent,
   needsSupplementDraftBeforeCommit,
@@ -51,6 +52,20 @@ describe("resume save guard", () => {
     expect(shouldBlockResumeCommitForSupplement("补四项：手机 13800001234，然后提交保存为正式简历", false)).toBe(true);
     expect(shouldBlockResumeCommitForSupplement("补四项：手机 13800001234，然后提交保存为正式简历", true)).toBe(false);
     expect(shouldBlockResumeCommitForSupplement("提交保存为正式简历", false)).toBe(false);
+  });
+
+  it("blocks an unsupported remote-location acceptance claim (F-15)", () => {
+    expect(findUnsupportedLocationClaim("杭州（本人确认可接受上海杨浦办公）", {
+      city: "杭州",
+      latestUserInput: "当作冲刺机会，仍然投",
+    })).toBeTruthy();
+    expect(findUnsupportedLocationClaim("杭州（本人确认可接受上海杨浦办公）", {
+      city: "杭州",
+      latestUserInput: "我确认可以接受上海",
+    })).toBeNull();
+    expect(findUnsupportedLocationClaim("本人确认可接受杭州办公", { city: "杭州" })).toBeNull();
+    expect(findUnsupportedLocationClaim("可接受异地办公", { city: "杭州" })).toBeTruthy();
+    expect(findUnsupportedLocationClaim("目标岗位在上海杨浦，异地可行性待本人确认", { city: "杭州" })).toBeNull();
   });
 
   it("builds a real save plan from a pasted revised skills list", () => {

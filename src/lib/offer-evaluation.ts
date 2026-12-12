@@ -7,6 +7,7 @@ import type {
   OfferVerdict,
 } from "@/types";
 import { formatOfferBonus, normalizeOfferBonusUnit, nullableOfferBoolean, nullableOfferNumber, offerEquityType } from "@/lib/offer-conditions";
+import { extractStartDateFromOfferText, sanitizeOfferBenefits } from "@/lib/offer-benefits";
 
 export const OFFER_MODEL_VERSION = "cn-single-offer-v3";
 
@@ -98,8 +99,8 @@ function baseSnapshot(input: Offer | OfferSnapshot): OfferSnapshot {
     socialInsuranceBaseK: toNumber(maybeOffer.socialInsuranceBaseK, 0) || undefined,
     housingFundRate: nullableOfferNumber(maybeOffer.housingFundRate),
     probationMonths: nullableOfferNumber(maybeOffer.probationMonths),
-    startDate: normalizeText(maybeOffer.startDate),
-    otherBenefits: normalizeText(maybeOffer.otherBenefits),
+    startDate: normalizeText(maybeOffer.startDate) || extractStartDateFromOfferText(maybeOffer.otherBenefits),
+    otherBenefits: sanitizeOfferBenefits(maybeOffer.otherBenefits),
     options: normalizeText(maybeOffer.options),
     employmentForm: maybeOffer.employmentForm || "unknown",
     employerName: normalizeText(maybeOffer.employerName),

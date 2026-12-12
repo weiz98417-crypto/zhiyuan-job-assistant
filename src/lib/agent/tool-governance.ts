@@ -721,6 +721,17 @@ export const TOOL_GOVERNANCE_REGISTRY: Record<string, ToolGovernance> = {
     successContract: "Read application context, events, and next actions only.",
     userVisibleNameZh: "读取投递上下文",
   }),
+  get_export_snapshot: meta({
+    name: "get_export_snapshot",
+    effect: "read",
+    allowedTaskTypes: READ_CONTEXT_TASKS,
+    agentAllowlist: ALL_AGENTS,
+    documentTypes: ["jd", "offer", "report", "session"],
+    requiresUserConfirmation: false,
+    requiresReadBack: false,
+    successContract: "Read a fresh export snapshot of applications, offers, reports, and comparison members only.",
+    userVisibleNameZh: "读取导出快照",
+  }),
   track_application: meta({
     writeDomain: "application",
     name: "track_application",
