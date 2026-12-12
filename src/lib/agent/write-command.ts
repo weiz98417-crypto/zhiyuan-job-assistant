@@ -68,6 +68,17 @@ export function detectExplicitWriteCommand(text: string): ExplicitWriteCommand |
   // F2-07：提醒属于独立的生命周期命令（只授权 application 写入），不再并进备注分支，
   // 否则“设个提醒”会被标成 application_note，与既有生命周期断言不一致。
   if (applicationNote) {
+    // “补回原备注/恢复原备注”是操作指令，不是要写入的备注内容；不要冻结 note，
+    // 让模型先读取现有备注再用 appendNote 追加。
+    if (isNoteRepairInstruction(source) && !isApplicationFinalDecision(source)) {
+      return {
+        kind: "application_note",
+        taskType: "general_chat",
+        toolName: "",
+        writeScope: ["application"],
+        args: {},
+      };
+    }
     // N-40：最终决定 + 明确备注编号时，服务端直接冻结“只追加备注”的写命令。
     // 决定句里的 #7/#8 可能指报告/Offer，模型在重复记录里反复核对也无法确定
     // 应用记录；但“投递 #18 的备注”是明确的写目标，不能再靠模型猜。
@@ -173,12 +184,22 @@ export function detectExplicitWriteCommand(text: string): ExplicitWriteCommand |
 
 function matchStatusUpdate(source: string): Record<string, unknown> | null {
   const verb = "(?:更新为|改为|改成|标记为|设为|变为)";
+  const note = /(?:备注|notes?)\s*[：:]\s*([^。；\n]+)/.exec(source)?.[1]?.trim();
+  const withNote = (args: Record<string, unknown>) => (note ? { ...args, appendNote: note } : args);
   const withStatusWord = new RegExp(`(?:投递|申请|记录)\\s*#?(\\d+)?[^。；\\n]{0,24}?状态[^。；\\n]{0,8}?${verb}\\s*[「“"']?([^\\s，。；、」”"']{1,12})`).exec(source);
   if (withStatusWord) {
-    return {
+    return withNote({
       ...(withStatusWord[1] ? { id: Number(withStatusWord[1]) } : {}),
       status: normalizeApplicationStatus(withStatusWord[2]),
-    };
+    });
+  }
+  // “把投递 #38 标记为已放弃”不需要“状态”二字；这是决定写回最常见的说法。
+  const direct = new RegExp(`(?:把|将)?\\s*(?:投递|申请|记录)\\s*#(\\d+)[^。；\\n]{0,16}?${verb}\\s*[「“"']?([^\\s，。；、」”"']{1,12})`).exec(source);
+  if (direct) {
+    return withNote({
+      id: Number(direct[1]),
+      status: normalizeApplicationStatus(direct[2]),
+    });
   }
   const generic = new RegExp(`(?:把|将)\\s*([^\\s，。；]{1,30}?)\\s*(?:的)?状态[^。；\\n]{0,8}?${verb}\\s*[「“"']?([^\\s，。；、」”"']{1,12})`).exec(source);
   if (generic) {
@@ -187,7 +208,7 @@ function matchStatusUpdate(source: string): Record<string, unknown> | null {
     const selector = /^\d+$/.test(cleaned) ? { id: Number(cleaned) }
       : /公司|科技|网络|集团|银行|证券|有限/.test(cleaned) ? { company: cleaned }
         : { role: cleaned };
-    return { ...selector, status: normalizeApplicationStatus(generic[2]) };
+    return withNote({ ...selector, status: normalizeApplicationStatus(generic[2]) });
   }
   return null;
 }
@@ -313,7 +334,16 @@ function extractNoteApplicationId(source: string): number | undefined {
   return undefined;
 }
 
+function isNoteRepairInstruction(source: string): boolean {
+  return /(?:补回|恢复|还原|保留).{0,8}(?:原)?备注|用.{0,8}追加备注.{0,8}(?:方式|补|恢复)|不要覆盖.{0,8}备注/.test(source);
+}
+
 function applicationDecisionNote(source: string): string {
-  const decision = source.split(/[；;\n]/)[0].replace(/\s+/g, " ").trim().replace(/[。.\s]+$/, "");
+  const clauses = source.split(/[；;\n。]/).map((clause) => clause.replace(/\s+/g, " ").trim()).filter(Boolean);
+  const decisionClause = clauses.find((clause) => (
+    /(?:接受|放弃|不接受|拒掉|接下|不接).{0,32}(?:\boffer\b|录用|投递|申请|#\d+)/i.test(clause)
+    || /(?:\boffer\b|录用|投递|申请|#\d+).{0,24}(?:接受|放弃|不接受|拒掉|接下|不接)/i.test(clause)
+  ));
+  const decision = (decisionClause || clauses[0] || source).replace(/[。.\s]+$/, "");
   return `本人最终决定：${decision}`;
 }

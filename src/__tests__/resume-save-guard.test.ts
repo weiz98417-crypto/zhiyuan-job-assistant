@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   buildResumeEditProposalActionPlan,
   isResumeDraftSubmitIntent,
+  isPureResumeDraftSubmitIntent,
   buildResumeSavePlan,
   claimsResumeSaved,
   sanitizeUnsupportedResumeSaveClaim,
@@ -25,6 +26,8 @@ describe("resume save guard", () => {
     expect(isResumeDraftSubmitIntent("提交草稿")).toBe(true);
     expect(isResumeDraftSubmitIntent("提交审批并应用这个提案")).toBe(false);
     expect(isResumeDraftSubmitIntent("先不要保存为正式简历")).toBe(false);
+    expect(isPureResumeDraftSubmitIntent("提交保存为正式简历")).toBe(true);
+    expect(isPureResumeDraftSubmitIntent("补四项：手机 13800001234，现公司云帆，然后提交保存为正式简历")).toBe(false);
   });
 
   it("builds a real save plan from a pasted revised skills list", () => {

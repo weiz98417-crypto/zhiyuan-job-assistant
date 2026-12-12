@@ -79,16 +79,22 @@ async function handler(params: Record<string, unknown>, context?: ToolExecutionC
   } catch (error) {
     const result = failure(error);
     // A failed source reference is recoverable only if the model can see the real
-    // keys/quotes. Return the active draft facts as candidates instead of a dead end.
+    // keys/quotes. Always return the active draft facts as candidates instead of a dead end.
     if (context?.conversationId) {
       const draft = await readPositioningDraft(context.principal, context.conversationId).catch(() => null);
       const refs = draft ? activeDraftFacts(draft.facts).map((fact) => ({
         id: fact.id, key: fact.key, sourceQuote: fact.sourceQuote, statement: fact.statement,
       })) : [];
-      if (refs.length) {
-        result.data = { availableRefs: refs };
-        result.llmSummary = `${result.error}；当前可用事实引用（key / 原话）：${refs.slice(0, 20).map((ref) => `${ref.key} / ${ref.sourceQuote}`).join("；")}`;
-      }
+      result.data = {
+        availableRefs: refs,
+        nextAction: "save_profile_facts",
+        hint: refs.length
+          ? "用 availableRefs 里的 key 重试；如果这条事实还没保存，先调用 save_profile_facts。"
+          : "当前定位草稿没有可用事实；先调用 save_profile_facts 记录事实，再重试 preview_positioning。",
+      };
+      result.llmSummary = `${result.error}；当前可用事实引用（key / 原话）：${refs.length
+        ? refs.slice(0, 20).map((ref) => `${ref.key} / ${ref.sourceQuote}`).join("；")
+        : "（无）"}。请从可用 key 选择，或先保存缺失事实。`;
     }
     return result;
   }

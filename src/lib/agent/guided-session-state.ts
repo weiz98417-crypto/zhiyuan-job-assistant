@@ -172,7 +172,11 @@ export function resolveActiveGuidedSession(input: {
   interviewState?: InterviewStateLike;
 }): GuidedSessionState | null {
   const explicit = readGuidedSession(input.agentState);
-  if (isGuidedSessionActive(explicit)) return explicit;
+  if (isGuidedSessionActive(explicit)) {
+    const finishedInterview = explicit.taskType === "interview_coaching"
+      && (input.interviewState?.status === "completed" || input.interviewState?.status === "abandoned");
+    if (!finishedInterview) return explicit;
+  }
   const interview = implicitInterviewGuidedSession(input.interviewState);
   if (isGuidedSessionActive(interview)) return interview;
   const referenceResumeSave = implicitReferenceResumeSaveGuidedSession(input.agentState);
@@ -327,6 +331,8 @@ export function inferRequestedTaskFromText(content: string): AgentTaskType | nul
     && !hasResumeWriteIntent(text);
   const isScanResultQuery = /(?:汇报|查看|看看|查一下|报告|告诉我).{0,20}(?:刚才|刚刚|上次|那次|这次|当前|最新)?.{0,12}(?:岗位)?扫描.{0,12}(?:结果|进度|状态|来源|明细)|(?:扫描|scan).{0,16}(?:最终结果|进度|状态|来源明细|零结果|超时|失败)/i.test(text)
     && !/(?:重新|再|换一个|改一下|调整).{0,10}(?:搜|扫|搜索|扫描)/.test(text);
+  if (/(?:^|请|帮我|现在|再|继续|重新)\s*(?:导出|下载)(?:一份|这个|最终)?(?:包|文件|报告|决策包)?[。.!！\s]*$/i.test(text)
+    || /(?:导出|下载).{0,10}(?:最终)?决策包/.test(text)) return "file_export";
   if (
     !isScanResultQuery
     && (/(换一批|再来一批|下一批|岗位发现|职位搜索|找岗位|找职位|搜岗位|搜职位|搜索岗位|搜索职位|扫一批\s*JD|扫描\s*JD)/i.test(text)

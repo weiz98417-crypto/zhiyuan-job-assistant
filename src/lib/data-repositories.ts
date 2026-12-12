@@ -337,6 +337,7 @@ export interface DataRepositories {
     get(id: number, userId: string): Promise<AppRow | undefined>;
     upsert(app: AppRow, userId: string): Promise<AppRow>;
     updateStatus(id: number, status: string, userId: string, note?: string): Promise<AppRow | undefined>;
+    updateJdId(id: number, jdId: number, userId: string): Promise<AppRow | undefined>;
     insertEvent(event: ApplicationEventInput, userId: string): Promise<ApplicationEventRow>;
     listEvents(applicationId: number, userId: string): Promise<ApplicationEventRow[]>;
   };
@@ -352,6 +353,7 @@ export interface DataRepositories {
     get(id: number, userId?: string): Promise<JDRow | undefined>;
     insert(jd: JDRow, userId?: string): Promise<number>;
     findReusable(input: { source_url?: string; body?: string }, userId?: string): Promise<JDRow | undefined>;
+    findByReportId(reportNum: number, userId?: string): Promise<JDRow | undefined>;
     update(id: number, updates: Partial<JDRow>, userId?: string): Promise<JDRow | undefined>;
     delete(id: number, userId?: string): Promise<number>;
   };
@@ -1543,6 +1545,19 @@ function createPostgresApplicationRepository(transactionClient?: PoolClient, tra
         return row ? normalizeApplicationRecord(row) : undefined;
       });
     },
+    async updateJdId(id, jdId, userId) {
+      await authorize(userId);
+      return withClient(async (client) => {
+        const result = await client.query(`
+          UPDATE applications
+          SET jd_id=$1, updated_at=now()
+          WHERE id=$2 AND user_id=$3 AND jd_id IS NULL
+          RETURNING *
+        `, [jdId, id, userId]);
+        const row = one<AppRow>(result);
+        return row ? normalizeApplicationRecord(row) : undefined;
+      });
+    },
     async insertEvent(event, userId) {
       await authorize(userId);
       return withClient(async (client) => {
@@ -1684,6 +1699,11 @@ function createPostgresJdRepository(): DataRepositories["jds"] {
       if (!normalized) return undefined;
       const list = await this.list(userId);
       return list.find((row) => normalizeBodyForMatch(row.body) === normalized);
+    },
+    async findByReportId(reportNum, userId) {
+      return withPostgresClient(async (client) => one<JDRow>(userId
+        ? await client.query("SELECT * FROM jds WHERE report_id=$1 AND (user_id=$2 OR user_id IS NULL) ORDER BY id DESC LIMIT 1", [reportNum, userId])
+        : await client.query("SELECT * FROM jds WHERE report_id=$1 ORDER BY id DESC LIMIT 1", [reportNum])));
     },
     async update(id, updates, userId) {
       const keys = ["company", "role", "body", "source_type", "source_url", "keywords_json", "report_id"].filter((key) => updates[key as keyof JDRow] !== undefined);

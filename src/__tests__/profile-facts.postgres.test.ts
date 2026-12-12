@@ -247,6 +247,34 @@ describe("profile fact ledger", () => {
     expect(history.filter((entry: { event: string }) => entry.event === "阶段性职业定位假设")).toHaveLength(1);
   });
 
+  it("resolves a positioning ref by a unique key alone or by a longer normalized quote", async () => {
+    const { service, conversationId } = await harness();
+    await service.recordProfileFacts({ userId: USER_ID }, {
+      conversationId, facts: [...skills, ...constraints] as never[], scope: "session",
+    });
+    const { preview } = await service.savePositioningPreview({ userId: USER_ID }, {
+      conversationId,
+      direction: {
+        summary: "先用 SQL 和城市事实收敛方向。",
+        targetRoles: [{
+          role: "业务分析",
+          level: "待验证",
+          factRefs: [
+            { key: "skill:sql", sourceQuote: "SQL" },
+            { key: "constraint:city", sourceQuote: "薪资底线 14K 月薪，税前；只在杭州；必须全职；不接受 996、大小周和外包派遣" },
+            { key: "constraint:salary_min", sourceQuote: "14K" },
+          ],
+        }],
+        alternatives: [],
+        excluded: [],
+        unknowns: [],
+        nextActions: [],
+      },
+    });
+    expect(preview.targetRoles[0].role).toBe("业务分析");
+    expect(preview.factIds.length).toBeGreaterThanOrEqual(2);
+  });
+
   it("refuses to commit a draft that was never previewed", async () => {
     const { service, conversationId } = await harness();
     await expect(service.commitPositioning({ userId: USER_ID }, { conversationId, draftHash: "missing" }))

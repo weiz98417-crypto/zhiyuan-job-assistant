@@ -245,8 +245,36 @@ describe("H-group root cause regressions (LF-64 to LF-72)", () => {
     expect(compared.reports).toHaveLength(2);
     expect(compared.comparisonSavedApplicationIds).toEqual([6, 5]);
     expect(mutateApplicationEntity).toHaveBeenCalledTimes(2);
-    expect(mutateApplicationEntity).toHaveBeenCalledWith("user-h4", { id: 6, action: "add_comparison" });
-    expect(mutateApplicationEntity).toHaveBeenCalledWith("user-h4", { id: 5, action: "add_comparison" });
+    expect(mutateApplicationEntity).toHaveBeenCalledWith("user-h4", expect.objectContaining({ id: 6, action: "add_comparison" }));
+    expect(mutateApplicationEntity).toHaveBeenCalledWith("user-h4", expect.objectContaining({ id: 5, action: "add_comparison" }));
+  });
+
+  it("RC-H4b: reports an Offer that cannot be linked instead of silently skipping it", async () => {
+    const mutateApplicationEntity = vi.fn(async (_userId: string, body: Record<string, unknown>) => ({
+      success: true,
+      entity: { id: Number(body.id), application_id: Number(body.id), offer_id: body.offerId ?? null },
+    }));
+    const harness = createInMemoryOfferAdapters();
+    const principal = { userId: "user-h4b" };
+    const linked = await evaluateOfferForAgent(
+      principal,
+      { company: "星河", role: "业务分析", monthlySalary: 18, monthsPerYear: 13, applicationId: 6 },
+      { adapters: harness.adapters },
+    );
+    const unlinked = await evaluateOfferForAgent(
+      principal,
+      { company: "无投递公司", role: "数据分析", monthlySalary: 16, monthsPerYear: 12 },
+      { adapters: harness.adapters },
+    );
+
+    const compared = await compareOffersForAgent(
+      principal,
+      { offerIds: [linked.offerId, unlinked.offerId], saveToComparison: true },
+      { repositories: harness.adapters.repositories, mutateApplicationEntity: mutateApplicationEntity as unknown as typeof import("@/lib/server/application-entity-service").mutateApplicationEntity },
+    );
+    expect(compared.comparisonSavedApplicationIds).toEqual([6]);
+    expect(compared.comparisonSkippedOffers).toHaveLength(1);
+    expect(compared.comparisonSkippedOffers[0]).toMatchObject({ company: "无投递公司", role: "数据分析" });
   });
 
   it("RC-H5: offer_evaluation contract accepts compare_offers_deep / generate_offer_hr_question_list, and HR checklist does not repeat known fields", async () => {

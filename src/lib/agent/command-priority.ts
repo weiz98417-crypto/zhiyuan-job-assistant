@@ -1,7 +1,7 @@
 import type { AgentTaskType } from "@/lib/agent/task-contract";
 import type { TaskWriteDomain } from "@/lib/agent/task-operation";
 import { detectExplicitWriteCommand, isSalaryNegotiationStatement } from "@/lib/agent/write-command";
-import { getJobDiscoveryIntent, isInterviewRecordIntent } from "@/lib/agent/task-routing";
+import { getJobDiscoveryIntent, isInterviewRecordIntent, isOfferReceiptIntent } from "@/lib/agent/task-routing";
 import { isResumeDraftSubmitIntent } from "@/lib/agent/resume-save-guard";
 
 /**
@@ -63,6 +63,11 @@ export function detectCommandPriority(content: string): CommandPriority | null {
 
   const commandFramed = COMMAND_START.test(text) && !NARRATIVE.test(text);
 
+  // 收到 Offer 是跨领域命令：即使当前还有面试上下文，也应进入 Offer 评估。
+  if (isOfferReceiptIntent(text)) {
+    return { taskType: "offer_evaluation", kind: "offer_receipt", audit: "command:offer_receipt", explicit: true };
+  }
+
   // 2. 谈薪语境优先于画像采集（N-39）。
   if (NEGOTIATION.test(text) && (commandFramed || isSalaryNegotiationStatement(text) && !NARRATIVE.test(text))) {
     return { taskType: "offer_evaluation", kind: "salary_negotiation", audit: "command:salary_negotiation", explicit: true };
@@ -88,6 +93,9 @@ export function detectCommandPriority(content: string): CommandPriority | null {
  */
 export function shouldPreemptInterviewTurn(content: string): CommandPriority | null {
   const text = content.trim();
+  if (isOfferReceiptIntent(text)) {
+    return { taskType: "offer_evaluation", kind: "offer_receipt", audit: "command:offer_receipt", explicit: true };
+  }
   const commandFramed = COMMAND_START.test(text) && !NARRATIVE.test(text);
   // F2：真实面试反馈/轮次的写入是面试任务自己的写命令，不是“换任务”，
   // 因此不切换契约；由 shouldBypassInterviewShortcut 跳过确定性回答轮。

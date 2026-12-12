@@ -7,6 +7,7 @@ import {
   activeDraftFacts,
   factToSkill,
   mergeDraftFacts,
+  normalizeQuote,
   validateProfileFact,
   type PositioningFactTurn,
   type ProfileFactInput,
@@ -388,8 +389,12 @@ export async function materializeProfile(
   if (salaryMin !== undefined) {
     const range = parseObject(goals.salaryRange);
     const minK = Math.round(Number(salaryMin) / 1000);
-    const maxK = salaryMax !== undefined ? Math.round(Number(salaryMax) / 1000) : Number(range.max) || minK;
-    nextGoals.salaryRange = { min: minK, max: Math.max(minK, maxK) };
+    const existingMax = Number(range.max) || 0;
+    // 只有下限时不要把 max 填成 min（会显示 14K–14K）；0 表示“以上”。
+    const maxK = salaryMax !== undefined
+      ? Math.round(Number(salaryMax) / 1000)
+      : existingMax > minK ? existingMax : 0;
+    nextGoals.salaryRange = { min: minK, max: maxK };
   }
   const changes: string[] = [];
   for (const fact of facts) {
@@ -455,6 +460,9 @@ export async function materializeProfile(
     && canonical(readData.skills ?? []) === canonical((nextData as Record<string, unknown>).skills ?? [])
     && canonical(readData.preferences ?? {}) === canonical((nextData as Record<string, unknown>).preferences ?? {})
     && (!direction || canonical(readGoals.targetRoles ?? []) === canonical(nextGoals.targetRoles ?? []))
+    && canonical(readGoals.city ?? "") === canonical(nextGoals.city ?? "")
+    && canonical(readGoals.salaryRange ?? {}) === canonical(nextGoals.salaryRange ?? {})
+    && canonical(readGoals.dealBreakers ?? []) === canonical(nextGoals.dealBreakers ?? [])
     && canonical(readHistory.slice(-1)) === canonical(nextHistory.slice(-1))
     && statedSkills.every((stated) => readSkills.some((skill) => skill.name.toLowerCase() === stated.name.toLowerCase()));
   if (!verified) throw new ProfileFactError("画像写入后读回校验失败，已阻止成功提示", "permanent");
@@ -470,27 +478,45 @@ export async function savePositioningPreview(
   const draft = await readPositioningDraft(principal, input.conversationId);
   const active = activeDraftFacts(draft?.facts || []);
   if (active.length < 3) throw new ProfileFactError("定位至少需要 3 条已记录的用户事实，请先补充并记录事实");
-  const resolveRefs = (refs: Array<{ key?: string; sourceQuote: string } | string> | undefined) => (refs || []).map((rawRef) => {
-    const ref = typeof rawRef === "string" ? { sourceQuote: rawRef } : rawRef;
-    const quote = String(ref.sourceQuote || "").trim();
-    const byKey = ref.key ? active.find((item) => item.key === ref.key
-      && (item.sourceQuote === quote || item.sourceQuote.includes(quote))) : undefined;
-    const byQuote = active.find((item) => quote && (item.sourceQuote === quote || item.sourceQuote.includes(quote)));
-    const fact = byKey || byQuote;
-    if (!fact) throw new ProfileFactError(`定位引用的来源不存在：${ref.key || quote || "（空）"}`);
-    return fact;
-  });
+  const resolveRefs = (refs: Array<{ key?: string; sourceQuote: string } | string> | undefined) => {
+    const resolved: ProfileFactRecord[] = [];
+    const unresolved: string[] = [];
+    for (const rawRef of refs || []) {
+      const ref = typeof rawRef === "string" ? { sourceQuote: rawRef } : rawRef;
+      const quote = normalizeQuote(String(ref.sourceQuote || ""));
+      // key 在 active facts 中唯一；只要 key 命中即可，quote 只用于消歧/兜底。
+      const byKey = ref.key ? active.find((item) => item.key === ref.key) : undefined;
+      const byQuote = quote
+        ? active.find((item) => {
+            const stored = normalizeQuote(item.sourceQuote).toLowerCase();
+            const requested = quote.toLowerCase();
+            return stored === requested || stored.includes(requested) || requested.includes(stored);
+          })
+        : undefined;
+      const fact = byKey || byQuote;
+      if (fact) {
+        if (!resolved.some((item) => item.id === fact.id)) resolved.push(fact);
+      } else {
+        unresolved.push(ref.key || quote || "（空）");
+      }
+    }
+    return { resolved, unresolved };
+  };
   const targetRoles = input.direction.targetRoles.map((role) => {
-    const refs = resolveRefs(role.factRefs);
-    if (!refs.length) throw new ProfileFactError(`主方向“${role.role}”缺少来源事实，请引用 factRefs`);
+    const { resolved: refs, unresolved } = resolveRefs(role.factRefs);
+    if (!refs.length) {
+      throw new ProfileFactError(
+        `主方向“${role.role}”缺少来源事实，请引用 factRefs${unresolved.length ? `；未匹配：${unresolved.join("、")}` : ""}`,
+      );
+    }
     return { role: role.role.trim(), level: role.level || "待验证", factIds: refs.map((fact) => fact.id) };
   }).filter((role) => role.role);
   if (!targetRoles.length) throw new ProfileFactError("至少需要一个主方向");
   const alternatives = (input.direction.alternatives || []).map((role) => ({
-    role: role.role.trim(), reason: role.reason || "", factIds: resolveRefs(role.factRefs).map((fact) => fact.id),
+    role: role.role.trim(), reason: role.reason || "", factIds: resolveRefs(role.factRefs).resolved.map((fact) => fact.id),
   })).filter((role) => role.role && role.factIds.length);
   const excluded = (input.direction.excluded || []).map((role) => ({
-    role: role.role.trim(), reason: role.reason || "", factIds: resolveRefs(role.factRefs).map((fact) => fact.id),
+    role: role.role.trim(), reason: role.reason || "", factIds: resolveRefs(role.factRefs).resolved.map((fact) => fact.id),
   })).filter((role) => role.role);
   const summary = input.direction.summary.trim();
   if (!summary) throw new ProfileFactError("定位摘要不能为空");

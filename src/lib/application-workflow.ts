@@ -21,6 +21,8 @@ export interface TrackApplicationInput {
   status?: string;
   date?: string;
   notes?: string;
+  /** 已有记录默认追加备注；只有明确要求覆盖时传 true。 */
+  replaceNotes?: boolean;
   reportNum?: number;
   jdId?: number;
   sourceUrl?: string;
@@ -39,6 +41,8 @@ export interface UpdateApplicationStatusInput {
   note?: string;
   /** “加一条备注”语义：追加到现有备注而不是覆盖。 */
   appendNote?: string;
+  /** 仅在明确要求覆盖时传 true；默认已有备注时 note 也按追加处理。 */
+  replaceNote?: boolean;
   source?: string;
   metadata?: Record<string, unknown>;
 }
@@ -96,6 +100,14 @@ function sameIdentity(a?: AppRow, b?: AppRow): boolean {
 
 function clean(value?: string | null): string {
   return String(value || "").trim();
+}
+
+function appendNoteText(existing: string, incoming: string): string {
+  const current = clean(existing);
+  const next = clean(incoming);
+  if (!next) return current;
+  if (!current) return next;
+  return current.includes(next) ? current : `${current}\n${next}`;
 }
 
 function today(): string {
@@ -247,6 +259,12 @@ export async function trackApplication(input: TrackApplicationInput, userId: str
     };
   }
 
+  // reportNum-only 调用（报告页“加入追踪”）没有 jdId；用 report_id 反查已保存 JD，
+  // 否则 applications.jd_id 永远为空，投递详情无法联动 JD 正文。
+  const reportJdId = input.reportNum !== undefined && input.jdId === undefined
+    ? Number((await getDataRepositories().jds.findByReportId(input.reportNum, userId).catch(() => undefined))?.id) || undefined
+    : undefined;
+
   return withApplicationTransaction(userId, async (applications) => {
     const existing = await applications.list({ company, role, exactIdentity: true }, userId);
     if (existing.length > 1) throw new ApplicationInputError("存在多个同公司同岗位申请，请先核对记录", 409);
@@ -284,8 +302,12 @@ export async function trackApplication(input: TrackApplicationInput, userId: str
       status,
       pdf_generated: before.application?.pdf_generated || 0,
       report_path: input.reportNum ? reportPath(input.reportNum) : before.application?.report_path || "",
-      notes: input.notes || before.application?.notes || "",
-      jd_id: input.jdId ?? before.application?.jd_id ?? null,
+      notes: input.notes
+        ? input.replaceNotes === true || !before.application
+          ? input.notes
+          : appendNoteText(String(before.application.notes || ""), input.notes)
+        : before.application?.notes || "",
+      jd_id: input.jdId ?? before.application?.jd_id ?? reportJdId ?? null,
       source_url: input.sourceUrl || before.application?.source_url || "",
       metadata_json: input.metadata === undefined ? before.application?.metadata_json || "{}" : eventMetadata(input.metadata),
     }, userId);
@@ -380,14 +402,27 @@ async function updateStatusInTransaction(input: UpdateApplicationStatusInput, us
     return { success: false, error: `不支持的投递状态: ${statusInput || status}`, errorCategory: "need_user_input" };
   }
   const beforeStatus = normalizeApplicationStatus(match.application.status);
-  // “加一条备注”要追加，不能覆盖原有薪酬/Offer 细节。
+  // “加一条备注”要追加，不能覆盖原有薪酬/Offer 细节。状态迁移只传 note 时
+  // 默认也按追加处理；只有显式 replaceNote=true 才覆盖。
   const appended = clean(input.appendNote);
+  const replacement = clean(input.note);
   const existingNotes = String(match.application.notes || "").trim();
-  const effectiveNote = appended && existingNotes.includes(appended)
-    ? existingNotes
-    : appended
-      ? [existingNotes, appended].filter(Boolean).join("\n")
-      : input.note;
+  const appendToExisting = (incoming: string) => (
+    existingNotes.includes(incoming) ? existingNotes : [existingNotes, incoming].filter(Boolean).join("\n")
+  );
+  const effectiveNote = appended
+    ? appendToExisting(appended)
+    : replacement
+      ? input.replaceNote === true ? replacement : appendToExisting(replacement)
+      : undefined;
+  const noteMode = appended || (replacement && input.replaceNote !== true)
+    ? "append"
+    : replacement ? "replace" : "none";
+  const eventMetadataWithNotes = eventMetadata({
+    ...(input.metadata || {}),
+    previousNotes: existingNotes,
+    noteMode,
+  });
   // Spec 29 幂等守卫（eng review S3-2）：同状态重复迁移不重复写事件、不重复入账本
   if (beforeStatus === status) {
     // 同状态不重复写状态事件（Spec 29 幂等），但用户只补备注时必须真正写入，
@@ -404,7 +439,7 @@ async function updateStatusInTransaction(input: UpdateApplicationStatusInput, us
         to_status: status,
         note,
         source: input.source || "pipeline",
-        metadata_json: eventMetadata(input.metadata),
+        metadata_json: eventMetadataWithNotes,
       }, userId);
       const events = await applications.listEvents(saved.id, userId);
       return { success: true, data: saved, event, nextActions: suggestNextActions(saved, events) };
@@ -421,7 +456,7 @@ async function updateStatusInTransaction(input: UpdateApplicationStatusInput, us
     to_status: status,
     note: effectiveNote || "",
     source: input.source || "pipeline",
-    metadata_json: eventMetadata(input.metadata),
+    metadata_json: eventMetadataWithNotes,
   }, userId);
   // Spec 29（投递结果回流）：状态迁移作为确定性完成事件写记忆账本——
   // 投递结局是客观事件（即事实、不需确认）；由它推导的偏好属推断，仍走候选确认。

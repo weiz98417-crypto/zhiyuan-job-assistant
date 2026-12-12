@@ -39,7 +39,7 @@ async function handler(params: Record<string, unknown>, context?: ToolExecutionC
     const statusUnchangedHint = json.event?.id
       ? `新事件 ID ${json.event.id}`
       : typeof params.note === "string" && params.note.trim()
-        ? "状态未变，幂等跳过重复事件且本次 note 未写入；如需在保持当前状态不变的前提下记录决定或备注，请先读取现有备注再用 track_application 更新 notes（保留原有备注并追加新决定）"
+        ? "状态未变，幂等跳过重复事件且本次 note 未写入；如需在保持当前状态不变的前提下记录决定或备注，请用 appendNote（可省略 status）"
         : "状态未变，幂等跳过重复事件";
     // N-14/F-10：模型有时会把“备注已落库”说成“没写进去/覆盖了”。回执直接按实际结果
     // 说明备注是追加、覆盖还是未产生写入，避免模型凭猜测汇报。
@@ -84,8 +84,9 @@ export const updateApplicationStatusTool: ToolDefinition = {
     reportNum: { type: "number", required: false, description: "报告编号，用于匹配记录" },
     jdId: { type: "number", required: false, description: "JD ID，用于匹配记录" },
     status: { type: "string", required: false, description: "目标状态: evaluated/applied/responded/interview/offer/rejected/discarded/skip。只追加备注时可省略（保持当前状态）。注意：当前无 accepted/onboarded 状态；用户接受 Offer 须保持 offer 并在 notes 记录决定且如实告知状态缺口；用户主动放弃/不接受 Offer 须用 discarded（不能记成 rejected 公司拒绝）。" },
-    note: { type: "string", required: false, description: "状态变更备注，例如 HR 回复内容（会覆盖原备注）" },
+    note: { type: "string", required: false, description: "状态变更备注，例如 HR 回复内容。已有备注时默认追加；只有明确要求覆盖时才配合 replaceNote=true。" },
     appendNote: { type: "string", required: false, description: "追加备注但保留原有备注。用户说“加一条备注”时必须用它，不能把新备注塞进 note 覆盖原文。" },
+    replaceNote: { type: "boolean", required: false, description: "仅当用户明确要求覆盖原备注时传 true；默认 false，已有备注会被保留并追加。" },
   },
   category: "action",
   handler,

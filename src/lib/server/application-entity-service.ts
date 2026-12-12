@@ -2,6 +2,7 @@ import type { PoolClient } from "pg";
 import { withPostgresClient } from "@/lib/postgres";
 import { applicationInteger, ApplicationInputError } from "@/lib/application-validation";
 import { normalizeApplicationStatus } from "@/lib/application-status";
+import { companyNameKey } from "@/lib/company-name-key";
 
 async function lockApplication(client: PoolClient, userId: string, id: number) {
   await client.query("SELECT id FROM users WHERE id=$1 FOR UPDATE", [userId]);
@@ -43,7 +44,11 @@ export async function withApplicationEntities<T extends { id?: number }>(rows: T
 export async function mutateApplicationEntity(userId: string, body: Record<string, unknown>) {
   const id = applicationInteger(body.id, "申请编号");
   if (body.action === "create_reminder" || body.action === "cancel_reminder") return mutateReminder(userId, id, body);
-  if (body.action === "add_comparison") return addComparison(userId, id);
+  if (body.action === "add_comparison") return addComparison(
+    userId,
+    id,
+    body.offerId === undefined ? undefined : applicationInteger(body.offerId, "Offer 编号", 2_147_483_647),
+  );
   if (body.action !== "save_interview") throw new ApplicationInputError("不支持的投递动作");
   const round = applicationInteger(body.round, "轮次", 50);
   const totalRounds = body.totalRounds === undefined ? null : applicationInteger(body.totalRounds, "总轮次", 50);
@@ -138,17 +143,57 @@ export async function mutateApplicationEntity(userId: string, body: Record<strin
 }
 
 export async function listApplicationComparison(userId: string) {
-  return withPostgresClient(async (client) => (await client.query("SELECT m.id,m.application_id,m.offer_id,a.company,a.role FROM offer_comparison_members m JOIN applications a ON a.id=m.application_id AND a.user_id=m.user_id WHERE m.user_id=$1 ORDER BY m.id", [userId])).rows.map((row) => ({ id: Number(row.id), applicationId: Number(row.application_id), offerId: row.offer_id === null ? null : Number(row.offer_id), company: row.company, role: row.role })));
+  return withPostgresClient(async (client) => (await client.query(`
+    SELECT m.id,m.application_id,m.offer_id,
+           COALESCE(a.company,o.company) AS company,
+           COALESCE(a.role,o.role) AS role
+    FROM offer_comparison_members m
+    LEFT JOIN applications a ON a.id=m.application_id AND a.user_id=m.user_id
+    LEFT JOIN offers o ON o.id=m.offer_id AND o.user_id=m.user_id
+    WHERE m.user_id=$1 ORDER BY m.id
+  `, [userId])).rows.map((row) => ({
+    id: Number(row.id),
+    applicationId: row.application_id === null ? null : Number(row.application_id),
+    offerId: row.offer_id === null ? null : Number(row.offer_id),
+    company: row.company,
+    role: row.role,
+  })));
 }
-async function addComparison(userId: string, id: number) {
+
+function roleKey(value: unknown): string {
+  return String(value || "").toLowerCase().replace(/\s+/g, "");
+}
+
+async function addComparison(userId: string, id: number, requestedOfferId?: number) {
   return withPostgresClient(async (client) => {
     await client.query("BEGIN");
     try {
       const app = await lockApplication(client, userId, id);
       const linked = (await client.query("SELECT id FROM offers WHERE user_id=$1 AND application_id=$2", [userId, id])).rows;
-      const candidates = linked.length ? linked : (await client.query("SELECT id FROM offers WHERE user_id=$1 AND application_id IS NULL AND lower(company)=lower($2) AND lower(role)=lower($3)", [userId, app.company, app.role])).rows;
-      const offerId = candidates.length === 1 ? candidates[0].id : null;
-      if (offerId !== null) await client.query("UPDATE offers SET application_id=$1 WHERE user_id=$2 AND id=$3 AND application_id IS NULL", [id, userId, offerId]);
+      let offerId: number | null = requestedOfferId && Number.isFinite(requestedOfferId) ? Number(requestedOfferId) : null;
+      if (offerId) {
+        const explicit = (await client.query("SELECT id FROM offers WHERE user_id=$1 AND id=$2", [userId, offerId])).rows[0];
+        if (!explicit) offerId = null;
+      }
+      if (offerId === null && linked.length) offerId = Number(linked[0].id);
+      if (offerId === null) {
+        // 公司名去掉法律实体后缀 + 岗位包含匹配；不要用 SQL lower() 精确相等，
+        // 否则“星澜网络科技”与“星澜网络科技有限公司”永远对不上。
+        const unlinked = (await client.query(
+          "SELECT id, company, role FROM offers WHERE user_id=$1 AND application_id IS NULL",
+          [userId],
+        )).rows as Array<{ id: number; company: string; role: string }>;
+        const appCompany = companyNameKey(app.company);
+        const appRole = roleKey(app.role);
+        const matches = unlinked.filter((row) => (
+          companyNameKey(row.company) === appCompany
+          && (roleKey(row.role) === appRole || roleKey(row.role).includes(appRole) || appRole.includes(roleKey(row.role)))
+        ));
+        if (matches.length === 1) offerId = Number(matches[0].id);
+      }
+      if (offerId !== null) {
+        await client.query("UPDATE offers SET application_id=$1 WHERE user_id=$2 AND id=$3 AND application_id IS NULL", [id, userId, offerId]);
+      }
       const prior = (await client.query("SELECT * FROM offer_comparison_members WHERE user_id=$1 AND application_id=$2", [userId, id])).rows[0];
       const entity = (await client.query("INSERT INTO offer_comparison_members(user_id,application_id,offer_id) VALUES($1,$2,$3) ON CONFLICT(user_id,application_id) DO UPDATE SET offer_id=COALESCE(offer_comparison_members.offer_id,EXCLUDED.offer_id) RETURNING *", [userId, id, offerId])).rows[0];
       if (!prior) await client.query("INSERT INTO application_events(user_id,application_id,event_type,from_status,to_status,note,source,metadata_json) VALUES($1,$2,'comparison_added',$3,$3,'加入Offer对比','tracker_page',$4::jsonb)", [userId, id, app.status, JSON.stringify({ comparisonMemberId: Number(entity.id), offerId: entity.offer_id })]);

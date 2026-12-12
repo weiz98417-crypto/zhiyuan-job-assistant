@@ -269,6 +269,15 @@ export function isResumeDraftSubmitIntent(text: string): boolean {
   return /(?:提交|保存|写入|采用).{0,8}(?:为|成|到)?(?:正式简历|正式版本)|提交(?:这版|这个)?草稿|保存(?:这版|这个)?草稿/.test(normalized);
 }
 
+/** 同一轮还带了补充事实/字段时，不能先冻结 commit，必须先修订草稿。 */
+export function hasResumeDraftSupplement(text: string): boolean {
+  return /(?:补|补充|加上|添加|改为|更新为|手机|电话|邮箱|现公司|公司名|学校|本科|实习公司|待补)/.test(text);
+}
+
+export function isPureResumeDraftSubmitIntent(text: string): boolean {
+  return isResumeDraftSubmitIntent(text) && !hasResumeDraftSupplement(text);
+}
+
 export function claimsResumeSaved(text: string): boolean {
   return SAVE_CLAIM_RE.test(text) || /(?:successfully|already|has been).{0,12}(?:saved|updated|written).{0,20}(?:resume|cv)/i.test(text);
 }

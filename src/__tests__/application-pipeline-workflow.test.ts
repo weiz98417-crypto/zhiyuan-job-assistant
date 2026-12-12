@@ -122,6 +122,17 @@ describe("application Pipeline evals - baseline", () => {
     expect(updated.event).toMatchObject({ event_type: "status_changed", from_status: "evaluated", to_status: "applied" });
   });
 
+  it("B2b links a reportNum-only application to the saved JD", async () => {
+    const db = serverDb!.database;
+    const jd = (await db.query(
+      "INSERT INTO jds (user_id, company, role, source_type, source_url, body, keywords_json, report_id) VALUES ($1,$2,$3,'paste','','JD body','[]'::jsonb,7) RETURNING id",
+      [TEST_USER_ID, "Report Link Co", "Data Analyst"],
+    )).rows[0];
+    const tracked = await workflow!.trackApplication({ company: "Report Link Co", role: "Data Analyst", reportNum: 7 }, TEST_USER_ID);
+    expect(tracked.success).toBe(true);
+    expect(tracked.data?.jd_id).toBe(jd.id);
+  });
+
   it("N-40 appends a decision note without restating the status", async () => {
     const tracked = await workflow!.trackApplication({ company: "Decision Co", role: "Data Analyst", status: "offer", notes: "原备注" }, TEST_USER_ID);
     const updated = await workflow!.updateApplicationStatus({
@@ -135,6 +146,53 @@ describe("application Pipeline evals - baseline", () => {
     expect(updated.data!.notes).toContain("原备注");
     expect(updated.data!.notes).toContain("本人最终决定");
     expect(updated.event).toMatchObject({ event_type: "updated", from_status: "offer", to_status: "offer" });
+  });
+
+  it("keeps the previous notes when a status transition supplies a replacement-looking note", async () => {
+    const tracked = await workflow!.trackApplication({
+      company: "Note Preserve Co",
+      role: "Data Analyst",
+      status: "offer",
+      notes: "原备注：冲刺投递、异地待确认、使用简历 v4",
+    }, TEST_USER_ID);
+    const updated = await workflow!.updateApplicationStatus({
+      id: tracked.data!.id,
+      status: "discarded",
+      note: "本人放弃（非公司拒绝）",
+      source: "agent_chat",
+    }, TEST_USER_ID);
+
+    expect(updated).toMatchObject({ success: true });
+    expect(updated.data).toMatchObject({ id: tracked.data!.id, status: "discarded" });
+    expect(updated.data!.notes).toContain("原备注：冲刺投递、异地待确认、使用简历 v4");
+    expect(updated.data!.notes).toContain("本人放弃（非公司拒绝）");
+    const metadata = JSON.parse(String(updated.event?.metadata_json || "{}"));
+    expect(metadata).toMatchObject({
+      previousNotes: "原备注：冲刺投递、异地待确认、使用简历 v4",
+      noteMode: "append",
+    });
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  });
+
+  it("only replaces notes when replaceNote is explicitly true", async () => {
+    const tracked = await workflow!.trackApplication({
+      company: "Note Replace Co",
+      role: "Data Analyst",
+      status: "offer",
+      notes: "旧备注",
+    }, TEST_USER_ID);
+    const updated = await workflow!.updateApplicationStatus({
+      id: tracked.data!.id,
+      status: "discarded",
+      note: "新备注",
+      replaceNote: true,
+      source: "agent_chat",
+    }, TEST_USER_ID);
+
+    expect(updated.data!.notes).toBe("新备注");
+    const metadata = JSON.parse(String(updated.event?.metadata_json || "{}"));
+    expect(metadata).toMatchObject({ previousNotes: "旧备注", noteMode: "replace" });
+    await new Promise((resolve) => setTimeout(resolve, 100));
   });
 
   it("updates notes even when the status does not change (F-10)", async () => {

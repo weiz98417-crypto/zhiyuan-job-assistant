@@ -14,6 +14,7 @@ import {
   mapAgentTaskToMemoryTask,
   isDraftOnlyResumeIntent,
   isInterviewRecordIntent,
+  isOfferReceiptIntent,
 } from "@/lib/agent/task-routing";
 import type { ArtifactKind } from "@/lib/agent/task-journey";
 import { evaluateToolGovernance, getTaskContractPolicy, listToolNamesForTask } from "@/lib/agent/tool-governance";
@@ -219,9 +220,10 @@ export function admitAgentRun(input: AgentRunAdmissionInput): AgentRunAdmissionD
   // general_chat（只读），导致面试教练的写入工具不可用。这里确定性提升为
   // interview_coaching，写入范围由该任务类型提供。
   const interviewRecordIntent = isInterviewRecordIntent(content);
+  const offerReceiptIntent = isOfferReceiptIntent(content);
   const taskType = zeroStartResume && (boundedRoute.taskType === "resume_edit" || boundedRoute.taskType === "general_chat")
     ? "resume_query"
-    : interviewRecordIntent && (boundedRoute.taskType === "general_chat" || boundedRoute.taskType === "offer_evaluation")
+    : interviewRecordIntent && !offerReceiptIntent && (boundedRoute.taskType === "general_chat" || boundedRoute.taskType === "offer_evaluation")
       ? "interview_coaching"
       : boundedRoute.taskType;
   if (!taskType) {
@@ -405,24 +407,29 @@ export function createServerOwnedContract(
 
 export function constrainTaskContract(contract: AgentTaskContract, constraints: IntentConstraints, intentText = contract.target): AgentTaskContract {
   const previous = contract.routing?.intentConstraints;
+  const profileReauthorized = constraints.profileWriteReauthorized === true;
   const combined: IntentConstraints = {
     writePolicy: previous?.writePolicy === "forbidden" || constraints.writePolicy === "forbidden"
       ? "forbidden"
       : previous?.writePolicy === "proposal_only" || constraints.writePolicy === "proposal_only"
         ? "proposal_only"
         : "allowed",
-    noProfileWrite: previous?.noProfileWrite === true || constraints.noProfileWrite,
+    noProfileWrite: profileReauthorized ? false : previous?.noProfileWrite === true || constraints.noProfileWrite,
     noResumeWrite: previous?.noResumeWrite === true || constraints.noResumeWrite,
     noReferenceResumeWrite: previous?.noReferenceResumeWrite === true || constraints.noReferenceResumeWrite,
     ...((previous?.profileRetractAllowed || constraints.profileRetractAllowed) ? { profileRetractAllowed: true } : {}),
+    ...(profileReauthorized ? { profileWriteReauthorized: true } : {}),
     ...((previous?.approvalAllWrites || constraints.approvalAllWrites) ? { approvalAllWrites: true } : {}),
     ...((previous?.approvalWriteDomains?.length || constraints.approvalWriteDomains?.length)
       ? { approvalWriteDomains: [...new Set([...(previous?.approvalWriteDomains || []), ...(constraints.approvalWriteDomains || [])])] } : {}),
     ...((previous?.forbiddenWriteDomains?.length || constraints.forbiddenWriteDomains?.length)
-      ? { forbiddenWriteDomains: [...new Set([...(previous?.forbiddenWriteDomains || []), ...(constraints.forbiddenWriteDomains || [])])] } : {}),
+      ? { forbiddenWriteDomains: [...new Set([...(previous?.forbiddenWriteDomains || []), ...(constraints.forbiddenWriteDomains || [])])].filter((domain) => !(profileReauthorized && domain === "profile")) } : {}),
     ...((previous?.profileFieldWriteBans?.length || constraints.profileFieldWriteBans?.length)
       ? { profileFieldWriteBans: [...new Set([...(previous?.profileFieldWriteBans || []), ...(constraints.profileFieldWriteBans || [])])] } : {}),
   };
+  if (profileReauthorized && !combined.noResumeWrite && !combined.noReferenceResumeWrite && constraints.writePolicy === "allowed") {
+    combined.writePolicy = "allowed";
+  }
   if (!previous && combined.writePolicy === "allowed"
     && !combined.noProfileWrite && !combined.noResumeWrite && !combined.noReferenceResumeWrite
     && !combined.approvalAllWrites && !combined.approvalWriteDomains?.length && !combined.forbiddenWriteDomains?.length

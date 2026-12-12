@@ -186,7 +186,7 @@ function success(
   const baseSummary = outcome.retracted?.length
     ? `${scope === "profile" ? "已从长期画像撤回" : "已从会话草稿撤回"}：${outcome.retracted.join("、")}`
     : active.length
-      ? `${scope === "profile" ? "已保存到画像" : "已记录到本次定位草稿"}：${active.map((fact) => fact.statement).join("；")}`
+      ? `${scope === "profile" ? "已保存到画像" : "已记录到本次定位草稿"}：${active.map((fact) => `${fact.statement}（key=${fact.key}）`).join("；")}`
       : retractionRequested
         ? "没有找到要撤回的画像事实，未改动任何内容"
         : "已按用户要求撤回事实";

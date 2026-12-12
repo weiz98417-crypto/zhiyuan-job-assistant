@@ -58,7 +58,7 @@ import { resolveRunReadPolicy } from "@/lib/agent/runtime/run-read-policy";
 import { drainAgentReadAccesses, withAgentReadScope } from "@/lib/server/agent-read-scope";
 import { arithmeticResponse, hasOperationSource, isTaskContinuation, operationAttachmentSource, operationSourceTool } from "@/lib/agent/task-operation";
 import { projectSessionPreferences, sessionPreferencesResponse } from "@/lib/agent/runtime/run-session-preferences";
-import { buildResumeEditProposalActionPlan, isResumeDraftSubmitIntent } from "@/lib/agent/resume-save-guard";
+import { buildResumeEditProposalActionPlan, hasResumeDraftSupplement, isPureResumeDraftSubmitIntent, isResumeDraftSubmitIntent } from "@/lib/agent/resume-save-guard";
 import { readApplicationOfferFollowup } from "@/lib/agent/offer-handoff";
 import { shouldPreemptInterviewTurn } from "@/lib/agent/command-priority";
 import { listToolNamesForTask } from "@/lib/agent/tool-governance";
@@ -421,6 +421,12 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
     let positioningResetInLoop = false;
     const completedCriteria = new Set<string>();
     let contract = asTaskContract(rebuiltContext.contract);
+    // 导出成功后 worker 可能在后续段再次尝试导出/校验；只要同一 Run 已有成功的
+    // export_file 事实，就从已验证产物恢复完成标准，避免后续 stray failure 把 Run 判失败。
+    if (contract?.taskType === "file_export"
+      && durableMaterial.completedToolFacts.some((fact) => fact.toolName === "export_file")) {
+      for (const criterion of contract.successCriteria || []) completedCriteria.add(criterion);
+    }
     // 0.11.0-A: the intent envelope is the first worker step. It may redirect
     // the run to the real task (in-run handoff via agent_switch) or turn an
     // ambiguous turn into a clarification contract; both are recorded as
@@ -450,7 +456,11 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
     // N-33：用户说“提交/保存为正式简历”且服务端确实有 pending 草稿时，必须整稿提升；
     // 否则模型会按当前 CV 另生成一个 section 提案，草稿里的其他改动被静默丢掉。
     const resumeDraftCommit = !specialistHandoff && !goalHandoff && !restrictedContext
-      && isResumeDraftSubmitIntent(latestInput)
+      && isPureResumeDraftSubmitIntent(latestInput)
+      ? await (await import("@/lib/server/resume-draft-service")).findPendingResumeDraft(principal).catch(() => null)
+      : null;
+    const resumeDraftSupplement = !specialistHandoff && !goalHandoff && !restrictedContext
+      && isResumeDraftSubmitIntent(latestInput) && hasResumeDraftSupplement(latestInput)
       ? await (await import("@/lib/server/resume-draft-service")).findPendingResumeDraft(principal).catch(() => null)
       : null;
     const resumeProposalDenied = pendingInputs.length === 0 && resumeProposalAction
@@ -793,6 +803,9 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
     const profileFactDirective = contract?.routing?.command === "save_profile" && !contract.routing.commandTool
       ? "\n本轮用户明确要求把个人事实记录到画像。必须调用 save_profile_facts：facts 每条 sourceQuote 必须是用户本轮原话的逐字截取；技能 detail 用 {name, level}，底线用 {field, value}；用户要求保存到画像时 scope 用 profile。不要调用 guide_profile 或 save_profile_constraints；save_profile_facts 成功后直接用一段话向用户确认，不要再调用 get_profile/get_profile_insights。"
       : "";
+    const resumeSupplementDirective = resumeDraftSupplement
+      ? `\n\n## 简历提交前的补充事实\n本轮同时提供了补充字段。必须先调用 create_resume_draft(baseArtifactId="${resumeDraftSupplement.artifactId}") 把补充内容写入草稿，再调用 commit_resume_draft 提交；不得跳过补充直接提交旧草稿。\n`
+      : "";
     const stream = this.orchestrate({
       content: modelLatestInput,
       messages: executionContext.messages,
@@ -812,7 +825,7 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
       attachmentMaterial: attachment.envelope?.kind === "resolved" ? attachment.material : undefined,
       interviewState: directives?.interviewState,
       interviewRebindAction: directives?.interviewRebindAction || undefined,
-      promptContextInjection: `${directives ? `${directives.interviewContext}${directives.rebindContext}${directives.guidedDirective}` : ""}${profileFactDirective}${positioningConvergeDirective}` || undefined,
+      promptContextInjection: `${directives ? `${directives.interviewContext}${directives.rebindContext}${directives.guidedDirective}` : ""}${profileFactDirective}${positioningConvergeDirective}${resumeSupplementDirective}` || undefined,
       frozenToolCall: applicationFollowup
         ? { name: "get_application_context", args: { id: applicationFollowup.applicationId, offerIntent: applicationFollowup.intent } }
         : resumeDraftCommit
@@ -1013,6 +1026,9 @@ export class DurableOrchestratorExecutionEngine implements AgentRunExecutionEngi
           // F2-06：need_user_input 是“需要用户确认/补充信息”，交给 loop 的
           // degradeToUser 让模型把确认问题问出来，而不是中断整轮去重试。
           && event.category !== "need_user_input"
+          // 已有已验证导出产物时，后续 export_file 的失败（重复导出/校验失败）
+          // 不应触发 recovery，否则会把已成功的 Run 拖成 failed。
+          && !(event.name === "export_file" && contract?.taskType === "file_export" && completedCriteria.has("export generated"))
         ) {
           pendingRecoverableFailure = String(event.error || "Tool execution failed");
         }

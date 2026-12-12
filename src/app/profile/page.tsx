@@ -293,7 +293,7 @@ export default function ProfilePage() {
 
   // Preferences
   const hasIndustryPrefs = preferences?.industry && Object.keys(preferences.industry).length > 0;
-  const hasSalaryPref = goals?.salaryRange?.max && goals.salaryRange.max > 0;
+  const hasSalaryPref = (goals?.salaryRange?.max && goals.salaryRange.max > 0) || (goals?.salaryRange?.min && goals.salaryRange.min > 0);
   const hasAnyPref = hasIndustryPrefs || hasSalaryPref || likedCompanies.length > 0 || dislikedCompanies.length > 0;
 
   // Level
@@ -617,7 +617,7 @@ export default function ProfilePage() {
               <div>
                 <p className="text-xs text-[var(--color-muted)] mb-1.5">薪资期望</p>
                 <span className="text-sm font-medium text-[var(--color-text)]">
-                  {goals!.salaryRange.min}K - {goals!.salaryRange.max}K / 月
+                  {goals!.salaryRange.min}K {goals!.salaryRange.max > goals!.salaryRange.min ? `- ${goals!.salaryRange.max}K` : "以上"} / 月
                 </span>
               </div>
             )}

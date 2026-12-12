@@ -19,6 +19,8 @@ describe("agent task routing", () => {
     ["更新我的求职画像", "profile_update"],
     ["把这份优秀简历保存为参考简历", "reference_resume_save"],
     ["导出这份报告 PDF", "file_export"],
+    ["现在导出最终决策包", "file_export"],
+    ["再导出一份", "file_export"],
     ["帮我找 3 个杭州 AI 产品经理岗位", "job_search"],
   ] as const)("routes default-agent intent %s to %s", (content, expectedTaskType) => {
     const decision = routeAgentTask({ agentId: "general", content });

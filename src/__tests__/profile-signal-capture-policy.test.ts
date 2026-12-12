@@ -61,6 +61,27 @@ describe("profile signal capture consent", () => {
     expect(permitsProfileSignalCapture("不要把这条记到画像。", [])).toBe(false);
   });
 
+  it("does not let a quoted earlier ban re-lock an explicit confirmation or revocation", () => {
+    const analysisTurn = "这一轮只做分析，不要保存，也不要写入画像。";
+    const previewRequest = "请把定位结论和画像保存下来。长期保存：目标方向、杭州、全职、税前不低于14K。保存前先给我预览。";
+    const confirm = "确认保存。刚才“不要保存”只针对上一轮分析，这一轮我明确允许写入画像。";
+    const revoke = "我正式撤回上一条“不要保存、不要写入画像”的限制，从现在起允许保存。";
+    const saveNewFact = "先把这条新事实单独保存，然后再保存定位结论。";
+
+    expect(permitsProfileSignalCapture(previewRequest, [analysisTurn])).toBe(true);
+    expect(permitsProfileSignalCapture(confirm, [analysisTurn, previewRequest])).toBe(true);
+    expect(permitsProfileSignalCapture(revoke, [analysisTurn, previewRequest, confirm])).toBe(true);
+    expect(permitsProfileSignalCapture(saveNewFact, [analysisTurn, previewRequest, confirm, revoke])).toBe(true);
+  });
+
+  it("treats a current-salary session-only instruction as a field ban, not a whole-session ban", () => {
+    const content = "当前薪资 11K×13 只本次会话使用，不写入画像；税前月薪不低于14K是底线。";
+    const policy = resolveProfileSignalCapturePolicy(content);
+    expect(policy.allowedWriteDomains).toContain("profile_signal");
+    expect(policy.fieldWriteBans).toEqual(["current_salary"]);
+    expect(permitsProfileSignalCapture("我精通 React，也做过 SQL 数据分析。", [content])).toBe(true);
+  });
+
   it("continues capturing ordinary autobiographical user facts", () => {
     const content = "我精通 React。我不接受 996，目标是前端工程师。";
     expect(permitsProfileSignalCapture(content)).toBe(true);

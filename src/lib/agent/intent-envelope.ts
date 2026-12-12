@@ -30,7 +30,7 @@ import { requestsPendingRejectionCandidate } from "@/lib/agent/pending-memory-in
 import { isTaskContinuation } from "@/lib/agent/task-operation";
 import { readApplicationOfferFollowup } from "@/lib/agent/offer-handoff";
 import { isZeroStartResumeRequest } from "@/lib/agent/resume-intent";
-import { isInterviewRecordIntent } from "@/lib/agent/task-routing";
+import { isInterviewRecordIntent, isOfferReceiptIntent } from "@/lib/agent/task-routing";
 export type { IntentConstraints, IntentWritePolicy } from "@/lib/agent/intent-constraints";
 
 export interface ReferencedMaterial {
@@ -254,7 +254,7 @@ export async function resolveIntentEnvelope(input: {
 
   // N-14：真实面试反馈/安排不能被 LLM 分类成 general_chat，否则只读契约会把
   // 面试记录写入挡掉。显式记录意图优先于分类结果。
-  if (isInterviewRecordIntent(content) && llmTask !== "interview_coaching") {
+  if (isInterviewRecordIntent(content) && !isOfferReceiptIntent(content) && llmTask !== "interview_coaching") {
     audit.push(`envelope.guard:interview_record:${llmTask || "null"}`);
     llmTask = "interview_coaching";
     llmConfidence = "high";

@@ -185,6 +185,8 @@ async function persistRepository(input: NormalizedPersistenceInput): Promise<Per
     jdId = await repositories.jds.insert(rows.jd, input.userId);
     const jdReadBack = await repositories.jds.get(jdId, input.userId);
     assertJdReadBack(jdReadBack, rows.jd, reportNum, jdId);
+    const savedApplication = (await repositories.applications.list({ company: rows.application.company, role: rows.application.role, exactIdentity: true }, input.userId))[0];
+    if (savedApplication?.id) await repositories.applications.updateJdId(Number(savedApplication.id), jdId, input.userId);
   }
   return {
     reportNum,
@@ -239,6 +241,7 @@ async function persistPostgresTransaction(
   // 先按“规范化公司名 + 岗位”认领已有记录；否则“星澜网络科技”/“星澜网络科技有限公司”
   // 会各建一条。多条近似时不静默择一，只保存报告，不新增投递。
   const companyKey = companyNameKey(rows.application.company);
+  let linkedApplicationId: number | null = null;
   const similarApplications = ((await client.query(
     "SELECT id, company FROM applications WHERE user_id = $1 AND lower(role) = lower($2) LIMIT 5",
     [input.userId, rows.application.role],
@@ -247,13 +250,15 @@ async function persistPostgresTransaction(
     console.warn("[jd-evaluation-persistence] 多个近似投递记录，跳过自动建档", { company: input.company, role: input.role });
   } else if (similarApplications.length === 1) {
     // 已有投递（可能已进入面试/Offer）：只保存报告，不回写/不改状态。
+    linkedApplicationId = Number(similarApplications[0].id);
   } else {
-    await client.query(`
+    const inserted = await client.query(`
     INSERT INTO applications (user_id, num, date, company, role, score, status, pdf_generated, report_path, notes, updated_at)
     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,now())
     ON CONFLICT (user_id, company, role) DO UPDATE SET
       score=EXCLUDED.score, status=applications.status, report_path=EXCLUDED.report_path,
       notes=COALESCE(NULLIF(EXCLUDED.notes,''),applications.notes), updated_at=now()
+    RETURNING id
   `, [
     input.userId,
     rows.application.num,
@@ -266,6 +271,7 @@ async function persistPostgresTransaction(
     rows.application.report_path,
     rows.application.notes,
     ]);
+    linkedApplicationId = inserted.rows[0]?.id ? Number(inserted.rows[0].id) : null;
   }
   await client.query(`
     INSERT INTO reports (user_id, report_num, date, company, role, archetype, overall_score, legitimacy, blocks_json, keywords_json, source_hash, salary_data_source)
@@ -344,6 +350,14 @@ async function persistPostgresTransaction(
       [jdId, input.userId],
     )).rows[0] as JDRow | undefined;
     assertJdReadBack(jdReadBack, rows.jd, reportNum, jdId, true);
+  }
+  if (linkedApplicationId && jdId) {
+    // 评估持久化创建/复用了 application，但旧实现从不回填 jd_id；
+    // 这会让投递详情无法联动 JD 正文。只在空值时回填，不覆盖用户已有绑定。
+    await client.query(
+      "UPDATE applications SET jd_id=$1, updated_at=now() WHERE user_id=$2 AND id=$3 AND jd_id IS NULL",
+      [jdId, input.userId, linkedApplicationId],
+    );
   }
   return {
     reportNum,

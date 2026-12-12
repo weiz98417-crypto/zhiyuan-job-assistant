@@ -105,21 +105,25 @@ async function handler(
         context.principal,
         params as OfferComparisonInput,
       );
-      const { reports, ranking, comparisonSavedApplicationIds = [] } = params.saveToComparison === true
+      const { reports, ranking, comparisonSavedApplicationIds = [], comparisonSkippedOffers = [] } = params.saveToComparison === true
         ? await withAgentToolWriteScope(context, "compare_offers_deep", params, runCompare)
         : await runCompare();
       const savedNote = comparisonSavedApplicationIds.length
         ? `已将投递 ${comparisonSavedApplicationIds.map((id) => `#${id}`).join("、")} 加入 Offer 对比列表。`
         : "";
+      const skippedNote = comparisonSkippedOffers.length
+        ? `以下 Offer 未加入对比：${comparisonSkippedOffers.map((item) => `${item.company} ${item.role}（${item.reason}）`).join("；")}。`
+        : "";
       const polarity = comparisonPolarity(reports);
       return {
         success: true,
-        data: { reports, ranking, comparisonSavedApplicationIds, polarity },
+        data: { reports, ranking, comparisonSavedApplicationIds, comparisonSkippedOffers, polarity },
         errorCategory: "ok",
-        llmSummary: `${savedNote}${comparisonSummary(reports, ranking)}${polarityText(polarity)}`,
+        llmSummary: `${savedNote}${skippedNote}${comparisonSummary(reports, ranking)}${polarityText(polarity)}`,
         uiPayload: {
           type: "offer_comparison",
           comparisonSavedApplicationIds,
+          comparisonSkippedOffers,
           offers: reports.map((report) => ({
             offerId: report.offerId,
             company: report.company,
@@ -130,7 +134,7 @@ async function handler(
           })),
           winner: ranking[0]?.company,
         },
-        rawData: { reports, ranking, comparisonSavedApplicationIds },
+        rawData: { reports, ranking, comparisonSavedApplicationIds, comparisonSkippedOffers },
       };
     } catch (error) {
       const needsInput = error instanceof OfferAgentInputError;

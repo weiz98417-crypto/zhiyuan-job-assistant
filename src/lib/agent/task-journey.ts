@@ -45,7 +45,7 @@ const RULES: TaskTransitionRule[] = [
   ...rules("resume_diagnosis", ["general_chat", "resume_query", "resume_edit", "jd_evaluation", "interview_coaching", "file_export"], [], [], "context", "pause"),
   ...rules("resume_edit", ["jd_evaluation", "interview_coaching", "file_export", "resume_query"], ["resume", "jd", "report", "draft"], ["resume", "jd", "report", "draft"], "write", "pause"),
   ...rules("resume_edit", ["resume_diagnosis"], [], [], "context", "pause"),
-  ...rules("interview_coaching", ["interview_coaching", "job_search", "file_export"], ["jd", "resume"], ["jd", "resume"], "context", "pause"),
+  ...rules("interview_coaching", ["interview_coaching", "job_search", "file_export", "offer_evaluation"], ["jd", "resume"], ["jd", "resume"], "context", "pause"),
   ...rules("offer_evaluation", ["file_export", "general_chat"], ["offer", "report"], ["offer", "report"], "context", "pause"),
   ...rules("offer_evaluation", ["resume_diagnosis"], [], [], "context", "pause"),
   ...rules("profile_update", ["job_search", "jd_evaluation", "resume_query", "resume_edit"], ["profile"], ["profile"], "context", "pause"),

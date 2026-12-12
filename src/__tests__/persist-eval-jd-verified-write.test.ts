@@ -116,9 +116,12 @@ describe("persist-eval JD verified write", () => {
       }),
     }));
     expect(response.status).toBe(200);
-    const applications = (await db.query("SELECT id, company, status FROM applications WHERE user_id = $1", [TEST_USER_ID])).rows;
+    const applications = (await db.query("SELECT id, company, status, jd_id FROM applications WHERE user_id = $1", [TEST_USER_ID])).rows;
     expect(applications).toHaveLength(1);
     expect(applications[0]).toMatchObject({ company: "深圳评估科技有限公司", status: "offer" });
+    const savedJd = (await db.query("SELECT id FROM jds WHERE user_id=$1 AND report_id=$2", [TEST_USER_ID, 1])).rows[0];
+    expect(savedJd?.id).toBeTruthy();
+    expect(applications[0].jd_id).toBe(savedJd.id);
   });
 
   it("updates a reused JD body when the evaluated text differs slightly (N-32)", async () => {

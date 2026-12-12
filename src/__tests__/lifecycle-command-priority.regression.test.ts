@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { classifyInterviewControl } from "@/lib/agent/interview/engine";
 import { detectCommandPriority, shouldBypassInterviewShortcut, shouldPreemptInterviewTurn } from "@/lib/agent/command-priority";
 import { detectExplicitWriteCommand, isSalaryNegotiationStatement } from "@/lib/agent/write-command";
+import { isInterviewRecordIntent, isOfferReceiptIntent } from "@/lib/agent/task-routing";
 import { admitAgentRun, constrainTaskContract } from "@/lib/agent/run-admission";
 import { isPlausibleApplicationIdentity } from "@/lib/application-workflow";
 import { deriveIntentConstraints } from "@/lib/agent/intent-constraints";
@@ -37,6 +38,29 @@ describe("N-36 command priority over an active interview turn", () => {
     expect(shouldPreemptInterviewTurn(content)).toBeNull();
     // 回答句不跳过。
     expect(shouldBypassInterviewShortcut("我会把反馈记录到投递 #18 的备注里")).toBeNull();
+  });
+});
+
+describe("Offer receipt after a completed interview", () => {
+  const offer = "二面通过了，收到字节跳动的 Offer：AI产品经理-豆包，月薪 28K×15 薪，3 个月年终奖是否保证未说明；试用期 3 个月；2027-01-05 入职。请关联投递 #38，做完整 Offer 评估。";
+
+  it("is an Offer receipt, not an interview record", () => {
+    expect(isOfferReceiptIntent(offer)).toBe(true);
+    expect(isInterviewRecordIntent(offer)).toBe(false);
+  });
+
+  it("routes the first turn to offer_evaluation and preempts the interview shortcut", () => {
+    expect(detectCommandPriority(offer)).toMatchObject({ taskType: "offer_evaluation", kind: "offer_receipt" });
+    expect(shouldPreemptInterviewTurn(offer)).toMatchObject({ taskType: "offer_evaluation" });
+    expect(admitAgentRun({ conversationId: 73, input: { content: offer }, entryHints: { agentId: "interview" } }).taskType)
+      .toBe("offer_evaluation");
+  });
+
+  it("still routes a real interview feedback write to interview_coaching", () => {
+    const feedback = "把星澜二面的真实反馈记到投递 #18";
+    expect(isOfferReceiptIntent(feedback)).toBe(false);
+    expect(isInterviewRecordIntent(feedback)).toBe(true);
+    expect(shouldBypassInterviewShortcut(feedback)).toMatchObject({ taskType: "interview_coaching", kind: "interview_record" });
   });
 });
 
@@ -144,6 +168,24 @@ describe("N-40 final decision message is an application command, not a profile w
   it("still reads a note that names the id before the verb", () => {
     expect(detectExplicitWriteCommand("给 #18 星澜加一条备注：2026-12-09 已接受 Offer"))
       .toMatchObject({ kind: "application_note", writeScope: ["application"] });
+  });
+
+  it("does not freeze a note-repair instruction as the note content", () => {
+    const repair = "确认：对 #38 用追加备注的方式补回原备注，保留“本人放弃”。然后直接生成最终决策包。";
+    const command = detectExplicitWriteCommand(repair);
+    expect(command?.args?.appendNote).toBeUndefined();
+
+    const decisionWithMeta = "我决定接受星澜 #12（22K×14），放弃字节 #11；把决定记到投递 #38 的备注里，用追加备注的方式补回原备注。";
+    const withMeta = detectExplicitWriteCommand(decisionWithMeta);
+    const note = String(withMeta?.args?.appendNote || "");
+    expect(note).toContain("接受星澜");
+    expect(note).not.toContain("追加备注");
+    expect(note).not.toContain("补回原备注");
+  });
+
+  it("recognizes a direct discard without requiring the word 状态", () => {
+    expect(detectExplicitWriteCommand("把投递 #38 标记为已放弃"))
+      .toMatchObject({ kind: "update_application_status", args: { id: 38, status: "discarded" } });
   });
 
   it("ends the tool loop after the deterministic write receipt (N-40 residual)", () => {

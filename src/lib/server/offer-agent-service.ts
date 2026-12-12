@@ -13,6 +13,7 @@ import type { OfferEvaluationReport, OfferSnapshot } from "@/types";
 import type { ToolExecutionContext } from "@/lib/agent/tools/types";
 import { assertAgentWriteAllowed, withAgentToolWriteScope } from "@/lib/server/agent-write-authorization";
 import { mutateApplicationEntity } from "@/lib/server/application-entity-service";
+import { resolveCanonicalApplication } from "@/lib/application-workflow";
 
 export interface OfferAgentEvaluationInput extends Record<string, unknown> {
   offerId?: number;
@@ -142,6 +143,15 @@ export async function evaluateOfferForAgent(
   options.signal?.throwIfAborted();
   const resolved = await resolveOfferSnapshot(principal, input, adapters);
   options.signal?.throwIfAborted();
+  if (!resolved.snapshot.applicationId && resolved.snapshot.company && resolved.snapshot.role) {
+    const match = await resolveCanonicalApplication(
+      { company: resolved.snapshot.company, role: resolved.snapshot.role },
+      principal.userId,
+    ).catch(() => null);
+    if (match?.application?.id && !match.ambiguous) {
+      resolved.snapshot.applicationId = Number(match.application.id);
+    }
+  }
   const offerInput = snapshotToRow(resolved.snapshot);
   const saved = resolved.offerRow && resolved.updatedExisting
     ? (await adapters.repositories.offers.update(Number(resolved.offerRow.id), offerInput, principal.userId)) || { id: resolved.offerRow.id }
@@ -208,6 +218,7 @@ export async function compareOffersForAgent(
   reports: OfferEvaluationReport[];
   ranking: OfferEvaluationReport[];
   comparisonSavedApplicationIds: number[];
+  comparisonSkippedOffers: Array<{ offerId?: number; company: string; role: string; reason: string }>;
 }> {
   const repositories = options.repositories || getDataRepositories();
   const mutateAppEntity = options.mutateApplicationEntity || mutateApplicationEntity;
@@ -232,11 +243,38 @@ export async function compareOffersForAgent(
     throw new OfferAgentInputError("Offer 对比至少需要 2 个可解析 Offer");
   }
   const comparisonSavedApplicationIds: number[] = [];
+  const comparisonSkippedOffers: Array<{ offerId?: number; company: string; role: string; reason: string }> = [];
   if (input.saveToComparison === true) {
-    const appIds = [...new Set(snapshots.map((s) => s.applicationId).filter((id): id is number => typeof id === "number" && id > 0))];
-    for (const appId of appIds) {
-      await mutateAppEntity(principal.userId, { id: appId, action: "add_comparison" });
-      comparisonSavedApplicationIds.push(appId);
+    const saved = new Set<number>();
+    for (const snapshot of snapshots) {
+      let applicationId = snapshot.applicationId;
+      if (!applicationId) {
+        const match = await resolveCanonicalApplication(
+          { company: snapshot.company, role: snapshot.role },
+          principal.userId,
+        ).catch(() => null);
+        if (match?.application?.id && !match.ambiguous) {
+          applicationId = Number(match.application.id);
+          snapshot.applicationId = applicationId;
+        }
+      }
+      if (!applicationId) {
+        comparisonSkippedOffers.push({
+          offerId: snapshot.offerId,
+          company: snapshot.company,
+          role: snapshot.role,
+          reason: "没有可唯一匹配的投递记录",
+        });
+        continue;
+      }
+      if (saved.has(applicationId)) continue;
+      await mutateAppEntity(principal.userId, {
+        id: applicationId,
+        action: "add_comparison",
+        ...(snapshot.offerId ? { offerId: snapshot.offerId } : {}),
+      });
+      saved.add(applicationId);
+      comparisonSavedApplicationIds.push(applicationId);
     }
   }
   const dealBreakers = await loadDealBreakers(principal, repositories);
@@ -245,6 +283,7 @@ export async function compareOffersForAgent(
     reports,
     ranking: [...reports].sort((left, right) => right.overallScore - left.overallScore),
     comparisonSavedApplicationIds,
+    comparisonSkippedOffers,
   };
 }
 

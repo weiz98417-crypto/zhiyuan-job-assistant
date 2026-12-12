@@ -159,6 +159,7 @@ function formatResult(result: ToolResult): string {
 
 export const commitResumeDraft: ToolDefinition = {
   name: "commit_resume_draft",
+  outcome: { terminal: true },
   description: "将用户审阅并批准的零起点基础简历草稿（artifactId）写入正式 CV 版本并完成读回校验。必须经过用户审批卡批准后才能执行。",
   category: "action",
   parameters: {

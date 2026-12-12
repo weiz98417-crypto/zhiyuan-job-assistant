@@ -39,12 +39,22 @@ function shortenAtBoundary(text: string, maxLength: number): string {
   return `${(boundary > maxLength * 0.4 ? cut.slice(0, boundary) : cut).trim()}…`;
 }
 
+function humanizeRubricText(text: string): string {
+  return text
+    .replace(/\bdid_not_articulate\b/gi, "有内容但没讲透")
+    .replace(/\bnot_on_resume\b/gi, "简历未体现")
+    .replace(/\bdoes_not_know\b/gi, "没答上来")
+    .replace(/\bnone\b/gi, "")
+    .replace(/\s{2,}/g, " ")
+    .trim();
+}
+
 export function buildAnswerFeedback(input: RubricFeedbackInput): string {
   const reviewParts = [
     input.review?.stateVerdict,
     input.review?.mainGaps,
     input.review?.betterStructure,
-  ].map((part) => trimDangling(String(part || ""))).filter(Boolean);
+  ].map((part) => trimDangling(humanizeRubricText(String(part || "")))).filter(Boolean);
   if (reviewParts.length > 0) {
     return shortenAtBoundary(reviewParts.join("；"), 600);
   }

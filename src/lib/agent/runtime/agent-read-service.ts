@@ -7,7 +7,6 @@ import {
 import type { AppRow, JDRow, ReferenceResumeRow, ReferenceResumeSummary, ReportRow } from "@/lib/server-data-types";
 import type { ExecutionPrincipal } from "@/lib/agent/runtime/durable-agent-run";
 import { redactReferenceResumeText } from "@/lib/reference-resume-vector";
-import { sanitizeDealBreakers } from "@/lib/profile-skill-quality";
 import { isGarbledText } from "@/lib/agent/loop/text-quality";
 import { assertAgentSourceRead } from "@/lib/server/agent-read-scope";
 import { cvWriteToken } from "@/lib/resume/cv-snapshot";
@@ -471,7 +470,9 @@ function formatProfileDna(config: Record<string, unknown>): string {
 function sanitizeProfileGoals(goals: Record<string, unknown>): Record<string, unknown> {
   const result = { ...goals };
   if (!Array.isArray(result.dealBreakers)) return result;
-  const cleaned = sanitizeDealBreakers(result.dealBreakers);
+  // 已持久化的底线已经过写入侧证据校验；读路径只 trim/dedupe，
+  // 不能再调用需要 evidence 的 normalizeDealBreaker，否则“纯销售/纯取数”会消失。
+  const cleaned = Array.from(new Set(result.dealBreakers.map((value) => String(value || "").trim()).filter(Boolean)));
   if (cleaned.length > 0) result.dealBreakers = cleaned;
   else delete result.dealBreakers;
   return result;

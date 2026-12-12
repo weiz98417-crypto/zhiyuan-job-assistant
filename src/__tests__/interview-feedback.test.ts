@@ -36,4 +36,17 @@ describe("G-04 deterministic per-question feedback", () => {
     expect(feedback).not.toMatch(/先发后补”的$/);
     expect(feedback.endsWith("。")).toBe(true);
   });
+
+  it("maps internal rubric enums to user-facing Chinese and drops bare none", () => {
+    const feedback = buildAnswerFeedback({
+      review: {
+        stateVerdict: "none",
+        mainGaps: "did_not_articulate：有素材但没讲透",
+        betterStructure: "not_on_resume → 先补一条简历证据",
+      },
+    });
+    expect(feedback).toContain("有内容但没讲透");
+    expect(feedback).toContain("简历未体现");
+    expect(feedback).not.toMatch(/\bnone\b|\bdid_not_articulate\b|\bnot_on_resume\b/);
+  });
 });

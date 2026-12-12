@@ -1,6 +1,6 @@
 import { detectProfileFieldWriteBans, deriveIntentConstraints } from "@/lib/agent/intent-constraints";
 import { hasSessionOnlyIntent } from "@/lib/agent/session-only-intent";
-import { hasProfileRetractIntent } from "@/lib/agent/write-intent";
+import { hasProfileRetractIntent, hasProfileWriteIntent } from "@/lib/agent/write-intent";
 
 export type ProfileCaptureDomain = "profile_signal" | "memory_candidate" | "profile" | "memory_index" | "profile_retract";
 
@@ -26,6 +26,17 @@ const NON_PERSONAL_WRITE_TARGET = /简历|履历|resume|cv|报告|文件|PDF|Off
 const EXPLICIT_PROFILE_WRITE_REQUEST = /(?:记住|记下|记一下|记录|保存|存下|写入|存到|记到|加到|加入|沉淀).{0,16}(?:求职画像|职业画像|个人画像|画像|个人资料|职业事实|长期记忆|记忆库)|(?:求职画像|职业画像|个人画像|画像|个人资料|职业事实|长期记忆|记忆库).{0,16}(?:记住|记下|记录|保存|写入|加|存)/i;
 const EXPLICIT_REMEMBER_REQUEST = /(?:^|[，,。；;\s])(?:请|麻烦|帮我|给我)?\s*(?:务必|一定)?\s*(?:记住|记下|记一下|记录下来)\s*(?:我|这|它|：|:|,|，|\s|$)/i;
 
+const QUOTED_SPAN = /```[\s\S]*?```|“[^”]*”|「[^」]*」|『[^』]*』|"[^"\n]*"|`[^`]*`/g;
+
+/** 只用于禁令/授权判断：引号里的旧禁令是引用，不是本轮新指令。 */
+function withoutQuoted(text: string): string {
+  return text.replace(QUOTED_SPAN, " ").replace(/\s+/g, " ").trim();
+}
+
+function isShortProfileConfirmation(text: string): boolean {
+  return /^(?:确认|确定|同意|可以|好|好的)?\s*(?:保存|写入|记录|更新)(?:吧|了|一下)?[。.!！\s]*$/.test(text.trim());
+}
+
 function hasGenericSaveProhibition(text: string): boolean {
   return text.split(/[，,。；;！？!?\n]/).some((clause) => (
     GENERIC_SAVE_PROHIBITION.test(clause) && !NON_PERSONAL_WRITE_TARGET.test(clause)
@@ -44,30 +55,46 @@ function hasEnglishPersonalWriteProhibition(text: string): boolean {
 }
 
 function explicitlyReauthorizesProfileCapture(text: string): boolean {
-  const clauses = text.split(/[。！？；.!?;\n]/).filter((clause) => (
+  const cleaned = withoutQuoted(text);
+  const clauses = cleaned.split(/[。！？；.!?;\n]/).map((clause) => clause.trim()).filter(Boolean);
+  const affirmative = clauses.filter((clause) => (
     !/(?:不要|不用|无需|不需要|不必|别|禁止|请勿|不能|不得|不(?!接受|考虑|介意|想|喜欢))/.test(clause)
+    || /(?:撤回|撤销|取消)/.test(clause)
   ));
-  if (clauses.some((clause) => EXPLICIT_PROFILE_WRITE_REQUEST.test(clause) || EXPLICIT_REMEMBER_REQUEST.test(clause))) return true;
-  return /(?:^|[。！？；.!?;\n])\s*(?:现在|之后|接下来|本轮|本次).{0,8}(?:可以|允许|同意|请).{0,8}(?:保存|记录|写入|更新|提取).{0,16}(?:画像|个人资料|职业事实|记忆)|^(?:you may|now you can|it is okay to|please)\b.{0,16}\b(?:save|store|remember|write|update)\b.{0,16}\b(?:profile|memory|personal facts?)\b/i.test(text);
+  if (affirmative.some((clause) => EXPLICIT_PROFILE_WRITE_REQUEST.test(clause) || EXPLICIT_REMEMBER_REQUEST.test(clause))) return true;
+  const revocation = /(?:撤回|撤销|取消)/.test(cleaned)
+    && /(?:允许|同意|可以|确认)/.test(cleaned)
+    && /(?:保存|写入|记录|更新)/.test(cleaned);
+  if (revocation) return true;
+  return affirmative.some((clause) => (
+    /(?:允许|同意|可以|确认|从(?:现在|此刻)起|现在|之后|接下来|本轮|本次).{0,12}(?:保存|写入|记录|更新).{0,16}(?:画像|个人资料|职业事实|记忆|定位|方向|事实)/.test(clause)
+    || /(?:保存|写入|记录|更新).{0,12}(?:画像|个人资料|职业事实|记忆|定位|方向|事实)/.test(clause)
+  ) && !NON_PERSONAL_WRITE_TARGET.test(clause));
 }
 
 export function resolveProfileSignalCapturePolicy(content: string, priorUserContent: readonly string[] = []): ProfileCapturePolicy {
   let blocked = false;
+  const priorHasProfileIntent = priorUserContent.some((text) => (
+    hasProfileWriteIntent(withoutQuoted(text)) || EXPLICIT_PROFILE_WRITE_REQUEST.test(withoutQuoted(text))
+  ));
   for (const text of [...priorUserContent, content]) {
-    if (!FICTIONAL.test(text) && !THIRD_PARTY.test(text) && explicitlyReauthorizesProfileCapture(text)) blocked = false;
-    const constraints = deriveIntentConstraints(text);
+    const unquoted = withoutQuoted(text);
+    const reauthorized = explicitlyReauthorizesProfileCapture(unquoted)
+      || (priorHasProfileIntent && isShortProfileConfirmation(unquoted));
+    if (!FICTIONAL.test(text) && !THIRD_PARTY.test(text) && reauthorized) blocked = false;
+    const constraints = deriveIntentConstraints(unquoted);
     // A field-scoped ban ("current salary must not be written to the profile") only
     // withholds that field; it must not freeze the whole profile for the session.
     const fieldScoped = Boolean(constraints.profileFieldWriteBans?.length);
     if (!fieldScoped && (constraints.noProfileWrite || constraints.writePolicy === "forbidden" && !constraints.noResumeWrite && !constraints.noReferenceResumeWrite
-      || NO_PERSONAL_WRITE.test(text) || hasGenericSaveProhibition(text)
-      || hasEnglishPersonalWriteProhibition(text) || hasSessionOnlyIntent(text) || FICTIONAL.test(text))) blocked = true;
+      || NO_PERSONAL_WRITE.test(unquoted) || hasGenericSaveProhibition(unquoted)
+      || hasEnglishPersonalWriteProhibition(unquoted) || hasSessionOnlyIntent(unquoted) || FICTIONAL.test(text))) blocked = true;
   }
   const fictional = FICTIONAL.test(content);
   const thirdParty = THIRD_PARTY.test(content);
   const operation = OPERATION.test(content);
   const allowed = !blocked && !thirdParty && !operation;
-  const fieldWriteBans = Array.from(new Set([...priorUserContent, content].flatMap((text) => detectProfileFieldWriteBans(text))));
+  const fieldWriteBans = Array.from(new Set([...priorUserContent, content].flatMap((text) => detectProfileFieldWriteBans(withoutQuoted(text)))));
   // 撤回是删除已保存的个人事实，不是新增采集；即使本轮“只用于本次会话”，
   // 用户明确要求的撤回仍必须可执行。短确认（“撤回 B”）需要回看上一轮原话。
   const retractionRequested = !fictional && !thirdParty && (

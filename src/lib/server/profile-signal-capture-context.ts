@@ -1,7 +1,6 @@
 import { getDataRepositories } from "@/lib/data-repositories";
 import { getDatabaseDriver, isPostgresConfigured, withPostgresClient } from "@/lib/postgres";
 import { readSessionRowsWithDurableMessages } from "@/lib/agent/runtime/session-api-readback";
-import { resolveProfileSignalCapturePolicy } from "@/lib/agent/profile-signal-capture-policy";
 
 export interface ProfileSignalCaptureContext {
   content: string;
@@ -34,10 +33,12 @@ export async function loadProfileSignalCaptureContext(userId: string, conversati
   };
   const targetPayload = readPayload(target.content_json);
   if (!targetPayload.persistInConversation || !targetPayload.content.trim()) return null;
-  if (inputs.slice(targetIndex + 1).some((input) => {
-    const payload = readPayload(input.content_json);
-    return payload.persistInConversation && resolveProfileSignalCapturePolicy(payload.content).reason === "personal_capture_forbidden";
-  })) return null;
+  // 后续轮次可能解除或重新施加禁令。把它们一并交给策略层按时间折叠：
+  // 后续明确授权会清掉更早的禁令；后续禁令会覆盖更早的允许。
+  const laterUserContent = inputs.slice(targetIndex + 1)
+    .map((input) => readPayload(input.content_json))
+    .filter((payload) => payload.persistInConversation && payload.content.trim())
+    .map((payload) => payload.content);
   const content = targetPayload.content;
   const [durableSession] = await readSessionRowsWithDurableMessages([session], userId);
   const rawMessages = durableSession.messages_json;
@@ -58,6 +59,7 @@ export async function loadProfileSignalCaptureContext(userId: string, conversati
     priorUserContent: [
       ...transcriptUserContent,
       ...inputs.slice(0, targetIndex).map((input) => readPayload(input.content_json)).filter((payload) => payload.persistInConversation).map((payload) => payload.content),
+      ...laterUserContent,
     ],
   };
 }

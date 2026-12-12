@@ -23,10 +23,12 @@ export interface IntentConstraints {
   profileFieldWriteBans?: string[];
   /** 用户明确要求撤回已长期保存的画像事实：只豁免撤回写入，不放开新增。 */
   profileRetractAllowed?: boolean;
+  /** 用户明确撤回/解除上一轮的画像写禁令；只用于清除画像禁令，不影响简历/报告禁令。 */
+  profileWriteReauthorized?: boolean;
 }
 
 const PROFILE_BAN_TARGET = /画像|个人资料|长期记忆|职业事实/;
-const PROFILE_BAN_VERB = /(?:不要|别|不用|无需|请勿|禁止|不允许|不得).{0,12}(?:保存|记录|写入|写进|更新|沉淀|留存|存储)|只(?:用于|在|限).{0,8}(?:本次|这次|当前)(?:会话|对话|沟通|聊天)/;
+const PROFILE_BAN_VERB = /(?:不要|别|不用|无需|请勿|禁止|不允许|不得|不写入).{0,12}(?:保存|记录|写入|写进|更新|沉淀|留存|存储)|只(?:用于|在|限).{0,8}(?:本次|这次|当前)(?:会话|对话|沟通|聊天)|(?:只|仅).{0,8}(?:本次|这次|当前|本).{0,6}(?:会话|对话|聊天).{0,8}(?:使用|保留|有效)?/;
 const UNCONDITIONAL_PROFILE_BAN = /(?:不要|别|不用|无需|请勿|禁止|不允许|不得).{0,8}(?:保存|记录|写入|更新|提取|沉淀|记住)(?:任何|所有|全部|这些|那些|以上|一切)?(?:内容|数据|信息|事实)?|不要(?:写进|保存到|记录到)(?:长期)?画像(?:里|中)?(?:任何|所有|全部)?(?:内容|数据|信息)?\s*$/;
 
 const PROFILE_FIELD_PATTERNS: Array<[string, RegExp]> = [
@@ -52,9 +54,17 @@ export function detectProfileFieldWriteBans(content: string): string[] {
   const bans = new Set<string>();
   for (const sentence of sentences) {
     if (!PROFILE_BAN_TARGET.test(sentence) || !PROFILE_BAN_VERB.test(sentence)) continue;
-    for (const [field, pattern] of PROFILE_FIELD_PATTERNS) {
-      if (pattern.test(sentence)) bans.add(field);
+    const matched = PROFILE_FIELD_PATTERNS.filter(([, pattern]) => pattern.test(sentence)).map(([field]) => field);
+    // “当前薪资 11K×13 只本次会话使用，不写入画像”只禁当前薪资；
+    // 同一句里再产出泛化 salary 会把用户明确说的 14K 底线也一起跳过。
+    if (matched.includes("current_salary")) {
+      for (const field of matched) {
+        if (field !== "salary" && field !== "current_salary") bans.add(field);
+      }
+      bans.add("current_salary");
+      continue;
     }
+    for (const field of matched) bans.add(field);
   }
   return Array.from(bans);
 }
@@ -94,6 +104,7 @@ export function mergeIntentConstraints(
     noReferenceResumeWrite: first.noReferenceResumeWrite === true || second.noReferenceResumeWrite === true,
   };
   if (first.profileRetractAllowed || second.profileRetractAllowed) merged.profileRetractAllowed = true;
+  if (first.profileWriteReauthorized || second.profileWriteReauthorized) merged.profileWriteReauthorized = true;
   if (first.approvalAllWrites || second.approvalAllWrites) merged.approvalAllWrites = true;
   const approvalDomains = [...new Set([...(first.approvalWriteDomains || []), ...(second.approvalWriteDomains || [])])];
   if (approvalDomains.length) merged.approvalWriteDomains = approvalDomains;
@@ -108,6 +119,20 @@ export function emptyIntentConstraints(): IntentConstraints {
   return { writePolicy: "allowed", noProfileWrite: false, noResumeWrite: false, noReferenceResumeWrite: false };
 }
 
+/**
+ * 明确解除上一轮的画像写禁令。只在没有非画像写目标时生效，避免
+ * “确认保存简历”被误当成放开画像。引号/代码块已由 deriveIntentConstraints 先剥离。
+ */
+function detectsProfileWriteReauthorization(content: string): boolean {
+  if (/(?:简历|履历|\bresume\b|\bcv\b|报告|文件|PDF|Offer|投递|岗位|面试|JD)/i.test(content)) return false;
+  const revocation = /(?:撤回|撤销|取消)/.test(content)
+    && /(?:允许|同意|可以|确认)/.test(content)
+    && /(?:保存|写入|记录|更新)/.test(content);
+  const explicit = /(?:确认|允许|同意|可以|从(?:现在|此刻)起|现在|之后|接下来|本轮|本次).{0,12}(?:保存|写入|记录|更新).{0,16}(?:画像|个人资料|职业事实|记忆|定位|方向|事实)/.test(content);
+  const shortConfirm = /^(?:确认|确定|同意|可以|好|好的)?\s*(?:保存|写入|记录|更新)(?:吧|了|一下)?[。.!！\s]*$/.test(content.trim());
+  return revocation || explicit || shortConfirm;
+}
+
 export function deriveIntentConstraints(content: string): IntentConstraints {
   content = content.replace(/```[\s\S]*?```|“[^”]*”|「[^」]*」|『[^』]*』|"[^"\n]*"|`[^`]*`/g, "");
   const constraints: IntentConstraints = {
@@ -117,6 +142,8 @@ export function deriveIntentConstraints(content: string): IntentConstraints {
     noReferenceResumeWrite: false,
   };
   if (hasProfileRetractIntent(content)) constraints.profileRetractAllowed = true;
+  const profileWriteReauthorized = detectsProfileWriteReauthorization(content);
+  if (profileWriteReauthorized) constraints.profileWriteReauthorized = true;
   const fieldBans = detectProfileFieldWriteBans(content);
   const fieldScopedBan = fieldBans.length > 0 && !hasUnconditionalProfileBan(content);
   if (fieldScopedBan) constraints.profileFieldWriteBans = fieldBans;
@@ -137,6 +164,12 @@ export function deriveIntentConstraints(content: string): IntentConstraints {
     constraints.writePolicy = "forbidden";
   }
   if (!fieldScopedBan && (hasSessionOnlyIntent(content) || /不(?:要)?保存(?:任何|所有)(?:数据|内容)?/.test(content))) constraints.writePolicy = "forbidden";
+  if (constraints.profileWriteReauthorized) {
+    constraints.noProfileWrite = false;
+    if (!constraints.noResumeWrite && !constraints.noReferenceResumeWrite && constraints.writePolicy === "forbidden") {
+      constraints.writePolicy = "allowed";
+    }
+  }
   const forbiddenClauses = content.split(/[，,。；;\n]/).filter((clause) => (
     /(?:不要|禁止|不允许|不得|请勿).{0,10}(?:保存|生成|写入|修改|更新|导入|导出|下载|记录)/.test(clause)
     && !/(?:之前|前|直到|确认后|批准后|审批后)/.test(clause)

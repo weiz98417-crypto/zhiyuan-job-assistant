@@ -461,19 +461,21 @@ export default function CVPage() {
       .then(r => r.json())
       .then(d => {
         if (d.success && d.data) {
-          const skills = Array.isArray(d.data.skills) ? d.data.skills : [];
-          const preferences = d.data.preferences && typeof d.data.preferences === "object" ? d.data.preferences : {};
+          const profileData = d.data.data && typeof d.data.data === "object" ? d.data.data : {};
+          const goals = d.data.goals && typeof d.data.goals === "object" ? d.data.goals : {};
+          const skills = Array.isArray(profileData.skills) ? profileData.skills : [];
+          const preferences = profileData.preferences && typeof profileData.preferences === "object" ? profileData.preferences : {};
           setHasProfileData(Boolean(
-            d.data.goals?.targetRoles?.length
+            goals.targetRoles?.length
             || skills.length > 0
             || preferences.city
             || Number(preferences.salaryTarget?.min) > 0,
           ));
-          if (d.data.goals) {
-            setProfileGoals(d.data.goals);
+          if (Object.keys(goals).length) {
+            setProfileGoals(goals as Record<string, unknown>);
             const roles: { value: string; label: string }[] = [];
-            if (d.data.goals.targetRoles?.length) {
-              for (const r of d.data.goals.targetRoles) {
+            if (goals.targetRoles?.length) {
+              for (const r of goals.targetRoles) {
                 const name = typeof r === "string" ? r : (r.role || r.name);
                 if (name && !roles.some(x => x.value === name)) roles.push({ value: name, label: name });
               }
