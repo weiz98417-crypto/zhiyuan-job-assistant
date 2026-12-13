@@ -30,25 +30,31 @@ describe("score scale boundaries", () => {
   });
 
   it("rejects an invalid JD total without usable dimensions before persistence", async () => {
+    // 6a04531 (F-08 / LF-31) widened the reject rule in normalizeEvaluation (jd-evaluation-service.ts) to
+    // "no valid dimension, or fewer than 2 positive core blocks (a/b/c/e/f), or >= 2 core blocks marked 未执行",
+    // and reworded the error from "AI 评分缺少有效的 0–5 分项" to match. The first two cases below have no valid
+    // dimension; the last two have valid dimensions but no positive core block. Nothing is persisted either way.
+    const incomplete = "AI 评估返回不完整（缺少有效核心分项或板块未执行），请重新评估";
+
     await expect(evaluateJobDescription(
       { jdText },
       { completion: { complete: async () => JSON.stringify({ overallScore: 70, scores: {} }) } },
-    )).rejects.toThrow("AI 评分缺少有效的 0–5 分项");
+    )).rejects.toThrow(incomplete);
 
     await expect(evaluateJobDescription(
       { jdText },
       { completion: { complete: async () => JSON.stringify({ overallScore: 4.2, scores: {} }) } },
-    )).rejects.toThrow("AI 评分缺少有效的 0–5 分项");
+    )).rejects.toThrow(incomplete);
 
     await expect(evaluateJobDescription(
       { jdText },
       { completion: { complete: async () => JSON.stringify({ overallScore: 70, scores: { a: 0 } }) } },
-    )).rejects.toThrow("AI 评分缺少有效的 0–5 分项");
+    )).rejects.toThrow(incomplete);
 
     await expect(evaluateJobDescription(
       { jdText },
       { completion: { complete: async () => JSON.stringify({ overallScore: 4.5, scores: { a: 0, b: 0, c: 0, d: 0, e: 0, f: 0 } }) } },
-    )).rejects.toThrow("AI 评分缺少有效的 0–5 分项");
+    )).rejects.toThrow(incomplete);
 
     await expect(persistJDEvaluation(
       { userId: "score-test" },

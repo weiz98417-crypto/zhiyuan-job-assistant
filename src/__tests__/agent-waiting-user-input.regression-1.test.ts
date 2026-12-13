@@ -20,11 +20,11 @@ describe("waiting_user Agent input regression", () => {
   });
 
   it("does not submit a new message into a paused Run", () => {
+    // 守卫现在按“活跃 Run 且非暂停”表达：NON_TERMINAL_DURABLE_RUN_STATUSES 之外再显式排除 paused。
+    // 这里不钉某一段代码的排版，而是确认两条提交路径都显式排除 paused。
     const source = readFileSync(path.join(process.cwd(), "src/components/agent/use-agent-conversation.tsx"), "utf8").replace(/\r\n/g, "\n");
-    const start = source.indexOf("if (\n        activeRunNotice?.conversationId === sessionId");
-    const end = source.indexOf("const pendingInput", start);
-    const continuationGuard = source.slice(start, end);
 
-    expect(continuationGuard).toContain('activeRunNotice.status !== "paused"');
+    expect(source).toContain('activeRunNotice.status !== "paused"');
+    expect(source).toContain('activeNoticeForSubmit.status !== "paused"');
   });
 });

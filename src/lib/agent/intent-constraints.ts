@@ -133,6 +133,16 @@ function detectsProfileWriteReauthorization(content: string): boolean {
   return revocation || explicit || shortConfirm;
 }
 
+/**
+ * 用户既禁止改简历、又明确要草稿或提案（“只调整 summary 草稿，绝不能覆盖基础简历”）时，
+ * 禁止的是正式简历，不是提案本身。被否定掉的“不要草稿、也不要提案”不算数。
+ */
+function requestsResumeDraftOrProposal(content: string): boolean {
+  return content.split(/[，,。；;\n]/).some((clause) => /(?:草稿|提案)/.test(clause)
+    && !/(?:不要|不用|不需要|无需|别|不必|不做|不出|不看|不生成|不建).{0,8}(?:草稿|提案)/.test(clause)
+    && !/(?:草稿|提案).{0,6}(?:也不要|也不用|都不|均不|也请勿)/.test(clause));
+}
+
 export function deriveIntentConstraints(content: string): IntentConstraints {
   content = content.replace(/```[\s\S]*?```|“[^”]*”|「[^」]*」|『[^』]*』|"[^"\n]*"|`[^`]*`/g, "");
   const constraints: IntentConstraints = {
@@ -156,7 +166,7 @@ export function deriveIntentConstraints(content: string): IntentConstraints {
       || content.split(/[。；;\n，,]/).some((clause) => !detectNegatedWriteIntent(clause)
         && /(?:保存|生成|导出|下载).{0,12}(?:报告|文件|PDF)|(?:报告|文件|PDF).{0,12}(?:保存|生成|导出|下载)/i.test(clause));
     constraints.writePolicy = independentWrite ? "allowed" : hasResumeWriteIntent(content) || hasProfileWriteIntent(content)
-      || constraints.noResumeWrite && /(?:生成|创建|提供|给).{0,12}(?:简历)?(?:修改)?提案/.test(content)
+      || constraints.noResumeWrite && requestsResumeDraftOrProposal(content)
       ? "proposal_only"
       : "forbidden";
   }

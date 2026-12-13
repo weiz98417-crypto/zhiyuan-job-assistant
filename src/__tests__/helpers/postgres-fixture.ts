@@ -19,10 +19,10 @@ export async function createPostgresFixture(): Promise<PostgresFixture> {
   let created = false;
   const previous = { driver: process.env.DB_DRIVER, url: process.env.DATABASE_URL };
   const dropDatabase = async () => {
-    // pool.end() can resolve before PostgreSQL observes every socket closing.
-    // Do not force-terminate a closing client: that can emit an uncaught 57P01.
+    // pool.end() 可能先于 PostgreSQL 观察到所有 socket 关闭；扫描/浏览器夹具还会留下
+    // 后台连接。这里给足关闭时间，不做强制终止（强制终止会向客户端抛 57P01 未处理错误）。
     await vi.waitUntil(async () => Number((await admin.query("SELECT count(*) FROM pg_stat_activity WHERE datname=$1", [name])).rows[0].count) === 0,
-      { timeout: 5_000, interval: 20 });
+      { timeout: 15_000, interval: 50 });
     await admin.query(`DROP DATABASE "${name}"`);
   };
   try {

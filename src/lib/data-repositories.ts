@@ -1727,8 +1727,20 @@ function createPostgresJdRepository(): DataRepositories["jds"] {
     },
     async delete(id, userId) {
       return withPostgresClient(async (client) => {
-        await client.query("UPDATE scan_jobs SET jd_id = NULL, status = CASE WHEN status IN ('saved','evaluating') THEN 'viewed' ELSE status END WHERE jd_id = $1", [id]);
-        const result = userId ? await client.query("DELETE FROM jds WHERE id=$1 AND (user_id=$2 OR user_id IS NULL)", [id, userId]) : await client.query("DELETE FROM jds WHERE id=$1", [id]);
+        const unlink = "UPDATE scan_jobs SET jd_id = NULL, status = CASE WHEN status IN ('saved','evaluating') THEN 'viewed' ELSE status END";
+        if (!userId) {
+          await client.query(`${unlink} WHERE jd_id = $1`, [id]);
+          const result = await client.query("DELETE FROM jds WHERE id=$1", [id]);
+          return Number(result.rowCount || 0);
+        }
+        // 按用户删除时，先确认归属再动扫描记录：否则任何登录用户都能凭 JD 编号解开别人的关联。
+        const owned = await client.query("SELECT 1 FROM jds WHERE id=$1 AND (user_id=$2 OR user_id IS NULL)", [id, userId]);
+        if (!owned.rowCount) return 0;
+        // 别人的扫描记录还引用着这份（无主的共享）JD 时不删，避免留下悬空引用或改到别人的记录。
+        const referencedByOthers = await client.query("SELECT 1 FROM scan_jobs WHERE jd_id = $1 AND user_id <> $2 LIMIT 1", [id, userId]);
+        if (referencedByOthers.rowCount) return 0;
+        await client.query(`${unlink} WHERE jd_id = $1 AND user_id = $2`, [id, userId]);
+        const result = await client.query("DELETE FROM jds WHERE id=$1 AND (user_id=$2 OR user_id IS NULL)", [id, userId]);
         return Number(result.rowCount || 0);
       });
     },

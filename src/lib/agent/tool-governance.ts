@@ -1066,6 +1066,8 @@ export function evaluateToolGovernance(input: {
     constraints?.writePolicy === "proposal_only"
     && hasWriteEffect
     && input.toolName !== "create_resume_edit_proposal"
+    // 分节优化只产出一份待审提案（写入域 resume_proposal），不会动正式简历，属于“仅出提案”的范围。
+    && !(input.toolName === "optimize_resume_section" && governance?.writeDomain === "resume_proposal")
   ) {
     return {
       allowed: false,

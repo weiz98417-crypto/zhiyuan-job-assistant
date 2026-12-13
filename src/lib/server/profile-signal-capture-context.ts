@@ -5,6 +5,8 @@ import { readSessionRowsWithDurableMessages } from "@/lib/agent/runtime/session-
 export interface ProfileSignalCaptureContext {
   content: string;
   priorUserContent: string[];
+  /** 目标轮次之后发生的用户输入（撤回/重新授权按时间在目标轮次之后生效）。 */
+  laterUserContent?: string[];
 }
 
 export async function loadProfileSignalCaptureContext(userId: string, conversationId: number, runId: string, requestId: string): Promise<ProfileSignalCaptureContext | null> {
@@ -59,7 +61,7 @@ export async function loadProfileSignalCaptureContext(userId: string, conversati
     priorUserContent: [
       ...transcriptUserContent,
       ...inputs.slice(0, targetIndex).map((input) => readPayload(input.content_json)).filter((payload) => payload.persistInConversation).map((payload) => payload.content),
-      ...laterUserContent,
     ],
+    laterUserContent,
   };
 }

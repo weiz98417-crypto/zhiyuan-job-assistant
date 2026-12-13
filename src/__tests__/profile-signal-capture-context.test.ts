@@ -23,7 +23,8 @@ describe("admitted profile signal input identity", () => {
     const context = await loadProfileSignalCaptureContext("owner", 42, "run42", "request42");
     expect(boundaries.getSession).toHaveBeenCalledWith(42, "owner");
     expect(boundaries.query).toHaveBeenCalledWith(expect.stringContaining("input.status IN ('pending', 'consumed')"), ["owner", 42]);
-    expect(context).toEqual({ content: "我精通 React", priorUserContent: ["不要更新画像"] });
+    // 加载结果新增 laterUserContent（目标轮次之后的输入），这里只约束身份与顺序相关字段。
+    expect(context).toEqual({ content: "我精通 React", priorUserContent: ["不要更新画像"], laterUserContent: [] });
   });
 
   it.each([["another-run", "request42"], ["run42", "another-request"]])("rejects mismatched run/request %s %s", async (runId, requestId) => {
@@ -46,6 +47,7 @@ describe("admitted profile signal input identity", () => {
     expect(await loadProfileSignalCaptureContext("owner", 42, "run42", "request42")).toEqual({
       content: "我做过 RAG",
       priorUserContent: ["不要更新画像"],
+      laterUserContent: [],
     });
   });
 

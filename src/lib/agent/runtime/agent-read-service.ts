@@ -14,6 +14,21 @@ import { cvWriteToken } from "@/lib/resume/cv-snapshot";
 const ALLOWED_PROJECT_FILE_EXTENSIONS = new Set([".md", ".yml", ".yaml", ".json", ".txt"]);
 const MAX_PROJECT_FILE_CHARS = 2000;
 
+// read_file 的“按路径读项目文件”分支对任何登录用户开放。多用户部署时，下面这些位置要么是部署者的
+// 个人资料（简历、投递记录、故事册），要么是内部资料（文档、部署脚本、测试），都不是终端用户的数据源。
+// 内置助手只按名字读“我的简历 / 参考简历”，不经过这里，所以整份清单可以直接拒绝。
+const DENIED_PROJECT_PATH_PREFIXES: ReadonlySet<string> = new Set([
+  "config", "data", "deploy", "docs", "evals", "interview-prep", "jds", "openspec", "output", "promptfoo", "reports", "test", "tests",
+]);
+const DENIED_PROJECT_ROOT_FILES: ReadonlySet<string> = new Set(["cv.md", "article-digest.md", "portals.yml"]);
+
+function isDeniedProjectPath(normalizedPath: string): boolean {
+  const segments = normalizedPath.split(sep).join("/").split("/");
+  const [first] = segments;
+  if (segments.some((segment) => segment.length > 1 && segment.startsWith("."))) return true; // .env*、.git、.github …
+  return DENIED_PROJECT_PATH_PREFIXES.has(first) || DENIED_PROJECT_ROOT_FILES.has(normalizedPath.split(sep).join("/"));
+}
+
 export interface AgentReadServiceAdapter {
   listApplications(filters: ApplicationListFilters, userId: string): Promise<AppRow[]>;
   getCv?(userId: string): Promise<{ data_json: string; write_revision?: string } | undefined>;
@@ -342,6 +357,9 @@ export class AgentReadService {
     assertAgentSourceRead("project_file", "AgentReadService.readProjectFile");
     if (isAbsolute(relativePath) || normalizedPath.split(/[\\/]/).includes("..")) {
       throw new Error("不支持的文件路径");
+    }
+    if (isDeniedProjectPath(normalizedPath)) {
+      throw new Error("不支持读取该位置的文件");
     }
     const extension = extname(normalizedPath).toLowerCase();
     if (!ALLOWED_PROJECT_FILE_EXTENSIONS.has(extension)) {

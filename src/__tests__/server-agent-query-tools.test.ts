@@ -122,6 +122,8 @@ describe("server Agent query tools", () => {
   });
 
   it("loads a saved JD and its memory context without localhost HTTP", async () => {
+    // 6a04531 起工具会先列一次已存 JD（用于回执里的清单），fixture 必须提供列表。
+    listJds.mockResolvedValue([{ id: 5, company: "甲公司", role: "AI 产品经理", body: "负责 Agent 产品", reportId: 12 }]);
     getJd.mockResolvedValue({
       id: 5,
       company: "甲公司",

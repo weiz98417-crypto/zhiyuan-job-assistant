@@ -341,7 +341,9 @@ export function inferRequestedTaskFromText(content: string): AgentTaskType | nul
   ) return "job_search";
   if (/(评估|分析|看看|看下|录入|对比|比较|加入对比|谈薪|谈判|核实).{0,16}(offer|录用|薪资|合同|待遇)|\boffer\b/i.test(text)) return "offer_evaluation";
   if (resumeDiagnosisIntent) return "resume_diagnosis";
-  const negatedJd = /(?:不提供|不要|无需|没有|不用|不依赖).{0,8}\bjd\b/i.test(text);
+  // “不用匹配 JD / 不提供 JD”是在拒绝使用 JD。否定词必须和 JD 落在同一个分句里：
+  // 跨句匹配会命中“不要保存报告。JD：…”，把带着 JD 正文的评估请求降级成普通对话。
+  const negatedJd = text.split(/[，,。；;！？!?\n]/).some((clause) => /(?:不提供|不要|无需|没有|不用|不依赖).{0,8}\bjd\b/i.test(clause));
   if (!negatedJd && !referencesSavedJdForResumeOrMaterial && (/(评估|分析|看看|看下|打分|测评).{0,16}(JD|jd|职位|岗位|招聘|job description)|(JD|jd|职位描述|岗位描述).{0,12}(评估|分析|打分|怎么样)/i.test(text) || (/^\s*(?:帮我)?(?:看|分析|评)?.*?\bjd\b/i.test(text) && !/(?:简历|草稿|提案|开场白|求职信|打招呼|ATS)/i.test(text)))) return "jd_evaluation";
   if (/(模拟|练习|准备|继续).{0,10}(面试)|下一题|追问/.test(text)) return "interview_coaching";
   if (/(导出|下载).{0,16}(报告|PDF|文件|简历|履历|resume|cv)|(报告|PDF|文件|简历|履历|resume|cv).{0,16}(导出|下载)/i.test(text)) return "file_export";

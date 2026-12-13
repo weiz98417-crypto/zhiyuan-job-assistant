@@ -40,7 +40,7 @@ export async function POST(request: Request) {
       }
       const context = await loadProfileSignalCaptureContext(user.userId, conversationId, body.runId, body.requestId);
       if (!context) return NextResponse.json({ success: false, error: "未找到所属会话的已接收输入", count: 0 }, { status: 422 });
-      const policy = resolveProfileSignalCapturePolicy(context.content, context.priorUserContent);
+      const policy = resolveProfileSignalCapturePolicy(context.content, context.priorUserContent, context.laterUserContent || []);
       if (!policy.allowedWriteDomains.includes("profile_signal")) {
         return NextResponse.json({ success: false, error: "当前会话禁止自动保存画像信号", count: 0 }, { status: 422 });
       }

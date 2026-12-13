@@ -4,13 +4,21 @@ import fs from "fs";
 import path from "path";
 import { exportFile } from "@/lib/agent/tools/action/export-file";
 import { downloadReportPDF } from "@/lib/agent/tools/action/download-report-pdf";
+import { legacyExportScope } from "@/lib/server/legacy-export-store";
 import {
   createAgentTaskContract,
   evaluateTaskContractCompletion,
   inferCompletedCriteriaFromToolResult,
 } from "@/lib/agent/task-contract";
 
+// /api/export-file 现在要求登录，并按用户隔离到 output/<scope>/（回归见 export-file-route-security.test.ts）。
+const session = vi.hoisted(() => ({ userId: "file-export-verified-write-user" }));
+vi.mock("@/lib/auth", () => ({
+  getCurrentUser: async () => ({ userId: session.userId, role: "member", tokenVersion: 0 }),
+}));
+
 const cleanupFiles: string[] = [];
+const cleanupDirs: string[] = [];
 
 function hash(bytes: Buffer | Uint8Array): string {
   return createHash("sha256").update(bytes).digest("hex");
@@ -19,6 +27,9 @@ function hash(bytes: Buffer | Uint8Array): string {
 afterEach(() => {
   for (const file of cleanupFiles.splice(0)) {
     fs.rmSync(file, { force: true });
+  }
+  for (const dir of cleanupDirs.splice(0)) {
+    fs.rmSync(dir, { recursive: true, force: true });
   }
   vi.restoreAllMocks();
 });
@@ -43,9 +54,14 @@ describe("file export verified writes", () => {
       htmlSize: number;
       readBackVerified: boolean;
     };
-    const exportedPath = path.join(process.cwd(), "output", data.filename);
-    const htmlPath = path.join(process.cwd(), "output", `${filename}.html`);
+    const userDir = path.join(process.cwd(), "output", legacyExportScope(session.userId));
+    const exportedPath = path.join(userDir, data.filename);
+    const htmlPath = path.join(userDir, `${filename}.html`);
     cleanupFiles.push(exportedPath, htmlPath);
+    cleanupDirs.push(userDir);
+
+    // 同一用户的文件只落在自己的子目录里，不再直接写进共享的 output/。
+    expect(path.dirname(exportedPath)).not.toBe(path.join(process.cwd(), "output"));
 
     expect(response.status).toBe(200);
     expect(json.success).toBe(true);

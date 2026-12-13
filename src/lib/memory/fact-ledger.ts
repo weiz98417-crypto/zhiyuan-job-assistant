@@ -423,7 +423,9 @@ export async function recordFact(
     const prior = await client.query(
       `SELECT d.id, d.decision, d.result_fact_id, d.agent_id,
          (f.invalid_at IS NULL AND f.id IS NOT NULL AND f.partition=$3 AND f.subject=$4
-           AND f.predicate=$5 AND f.canonical_text=$6 AND f.object_json=$7::jsonb) AS same_fact
+           AND f.predicate=$5 AND f.canonical_text=$6 AND f.object_json=$7::jsonb) AS same_fact,
+         (f.id IS NOT NULL AND f.invalid_at IS NULL) AS fact_active,
+         (f.id IS NOT NULL AND f.invalid_at IS NOT NULL AND f.superseded_by IS NOT NULL) AS fact_superseded
        FROM memory_fact_decisions d
        LEFT JOIN memory_facts f ON f.id=d.result_fact_id AND f.user_id=d.user_id
        WHERE d.user_id=$1 AND d.source_episode_id=$2`,
@@ -439,8 +441,12 @@ export async function recordFact(
         await assertFactReadableForPrincipal(principal, candidate.partition, options.agentId!, options.client);
         return [{ factId: Number(receipt.result_fact_id), decision: receipt.decision as FactDecision, decisionId: Number(receipt.id) }];
       }
-      // 同一 episode 的事实已被撤回/失效：允许重新记录。否则“撤回后又保存”
-      // 会被判死（N-04 复跑发现）。
+      // 同一 episode 的原事实仍有效、或被后续来源取代时，不允许换内容重放：
+      // 前者是“带改动复用来源”，后者是“过期重放”。只有原事实被撤回且没有被新事实
+      // 取代（N-04：撤回后又保存）才允许重新记录。
+      if (receipt.fact_active || receipt.fact_superseded) {
+        throw new Error("Memory episode was reused with a different or inactive fact");
+      }
     }
     // Conflict resolution must see retained rows hidden by erasure governance.
     // Hiding them here would attempt ADD against the open-fact unique index.

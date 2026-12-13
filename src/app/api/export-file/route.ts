@@ -3,9 +3,23 @@ import { writeFileSync, mkdirSync, existsSync, readFileSync, statSync } from "fs
 import { resolve } from "path";
 import { createHash } from "crypto";
 import { markdownToSafeHtml, escapeHtmlText } from '@/lib/server-markdown';
+import { getCurrentUser } from "@/lib/auth";
+import { legacyExportDirectory, resolveLegacyExportPath } from "@/lib/server/legacy-export-store";
 
 function sha256(buffer: Buffer): string {
   return createHash("sha256").update(buffer).digest("hex");
+}
+
+function isAuthError(error: unknown): boolean {
+  return error instanceof Error && [
+    "Not authenticated",
+    "Invalid or expired token",
+    "Token has been revoked",
+  ].includes(error.message);
+}
+
+function unauthorized() {
+  return NextResponse.json({ success: false, error: "未登录或登录已失效" }, { status: 401 });
 }
 
 function verifyWrittenFile(filePath: string, expectedContent: string) {
@@ -24,6 +38,8 @@ function verifyWrittenFile(filePath: string, expectedContent: string) {
 // POST — save exported file to output/ directory and return download path
 export async function POST(request: Request) {
   try {
+    // 这条路径没有 Run 与归属上下文，只能按登录用户隔离：写入谁的空间、之后也只有谁能下载。
+    const user = await getCurrentUser();
     const { content, filename, format } = await request.json();
 
     if (!content || typeof content !== "string" || content.length === 0) {
@@ -35,20 +51,21 @@ export async function POST(request: Request) {
 
     const ext = format === "html" ? "html" : format === "txt" ? "txt" : "md";
     const safeBaseName = filename.replace(/[\\/:*?"<>|]/g, "-").replace(/\.\./g, "").trim();
-    if (!safeBaseName) {
+    if (!safeBaseName || safeBaseName.startsWith(".")) {
       return NextResponse.json({ success: false, error: "filename is invalid" }, { status: 400 });
     }
     const fullName = `${safeBaseName}.${ext}`;
     const outputDir = resolve(process.cwd(), "output");
-    if (!existsSync(outputDir)) mkdirSync(outputDir, { recursive: true });
+    const userDir = legacyExportDirectory(outputDir, user.userId);
+    mkdirSync(userDir, { recursive: true });
 
     // Save original format
-    const filePath = resolve(outputDir, fullName);
+    const filePath = resolve(userDir, fullName);
     writeFileSync(filePath, content, "utf-8");
 
     // Always generate a companion .html with proper markdown→HTML conversion
     const htmlName = `${safeBaseName}.html`;
-    const htmlPath = resolve(outputDir, htmlName);
+    const htmlPath = resolve(userDir, htmlName);
     const htmlBody = markdownToSafeHtml(content);
     const htmlDoc = `<!DOCTYPE html>
 <html lang="zh-CN">
@@ -103,6 +120,7 @@ ${htmlBody}
       },
     });
   } catch (err) {
+    if (isAuthError(err)) return unauthorized();
     return NextResponse.json({ success: false, error: String(err) }, { status: 500 });
   }
 }
@@ -110,15 +128,22 @@ ${htmlBody}
 // GET — serve the file for download
 export async function GET(request: Request) {
   try {
+    const user = await getCurrentUser();
     const url = new URL(request.url);
     const file = url.searchParams.get("file");
     if (!file) {
       return NextResponse.json({ success: false, error: "file param required" }, { status: 400 });
     }
 
-    // Sanitize: prevent path traversal
-    const safeName = file.replace(/\.\.\/|\\/g, "");
-    const filePath = resolve(process.cwd(), "output", safeName);
+    // 只接受纯文件名，并解析到当前用户自己的导出目录内；不再靠“替换 ../”来防目录穿越。
+    let filePath: string;
+    let safeName: string;
+    try {
+      filePath = resolveLegacyExportPath(resolve(process.cwd(), "output"), user.userId, file);
+      safeName = file;
+    } catch {
+      return NextResponse.json({ success: false, error: "文件名无效" }, { status: 400 });
+    }
 
     if (!existsSync(filePath)) {
       return NextResponse.json({ success: false, error: "file not found" }, { status: 404 });
@@ -143,6 +168,7 @@ export async function GET(request: Request) {
       },
     });
   } catch (err) {
+    if (isAuthError(err)) return unauthorized();
     return NextResponse.json({ success: false, error: String(err) }, { status: 500 });
   }
 }

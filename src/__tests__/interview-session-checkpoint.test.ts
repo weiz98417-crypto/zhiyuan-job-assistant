@@ -33,6 +33,22 @@ import { buildInterviewPlanSnapshot, createInterviewState, projectDurableIntervi
 import { agentLoopServer } from "@/lib/agent/loop/server-runner";
 import { createAgentTaskContract } from "@/lib/agent/task-contract";
 
+/**
+ * 4050988 (D10) made scoring a required stage: an unavailable scorer now pauses the session instead of
+ * advancing with a null score, so tests that need progression inject a scorer that returns a real rubric.
+ * Every evidence quote must appear verbatim in the submitted answer, or the missing_evidence_citation veto rejects it.
+ */
+function scoringRubric(quote: string) {
+  return async () => ({ text: JSON.stringify({
+    bands: { structure: 2, specificity: 2, highlight: 2, timing: 2 }, overallBand: 2,
+    evidence: { structure: quote, specificity: quote, highlight: quote, timing: quote },
+    states: { structure: "none", specificity: "none", highlight: "none", timing: "none" },
+    review: { effectiveEvidence: quote, mainGaps: "结构待补充", stateVerdict: "表达待加强", betterStructure: "先说明职责" },
+  }) });
+}
+/** What scoreSessionAnswer records for scoringRubric: band 2 on every dimension (five-point 3 × 2). */
+const SCORED = 6;
+
 describe("durable interview session checkpoints", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -201,7 +217,13 @@ describe("durable interview session checkpoints", () => {
   });
 
   it("binds each follow-up answer to its own prompt and scores every recorded answer together", async () => {
+    // 4050988 (D10): an unavailable scorer pauses instead of advancing, so the third answer now needs a real rubric to be recorded.
     const principal = { userId: "user-1" };
+    const rubricInputs: string[] = [];
+    setInterviewServiceOverridesForTests({ rubricCompletion: async (request) => {
+      rubricInputs.push(request.messages[0].content);
+      return scoringRubric("我负责周报自动化")();
+    } });
     const started = await handleInterviewSessionTurnForAgent(principal, { company: "甲公司", role: "AI 产品经理" });
     await handleInterviewSessionTurnForAgent(principal, { sessionId: started.sessionId, answer: "我负责周报自动化", requestKey: "a1" });
     await handleInterviewSessionTurnForAgent(principal, { sessionId: started.sessionId, answer: "我编写 SQL", requestKey: "a2" });
@@ -212,12 +234,57 @@ describe("durable interview session checkpoints", () => {
     expect(answer.followups.map((followup: { answer: string }) => followup.answer)).toEqual(["我编写 SQL", "从 5 小时降至 2 小时"]);
     expect(answer.answer).toContain("我编写 SQL");
     expect(answer.answer).toContain("从 5 小时降至 2 小时");
+    expect(answer.score).toBe(SCORED);
+    expect(rubricInputs).toHaveLength(1);
+    expect(rubricInputs[0]).toContain(["我负责周报自动化", "我编写 SQL", "从 5 小时降至 2 小时"].join("\n\n"));
     const projection = projectDurableInterviewEngineState(row.interview_state_json);
     expect(projection?.transcript.filter((turn) => turn.role === "user").map((turn) => turn.content)).toEqual([
       "我负责周报自动化", "我编写 SQL", "从 5 小时降至 2 小时",
     ]);
     expect(projection?.questionGraph.filter((question) => question.kind === "follow_up").every((question) => question.parentId === answer.questionId)).toBe(true);
     expect(projectDurableInterviewEngineState(row.interview_state_json)).toEqual(projection);
+  });
+
+  it.each([
+    { cause: "the scorer call rejects", rubricCompletion: async () => { throw new Error("scoring gateway unavailable"); } },
+    // 85d493f (G-02): invalid scorer output is an outage (unavailable), not "missing evidence" (unscored).
+    { cause: "the scorer returns unparseable output twice", rubricCompletion: async () => ({ text: "not a rubric" }) },
+  ])("pauses on the current question without advancing or recording a score when $cause, then 继续面试 resumes it", async ({ rubricCompletion }) => {
+    // 4050988 (D10): scoringStatus "unavailable" now pauses the session instead of advancing with a null score.
+    const principal = { userId: "user-1" };
+    const started = await handleInterviewSessionTurnForAgent(principal, { company: "甲公司", role: "AI 产品经理", requestKey: "scoring-start" });
+    const opened = structuredClone((await boundaries.sessions.get(42, principal.userId)).interview_state_json);
+    // Long enough (>= 50 chars) that the length-based follow-up fallback does not fire, so the turn goes straight to scoring.
+    const answer = "我负责SQL自动化，调研业务流程后编写脚本并推动上线，周报从5小时降到2小时，团队每周节省3小时。上线后我持续收集用户反馈，保留回滚方案并验证数据准确性。";
+    setInterviewServiceOverridesForTests({ rubricCompletion });
+
+    const paused = await handleInterviewSessionTurnForAgent(principal, { sessionId: started.sessionId, answer, requestKey: "scoring-outage" });
+    const pausedRow = await boundaries.sessions.get(42, principal.userId);
+    const pausedState = projectDurableInterviewEngineState(pausedRow.interview_state_json);
+    expect(paused).toMatchObject({ action: "paused", status: "paused", question: started.question, questionIndex: 0, readBackVerified: true });
+    expect(paused.message).toMatch(/^这一题的评分服务暂时不可用，本题没有计入成绩，也没有推进到下一题/);
+    expect(pausedRow.interview_state_json).toMatchObject({ status: "paused", currentQuestion: opened.currentQuestion, questions: opened.questions, answers: [] });
+    expect(pausedState?.status).toBe("paused");
+    expect(pausedState?.questionGraph).toHaveLength(1);
+    expect(pausedState?.questionGraph[0].answerTurnIds).toEqual([]);
+    expect(pausedState?.scoreArtifacts).toEqual([]);
+    expect(boundaries.recordWeaknessEvent).not.toHaveBeenCalled();
+
+    const resumed = await handleInterviewSessionTurnForAgent(principal, { sessionId: started.sessionId, answer: "继续面试", requestKey: "scoring-resume" });
+    expect(resumed).toMatchObject({ action: "resumed", status: "active", question: started.question, questionIndex: 0, readBackVerified: true });
+    expect((await boundaries.sessions.get(42, principal.userId)).interview_state_json).toMatchObject({
+      status: "active", currentQuestion: opened.currentQuestion, answers: [],
+    });
+
+    // Back on the same question, the re-submitted answer is scored first and only then advances.
+    setInterviewServiceOverridesForTests({ rubricCompletion: scoringRubric("我负责SQL自动化") });
+    const next = await handleInterviewSessionTurnForAgent(principal, { sessionId: started.sessionId, answer, requestKey: "scoring-retry" });
+    expect(next).toMatchObject({ action: "next", previousScore: SCORED, readBackVerified: true });
+    expect(next.question).not.toBe(started.question);
+    const scored = (await boundaries.sessions.get(42, principal.userId)).interview_state_json;
+    expect(scored.answers).toHaveLength(1);
+    expect(scored.answers[0]).toMatchObject({ question: started.question, primaryAnswer: answer, score: SCORED });
+    expect(projectDurableInterviewEngineState(scored)?.scoreArtifacts).toHaveLength(1);
   });
 
   it("rejects scoring citations copied from a follow-up prompt instead of a candidate answer", async () => {
@@ -274,7 +341,9 @@ describe("durable interview session checkpoints", () => {
   });
 
   it("finishes after eight main questions and two reverse questions with at most eight follow-ups", async () => {
+    // 4050988 (D10): every scored turn now needs a real rubric, otherwise the first one pauses the session instead of advancing.
     const principal = { userId: "user-1" };
+    setInterviewServiceOverridesForTests({ rubricCompletion: scoringRubric("我的职责是SQL校验") });
     const started = await handleInterviewSessionTurnForAgent(principal, { company: "甲公司", role: "AI 产品经理", requestKey: "budget-start" });
     let result: Awaited<ReturnType<typeof handleInterviewSessionTurnForAgent>> = started;
     for (let turn = 0; turn < 25 && result.action !== "done"; turn += 1) {
@@ -287,6 +356,7 @@ describe("durable interview session checkpoints", () => {
     expect(projection.questionGraph.filter((question) => question.kind === "reverse_question")).toHaveLength(2);
     expect(projection.questionGraph.filter((question) => question.kind === "follow_up")).toHaveLength(8);
     expect(state.answers.every((answer: { followups: unknown[] }) => answer.followups.length <= 2)).toBe(true);
+    expect(state.answers.every((answer: { score: number }) => answer.score === SCORED)).toBe(true);
     expect(state.answers).toHaveLength(10);
     expect(projection.recap?.questionFeedback).toHaveLength(18);
     const questionCount = state.questions.length;
@@ -520,7 +590,9 @@ describe("durable interview session checkpoints", () => {
   });
 
   it.each(["以后只问问题", "只问问题，不要解释", "请接下来只问一题，不要点评"])("keeps question-only formatting for %s across answers and reload without counting the instruction", async (instruction) => {
+    // 4050988 (D10): the answer turn now needs a real rubric to reach "next", otherwise the session pauses on the current question.
     const principal = { userId: "user-1" };
+    setInterviewServiceOverridesForTests({ rubricCompletion: scoringRubric("我负责SQL自动化") });
     await handleInterviewSessionTurnForAgent(principal, { company: "甲公司", role: "AI 产品经理", jdText: "JD-A", cvText: "CV-A" });
     const initial = structuredClone((await boundaries.sessions.get(42, principal.userId)).interview_state_json);
     await handleInterviewSessionTurnForAgent(principal, { sessionId: "42", answer: instruction, requestKey: "format-only" });
@@ -532,6 +604,7 @@ describe("durable interview session checkpoints", () => {
     expect(row.interview_state_json.sourceBinding).toEqual(initial.sourceBinding);
     expect(next.message).toBe(next.question);
     expect(next.previousFeedback).toBeTruthy();
+    expect(next.previousScore).toBe(SCORED);
     expect(row.interview_state_json.answers.map((answer: { answer: string }) => answer.answer)).not.toContain(instruction);
     const events = [];
     for await (const event of agentLoopServer({

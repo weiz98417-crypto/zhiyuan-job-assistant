@@ -3,11 +3,14 @@ import { chromium } from "playwright";
 import { createPostgresFixture } from "./postgres-fixture";
 
 const cleanup: Array<() => Promise<void>> = [];
+// 扫描夹具的后台连接关闭较慢，给清理钩子单独的更长上限（用例本身仍是默认 10s）。
 afterEach(async () => {
+  // 先等读取路径惰性触发的薪资管线收尾，再关池：否则它会在关池后仍占用一个连接。
+  try { await (await import("@/lib/scan-data")).awaitScanBackgroundWork(); } catch { /* 夹具清理不掩盖用例结果 */ }
   for (const close of cleanup.splice(0).reverse()) await close();
   vi.restoreAllMocks();
   vi.unstubAllEnvs();
-});
+}, 30_000);
 
 export async function createScanWorkerFixture(jobs: Array<Record<string, unknown>> = []) {
   vi.resetModules();

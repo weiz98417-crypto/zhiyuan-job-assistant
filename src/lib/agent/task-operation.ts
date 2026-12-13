@@ -67,7 +67,9 @@ export function resolveTaskOperation(
   const correction = /(?:改口|更正|纠正|说错|不是.{0,20}而是|改为|改成).{0,40}(?:仅本会话|仅会话|不保存|不要记|不写)|(?:仅本会话|仅会话).{0,40}(?:改为|改成|更正|纠正)/.test(text);
   const readOnly = constraints.writePolicy === "forbidden" || /只读|仅(?:分析|查看|查询|提取)|只(?:分析|查看|查询|提取)|read.only/i.test(text);
   if (arithmetic || explanation || correction) return { operation: "explain", phase: "respond", writeScope: [] };
-  if (taskType === "resume_edit" && resumeEditMode === "draft_only") return { operation: "draft", phase: "draft", writeScope: [] };
+  // 草稿模式只授权提案域：optimize_resume_section 写的是一份待审提案，不是正式简历；
+  // 写入范围留空会让它在治理层被判成“未授权的写入范围”，草稿反而出不来。
+  if (taskType === "resume_edit" && resumeEditMode === "draft_only") return { operation: "draft", phase: "draft", writeScope: ["resume_proposal"] };
   if (/先.{0,8}(?:准备|梳理)|准备一下|如何准备|prepare/i.test(text)) return { operation: "prepare", phase: "respond", writeScope: [] };
   if (readOnly) return { operation: "query", phase: "respond", writeScope: [] };
   if (taskType === "resume_edit" && resumeEditMode !== "apply") return { operation: "request", phase: "await_approval", writeScope: ["resume_proposal", "resume"] };

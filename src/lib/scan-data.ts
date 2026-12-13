@@ -178,10 +178,18 @@ export async function enqueueEvaluatedScanJobForUser(
   });
 }
 
+/** 后台薪资管线的最近一次任务；测试可 await 它，避免关池时仍有在途连接。 */
+let salaryPipelineTask: Promise<unknown> | null = null;
+
+export async function awaitScanBackgroundWork(): Promise<void> {
+  await salaryPipelineTask?.catch(() => undefined);
+  salaryPipelineTask = null;
+}
+
 export async function getScanStatusForUser(scanId: string, userId: string) {
 
   // Spec 28：读取路径惰性触发薪资抽取+聚合管线（模块级 1 小时节流；失败不影响状态返回）
-  void import("./server/salary-pipeline")
+  salaryPipelineTask = import("./server/salary-pipeline")
     .then(({ runSalaryPipeline }) => runSalaryPipeline())
     .catch(() => undefined);
 

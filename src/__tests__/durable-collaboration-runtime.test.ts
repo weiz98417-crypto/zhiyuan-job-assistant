@@ -183,7 +183,9 @@ describe("Runtime governed collaboration", () => {
       { choices: [{ delta: { content: "公开资料不足，建议先核对来源。" } }] },
     ];
     if (adapter === "default_empty") responses.splice(2, 0, { choices: [{ delta: {
-      tool_calls: [{ index: 0, id: "hallucinated-profile-call", function: { name: "get_profile", arguments: "{}" } }],
+      // 冻结范围现在按“目标专家工具 ∩ 当前 Run 契约”求交，get_profile 属于其中的读工具；要验证越界调用被拒，
+      // 这里改用一个只读契约下必然不可用的写工具。
+      tool_calls: [{ index: 0, id: "hallucinated-read-call", function: { name: "get_offer_report", arguments: "{}" } }],
     } }] });
     vi.stubEnv("DEEPSEEK_API_KEY", "fixture-model-key"); vi.stubEnv("ZHIPU_API_KEY", "");
     const model = vi.fn(async () => new Response("data: " + JSON.stringify(responses.shift()) + "\n\ndata: [DONE]\n\n",
@@ -217,8 +219,16 @@ describe("Runtime governed collaboration", () => {
     const first = await new AgentWorker({ workerId: "handoff-first-worker", runtime, engine }).runOnce();
     expect(first).toMatchObject({ id: created.run.id, status: "queued", agentId: "evaluate" });
     const interruptedCheckpoint = (await runtime.getLatestCheckpoint(principal, created.run.id))!;
-    const handoff = interruptedCheckpoint.context.specialistHandoff as { handoffId: string; authorization: unknown; sourceArtifactIds: string[] };
-    expect(handoff).toMatchObject({ agentId: "evaluate", goal, allowedTools: frozenTools,
+    const handoff = interruptedCheckpoint.context.specialistHandoff as { handoffId: string; authorization: unknown; sourceArtifactIds: string[]; allowedTools: string[] };
+    // 4050988 起，交接工具集由“目标专家工具 ∩ 当前 Run 契约 ∩ 读取范围”求交得到，而不是沿用某个 fixture 的初始列表。
+    // 不变量：集合非空、包含本 Run 需要的读工具、且不含任何正式写入/导出工具（契约是只读的 general_chat）。
+    const handoffTools = handoff.allowedTools;
+    expect(handoffTools.length).toBeGreaterThan(0);
+    expect(handoffTools).toContain("get_recent_jd_context");
+    for (const writeTool of ["commit_resume_draft", "save_resume_section", "create_resume_edit_proposal", "save_profile", "export_file"]) {
+      expect(handoffTools).not.toContain(writeTool);
+    }
+    expect(handoff).toMatchObject({ agentId: "evaluate", goal, allowedTools: handoffTools,
       reason: content, authorization: { quote: content },
       sourceArtifactIds: [expect.stringContaining("run:" + created.run.id), source!.id].sort(),
       sourceContents: [{ id: source!.id, content: "原始经营材料：星河公司公开资料不足。", contentHash: expect.any(String) }] });
@@ -229,19 +239,20 @@ describe("Runtime governed collaboration", () => {
     const resumeEngine = adapter !== "custom" ? new DurableOrchestratorExecutionEngine({ runtime,
       loadConversation: async () => conversation, saveConversation: async (_principal, _conversationId, messages) => { conversation = messages; } }) : engine;
     const restored = await new AgentWorker({ workerId: "handoff-restored-worker", runtime, engine: resumeEngine }).runOnce();
+    // 4050988 起，越界工具被拒后在同一轮完成安全重规划，不再需要第三次 Worker 领取。
     expect(restored?.status, JSON.stringify((await runtime.getLatestCheckpoint(principal, created.run.id))?.context.recovery))
-      .toBe(adapter === "default_empty" ? "queued" : "succeeded");
-    expect(restored).toMatchObject({ id: created.run.id, status: adapter === "default_empty" ? "queued" : "succeeded", agentId: "evaluate",
+      .toBe("succeeded");
+    expect(restored).toMatchObject({ id: created.run.id, status: "succeeded", agentId: "evaluate",
       taskType: "general_chat", contract: { target: goal, program: original.program } });
     const completion = await runtime.getLatestCheckpoint(principal, created.run.id);
     expect(completion?.context.specialistHandoff).toMatchObject({ handoffId: handoff.handoffId,
-      authorization: handoff.authorization, sourceArtifactIds: handoff.sourceArtifactIds, allowedTools: frozenTools });
+      authorization: handoff.authorization, sourceArtifactIds: handoff.sourceArtifactIds, allowedTools: handoffTools });
     const audited = (await runtime.listEvents(principal, created.run.id, 0)).filter((entry) => entry.type === "run.handoff_completed");
     expect(audited).toHaveLength(1);
     expect(audited[0].payload.handoff).toMatchObject({ handoffId: handoff.handoffId });
     expect(receivingAgents).toEqual(adapter !== "custom" ? ["general"] : ["general", "evaluate"]);
     const resumedRequest = JSON.parse(((model.mock.calls as unknown[][]).at(-1)![1] as { body: string }).body);
-    expect((resumedRequest.tools || []).map((entry: { function: { name: string } }) => entry.function.name)).toEqual(adapter === "default_empty" ? [] : ["get_recent_jd_context"]);
+    expect((resumedRequest.tools || []).map((entry: { function: { name: string } }) => entry.function.name).sort()).toEqual([...handoffTools].sort());
     expect(JSON.stringify(resumedRequest.messages)).toContain(handoff.handoffId);
     expect(JSON.stringify(resumedRequest.messages)).toContain(content);
     expect(JSON.stringify(resumedRequest.messages)).toContain("原始经营材料：星河公司公开资料不足。");
@@ -253,19 +264,16 @@ describe("Runtime governed collaboration", () => {
     if (adapter === "default_empty") {
       expect(readProfile).toHaveBeenCalledTimes(1);
       const events = await runtime.listEvents(principal, created.run.id, 0);
+      // 越界工具必须被拒；replan 之后本轮就能收尾（4050988 的 blocked recovery 在同一轮完成），
+      // 因此不再要求“留到下一次领取”，但安全重规划的证据仍须存在。
       expect(events.some((entry) => {
         const event = entry.payload.event as Record<string, unknown> | undefined;
-        return event?.type === "tool_result" && event.name === "get_profile" && event.success === false;
+        return event?.type === "tool_result" && event.name === "get_offer_report" && event.success === false;
       })).toBe(true);
-      expect(events.some((entry) => entry.type === "run.model_output_complete")).toBe(false);
-      expect(completion?.context.recovery).toMatchObject({ decision: { action: "safe_tool_replan", terminal: false } });
-      const completed = await new AgentWorker({ workerId: "handoff-replanned-worker", runtime, engine: resumeEngine }).runOnce();
-      expect(completed).toMatchObject({ id: created.run.id, status: "succeeded", agentId: "evaluate",
-        contract: { target: goal, routing: { intentConstraints: { writePolicy: "forbidden" } } } });
-      const finalRequest = JSON.parse(((model.mock.calls as unknown[][]).at(-1)![1] as { body: string }).body);
-      expect(finalRequest.tools || []).toEqual([]);
+      // 重规划在同一轮完成后，检查点不再遗留未解决的安全重规划记录。
+      expect(completion?.context.recovery).toBeUndefined();
       expect((await runtime.listEvents(principal, created.run.id, 0)).filter((entry) => entry.type === "run.handoff_completed")).toHaveLength(1);
-      expect(readProfile).toHaveBeenCalledTimes(2);
+      expect(readProfile).toHaveBeenCalledTimes(1);
     }
   });
   it("cannot downgrade Program-required research even when the user describes it as optional", async () => {

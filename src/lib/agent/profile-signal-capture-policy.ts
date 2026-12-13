@@ -72,29 +72,41 @@ function explicitlyReauthorizesProfileCapture(text: string): boolean {
   ) && !NON_PERSONAL_WRITE_TARGET.test(clause));
 }
 
-export function resolveProfileSignalCapturePolicy(content: string, priorUserContent: readonly string[] = []): ProfileCapturePolicy {
+export function resolveProfileSignalCapturePolicy(
+  content: string,
+  priorUserContent: readonly string[] = [],
+  laterUserContent: readonly string[] = [],
+): ProfileCapturePolicy {
   let blocked = false;
   const priorHasProfileIntent = priorUserContent.some((text) => (
     hasProfileWriteIntent(withoutQuoted(text)) || EXPLICIT_PROFILE_WRITE_REQUEST.test(withoutQuoted(text))
   ));
+  const blocksCapture = (text: string): boolean => {
+    const unquoted = withoutQuoted(text);
+    const constraints = deriveIntentConstraints(unquoted);
+    // A field-scoped ban ("current salary must not be written to the profile") only
+    // withholds that field; it must not freeze the whole profile for the session.
+    const fieldScoped = Boolean(constraints.profileFieldWriteBans?.length);
+    return !fieldScoped && (constraints.noProfileWrite || constraints.writePolicy === "forbidden" && !constraints.noResumeWrite && !constraints.noReferenceResumeWrite
+      || NO_PERSONAL_WRITE.test(unquoted) || hasGenericSaveProhibition(unquoted)
+      || hasEnglishPersonalWriteProhibition(unquoted) || hasSessionOnlyIntent(unquoted) || FICTIONAL.test(text));
+  };
+  // 先按时间折叠到目标轮次：更早的禁令/授权在这里生效。
   for (const text of [...priorUserContent, content]) {
     const unquoted = withoutQuoted(text);
     const reauthorized = explicitlyReauthorizesProfileCapture(unquoted)
       || (priorHasProfileIntent && isShortProfileConfirmation(unquoted));
     if (!FICTIONAL.test(text) && !THIRD_PARTY.test(text) && reauthorized) blocked = false;
-    const constraints = deriveIntentConstraints(unquoted);
-    // A field-scoped ban ("current salary must not be written to the profile") only
-    // withholds that field; it must not freeze the whole profile for the session.
-    const fieldScoped = Boolean(constraints.profileFieldWriteBans?.length);
-    if (!fieldScoped && (constraints.noProfileWrite || constraints.writePolicy === "forbidden" && !constraints.noResumeWrite && !constraints.noReferenceResumeWrite
-      || NO_PERSONAL_WRITE.test(unquoted) || hasGenericSaveProhibition(unquoted)
-      || hasEnglishPersonalWriteProhibition(unquoted) || hasSessionOnlyIntent(unquoted) || FICTIONAL.test(text))) blocked = true;
+    if (blocksCapture(text)) blocked = true;
   }
+  // 后续轮次只能收紧、不能放宽：后来的授权不能追溯解锁更早输入里的信号，
+  // 但后来的撤回必须拦住对更早授权产物的延迟写入。
+  if (laterUserContent.some(blocksCapture)) blocked = true;
   const fictional = FICTIONAL.test(content);
   const thirdParty = THIRD_PARTY.test(content);
   const operation = OPERATION.test(content);
   const allowed = !blocked && !thirdParty && !operation;
-  const fieldWriteBans = Array.from(new Set([...priorUserContent, content].flatMap((text) => detectProfileFieldWriteBans(withoutQuoted(text)))));
+  const fieldWriteBans = Array.from(new Set([...priorUserContent, content, ...laterUserContent].flatMap((text) => detectProfileFieldWriteBans(withoutQuoted(text)))));
   // 撤回是删除已保存的个人事实，不是新增采集；即使本轮“只用于本次会话”，
   // 用户明确要求的撤回仍必须可执行。短确认（“撤回 B”）需要回看上一轮原话。
   const retractionRequested = !fictional && !thirdParty && (
@@ -112,8 +124,8 @@ export function resolveProfileSignalCapturePolicy(content: string, priorUserCont
   };
 }
 
-export function permitsProfileSignalCapture(content: string, priorUserContent: readonly string[] = []): boolean {
-  return resolveProfileSignalCapturePolicy(content, priorUserContent).allowedWriteDomains.includes("profile_signal");
+export function permitsProfileSignalCapture(content: string, priorUserContent: readonly string[] = [], laterUserContent: readonly string[] = []): boolean {
+  return resolveProfileSignalCapturePolicy(content, priorUserContent, laterUserContent).allowedWriteDomains.includes("profile_signal");
 }
 
 export function permitsProfileFactRetraction(content: string, priorUserContent: readonly string[] = []): boolean {

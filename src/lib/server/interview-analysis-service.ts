@@ -858,7 +858,8 @@ export async function handleInterviewSessionTurnForAgent(
       question: session.currentFollowups.at(-1) || session.currentQuestion?.text,
       questionIndex: session.questionIndex, sourceBinding: session.sourceBinding,
       readBackVerified: true,
-      message: "这一题的评分服务暂时不可用，本题没有计入成绩，也没有推进到下一题。请稍后重新提交这次回答，或发送“继续面试”回到当前题。",
+      // 暂停状态下直接重发回答会被“请先继续面试”拦下，所以提示必须与实际行为一致：先恢复，再重交。
+      message: "这一题的评分服务暂时不可用，本题没有计入成绩，也没有推进到下一题。请稍后发送“继续面试”回到当前题，然后重新提交这次回答。",
     };
     await persistInterviewCheckpoint(principal, sessionId, session, agentState, turnFingerprint, result);
     return result;

@@ -95,10 +95,20 @@ export function contextToolAllowed(scope: ContextReadScope | undefined, tool: st
     : sources.every((source) => contextSourceAllowed(scope, source));
 }
 
+/** 按 id 读取既有简历正文的写入/审批类工具（不含 create_resume_draft）。 */
+const RESUME_CONTENT_TOOLS = new Set([
+  "apply_resume_edit_proposal", "discard_resume_edit_proposal", "commit_resume_draft",
+  "save_resume_section", "optimize_resume_section",
+]);
+
 const PUBLIC_TOOLS = ["web_search", "fetch_jd_content", "get_weather", "search_place", "parse_resume", "decode_black_market_terms", "search_jobs"];
 export function contextToolSources(tool: string, params: Record<string, unknown> = {}): PrivateContextSource[] {
   if (tool === "get_profile") return ["profile", "cv", "reference_resume", "memory"];
   if (PUBLIC_TOOLS.includes(tool)) return [];
+  // 这些工具按 id 读取既有简历/提案/草稿正文后再冻结或写入；没有显式映射时
+  // contextToolAllowed 会把“无私有来源”当成可放行，在“不要读取私人资料”下仍然读简历。
+  // 注意不要包含 create_resume_draft：它只写新草稿、不读既有正文（F-27 的不变量）。
+  if (RESUME_CONTENT_TOOLS.has(tool)) return ["cv"];
   if (tool === "read_file") {
     const path = String(params.path || params.file || "");
     return [/参考|reference/i.test(path) ? "reference_resume" : /简历|resume|\bcv\b/i.test(path) ? "cv" : "project_file"];
