@@ -22,7 +22,7 @@ export async function createPostgresFixture(): Promise<PostgresFixture> {
     // pool.end() 可能先于 PostgreSQL 观察到所有 socket 关闭；扫描/浏览器夹具还会留下
     // 后台连接。这里给足关闭时间，不做强制终止（强制终止会向客户端抛 57P01 未处理错误）。
     await vi.waitUntil(async () => Number((await admin.query("SELECT count(*) FROM pg_stat_activity WHERE datname=$1", [name])).rows[0].count) === 0,
-      { timeout: 15_000, interval: 50 });
+      { timeout: 5_000, interval: 50 });
     await admin.query(`DROP DATABASE "${name}"`);
   };
   try {
@@ -48,6 +48,8 @@ export async function createPostgresFixture(): Promise<PostgresFixture> {
         if (closed) return;
         closed = true;
         try {
+          // 读取路径会惰性触发后台薪资管线；先等它收尾，否则关池/删库会一直等连接。
+          try { const scan = await import("@/lib/scan-data"); await scan.awaitScanBackgroundWork(); } catch { /* optional module */ }
           await capture.closeProfileCaptureScopePool();
           await application.closePostgresPool();
           await database!.end();
