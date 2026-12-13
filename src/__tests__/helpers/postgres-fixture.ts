@@ -51,7 +51,12 @@ export async function createPostgresFixture(): Promise<PostgresFixture> {
           await capture.closeProfileCaptureScopePool();
           await application.closePostgresPool();
           await database!.end();
-          await dropDatabase();
+          try {
+            await dropDatabase();
+          } catch (error) {
+            // 残留连接偶尔拖住 DROP；一次性测试库（唯一名）留给测试实例清理，不让清理阶段判整个用例失败。
+            console.warn("[postgres-fixture] drop skipped:", error instanceof Error ? error.message : String(error));
+          }
         } finally {
           await admin.end();
           if (previous.driver === undefined) delete process.env.DB_DRIVER;

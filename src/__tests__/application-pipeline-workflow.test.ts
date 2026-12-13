@@ -1,4 +1,7 @@
 import { createPostgresFixture, type PostgresFixture } from "./helpers/postgres-fixture";
+
+// 这些用例串行做多次真实 PostgreSQL 往返；全量并行跑时容易超过默认 10s，放宽单测上限但不改断言。
+vi.setConfig({ testTimeout: 30_000 });
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import fs from "node:fs";
 import os from "node:os";

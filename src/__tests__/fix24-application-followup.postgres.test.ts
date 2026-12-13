@@ -164,7 +164,8 @@ describe("FIX-24 selected application through real PostgreSQL Worker and model r
     const release = new Promise<void>((resolve) => { finishResearch = resolve; });
     const parentExecution = new AgentWorker({ workerId: "fix24-sse-parent", runtime,
       engine: new DurableOrchestratorExecutionEngine({ runtime }) }).runOnce();
-    await vi.waitUntil(async () => (await fixture.database.query("SELECT 1 FROM agent_runs WHERE parent_run_id=$1", [run.id])).rowCount === 1);
+    await vi.waitUntil(async () => (await fixture.database.query("SELECT 1 FROM agent_runs WHERE parent_run_id=$1", [run.id])).rowCount === 1,
+      { timeout: 10_000, interval: 25 });
     const [child] = (await runtime.listRuns(principal)).filter((item) => item.parentRunId === run.id);
     const contract = child.contract as ResearchDelegationContract;
     const findings = { schema: "research-findings/v1", findings: "FIX24 结构化结论：没有可核验的经营公告。", keyPoints: ["不把未知当成安全。"],

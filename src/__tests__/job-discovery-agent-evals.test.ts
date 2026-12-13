@@ -1,4 +1,9 @@
 import { createPostgresFixture, type PostgresFixture } from "./helpers/postgres-fixture";
+
+// 这些用例串行做多次真实 PostgreSQL 往返；全量并行跑时容易超过默认 10s，放宽单测上限但不改断言。
+vi.setConfig({ testTimeout: 30_000 });
+// B2 断言创建后的 scan_queue 仍是 pending；关闭真实后台扫描进程，避免它把状态改成 running。
+process.env.ZHIYUAN_DISABLE_SCAN_WORKER = "1";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import fs from "node:fs";
 import os from "node:os";

@@ -58,6 +58,9 @@ export async function startJobDiscoveryRunForUser(userId: string, input: JobDisc
 }
 
 function kickScanWorker() {
+  // 测试会直接检查创建后的 scan_queue 状态；后台扫描进程会把它从 pending 改成 running，
+  // 造成与被测逻辑无关的竞态。测试显式关闭这个后台进程。
+  if (process.env.ZHIYUAN_DISABLE_SCAN_WORKER === "1") return;
   const child = spawn(
     process.execPath,
     [path.join(process.cwd(), "scripts", "scan-worker.mjs"), "--once"],
