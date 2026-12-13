@@ -155,6 +155,8 @@ export function detectExplicitWriteCommand(text: string): ExplicitWriteCommand |
   }
 
   if (hasProfileWriteIntent(source)) {
+    // 定位/自我定位/求职方向必须走“预览 → 批准保存”，不能在这里被冻结成一次没有 draftHash 的 save_profile。
+    if (/(?:自我定位|职业定位|重新定位|定位预览|求职方向|方向探索)/.test(source)) return null;
     // 底线类陈述仍可由确定性工具保存；其余画像事实由模型用 save_profile_facts 逐条引用原话记录，
     // 这里只决定任务类型，不冻结具体工具（否则技能/经历会被硬绑到只解析底线的工具上）。
     const conditions = extractJobDiscoveryConditions(source);

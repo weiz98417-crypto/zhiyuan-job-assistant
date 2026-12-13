@@ -310,6 +310,11 @@ export function inferRequestedTaskFromText(content: string): AgentTaskType | nul
   if (buildResumeEditProposalActionPlan([{ role: "user", content: text }])) {
     return "resume_edit";
   }
+  // 定位类请求必须走定位引导（预览 → 批准保存），不能被“保存画像”抢先判成 profile_update。
+  if (/(?:自我定位|职业定位|重新定位|定位预览)/.test(text)
+    || /(?:求职方向|目标方向).{0,12}(?:保存|写入|画像)|(?:保存|写入|画像).{0,12}(?:求职方向|目标方向)/.test(text)) {
+    return "career_positioning_guidance";
+  }
   const referencesSavedJdForResumeOrMaterial = /(?:JD\s*#\d+|报告\s*#\d+|机会\s*[AB])/i.test(text)
     && /(?:简历|履历|\bcv\b|\bresume\b|草稿|提案|ATS|关键词覆盖|保守表达|改写建议|补.*材料|开场白|求职信|打招呼|提交检查单)/i.test(text)
     && !/(?:重新|再|跑一次|做一次|帮我)?(?:完整)?评估.{0,10}(?:JD|岗位|职位)/i.test(text);

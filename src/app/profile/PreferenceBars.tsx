@@ -3,7 +3,8 @@
 import type { ProfilePreferences } from "@/types";
 
 interface PreferenceBarsProps {
-  preferences: ProfilePreferences;
+  // 服务端可能只保存了部分偏好字段；缺失分组按空数据处理。
+  preferences: Partial<ProfilePreferences>;
 }
 
 function BarRow({ label, value }: { label: string; value: number }) {
@@ -26,7 +27,10 @@ function BarRow({ label, value }: { label: string; value: number }) {
 }
 
 export default function PreferenceBars({ preferences }: PreferenceBarsProps) {
-  const { companySize, industry, workStyle } = preferences;
+  // 画像只保存了部分偏好（例如只写了底线条件）时，缺失的分组按“无数据”处理，不能让整页崩溃。
+  const companySize = preferences.companySize ?? { startup: 0, sme: 0, large: 0 };
+  const industry = preferences.industry ?? {};
+  const workStyle = preferences.workStyle ?? {};
 
   const sizeEntries = [
     { label: "大厂", value: companySize.large },

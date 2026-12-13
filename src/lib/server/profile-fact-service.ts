@@ -16,6 +16,7 @@ import {
 import { recordEpisode, recordFact, upsertProfileBlock } from "@/lib/memory/fact-ledger";
 import { normalizeDealBreaker, sanitizeDealBreakers, sanitizeProfileSkills } from "@/lib/profile-skill-quality";
 import { resolveProfileSignalCapturePolicy } from "@/lib/agent/profile-signal-capture-policy";
+import { listActiveMemoryFacts } from "@/lib/memory/admission";
 import type { ProfileSkill } from "@/types";
 
 export type ProfileFactScope = "session" | "profile";
@@ -469,6 +470,27 @@ export async function materializeProfile(
   return { readBackVerified: true, skills: readSkills, changes };
 }
 
+/**
+ * 提取文本里的薪资数额并统一成“千/月”。同一笔钱可能写成 14K、14 千、14000，
+ * 事实门必须把它们视为同一个数，否则用户存了“14000”就引用不了“14K”。
+ */
+export function salaryNumbersInK(text: string): number[] {
+  const values: number[] = [];
+  for (const match of text.matchAll(/(\d{1,6}(?:\.\d+)?)\s*([kK千万])?/g)) {
+    const raw = Number(match[1]);
+    if (!Number.isFinite(raw)) continue;
+    const unit = match[2];
+    if (unit === "万") values.push(Math.round(raw * 10));
+    else if (unit === "k" || unit === "K" || unit === "千") values.push(Math.round(raw));
+    else if (raw >= 2000 && raw <= 200000) {
+      // 无单位的数字只在像金额时才换算；“2026 年 / 30 天 / 3 个月”不是薪资。
+      const rest = text.slice((match.index || 0) + match[0].length);
+      if (!/^\s*(?:年|月|日|岁|届|天|小时|分钟|秒|个|条|次|位|名)/.test(rest)) values.push(Math.round(raw / 1000));
+    }
+  }
+  return values;
+}
+
 export async function savePositioningPreview(
   principal: Principal,
   input: { conversationId: number; direction: PositioningDirectionInput },
@@ -477,6 +499,34 @@ export async function savePositioningPreview(
   if (!turns.length) throw new ProfileFactError("当前会话还没有可引用的用户原话");
   const draft = await readPositioningDraft(principal, input.conversationId);
   const active = activeDraftFacts(draft?.facts || []);
+  // 定位草稿按会话保存，但事实账本是账号级的：换一个对话再请求定位时，草稿可能为空，
+  // 而用户已经保存过足够的事实。这里回退到账本里仍然有效的事实，避免让用户重复录入。
+  const synthesizedFromMemory: ProfileFactRecord[] = [];
+  if (active.length < 3) {
+    const memoryFacts = await listActiveMemoryFacts(principal.userId, "user").catch(() => []);
+    const knownQuotes = new Set(active.map((fact) => normalizeQuote(fact.sourceQuote)));
+    for (const fact of memoryFacts) {
+      const quote = normalizeQuote(fact.canonicalText);
+      if (!quote || knownQuotes.has(quote)) continue;
+      knownQuotes.add(quote);
+      synthesizedFromMemory.push({
+        id: `memory-${fact.id}`,
+        kind: fact.predicate.startsWith("skill:") ? "skill"
+          : fact.predicate.startsWith("constraint:") ? "constraint"
+            : fact.predicate.startsWith("experience") ? "experience"
+              : fact.predicate.startsWith("education") ? "education"
+                : fact.predicate.startsWith("interest") ? "interest" : "note",
+        key: `memory:${fact.id}`,
+        statement: fact.canonicalText,
+        sourceQuote: fact.canonicalText,
+        sourceTurnId: fact.sourceId || "memory",
+        detail: { source: "memory_ledger", predicate: fact.predicate, subject: fact.subject },
+        status: "active",
+        recordedAt: fact.validAt,
+      });
+      active.push(synthesizedFromMemory[synthesizedFromMemory.length - 1]);
+    }
+  }
   if (active.length < 3) throw new ProfileFactError("定位至少需要 3 条已记录的用户事实，请先补充并记录事实");
   const resolveRefs = (refs: Array<{ key?: string; sourceQuote: string } | string> | undefined) => {
     const resolved: ProfileFactRecord[] = [];
@@ -523,7 +573,7 @@ export async function savePositioningPreview(
   // 确定性事实门：定位文本里的薪资数字必须能在用户原话/已记录事实中找到，不能编市场行情。
   const claimText = [summary, ...targetRoles.map((role) => `${role.role} ${role.level}`), ...alternatives.map((role) => `${role.role} ${role.reason}`),
     ...excluded.map((role) => `${role.role} ${role.reason}`), ...(input.direction.unknowns || []), ...(input.direction.nextActions || [])].join(" ");
-  const salaryNumbers = (text: string) => [...text.matchAll(/(\d{1,4}(?:\.\d+)?)\s*[kK千万]/g)].map((match) => Math.round(Number(match[1])));
+  const salaryNumbers = salaryNumbersInK;
   const factNumbers = new Set(active.flatMap((fact) => salaryNumbers(`${fact.sourceQuote} ${JSON.stringify(fact.detail)}`)));
   const unsupported = salaryNumbers(claimText).filter((value) => !factNumbers.has(value));
   if (unsupported.length) {
@@ -546,7 +596,7 @@ export async function savePositioningPreview(
   await updateDraft(principal, input.conversationId, (current) => ({
     version: 1,
     sceneStartTurnId: current?.sceneStartTurnId || sceneStartTurnId,
-    facts: current?.facts || [],
+    facts: [...(current?.facts || []), ...synthesizedFromMemory],
     preview,
     committedHash: current?.committedHash,
     updatedAt: new Date().toISOString(),

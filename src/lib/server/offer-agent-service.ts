@@ -244,7 +244,7 @@ export async function compareOffersForAgent(
   principal: ExecutionPrincipal,
   input: OfferComparisonInput,
   options: {
-    repositories?: Pick<DataRepositories, "offers"> & Partial<Pick<DataRepositories, "profiles">>;
+    repositories?: Pick<DataRepositories, "offers"> & Partial<Pick<DataRepositories, "profiles" | "offerReports">>;
     mutateApplicationEntity?: typeof mutateApplicationEntity;
   } = {},
 ): Promise<{
@@ -259,8 +259,18 @@ export async function compareOffersForAgent(
     ? input.offerIds.map((value) => numberValue(value)).filter((value) => value > 0)
     : [];
   const snapshots: OfferSnapshot[] = [];
+  const offerReports = repositories.offerReports
+    ?? (getDataRepositories().offerReports as DataRepositories["offerReports"]);
   for (const offerId of offerIds) {
-    const row = await repositories.offers.get(offerId, principal.userId);
+    let row = await repositories.offers.get(offerId, principal.userId);
+    // 模型常把 Offer 报告号当成 Offer ID 传入；报告号能唯一反查到 Offer 时按别名解析。
+    if (!row) {
+      const report = await offerReports.get(offerId, principal.userId).catch(() => undefined);
+      const reportOfferId = Number((report as { offer_id?: unknown } | undefined)?.offer_id);
+      if (Number.isSafeInteger(reportOfferId) && reportOfferId > 0) {
+        row = await repositories.offers.get(reportOfferId, principal.userId);
+      }
+    }
     if (row) snapshots.push(rowToSnapshot(row));
   }
   if (snapshots.length === 0 && Array.isArray(input.offers)) {

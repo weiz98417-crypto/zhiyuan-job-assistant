@@ -142,7 +142,11 @@ export async function assertAgentWriteAllowed(domain: TaskWriteDomain, target: D
   await validateExecution(execution);
   const draftCreation = (toolName === "create_resume_draft" || toolName === "optimize_resume_section")
     && domain === "resume_proposal";
-  if (!draftCreation && (constraints?.approvalAllWrites || constraints?.approvalWriteDomains?.includes(domain))) {
+  // 会话/草稿状态（定位草稿、面试 checkpoint 等）是 Run 的内部持久状态，不是用户数据写入；
+  // “所有写入需审批”只约束用户数据，否则 preview_positioning 这类只写草稿的步骤会被审批门拦住。
+  const internalStateWrite = target === "session";
+  if (!draftCreation && !internalStateWrite
+    && (constraints?.approvalAllWrites || constraints?.approvalWriteDomains?.includes(domain))) {
     if (!context.writeAuthorization) throw new AgentWriteAuthorizationError("派生写入缺少审批凭证");
   }
 }

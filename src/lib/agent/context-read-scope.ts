@@ -97,7 +97,7 @@ export function contextToolAllowed(scope: ContextReadScope | undefined, tool: st
 
 /** 按 id 读取既有简历正文的写入/审批类工具（不含 create_resume_draft）。 */
 const RESUME_CONTENT_TOOLS = new Set([
-  "apply_resume_edit_proposal", "discard_resume_edit_proposal", "commit_resume_draft",
+  "apply_resume_edit_proposal", "discard_resume_edit_proposal",
   "save_resume_section", "optimize_resume_section",
 ]);
 
