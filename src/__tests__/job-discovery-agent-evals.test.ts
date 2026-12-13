@@ -73,9 +73,10 @@ describe("job discovery agent evals - baseline", () => {
 
   it("B2 confirmation creates real scan_queue and returns read-back scanId", async () => {
     const { db } = await loadDbHarness();
-    const { startJobDiscoveryRunForUser } = await import("@/lib/job-discovery-run");
+    const { createJobDiscoveryRunForUser, startJobDiscoveryRunForUser } = await import("@/lib/job-discovery-run");
 
-    const result = await startJobDiscoveryRunForUser(TEST_USER_ID, { titleKeywords: ["AI 产品经理"], maxResults: 5 });
+    // 只验证创建与读回；启动后台扫描进程由 startJobDiscoveryRunForUser 负责，创建阶段不应有竞态。
+    const result = await createJobDiscoveryRunForUser(TEST_USER_ID, { titleKeywords: ["AI 产品经理"], maxResults: 5 });
 
     expect(result.success).toBe(true);
     if (!result.success) return;
@@ -161,7 +162,7 @@ describe("job discovery agent evals - boundary", () => {
 
   it("E3 existing active scan is recovered, not duplicated", async () => {
     const { db } = await loadDbHarness();
-    const { startJobDiscoveryRunForUser } = await import("@/lib/job-discovery-run");
+    const { createJobDiscoveryRunForUser, startJobDiscoveryRunForUser } = await import("@/lib/job-discovery-run");
 
     const first = await startJobDiscoveryRunForUser(TEST_USER_ID, { titleKeywords: ["AI 产品经理"] });
     const second = await startJobDiscoveryRunForUser(TEST_USER_ID, { titleKeywords: ["数据产品经理"] });
@@ -177,7 +178,7 @@ describe("job discovery agent evals - boundary", () => {
 
   it("E4 discovered jobs do not automatically enter JD Library", async () => {
     const { db } = await loadDbHarness();
-    const { startJobDiscoveryRunForUser } = await import("@/lib/job-discovery-run");
+    const { createJobDiscoveryRunForUser, startJobDiscoveryRunForUser } = await import("@/lib/job-discovery-run");
 
     const result = await startJobDiscoveryRunForUser(TEST_USER_ID, { titleKeywords: ["AI 产品经理"] });
 

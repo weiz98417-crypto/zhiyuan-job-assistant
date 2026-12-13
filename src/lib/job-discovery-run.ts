@@ -7,7 +7,11 @@ import { jobDiscoveryCriteriaHash } from "@/lib/server/job-discovery-confirmatio
 import { ScanCompanyScopeError } from "../../lib/scan/company-scope.mjs";
 export { normalizeJobDiscoveryCriteria, type JobDiscoveryRunInput } from "@/lib/job-discovery-criteria";
 
-export async function startJobDiscoveryRunForUser(userId: string, input: JobDiscoveryRunInput) {
+/**
+ * 只创建 scan_queue 并读回，不启动后台扫描进程。
+ * 需要确定性收据的调用方（测试、以后可能的“先建后启动”UI）用它，避免创建后状态被 worker 抢先改掉。
+ */
+export async function createJobDiscoveryRunForUser(userId: string, input: JobDiscoveryRunInput) {
   const criteria = normalizeJobDiscoveryCriteria(input);
   const criteriaHash = jobDiscoveryCriteriaHash(criteria);
   const validationError = jobDiscoveryCriteriaError(criteria);
@@ -35,7 +39,6 @@ export async function startJobDiscoveryRunForUser(userId: string, input: JobDisc
     return { success: false as const, error: "invalid_criteria", message: result.message, criteria };
   }
 
-  if (!result.conflict) kickScanWorker();
   const readBack = await getScanStatusForUser(result.scanId, userId);
   if (!readBack) {
     return {
@@ -55,6 +58,17 @@ export async function startJobDiscoveryRunForUser(userId: string, input: JobDisc
     criteria,
     readBack,
   };
+}
+
+/** 创建岗位发现任务，并按需启动后台扫描进程（默认启动）。 */
+export async function startJobDiscoveryRunForUser(
+  userId: string,
+  input: JobDiscoveryRunInput,
+  options: { autoStart?: boolean } = {},
+) {
+  const run = await createJobDiscoveryRunForUser(userId, input);
+  if (run.success && !run.conflict && options.autoStart !== false) kickScanWorker();
+  return run;
 }
 
 function kickScanWorker() {
